@@ -5,6 +5,7 @@ import SwiftUI
 import Testing
 import UIKit
 @testable import Oppi
+import DictationCore
 
 @Suite("OrbMetalRenderer")
 struct OrbMetalRendererTests {
@@ -236,7 +237,7 @@ struct OrbMetalViewLifecycleTests {
             #expect(harness.view.lastPresentedGeometryTime == OrbDisplayPolicy.reduceMotionTime)
             #expect(harness.view.lastPresentedSpectrum == .zero)
             let frozenSubmitted = harness.view.framesSubmitted
-            harness.view.voiceSpectrum = VoiceSpectrumFrame(bands: .one, flux: 30)
+            harness.view.voiceSpectrum = DictationLevelFrame(bands: .one, flux: 30)
             try await Task.sleep(for: .milliseconds(50))
             #expect(harness.view.framesSubmitted == frozenSubmitted, "Neither calm-sea time nor speech animates Reduce Motion")
 
@@ -351,7 +352,7 @@ struct OrbMetalViewLifecycleTests {
             chrome.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.2),
+                voiceSpectrum: DictationLevelFrame(level: 0.2),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -367,7 +368,7 @@ struct OrbMetalViewLifecycleTests {
             chrome.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.9),
+                voiceSpectrum: DictationLevelFrame(level: 0.9),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -415,7 +416,7 @@ struct OrbMetalViewLifecycleTests {
         )
         #expect(harness.view.lastPresentedSpectrum.level < 0.03)
 
-        harness.view.voiceSpectrum = VoiceSpectrumFrame(level: 0.35, bands: SIMD8(0.8, 0.4, 0, 0, 0.3, 0, 0, 0))
+        harness.view.voiceSpectrum = DictationLevelFrame(level: 0.35, bands: SIMD8(0.8, 0.4, 0, 0, 0.3, 0, 0, 0))
         let voice = try await waitUntilPresentedAudio(on: harness.view, atLeast: 0.12)
         #expect(harness.view.isDriving)
         #expect(harness.view.voiceSpectrum.level == 0.35)
@@ -464,8 +465,8 @@ struct OrbPixelMotionTests {
             return
         }
         var smoother = VoiceSpectrumSmoother()
-        var voice = VoiceSpectrumFrame.zero
-        let input = VoiceSpectrumFrame(level: 0.2, bands: SIMD8(0.8, 0.2, 0, 0, 0.2, 0, 0, 0))
+        var voice = DictationLevelFrame.zero
+        let input = DictationLevelFrame(level: 0.2, bands: SIMD8(0.8, 0.2, 0, 0, 0.2, 0, 0, 0))
         for _ in 0..<60 {
             voice = smoother.step(raw: input, dt: 1.0 / 60.0)
         }
@@ -565,7 +566,7 @@ struct MicButtonOrbLayoutTests {
             chrome.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.4),
+                voiceSpectrum: DictationLevelFrame(level: 0.4),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -586,7 +587,7 @@ struct MicButtonOrbLayoutTests {
             chrome.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.42, bands: SIMD8(0.8, 0, 0.3, 0, 0.4, 0, 0, 0)),
+                voiceSpectrum: DictationLevelFrame(level: 0.42, bands: SIMD8(0.8, 0, 0.3, 0, 0.4, 0, 0, 0)),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -595,14 +596,14 @@ struct MicButtonOrbLayoutTests {
             )
             let orb = firstSubview(of: chrome, type: OrbMetalView.self)
             #expect(orb?.isHidden == false)
-            #expect(orb?.voiceSpectrum == VoiceSpectrumFrame(level: 0.42, bands: SIMD8(0.8, 0, 0.3, 0, 0.4, 0, 0, 0)))
+            #expect(orb?.voiceSpectrum == DictationLevelFrame(level: 0.42, bands: SIMD8(0.8, 0, 0.3, 0, 0.4, 0, 0, 0)))
             let palette = ThemeRuntimeState.currentPalette()
             #expect(orb?.accentUIColors == [palette.blue, palette.cyan, palette.purple, palette.orange])
 
             chrome.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.18),
+                voiceSpectrum: DictationLevelFrame(level: 0.18),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -620,7 +621,7 @@ struct MicButtonOrbLayoutTests {
             chrome.apply(
                 isRecording: false,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.9, bands: .one),
+                voiceSpectrum: DictationLevelFrame(level: 0.9, bands: .one),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -642,7 +643,7 @@ struct MicButtonOrbLayoutTests {
         chrome.apply(
             isRecording: true,
             isProcessing: false,
-            voiceSpectrum: VoiceSpectrumFrame(level: 0.4),
+            voiceSpectrum: DictationLevelFrame(level: 0.4),
             languageLabel: "EN",
             accentColor: .systemBlue,
             engineBadge: .onDevice,
@@ -653,7 +654,7 @@ struct MicButtonOrbLayoutTests {
         chrome.apply(
             isRecording: true,
             isProcessing: false,
-            voiceSpectrum: VoiceSpectrumFrame(level: 1),
+            voiceSpectrum: DictationLevelFrame(level: 1),
             languageLabel: "EN",
             accentColor: .systemBlue,
             engineBadge: .onDevice,
@@ -671,7 +672,7 @@ struct MicButtonOrbLayoutTests {
             composing.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.3),
+                voiceSpectrum: DictationLevelFrame(level: 0.3),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -684,7 +685,7 @@ struct MicButtonOrbLayoutTests {
             composing.apply(
                 isRecording: false,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.9),
+                voiceSpectrum: DictationLevelFrame(level: 0.9),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -726,7 +727,7 @@ struct MicButtonOrbLayoutTests {
             composing.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.2),
+                voiceSpectrum: DictationLevelFrame(level: 0.2),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -741,7 +742,7 @@ struct MicButtonOrbLayoutTests {
             composing.apply(
                 isRecording: true,
                 isProcessing: false,
-                voiceSpectrum: VoiceSpectrumFrame(level: 0.4),
+                voiceSpectrum: DictationLevelFrame(level: 0.4),
                 languageLabel: "EN",
                 accentColor: .systemBlue,
                 engineBadge: .onDevice,
@@ -1095,7 +1096,7 @@ private func renderOrbPixels(
     sizeClass: OrbSizeClass,
     size: Double,
     geometryTime: Double,
-    voiceSpectrum: VoiceSpectrumFrame,
+    voiceSpectrum: DictationLevelFrame,
     scale: Int = 3,
     tint: OrbTint = .darkFallback,
     palette: OrbPalette? = nil

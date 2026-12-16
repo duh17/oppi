@@ -3,6 +3,7 @@ import DictationCore
 import Foundation
 import OSLog
 import Speech
+@_spi(Testing) import DictationAudio
 
 private let appleVoiceProviderLogger = Logger(
     subsystem: AppIdentifiers.subsystem,
@@ -128,13 +129,14 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         context: VoiceProviderContext,
         preparation: VoiceProviderPreparation
     ) throws -> any VoiceTranscriptionSession {
-        AppleOnDeviceVoiceSession(
+        return AppleOnDeviceVoiceSession(
             transcriber: Self.makeTranscriber(
                 engine: engine,
                 locale: preparation.transcriptionLocale ?? context.locale
             ),
             preferredAudioFormat: preparation.audioFormat,
-            contextualStrings: context.contextualStrings
+            contextualStrings: context.contextualStrings,
+            audioSourceFactory: OppiDictationAudioSession.sourceFactory(voiceEngine: engine.telemetryEngine)
         )
     }
 
@@ -331,24 +333,18 @@ enum TranscriberModule {
         }
     }
 
-    var telemetryEngine: TelemetryTag.VoiceEngine {
-        switch self {
-        case .speech: .speech
-        case .dictation: .dictation
-        }
-    }
 }
 
 @MainActor
 final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
 
     private let transcriber: TranscriberModule
     private let preferredAudioFormat: AVAudioFormat?
     private let contextualStrings: [String]
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let capture: DictationAudioCapture
+    private let audioSource: any DictationAudioSource
 
     private var analyzer: SpeechAnalyzer?
     private var inputBuilder: AnalyzerInputBuffer?
@@ -366,7 +362,8 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         preferredAudioFormat: AVAudioFormat?,
         contextualStrings: [String],
         analyzerFinishLimit: Duration = .seconds(15),
-        engineStopLimit: Duration = DictationAudioCapture.defaultEngineStopLimit
+        audioSourceFactory: @escaping DictationAudioSourceFactory =
+            OppiDictationAudioSession.sourceFactory(voiceEngine: .speech)
     ) {
         self.transcriber = transcriber
         self.preferredAudioFormat = preferredAudioFormat
@@ -389,9 +386,9 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         events = eventPair.0
         eventContinuation = eventPair.1
 
-        let capture = DictationAudioCapture(engineStopLimit: engineStopLimit)
-        self.capture = capture
-        self.audioLevels = capture.levels
+        let audioSource = audioSourceFactory()
+        self.audioSource = audioSource
+        self.audioLevels = audioSource.levels
     }
 
     func start() async throws -> VoiceSessionStartTimings {
@@ -424,8 +421,18 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         guard let inputBuilder else {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
-        try await startAudioCapture {
-            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
+        do {
+            _ = try await audioSource.start(
+                feeding: { inputFormat in
+                    try inputBuilder.makeCaptureFeed(
+                        inputFormat: inputFormat,
+                        targetFormat: self.preferredAudioFormat
+                    )
+                },
+                format: DictationCaptureFormat(format: preferredAudioFormat, waitForPreferredRoute: false)
+            )
+        } catch {
+            throw VoiceInputError.surfacing(error)
         }
         let audioStartMs = audioStart.elapsedMs()
 
@@ -441,12 +448,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         }
         // Keep the analyzer sequence open: the rebuild feeds the same input, after the old
         // engine's converter tail.
-        await capture.stop(flush: true)
-        guard let inputBuilder else {
-            throw VoiceInputError.internalError("Input builder not initialized")
-        }
-        try await startAudioCapture {
-            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
+        do {
+            try await audioSource.rebuild()
+        } catch {
+            throw VoiceInputError.surfacing(error)
         }
     }
 
@@ -455,7 +460,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         makeCapture: () throws -> any DictationCaptureEngine,
         sleep: ((Duration) async throws -> Void)? = nil
     ) async throws {
-        try await capture.start(
+        guard let microphone = audioSource as? DictationMicrophone else {
+            throw VoiceInputError.audioCaptureUnavailable
+        }
+        _ = try await microphone._startForTesting(
             waitForPreferredRoute: false,
             isCancelled: { stopped },
             makeEngine: makeCapture,
@@ -463,27 +471,17 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         )
     }
 
-    private static func startMicrophone(
-        into inputBuilder: AnalyzerInputBuffer,
-        format: AVAudioFormat?,
-        voiceEngine: TelemetryTag.VoiceEngine
-    ) throws -> DictationMicrophone {
-        try DictationMicrophone.start(voiceEngine: voiceEngine) {
-            try inputBuilder.makeCaptureFeed(from: $0, to: format)
-        }
-    }
-
     func stop() async {
         guard !stopped else { return }
         stopped = true
         isFinalizing = true
         defer { isFinalizing = false }
-        await capture.stop(flush: true)
+        await audioSource.stop(flush: true)
         finishAnalyzerInput()
 
         // A stalled or dead analyzer cannot hold Stop: past the limit the take keeps the
         // text the analyzer already gave.
-        let finished = await DictationAudioCapture.finishes(within: analyzerFinishLimit) { @MainActor [weak self] in
+        let finished = await DictationBoundedWait.finishes(within: analyzerFinishLimit) { @MainActor [weak self] in
             await self?.finishAnalyzer()
         }
         if finished {
@@ -539,7 +537,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     func cancel() async {
         guard !stopped else { return }
         stopped = true
-        await capture.stop(flush: false)
+        await audioSource.stop(flush: false)
         inputBuilder?.finish(discard: true)
         inputBuilder = nil
 
@@ -549,7 +547,6 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
 
         analyzer = nil
         eventContinuation.finish()
-        capture.finish()
     }
 
     private func makeAnalyzerInputBuffer(
@@ -699,6 +696,5 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         analyzer = nil
         inputBuilder = nil
         resultsTask = nil
-        capture.finish()
     }
 }

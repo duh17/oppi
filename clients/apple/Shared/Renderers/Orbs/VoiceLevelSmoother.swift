@@ -1,18 +1,9 @@
 import Foundation
-
-/// Native-tap measurements. Only the first five lanes contain frequency bands.
-struct VoiceSpectrumFrame: Equatable, Sendable {
-    var level: Float = 0
-    var bands: SIMD8<Float> = .zero
-    /// Sum of positive band-energy changes, in dB per analysis frame.
-    var flux: Float = 0
-
-    static let zero = Self()
-}
+import DictationCore
 
 /// Per-band elapsed-time smoothing; no scalar speech gate couples the bands.
 struct VoiceSpectrumSmoother: Sendable {
-    private(set) var current = VoiceSpectrumFrame.zero
+    private(set) var current = DictationLevelFrame.zero
     private var level = VoiceLevelSmoother()
 
     mutating func reset() {
@@ -20,7 +11,7 @@ struct VoiceSpectrumSmoother: Sendable {
         level.reset()
     }
 
-    mutating func step(raw: VoiceSpectrumFrame, dt: TimeInterval) -> VoiceSpectrumFrame {
+    mutating func step(raw: DictationLevelFrame, dt: TimeInterval) -> DictationLevelFrame {
         let safeDt = dt.isFinite ? max(0, dt) : 0
         var target = SIMD8<Float>.zero
         for k in 0..<5 { target[k] = OrbAudio.clamp(raw.bands[k]) }

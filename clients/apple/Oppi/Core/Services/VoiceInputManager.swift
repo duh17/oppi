@@ -2,6 +2,7 @@
 import Foundation
 import DictationCore
 import OSLog
+import DictationAudio
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "VoiceInput")
 
@@ -301,7 +302,7 @@ final class VoiceInputManager {
     /// diff replace it together, in one update, so no plain frame of final text shows
     /// between the live text and the diff.
     private var stoppingPresentation: (text: String, volatileSuffixLength: Int)?
-    private(set) var voiceSpectrum: VoiceSpectrumFrame = .zero
+    private(set) var voiceSpectrum: DictationLevelFrame = .zero
 
     /// Short language code for the active Apple on-device recording session (e.g. "EN", "中").
     /// Nil when idle or when the engine detects the spoken language (Cohere, server dictation).
@@ -450,7 +451,7 @@ final class VoiceInputManager {
     private var resultUpdateCount = 0
     /// The server marked this take's final text as possibly incomplete.
     private var takeTranscriptIncomplete = false
-    /// Loudest capture level this take (`VoiceSpectrumFrame.level`), reported at stop: a
+    /// Loudest capture level this take (`DictationLevelFrame.level`), reported at stop: a
     /// take that stays near 0 recorded silence, whatever the transcript says.
     private var inputLevelPeak: Float = 0
     private var take = DictationTake()
@@ -1351,7 +1352,7 @@ final class VoiceInputManager {
         message: String
     ) async {
         guard state == .recording, !operationInFlight else { return }
-        var metadata = DictationAudioCapture.sessionRouteMetadata()
+        var metadata = DictationMicrophone.sessionRouteMetadata()
         metadata["engine"] = activeTake?.voiceEngine.rawValue ?? "unknown"
         metadata["interruption"] = interruption.rawValue
         metadata["error_kind"] = errorKind.rawValue
@@ -1512,7 +1513,7 @@ final class VoiceInputManager {
         recordingStart = ContinuousClock.now
         lastCaptureAudioAt = recordingStart
         timings.route = timings.route.refreshed(
-            from: DictationAudioCapture.sessionRouteMetadata()
+            from: DictationMicrophone.sessionRouteMetadata()
         )
 
         return timings
@@ -1627,7 +1628,7 @@ final class VoiceInputManager {
         routeInputChanged: Bool = true
     ) async {
         let reason = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-        var metadata = DictationAudioCapture.sessionRouteMetadata()
+        var metadata = DictationMicrophone.sessionRouteMetadata()
         metadata["reason"] = reason.map { String($0.rawValue) } ?? "nil"
         metadata["previous_had_bluetooth"] = previousHadBluetooth ? "1" : "0"
         metadata["state"] = String(describing: state)
@@ -1697,7 +1698,7 @@ final class VoiceInputManager {
         if trigger == "stall" {
             captureStallRebuildsThisTake += 1
         }
-        var metadata = DictationAudioCapture.sessionRouteMetadata()
+        var metadata = DictationMicrophone.sessionRouteMetadata()
         metadata["trigger"] = trigger
         metadata["rebuild_attempt"] = String(captureStallRebuildsThisTake)
         metadata["reason"] = reason.map { String($0.rawValue) } ?? "nil"
@@ -1726,11 +1727,11 @@ final class VoiceInputManager {
                 captureRecoveryAudioBeganAt = .now
             }
             state = .recording
-            metadata.merge(DictationAudioCapture.sessionRouteMetadata()) { _, new in new }
+            metadata.merge(DictationMicrophone.sessionRouteMetadata()) { _, new in new }
             metadata["status"] = "ok"
             ClientLog.info("VoiceInput", "Capture rebuilt onto current microphone", metadata: metadata)
             if var take = activeTake {
-                take.route = take.route.refreshed(from: DictationAudioCapture.sessionRouteMetadata())
+                take.route = take.route.refreshed(from: DictationMicrophone.sessionRouteMetadata())
                 activeTake = take
             }
             startCaptureHealthWatch()
@@ -1823,7 +1824,7 @@ final class VoiceInputManager {
                 guard let last = self.lastCaptureAudioAt else { continue }
                 let stalledMs = last.elapsedMs()
                 guard stalledMs >= Self.captureStallTimeoutMs else { continue }
-                var metadata = DictationAudioCapture.sessionRouteMetadata()
+                var metadata = DictationMicrophone.sessionRouteMetadata()
                 metadata["stall_ms"] = String(stalledMs)
                 ClientLog.warning("VoiceInput", "Capture audio stalled; rebuilding microphone", metadata: metadata)
                 await self.rebuildOrFailActiveCapture(
@@ -2017,7 +2018,7 @@ final class VoiceInputManager {
         // analyzer and transport details belong in diagnostics, not the notice.
         captureFailure = VoiceCaptureFailure(take: take, source: source, message: Self.sessionLostMessage)
         let errorKind = VoiceInputTelemetry.classifyCaptureError(error)
-        var metadata = DictationAudioCapture.sessionRouteMetadata()
+        var metadata = DictationMicrophone.sessionRouteMetadata()
         metadata["engine"] = activeTake?.voiceEngine.rawValue ?? "unknown"
         metadata["source"] = source
         metadata["during_stop"] = String(duringStop)

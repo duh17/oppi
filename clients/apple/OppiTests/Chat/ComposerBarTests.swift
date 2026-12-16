@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Testing
 import UIKit
+import DictationCore
 @testable import Oppi
 
 @Suite("Composer bar")

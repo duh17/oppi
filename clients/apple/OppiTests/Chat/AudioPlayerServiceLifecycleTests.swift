@@ -1,6 +1,8 @@
 import AVFoundation
 import MediaPlayer
 import Testing
+import DictationAudio
+import DictationCore
 @testable import Oppi
 
 @Suite("AudioPlayerServiceLifecycle")
@@ -418,7 +420,7 @@ struct AudioPlayerServiceLifecycleTests {
     @Test func validMicrophoneFormatPassesAudioEngineValidation() throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
 
-        try DictationAudioCapture.validateInputFormat(format)
+        try DictationMicrophone.validateInputFormat(format)
     }
 
     @Test(arguments: ["data", "file", "pcm"], [(false, false), (false, true), (true, false), (true, true)])

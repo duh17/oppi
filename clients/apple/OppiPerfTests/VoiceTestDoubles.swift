@@ -111,10 +111,10 @@ final class MockVoiceProvider: VoiceTranscriptionProvider {
 @MainActor
 final class MockVoiceSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
 
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation
 
     var startTimings = VoiceSessionStartTimings(analyzerStartMs: 11, audioStartMs: 22)
     var startError: Error?
@@ -129,7 +129,7 @@ final class MockVoiceSession: VoiceTranscriptionSession {
         events = eventPair.stream
         eventContinuation = eventPair.continuation
 
-        let audioPair = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
+        let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
         audioLevels = audioPair.stream
         audioLevelContinuation = audioPair.continuation
     }
@@ -174,7 +174,7 @@ final class MockVoiceSession: VoiceTranscriptionSession {
     }
 
     func yieldAudioLevel(_ level: Float) {
-        audioLevelContinuation.yield(VoiceSpectrumFrame(level: level))
+        audioLevelContinuation.yield(DictationLevelFrame(level: level))
     }
 }
 

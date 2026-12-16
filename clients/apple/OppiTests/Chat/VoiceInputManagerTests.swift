@@ -5,6 +5,7 @@ import Speech
 import SwiftUI
 import Testing
 import Vision
+import DictationAudio
 @testable import Oppi
 
 enum TestCaptureFailureKind: CaseIterable, Sendable {
@@ -16,7 +17,7 @@ enum TestCaptureFailureKind: CaseIterable, Sendable {
     func finish(_ session: MockVoiceSession) async throws {
         switch self {
         case .overflow:
-            session.finishEvents(throwing: DictationAudioCapture.captureOverflowError)
+            session.finishEvents(throwing: DictationMicrophone.captureOverflowError)
         case .analyzer:
             session.finishEvents(throwing: TestVoiceError("Analyzer failed"))
         case .transport:
@@ -2407,7 +2408,7 @@ struct VoiceInputManagerTests {
         #expect(systemAccess.activateAudioSessionCallCount == 1)
         #expect(session.startCallCount == 1)
 
-        let spectrum = VoiceSpectrumFrame(level: 0.6, bands: SIMD8(0.7, 0, 0.2, 0, 0.9, 0, 0, 0), flux: 12)
+        let spectrum = DictationLevelFrame(level: 0.6, bands: SIMD8(0.7, 0, 0.2, 0, 0.9, 0, 0, 0), flux: 12)
         session.yieldSpectrum(spectrum)
         session.yieldEvent(.partialTranscript("hel"))
         session.yieldEvent(.appendFinalTranscript("hello"))
@@ -2778,6 +2779,54 @@ struct VoiceInputManagerTests {
         #expect(systemAccess.activateAudioSessionCallCount == 2)
         #expect(systemAccess.deactivateAudioSessionCallCount == 0)
         await manager.cancelRecording()
+    }
+
+    /// The kit's capture error retries the built-in mic, and a second failure reaches the
+    /// "Couldn't Start Dictation" alert with Oppi's text, not the raw Swift error.
+    @Test func kitMicrophoneStartFailureRetriesBuiltInThenThrowsOppiText() async {
+        @MainActor final class DeadMicrophone: DictationAudioSource {
+            let levels = AsyncStream<DictationLevelFrame> { $0.finish() }
+            func start(
+                feeding _: @escaping @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed,
+                format _: DictationCaptureFormat
+            ) async throws -> DictationStartTimings {
+                throw DictationCaptureError.audioCaptureUnavailable
+            }
+            func rebuild() async throws { throw DictationCaptureError.audioCaptureUnavailable }
+            func stop(flush _: Bool) async {}
+        }
+        let systemAccess = MockVoiceInputSystemAccess()
+        let provider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        // Open message routes: a finished one would fail the take as a lost server first.
+        var routes: [AsyncStream<ServerMessage>.Continuation] = []
+        defer { routes.forEach { $0.finish() } }
+        provider.makeSessionHandler = { _, _ in
+            let messages = AsyncStream<ServerMessage>.makeStream()
+            routes.append(messages.continuation)
+            return OppiDictationSession(
+                transport: TestDictationTransport(),
+                readinessTask: Task { nil },
+                messages: messages.stream,
+                audioSourceFactory: { DeadMicrophone() }
+            )
+        }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: systemAccess
+        )
+        manager.setEngineSelection(.init(mode: .remote))
+        manager.setServerCredentials(ServerCredentials(
+            host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
+        ))
+        manager.setServerConnection(serverDictationConnection())
+
+        let thrown = await #expect(throws: VoiceInputError.audioCaptureUnavailable) {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
+        }
+
+        #expect(thrown?.localizedDescription == "The microphone did not deliver audio. Please try dictation again.")
+        #expect(systemAccess.activateBuiltInAudioSessionCallCount == 1)
+        #expect(provider.makeSessionCallCount == 2)
     }
 
     @Test(arguments: [true, false])
@@ -3794,17 +3843,17 @@ private final class CachedAppleTestProvider: VoiceTranscriptionProvider {
 @MainActor
 private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
     let inputs: AnalyzerInputBuffer
     let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    let levelContinuation: AsyncStream<DictationLevelFrame>.Continuation
     var rebuilds = 0
     init() {
         let eventPair = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         events = eventPair.stream
         eventContinuation = eventPair.continuation
         inputs = AnalyzerInputBuffer(events: eventPair.continuation)
-        (audioLevels, levelContinuation) = AsyncStream<VoiceSpectrumFrame>.makeStream()
+        (audioLevels, levelContinuation) = AsyncStream<DictationLevelFrame>.makeStream()
     }
     func enqueueBuffers(_ count: Int) throws {
         let format = try #require(AVAudioFormat(

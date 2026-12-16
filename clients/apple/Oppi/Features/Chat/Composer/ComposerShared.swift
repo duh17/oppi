@@ -46,7 +46,7 @@ enum ComposerShared {
         let isPreparing: Bool
         let isProcessing: Bool
         let isBlockedByOtherOwner: Bool
-        let voiceSpectrum: VoiceSpectrumFrame
+        let voiceSpectrum: DictationLevelFrame
         let languageLabel: String?
         let engineBadge: MicEngineBadge
         let accessibilityValue: String

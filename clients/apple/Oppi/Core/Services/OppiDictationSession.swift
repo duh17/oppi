@@ -3,6 +3,7 @@ import Foundation
 import DictationCore
 import OSLog
 import Synchronization
+@_spi(Testing) import DictationAudio
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "DictationSession")
 
@@ -34,7 +35,7 @@ enum DictationAudioInput: Sendable {
 @MainActor
 final class OppiDictationSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
 
     private let transport: any DictationTransport
     /// Resolves once the server sends `dictation_ready`. Audio is buffered until then.
@@ -44,10 +45,12 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// Releases the provider-created message route when this session finishes.
     private var onCleanup: (() -> Void)?
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let capture: DictationAudioCapture
+    private let audioSource: any DictationAudioSource
     private var messageListenTask: Task<Void, Never>?
     /// Consumes immediately, retaining pre-ready PCM before sending on the WS.
     private var audioDrainTask: Task<Void, Never>?
+    /// Cancels the in-flight audioSource.start or rebuild when the take fails terminally.
+    private var cancelCaptureAttempt: (() -> Void)?
     private var audioReadinessTask: Task<Void, Never>?
     /// Both tap PCM and readiness enter the same serial drain.
     private var audioContinuation: AsyncStream<DictationAudioInput>.Continuation?
@@ -61,7 +64,6 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     private let contextualStrings: [String]
     private let finalLimit: @Sendable (_ audioSeconds: Double) -> Duration
     private let appleOfflineFallback: AppleOfflineFallback
-    private let captureFactory: (DictationServerPCMSink) throws -> any DictationCaptureEngine
     /// The take's PCM, for Apple's offline pass when the server is lost.
     private let keptPCM = DictationKeptPCM()
     /// The take started: a server failure from here on ends it like Stop instead of failing it.
@@ -94,15 +96,8 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         locale: Locale = .current,
         contextualStrings: [String] = [],
         finalLimit: @escaping @Sendable (_ audioSeconds: Double) -> Duration = OppiDictationSession.finalLimit(audioSeconds:),
-        engineStopLimit: Duration = DictationAudioCapture.defaultEngineStopLimit,
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
-        captureFactory: @escaping (DictationServerPCMSink) throws -> any DictationCaptureEngine = { sink in
-            try DictationMicrophone.start(voiceEngine: .server) { inputFormat in
-                try DictationPCMFeed(
-                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
-                )
-            }
-        }
+        audioSourceFactory: @escaping DictationAudioSourceFactory = OppiDictationAudioSession.sourceFactory(voiceEngine: .server)
     ) {
         self.transport = transport
         self.readinessTask = readinessTask
@@ -112,15 +107,14 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         self.contextualStrings = contextualStrings
         self.finalLimit = finalLimit
         self.appleOfflineFallback = appleOfflineFallback
-        self.captureFactory = captureFactory
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: DictationEvent.self)
         self.events = events
         self.eventContinuation = eventContinuation
 
-        let capture = DictationAudioCapture(engineStopLimit: engineStopLimit)
-        self.capture = capture
-        self.audioLevels = capture.levels
+        let audioSource = audioSourceFactory()
+        self.audioSource = audioSource
+        self.audioLevels = audioSource.levels
 
         // Capture/converter failures can originate on the audio thread. Events
         // remain the first terminal publisher; wake Stop's receive-side wait too.
@@ -142,12 +136,14 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         // first_audio_wait so they sum to audio_start.
         // Only this first start may restart once on a headset that arrives under
         // it without spending its retry; rebuilds never do.
-        let captureTimings: DictationAudioCapture.CaptureStartTimings
+        let captureTimings: DictationStartTimings
         do {
             captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
         } catch is CancellationError {
             if let terminalError { throw terminalError }
             throw CancellationError()
+        } catch {
+            throw VoiceInputError.surfacing(error)
         }
         if let terminalError { throw terminalError }
 
@@ -169,8 +165,16 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         guard !stopped, audioContinuation != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        await capture.stop(flush: terminalError == nil)
-        try await startAudioCapture(replacingStream: false)
+        guard terminalError == nil else { throw CancellationError() }
+        let source = audioSource
+        do {
+            try await runCaptureAttempt { try await source.rebuild() }
+        } catch {
+            // A take that failed while rebuilding ends as a dead pipeline, as the guard above says.
+            if error is CancellationError || terminalError != nil { throw CancellationError() }
+            throw VoiceInputError.surfacing(error)
+        }
+        captureMetadata = audioSource.metadata
     }
 
     func stop() async {
@@ -178,12 +182,12 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         stopped = true
         defer { cleanup() }
 
-        await capture.stop(flush: terminalError == nil)
+        await audioSource.stop(flush: terminalError == nil)
         if backendLost == nil, terminalError == nil {
             // A socket that died without closing could hold any of these waits forever:
             // readiness, the backlog drain, dictation_stop and the final share one limit.
             let limit = finalLimit(Double(keptPCM.sampleCount) / 16_000)
-            let answered = await DictationAudioCapture.finishes(within: limit) { @MainActor [weak self] in
+            let answered = await DictationBoundedWait.finishes(within: limit) { @MainActor [weak self] in
                 await self?.finishOverConnection()
             }
             if !answered {
@@ -246,7 +250,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
             let locale = locale
             let hints = contextualStrings
             do {
-                text = try await DictationAudioCapture.waitAtMost(
+                text = try await DictationBoundedWait.waitAtMost(
                     AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count)
                 ) { try await fallback(samples, locale, hints) } ?? ""
             } catch {
@@ -265,7 +269,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         guard !stopped else { return }
         stopped = true
 
-        await capture.stop(flush: false)
+        await audioSource.stop(flush: false)
         keptPCM.removeAll()
         audioContinuation?.finish()
         audioContinuation = nil
@@ -290,39 +294,60 @@ final class OppiDictationSession: VoiceTranscriptionSession {
 
     // MARK: - Audio Capture
 
-    /// Each first-start attempt gets a fresh PCM stream (a failed one is finished); a
-    /// rebuild keeps the take's stream. The microphone converts to 16 kHz mono and
-    /// `DictationServerPCMSink` yields Int16 chunks into it from the real-time thread.
+    /// Creates the take's PCM stream once, then hands the source a per-attempt feed factory
+    /// sharing the take's sink. A rebuild keeps the take's stream and gets a fresh feed. The
+    /// microphone converts to 16 kHz mono and `DictationServerPCMSink` yields Int16 chunks
+    /// into it from the real-time thread.
     @discardableResult
     private func startAudioCapture(
         replacingStream: Bool = true,
         waitForPreferredRoute: Bool = false
-    ) async throws -> DictationAudioCapture.CaptureStartTimings {
-        let timings = try await capture.start(
-            waitForPreferredRoute: waitForPreferredRoute,
-            isCancelled: { stopped || terminalError != nil },
-            makeEngine: {
-                if replacingStream || audioContinuation == nil {
-                    let (audioStream, audioContinuation) = Self.makeAudioInputStream()
-                    self.audioContinuation = audioContinuation
-                    self.pendingAudioStream = audioStream
-                }
-                guard let audioContinuation else {
-                    throw VoiceInputError.internalError("Dictation audio stream missing")
-                }
-                return try captureFactory(
-                    DictationServerPCMSink(audio: audioContinuation, events: eventContinuation, kept: keptPCM)
-                )
-            },
-            abandonAttempt: {
-                guard replacingStream else { return }
-                audioContinuation?.finish()
-                audioContinuation = nil
+    ) async throws -> DictationStartTimings {
+        if replacingStream || audioContinuation == nil {
+            let (audioStream, audioContinuation) = Self.makeAudioInputStream()
+            self.audioContinuation = audioContinuation
+            self.pendingAudioStream = audioStream
+        }
+        guard let audioContinuation else {
+            throw VoiceInputError.internalError("Dictation audio stream missing")
+        }
+        let sink = DictationServerPCMSink(audio: audioContinuation, events: eventContinuation, kept: keptPCM)
+        let format = try DictationMicrophone.speechFormat()
+        let source = audioSource
+        let makeFeed: @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed = { inputFormat in
+            try DictationPCMFeed(from: inputFormat, to: format, sink: sink, level: .converted)
+        }
+        let captureFormat = DictationCaptureFormat(format: format, waitForPreferredRoute: waitForPreferredRoute)
+        do {
+            let timings = try await runCaptureAttempt {
+                try await source.start(feeding: makeFeed, format: captureFormat)
+            }
+            captureMetadata = audioSource.metadata
+            return timings
+        } catch {
+            if replacingStream {
+                audioContinuation.finish()
+                self.audioContinuation = nil
                 pendingAudioStream = nil
             }
-        )
-        captureMetadata = capture.metadata
-        return timings
+            throw error
+        }
+    }
+
+    /// Runs a microphone start or rebuild in the slot `failSession` cancels, so a failed take
+    /// stops waiting for audio instead of holding the microphone open. The caller's own
+    /// cancellation reaches the attempt too.
+    private func runCaptureAttempt<T: Sendable>(
+        _ attempt: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let task = Task { @MainActor in try await attempt() }
+        cancelCaptureAttempt = { task.cancel() }
+        defer { cancelCaptureAttempt = nil }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     nonisolated private static func makeAudioInputStream() -> (
@@ -350,7 +375,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
                 try Task.checkCancellation()
                 guard let self else { return }
                 readinessResolved = true
-                _ = DictationAudioCapture.enqueueCaptureInput(
+                _ = DictationMicrophone.enqueueCaptureInput(
                     DictationAudioInput.ready(info), into: audioContinuation, events: eventContinuation
                 )
                 if stopped { audioContinuation.finish() }
@@ -399,7 +424,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
                             try await send(chunk)
                         } else {
                             guard chunk.count <= Self.preReadyPCMByteLimit - preReadyBytes else {
-                                throw DictationAudioCapture.captureOverflowError
+                                throw DictationMicrophone.captureOverflowError
                             }
                             preReadyChunks.append(chunk)
                             preReadyBytes += chunk.count
@@ -561,6 +586,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     private func failSession(_ error: Error) {
         guard terminalError == nil else { return }
         terminalError = error
+        cancelCaptureAttempt?()
         eventContinuation.finish(throwing: error)
         audioContinuation?.finish()
         readinessTask.cancel()
@@ -581,7 +607,6 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         lastTranscriptUpdate = nil
         keptPCM.removeAll()
         eventContinuation.finish()
-        capture.finish()
         let cleanupHook = onCleanup
         onCleanup = nil
         cleanupHook?()
@@ -603,7 +628,7 @@ extension OppiDictationSession {
         let events = eventContinuation
         let feeder = Task { [weak self] in
             for await chunk in stream {
-                guard DictationAudioCapture.enqueueCaptureInput(
+                guard DictationMicrophone.enqueueCaptureInput(
                     DictationAudioInput.pcm(chunk), into: audioContinuation, events: events
                 ) else { return }
             }
@@ -623,7 +648,7 @@ extension OppiDictationSession {
     // periphery:ignore - exercises tap delivery and its heartbeat
     func _enqueuePCMForTesting(_ data: Data) -> Bool {
         guard let audioContinuation else { return false }
-        return DictationAudioCapture.enqueueCaptureInput(
+        return DictationMicrophone.enqueueCaptureInput(
             DictationAudioInput.pcm(data), into: audioContinuation, events: eventContinuation
         )
     }
@@ -645,7 +670,7 @@ extension OppiDictationSession {
 
     // periphery:ignore - Stop's tail flush and cancel, without microphone hardware
     func _installCaptureEngineForTesting(_ engine: any DictationCaptureEngine) {
-        capture._installEngineForTesting(engine)
+        (audioSource as? DictationMicrophone)?._installEngineForTesting(engine)
     }
 
     // periphery:ignore - deterministic drain barrier
@@ -689,15 +714,19 @@ final class DictationServerPCMSink: DictationPCMSink {
         }
         kept?.append(pcmData)
         // A queued PCM chunk is real capture, including before readiness.
-        return DictationAudioCapture.enqueueCaptureInput(DictationAudioInput.pcm(pcmData), into: audio, events: events)
+        return DictationMicrophone.enqueueCaptureInput(DictationAudioInput.pcm(pcmData), into: audio, events: events)
     }
 
     func conversionFailed(_ error: Error) {
-        DictationAudioCapture.failCaptureConversion(error, into: audio, events: events)
+        var metadata = DictationMicrophone.sessionRouteMetadata()
+        metadata["error_domain"] = (error as NSError).domain
+        metadata["error_code"] = String((error as NSError).code)
+        ClientLog.error("VoiceInput", "Microphone audio conversion failed", metadata: metadata)
+        DictationMicrophone.failCaptureConversion(error, into: audio, events: events)
     }
 
     func flushFailed(_ error: Error) {
-        var metadata = DictationAudioCapture.sessionRouteMetadata()
+        var metadata = DictationMicrophone.sessionRouteMetadata()
         metadata["error_domain"] = (error as NSError).domain
         metadata["error_code"] = String((error as NSError).code)
         ClientLog.warning("VoiceInput", "Dictation audio converter flush failed; continuing stop", metadata: metadata)

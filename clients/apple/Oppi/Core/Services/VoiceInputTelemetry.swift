@@ -1,4 +1,5 @@
 import Foundation
+import DictationCore
 
 /// Which speech-to-text backend a take uses. Identifies the backend by catalog
 /// tag values; never the server host.
@@ -22,7 +23,7 @@ struct VoiceAudioRouteTelemetry: Sendable, Equatable {
 
     init() {}
 
-    /// From `DictationAudioCapture.sessionRouteMetadata()`. Port lists are
+    /// From `DictationMicrophone.sessionRouteMetadata()`. Port lists are
     /// joined with `/`: a name tag cannot hold a comma.
     init(routeMetadata: [String: String]) {
         category = routeMetadata["category"]
@@ -367,6 +368,12 @@ enum VoiceInputTelemetry {
     static func userFacingMessage(for error: Error) -> String {
         if let voiceError = error as? VoiceInputError,
            let description = voiceError.errorDescription,
+           !description.isEmpty {
+            return description
+        }
+
+        if let captureError = error as? DictationCaptureError,
+           let description = VoiceInputError(capture: captureError).errorDescription,
            !description.isEmpty {
             return description
         }

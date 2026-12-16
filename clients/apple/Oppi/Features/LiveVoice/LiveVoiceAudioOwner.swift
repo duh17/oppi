@@ -5,6 +5,8 @@ import Synchronization
 #if os(iOS)
 import UIKit
 #endif
+import DictationCore
+import DictationAudio
 
 /// Duplex capture owner for Live Voice. Mute stops the input tap.
 ///
@@ -356,8 +358,8 @@ struct LiveVoicePlaybackScheduler {
 /// call in the background or with the screen off does the same audio work as before.
 final class LiveVoiceAudioMeter: Sendable {
     struct Levels: Equatable, Sendable {
-        var mic = VoiceSpectrumFrame.zero
-        var playback = VoiceSpectrumFrame.zero
+        var mic = DictationLevelFrame.zero
+        var playback = DictationLevelFrame.zero
         /// The reply's RMS level as it leaves the player, for the barge-in echo guard.
         var playbackDBFS = LiveVoiceBargeInDetector.silenceDBFS
     }
@@ -366,11 +368,11 @@ final class LiveVoiceAudioMeter: Sendable {
 
     var current: Levels { levels.withLock { $0 } }
 
-    func publishMic(_ frame: VoiceSpectrumFrame) {
+    func publishMic(_ frame: DictationLevelFrame) {
         levels.withLock { $0.mic = frame }
     }
 
-    func publishPlayback(_ frame: VoiceSpectrumFrame, dbfs: Float = LiveVoiceBargeInDetector.silenceDBFS) {
+    func publishPlayback(_ frame: DictationLevelFrame, dbfs: Float = LiveVoiceBargeInDetector.silenceDBFS) {
         levels.withLock {
             $0.playback = frame
             $0.playbackDBFS = dbfs

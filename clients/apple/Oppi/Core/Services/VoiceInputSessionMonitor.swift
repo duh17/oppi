@@ -16,7 +16,7 @@ final class VoiceInputSessionMonitor {
     func bind(
         session: any VoiceTranscriptionSession,
         recordingStartTime: ContinuousClock.Instant,
-        onAudioLevel: @escaping @MainActor (VoiceSpectrumFrame) -> Void,
+        onAudioLevel: @escaping @MainActor (DictationLevelFrame) -> Void,
         onEvent: @escaping @MainActor (DictationEvent) -> Void,
         onFirstTranscript: @escaping @MainActor (_ latencyMs: Int, _ resultType: String) -> Void,
         onError: @escaping @MainActor (Error) -> Void

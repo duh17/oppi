@@ -1,6 +1,7 @@
 import AVFoundation
 import Speech
 import DictationCore
+import DictationAudio
 import Testing
 @testable import Oppi
 

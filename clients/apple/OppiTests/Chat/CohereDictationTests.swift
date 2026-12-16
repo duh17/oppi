@@ -2,6 +2,7 @@ import AVFoundation
 import CohereKit
 import CryptoKit
 import DictationCore
+import DictationAudio
 import Foundation
 import Synchronization
 import Testing
@@ -141,41 +142,84 @@ private actor FakeCohereEngine: CohereTranscribing {
     }
 }
 
-private final class FakeCohereCapture: DictationCaptureEngine {
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
-    let metadata: [String: String] = [:]
-    private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
-    private let sampleBuffer: CohereTakeSampleBuffer
+@MainActor
+private final class FakeCohereCapture: DictationAudioSource {
+    let levels: AsyncStream<DictationLevelFrame>
+    var metadata: [String: String] { [:] }
+    private let levelContinuation: AsyncStream<DictationLevelFrame>.Continuation
     private let samplesToDeliver: [Float]
     private(set) var isRunning = true
     /// Records through the phone's own mic with haptics on, so the ready haptic reaches it.
     var hearsReadyHaptic = false
     private(set) var stopFlushValues: [Bool] = []
     /// What the converter still holds back: a flushing stop delivers it, as the real resampler does.
-    private let tail: [Float]
+    private var pendingTail: [Float]
+    private let rebuildSamples: [Float]
+    /// True once the microphone is gone: each start or rebuild then fails, as a real one would.
+    private let microphoneLost: @MainActor () -> Bool
+    private var feed: (any DictationCaptureFeed)?
 
-    init(sampleBuffer: CohereTakeSampleBuffer, samplesToDeliver: [Float], tail: [Float] = []) {
-        self.sampleBuffer = sampleBuffer
+    init(
+        samplesToDeliver: [Float],
+        tail: [Float] = [],
+        rebuildSamples: [Float] = [],
+        microphoneLost: @escaping @MainActor () -> Bool = { false }
+    ) {
         self.samplesToDeliver = samplesToDeliver
-        self.tail = tail
-        let (stream, continuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
-        self.audioLevels = stream
+        self.pendingTail = tail
+        self.rebuildSamples = rebuildSamples
+        self.microphoneLost = microphoneLost
+        let (stream, continuation) = AsyncStream.makeStream(of: DictationLevelFrame.self)
+        self.levels = stream
         self.levelContinuation = continuation
-        if !samplesToDeliver.isEmpty {
-            sampleBuffer.append(samplesToDeliver)
-        }
-        continuation.yield(VoiceSpectrumFrame(level: 0.4, bands: .zero))
+    }
+
+    func start(
+        feeding makeFeed: @escaping @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed,
+        format _: DictationCaptureFormat
+    ) async throws -> DictationStartTimings {
+        guard !microphoneLost() else { throw VoiceInputError.audioCaptureUnavailable }
+        self.feed = try makeFeed(try DictationMicrophone.speechFormat())
+        levelContinuation.yield(DictationLevelFrame(level: 0.4, bands: .zero))
+        feedSamples(samplesToDeliver)
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+    }
+
+    func rebuild() async throws {
+        flushTail()
+        guard !microphoneLost() else { throw VoiceInputError.audioCaptureUnavailable }
+        feedSamples(rebuildSamples)
+    }
+
+    private func flushTail() {
+        guard !pendingTail.isEmpty else { return }
+        let tail = pendingTail
+        pendingTail = []
+        feedSamples(tail)
+    }
+
+    private func feedSamples(_ samples: [Float]) {
+        guard !samples.isEmpty,
+              let format = try? DictationMicrophone.speechFormat(),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        channel.update(from: samples, count: samples.count)
+        _ = feed?.feed(buffer, at: nil, nativeLevel: 0.5)
     }
 
     func pushSamples(_ samples: [Float]) {
-        sampleBuffer.append(samples)
-        levelContinuation.yield(VoiceSpectrumFrame(level: 0.5, bands: .zero))
+        feedSamples(samples)
+        levelContinuation.yield(DictationLevelFrame(level: 0.5, bands: .zero))
     }
 
     func stop(flush: Bool) {
         isRunning = false
         stopFlushValues.append(flush)
-        if flush, !tail.isEmpty { sampleBuffer.append(tail) }
+        if flush {
+            flushTail()
+            feed?.flush()
+        }
         levelContinuation.finish()
     }
 }
@@ -2063,8 +2107,8 @@ struct CohereSessionTests {
                 Issue.record("Apple fallback should not run on successful Cohere transcribe")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: expectedSamples)
+            audioSourceFactory: {
+                FakeCohereCapture(samplesToDeliver: expectedSamples)
             }
         )
 
@@ -2108,7 +2152,6 @@ struct CohereSessionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
         let fakeEngine = FakeCohereEngine(result: .success("kept"))
-        let attempts = Mutex(0)
         let provider = CohereVoiceProvider(
             modelStore: store,
             factory: CohereEngineFactory(
@@ -2124,11 +2167,8 @@ struct CohereSessionTests {
                 Issue.record("Apple fallback should not run")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let attempt = attempts.withLock { $0 += 1; return $0 }
-                return attempt == 1
-                    ? FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.1, 0.2], tail: [0.3])
-                    : FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.4])
+            audioSourceFactory: {
+                FakeCohereCapture(samplesToDeliver: [0.1, 0.2], tail: [0.3], rebuildSamples: [0.4])
             }
         )
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
@@ -2169,9 +2209,9 @@ struct CohereSessionTests {
                 Issue.record("No take ran, so nothing may transcribe")
                 return ""
             },
-            captureFactory: { buffer, _ in
+            audioSourceFactory: {
                 captures.withLock { $0 += 1 }
-                return FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                return FakeCohereCapture(samplesToDeliver: [])
             }
         )
         let system = MockVoiceInputSystemAccess()
@@ -2242,8 +2282,8 @@ struct CohereSessionTests {
                 fallbackHints.withLock { $0 = hints }
                 return "saved by apple fallback"
             },
-            captureFactory: { buffer, _ in
-                FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: expectedSamples)
+            audioSourceFactory: {
+                FakeCohereCapture(samplesToDeliver: expectedSamples)
             }
         )
 
@@ -2285,7 +2325,7 @@ struct CohereSessionTests {
         engine: FakeCohereEngine,
         thermal: @escaping @Sendable () -> ProcessInfo.ThermalState,
         apple: @escaping @Sendable ([Float]) -> Void,
-        capture: @escaping (FakeCohereCapture) -> Void
+        capture: @escaping @MainActor @Sendable (FakeCohereCapture) -> Void
     ) -> CohereVoiceProvider {
         makeLiveProvider(store: store, load: { engine }, thermal: thermal, apple: apple, capture: capture)
     }
@@ -2299,7 +2339,7 @@ struct CohereSessionTests {
         waitUntilAppActive: @escaping @MainActor () async -> Void = {},
         apple: @escaping @Sendable ([Float]) -> Void,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
-        capture: @escaping (FakeCohereCapture) -> Void,
+        capture: @escaping @MainActor @Sendable (FakeCohereCapture) -> Void,
         preferredLanguages: [String] = [],
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) -> CohereVoiceProvider {
@@ -2319,8 +2359,8 @@ struct CohereSessionTests {
                 return "apple final pass"
             },
             stopLimits: stopLimits,
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 capture(cap)
                 return cap
             },
@@ -2672,8 +2712,8 @@ struct CohereSessionTests {
                 appleSamples.withLock { $0 = samples }
                 return "apple final pass"
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -2738,8 +2778,8 @@ struct CohereSessionTests {
                 appleSamples.withLock { $0 = samples }
                 return "apple final pass"
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -2803,8 +2843,8 @@ struct CohereSessionTests {
                 Issue.record("Apple's pass should not run when the reload fits")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -2870,8 +2910,8 @@ struct CohereSessionTests {
                 Issue.record("A cancelled take has no final pass")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -2951,8 +2991,8 @@ struct CohereSessionTests {
                 Issue.record("The Cohere final pass should run")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 cap.hearsReadyHaptic = true // the built-in mic, where the haptic is loudest
                 activeCapture = cap
                 return cap
@@ -3613,8 +3653,8 @@ struct CohereSessionTests {
                 await withCheckedContinuation { activeContinuation = $0 }
             },
             appleOfflineFallback: { _, _, _ in "" },
-            captureFactory: { buffer, _ in
-                FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.5, 0.5])
+            audioSourceFactory: {
+                FakeCohereCapture(samplesToDeliver: [0.5, 0.5])
             }
         )
 
@@ -3748,8 +3788,8 @@ struct CohereSessionTests {
                 Issue.record("Apple fallback should not run on healthy live + batch take")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -3853,8 +3893,8 @@ struct CohereSessionTests {
                 fallbackSamples.withLock { $0 = samples }
                 return "keep this live text plus ending"
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -3949,8 +3989,8 @@ struct CohereSessionTests {
             isAppActive: { true },
             waitUntilAppActive: {},
             appleOfflineFallback: { _, _, _ in "" },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -4025,8 +4065,8 @@ struct CohereSessionTests {
             isAppActive: { true },
             waitUntilAppActive: {},
             appleOfflineFallback: { _, _, _ in "" },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -4141,8 +4181,8 @@ struct CohereSessionTests {
                 Issue.record("Apple's pass should not run when the model loads")
                 return ""
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -4236,8 +4276,8 @@ struct CohereSessionTests {
             appleOfflineFallback: { _, _, _ in
                 throw VoiceInputError.localeNotSupported("en-US")
             },
-            captureFactory: { buffer, _ in
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
                 return cap
             }
@@ -4356,8 +4396,8 @@ extension CohereSessionTests {
         isAppActive: @escaping @MainActor () -> Bool = { true },
         waitUntilAppActive: @escaping @MainActor () async -> Void = {},
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
-        microphoneLost: @escaping () -> Bool = { false },
-        capture: @escaping (FakeCohereCapture) -> Void
+        microphoneLost: @escaping @MainActor @Sendable () -> Bool = { false },
+        capture: @escaping @MainActor @Sendable (FakeCohereCapture) -> Void
     ) -> VoiceInputManager {
         let provider = CohereVoiceProvider(
             modelStore: store,
@@ -4376,9 +4416,8 @@ extension CohereSessionTests {
                 return apple
             },
             stopLimits: stopLimits,
-            captureFactory: { buffer, _ in
-                guard !microphoneLost() else { throw VoiceInputError.audioCaptureUnavailable }
-                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            audioSourceFactory: {
+                let cap = FakeCohereCapture(samplesToDeliver: [], microphoneLost: microphoneLost)
                 capture(cap)
                 return cap
             }

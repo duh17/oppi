@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import DictationCore
 @testable import Oppi
 
 @Suite("VoiceInputTelemetry")
@@ -9,6 +10,17 @@ struct VoiceInputTelemetryTests {
             for: VoiceInputError.serverNotConnected
         )
         #expect(message.contains("not connected"))
+    }
+
+    @Test func userFacingMessageMapsKitCaptureErrors() {
+        #expect(
+            VoiceInputTelemetry.userFacingMessage(for: DictationCaptureError.captureBufferOverflow)
+                == "Dictation couldn’t continue. Please try again."
+        )
+        #expect(
+            VoiceInputTelemetry.userFacingMessage(for: DictationCaptureError.invalidAudioFormat("bad format"))
+                == "bad format"
+        )
     }
 
     @Test func userFacingMessageFallsBackToLocalizedError() {

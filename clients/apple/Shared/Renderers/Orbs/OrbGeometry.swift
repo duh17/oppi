@@ -1,4 +1,5 @@
 import Foundation
+import DictationCore
 
 // Adapted from ThinkingOrbs (https://github.com/haplollc/ThinkingOrbs)
 // commit e2c07bbdec4db797fb302300ef0159b1806a909f
@@ -72,7 +73,7 @@ enum OrbGeometry {
         sizeClass: OrbSizeClass,
         size: Double,
         geometryTime t: Double,
-        voiceSpectrum: VoiceSpectrumFrame = .zero,
+        voiceSpectrum: DictationLevelFrame = .zero,
         zSorted: Bool = true
     ) -> OrbFrame {
         let safeSize = size.isFinite && size > 0 ? size : sizeClass.designSize
@@ -159,7 +160,7 @@ enum OrbPresets {
     struct Resolved: Sendable {
         var speed: Double
         var rMin: Double
-        fileprivate var build: @Sendable (_ size: Double, _ t: Double, _ voice: VoiceSpectrumFrame) -> OrbFrame
+        fileprivate var build: @Sendable (_ size: Double, _ t: Double, _ voice: DictationLevelFrame) -> OrbFrame
     }
 
     static func resolve(_ style: OrbStyle, _ sizeClass: OrbSizeClass) -> Resolved {
@@ -620,7 +621,7 @@ private enum OrbBuilders {
     static func breathing(
         _ size: Double,
         _ t: Double,
-        voice: VoiceSpectrumFrame,
+        voice: DictationLevelFrame,
         dotCount: Int
     ) -> OrbFrame {
         let R = size * 0.39
@@ -672,7 +673,7 @@ private enum OrbBuilders {
     static func ribbon(
         _ size: Double,
         _ t: Double,
-        voice: VoiceSpectrumFrame,
+        voice: DictationLevelFrame,
         lanes: Int,
         segs: Int,
         ghostN: Int,

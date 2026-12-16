@@ -459,17 +459,17 @@ private final class HeldFrameClock: @unchecked Sendable {
 @MainActor
 private final class ScriptedTakeSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
     var finalText = ""
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation
     private var levelTask: Task<Void, Never>?
 
     init() {
         let eventPair = AsyncThrowingStream.makeStream(of: DictationEvent.self, throwing: Error.self)
         events = eventPair.stream
         eventContinuation = eventPair.continuation
-        let audioPair = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
+        let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
         audioLevels = audioPair.stream
         audioLevelContinuation = audioPair.continuation
     }

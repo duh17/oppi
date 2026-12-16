@@ -1,6 +1,7 @@
 import Metal
 import QuartzCore
 import UIKit
+import DictationCore
 
 /// Native Metal host for one orb.
 ///
@@ -17,7 +18,7 @@ final class OrbMetalView: UIView {
     var sizeClass: OrbSizeClass {
         didSet { if sizeClass != oldValue { invalidateStillFrame() } }
     }
-    var voiceSpectrum: VoiceSpectrumFrame = .zero
+    var voiceSpectrum: DictationLevelFrame = .zero
     var isDarkBackground = true {
         didSet { if isDarkBackground != oldValue { invalidateStillFrame() } }
     }
@@ -69,7 +70,7 @@ final class OrbMetalView: UIView {
     var framesSkipped: Int { ledger.skipped }
     private(set) var isDriving = false
     /// Smoothed input last fed into geometry, independent of GPU drawables.
-    private(set) var lastPresentedSpectrum: VoiceSpectrumFrame = .zero
+    private(set) var lastPresentedSpectrum: DictationLevelFrame = .zero
     private(set) var lastPresentedGeometryTime: Double = 0
     var rendererForTests: OrbMetalRenderer? { renderer }
 

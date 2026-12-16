@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
+import DictationCore
 @testable import Oppi
 
 @Suite("Telemetry")
@@ -254,6 +255,10 @@ struct TelemetryTests {
             (VoiceInputError.captureBufferOverflow, .captureBufferOverflow),
             (VoiceInputError.invalidAudioFormat("bad format"), .invalidFormat),
             (VoiceInputError.audioConverterFailed("convert failed"), .converterFailed),
+            (DictationCaptureError.audioCaptureUnavailable, .engineStopped),
+            (DictationCaptureError.captureBufferOverflow, .captureBufferOverflow),
+            (DictationCaptureError.invalidAudioFormat("bad format"), .invalidFormat),
+            (DictationCaptureError.audioConverterFailed("convert failed"), .converterFailed),
             (VoiceInputError.dictationConnectionLost, .notConnected),
             (VoiceInputError.dictationRoutingStopped, .notConnected),
             (VoiceInputError.remoteServerError("Server error: boom"), .remoteError),

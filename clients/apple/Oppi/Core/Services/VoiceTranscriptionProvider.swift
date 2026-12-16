@@ -220,7 +220,7 @@ struct VoiceSessionFinalPass: Sendable, Equatable {
 @MainActor
 protocol VoiceTranscriptionSession: AnyObject {
     var events: AsyncThrowingStream<DictationEvent, Error> { get }
-    var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
+    var audioLevels: AsyncStream<DictationLevelFrame> { get }
     var liveMetrics: VoiceSessionLiveMetrics? { get }
     /// Set by `stop()`.
     var finalPassReport: VoiceSessionFinalPass { get }

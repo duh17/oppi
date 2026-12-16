@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Oppi
+import DictationCore
 
 @Suite("OrbGeometry")
 struct OrbGeometryTests {
@@ -8,13 +9,13 @@ struct OrbGeometryTests {
     private let sizes: [OrbSizeClass] = [.dictationExpanded, .dictationStandard]
 
     private func frame(_ style: OrbStyle, _ size: OrbSizeClass,
-                       _ voice: VoiceSpectrumFrame = .zero, time: Double = 0.6) -> OrbFrame {
+                       _ voice: DictationLevelFrame = .zero, time: Double = 0.6) -> OrbFrame {
         OrbGeometry.frame(style: style, sizeClass: size, size: size.designSize,
                                   geometryTime: time, voiceSpectrum: voice, zSorted: false)
     }
 
     @Test func breathingInputHoldsAStandingShapeAtDistantTimes() {
-        let input = VoiceSpectrumFrame(level: 1, bands: SIMD8(0.8, 0.4, 0.2, 0.7, 0.9, 0, 0, 0))
+        let input = DictationLevelFrame(level: 1, bands: SIMD8(0.8, 0.4, 0.2, 0.7, 0.9, 0, 0, 0))
         for style in [OrbStyle.breathing] {
             for size in sizes {
                 let first = frame(style, size, input)
@@ -30,7 +31,7 @@ struct OrbGeometryTests {
             for size in sizes {
                 for time in [0.0, 1.7, 120.0] {
                     let idle = frame(style, size, time: style == .composing ? time : 0.6)
-                    let later = frame(style, size, VoiceSpectrumFrame(level: 1), time: time)
+                    let later = frame(style, size, DictationLevelFrame(level: 1), time: time)
                     #expect(displacements(idle, later).allSatisfy { $0 == .zero })
                     #expect(zip(idle.dots, later.dots).allSatisfy { $0.r == $1.r })
                     #expect(zip(idle.dots, later.dots).allSatisfy { abs($0.a - $1.a) <= 0.100001 })
@@ -43,8 +44,8 @@ struct OrbGeometryTests {
         for style in styles {
             for size in sizes {
                 let idle = frame(style, size)
-                let low = frame(style, size, VoiceSpectrumFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0)))
-                let high = frame(style, size, VoiceSpectrumFrame(bands: SIMD8(0, 0, 0, 0, 1, 0, 0, 0)))
+                let low = frame(style, size, DictationLevelFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0)))
+                let high = frame(style, size, DictationLevelFrame(bands: SIMD8(0, 0, 0, 0, 1, 0, 0, 0)))
                 let lowDelta = displacements(idle, low)
                 let highDelta = displacements(idle, high)
                 #expect(lowDelta != highDelta)
@@ -62,7 +63,7 @@ struct OrbGeometryTests {
     }
 
     @Test func sameBandsKeepComposingRestrainedAndDistinctFromBreathing() {
-        let voice = VoiceSpectrumFrame(bands: SIMD8(0.6, 0.3, 0.5, 0.2, 0.4, 0, 0, 0))
+        let voice = DictationLevelFrame(bands: SIMD8(0.6, 0.3, 0.5, 0.2, 0.4, 0, 0, 0))
         for size in sizes {
             let composing = frame(.composing, size, voice)
             let sphere = frame(.breathing, size, voice)
@@ -91,14 +92,14 @@ struct OrbGeometryTests {
             let idle = frame(style, .dictationStandard)
             var patterns: [[SIMD3<Double>]] = []
             for band in 0..<5 {
-                var input = VoiceSpectrumFrame.zero
+                var input = DictationLevelFrame.zero
                 input.bands[band] = 1
                 let delta = displacements(idle, frame(style, .dictationStandard, input))
                 #expect(delta.contains { length($0) > (style == .composing ? 0.3 : 0.5) })
                 #expect(!patterns.contains(delta))
                 patterns.append(delta)
             }
-            let unused = VoiceSpectrumFrame(bands: SIMD8(0, 0, 0, 0, 0, 1, 1, 1))
+            let unused = DictationLevelFrame(bands: SIMD8(0, 0, 0, 0, 0, 1, 1, 1))
             #expect(idle.dots == frame(style, .dictationStandard, unused).dots)
         }
     }
@@ -106,7 +107,7 @@ struct OrbGeometryTests {
     @Test func fluxChangesComposingDotRadiusAndBreathingAccentButNeverPositions() {
         for style in styles {
             let idle = frame(style, .dictationStandard)
-            let onset = frame(style, .dictationStandard, VoiceSpectrumFrame(flux: 30))
+            let onset = frame(style, .dictationStandard, DictationLevelFrame(flux: 30))
             #expect(displacements(idle, onset).allSatisfy { $0 == .zero })
             if style == .composing {
                 #expect(zip(idle.dots, onset.dots).contains { $0.r < $1.r })
@@ -254,7 +255,7 @@ struct OrbGeometryTests {
                 #expect(zip(idle.dots, next.dots).allSatisfy { abs($0.r - $1.r) < 0.001 })
             }
             #expect(peak > 0.05 && peak < size.designSize * 0.018, "Small but nonzero calm-sea undulation")
-            let voice = VoiceSpectrumFrame(bands: SIMD8(0.8, 0.2, 0, 0, 0.2, 0, 0, 0))
+            let voice = DictationLevelFrame(bands: SIMD8(0.8, 0.2, 0, 0, 0.2, 0, 0, 0))
             let spoken = displacements(start, frame(.composing, size, voice, time: 0)).map { length($0) }.max() ?? 0
             #expect(spoken > 3 * peak)
         }
@@ -267,8 +268,8 @@ struct OrbGeometryTests {
                 Issue.record("Missing upstream lanes")
                 continue
             }
-            let chest = frame(.composing, size, VoiceSpectrumFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0)))
-            let treble = frame(.composing, size, VoiceSpectrumFrame(bands: SIMD8(0, 0, 0, 0, 1, 0, 0, 0)))
+            let chest = frame(.composing, size, DictationLevelFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0)))
+            let treble = frame(.composing, size, DictationLevelFrame(bands: SIMD8(0, 0, 0, 0, 1, 0, 0, 0)))
             let chestCenter = meanLaneRadiusDelta(idle, chest, lanes: [5, 6])
             let chestEdge = meanLaneRadiusDelta(idle, chest, lanes: [0, 11])
             let trebleCenter = meanLaneRadiusDelta(idle, treble, lanes: [5, 6])
@@ -289,7 +290,7 @@ struct OrbGeometryTests {
             let idle = frame(.composing, size)
             var previousPeak = Double.infinity
             for band in 1..<5 {
-                var input = VoiceSpectrumFrame.zero
+                var input = DictationLevelFrame.zero
                 input.bands[band] = 1
                 let live = frame(.composing, size, input)
                 let peak = displacements(idle, live).map { length($0) }.max() ?? 0
@@ -315,7 +316,7 @@ struct OrbGeometryTests {
         for style in styles {
             for size in sizes {
                 var smoother = VoiceSpectrumSmoother()
-                _ = smoother.step(raw: VoiceSpectrumFrame(bands: .one, flux: 30), dt: 1)
+                _ = smoother.step(raw: DictationLevelFrame(bands: .one, flux: 30), dt: 1)
                 let release = smoother.step(raw: .zero, dt: 1.0 / 60)
                 #expect(displacements(frame(style, size), frame(style, size, release)).contains { length($0) > 0.5 })
                 let settled = smoother.step(raw: .zero, dt: 3)
@@ -327,13 +328,13 @@ struct OrbGeometryTests {
         }
     }
 
-    private var bandCubeSamples: [VoiceSpectrumFrame] {
+    private var bandCubeSamples: [DictationLevelFrame] {
         // All corners plus intermediate gains; also exercise saturated flux.
         (0..<32).flatMap { mask in
             [Float(0.25), 0.5, 1].map { gain in
                 var bands = SIMD8<Float>.zero
                 for k in 0..<5 where mask & (1 << k) != 0 { bands[k] = gain }
-                return VoiceSpectrumFrame(bands: bands, flux: 30)
+                return DictationLevelFrame(bands: bands, flux: 30)
             }
         }
     }
@@ -344,7 +345,7 @@ struct OrbGeometryTests {
             for dot in frame(.breathing, size).dots {
                 #expect(abs(radialLength(dot, size.designSize) - 0.94 * radius) < 1e-9)
             }
-            for dot in frame(.breathing, size, VoiceSpectrumFrame(bands: .one)).dots {
+            for dot in frame(.breathing, size, DictationLevelFrame(bands: .one)).dots {
                 #expect(abs(radialLength(dot, size.designSize) - 0.94 * radius) <= 0.36 * radius + 1e-9)
             }
         }
@@ -363,7 +364,7 @@ struct OrbGeometryTests {
                     // consumed by the live Metal view, not raw builder dots.
                     let result = OrbGeometry.frame(
                         style: .breathing, sizeClass: size, size: size.designSize,
-                        geometryTime: 0.6, voiceSpectrum: VoiceSpectrumFrame(bands: bands, flux: 30)
+                        geometryTime: 0.6, voiceSpectrum: DictationLevelFrame(bands: bands, flux: 30)
                     )
                     let outside = result.dots.filter {
                         $0.x - $0.r < 0 || $0.y - $0.r < 0
@@ -380,7 +381,7 @@ struct OrbGeometryTests {
         #expect(OrbStyle.allCases == [.working, .searching, .solving, .composing, .breathing])
         for style in OrbStyle.allCases {
             let size: OrbSizeClass = style.isVoiceReactive ? .dictationStandard : .workingCompact
-            let result = frame(style, size, VoiceSpectrumFrame(level: 1, bands: .one, flux: 30))
+            let result = frame(style, size, DictationLevelFrame(level: 1, bands: .one, flux: 30))
             #expect(!result.dots.isEmpty)
             for dot in result.dots {
                 #expect(dot.x.isFinite && dot.y.isFinite && dot.z.isFinite)
@@ -397,7 +398,7 @@ struct OrbGeometryTests {
     @Test func workingStylesIgnoreAllSpectrumFieldsAndKeepTheirClock() {
         for style in [OrbStyle.working, .searching, .solving] {
             let quiet = frame(style, .workingCompact)
-            #expect(quiet.dots == frame(style, .workingCompact, VoiceSpectrumFrame(level: 1, bands: .one, flux: 90)).dots)
+            #expect(quiet.dots == frame(style, .workingCompact, DictationLevelFrame(level: 1, bands: .one, flux: 90)).dots)
             #expect(quiet.dots != frame(style, .workingCompact, time: 8).dots)
         }
     }
@@ -435,7 +436,7 @@ struct OrbGeometryTests {
 @Suite("VoiceSpectrumSmoother")
 struct VoiceSpectrumSmootherTests {
     @Test func thirtyAndSixtyHzAgreeOnAttackAndReleaseForEachBand() {
-        let input = VoiceSpectrumFrame(level: 0.7, bands: SIMD8(0.2, 0.4, 0.6, 0.8, 1, 0, 0, 0), flux: 25)
+        let input = DictationLevelFrame(level: 0.7, bands: SIMD8(0.2, 0.4, 0.6, 0.8, 1, 0, 0, 0), flux: 25)
         var at30 = VoiceSpectrumSmoother()
         var at60 = VoiceSpectrumSmoother()
         for raw in [input, .zero] {
@@ -448,7 +449,7 @@ struct VoiceSpectrumSmootherTests {
 
     @Test func attackReleaseAndSilenceAreIndependentOfRMS() {
         var smoother = VoiceSpectrumSmoother()
-        var input = VoiceSpectrumFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0))
+        var input = DictationLevelFrame(bands: SIMD8(1, 0, 0, 0, 0, 0, 0, 0))
         let attack = smoother.step(raw: input, dt: 0.040)
         #expect(abs(attack.bands[0] - Float(1 - exp(-1.0))) < 1e-6)
         #expect(attack.bands[1] == 0)
@@ -462,7 +463,7 @@ struct VoiceSpectrumSmootherTests {
 
     @Test func malformedInputsStayFiniteAndUnusedLanesStayZero() {
         var smoother = VoiceSpectrumSmoother()
-        let result = smoother.step(raw: VoiceSpectrumFrame(level: .nan,
+        let result = smoother.step(raw: DictationLevelFrame(level: .nan,
             bands: SIMD8(.nan, .infinity, -2, 3, 0.2, 1, 1, 1), flux: .infinity), dt: 0.1)
         for k in 0..<8 { #expect(result.bands[k].isFinite && result.bands[k] >= 0 && result.bands[k] <= 1) }
         #expect(result.bands[5] == 0 && result.bands[6] == 0 && result.bands[7] == 0)

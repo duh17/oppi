@@ -1,6 +1,7 @@
 import AVFoundation
 import CohereKit
 import Foundation
+import DictationCore
 
 /// The one classifier from a thrown error to the catalog `error_kind`
 /// vocabulary. Values are coarse classes, never Swift type names, error text,
@@ -15,6 +16,14 @@ enum TelemetryErrorKind {
         }
         if let voiceError = error as? VoiceInputError {
             return voiceError.telemetryKind
+        }
+        if let captureError = error as? DictationCaptureError {
+            switch captureError {
+            case .audioCaptureUnavailable: return .engineStopped
+            case .captureBufferOverflow: return .captureBufferOverflow
+            case .invalidAudioFormat: return .invalidFormat
+            case .audioConverterFailed: return .converterFailed
+            }
         }
         if let cohereError = error as? CohereEngineError {
             switch cohereError {

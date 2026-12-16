@@ -1,4 +1,5 @@
 import UIKit
+import DictationCore
 
 /// Owns only the shared mic button chrome: idle or muted mic, recording
 /// language/cloud indicator with audio-reactive ring or orb, and processing
@@ -26,9 +27,9 @@ final class MicButtonChromeView: UIControl {
     /// Shown at rest in place of the mic (the slot as the Live Voice entry).
     private var idleSymbol: String?
     private var showsOrb = false
-    private var voiceSpectrum: VoiceSpectrumFrame = .zero
+    private var voiceSpectrum: DictationLevelFrame = .zero
     /// Levels read once per frame instead of pushed through `apply` (a Live Voice call).
-    private var liveSpectrum: (@MainActor () -> VoiceSpectrumFrame)?
+    private var liveSpectrum: (@MainActor () -> DictationLevelFrame)?
     nonisolated(unsafe) private var liveLink: CADisplayLink?
     private var languageLabel: String?
     private var accentColor = ThemeRuntimeState.currentPalette().blue
@@ -111,7 +112,7 @@ final class MicButtonChromeView: UIControl {
     func apply(
         isRecording: Bool,
         isProcessing: Bool,
-        voiceSpectrum: VoiceSpectrumFrame,
+        voiceSpectrum: DictationLevelFrame,
         languageLabel: String?,
         accentColor: UIColor,
         engineBadge: MicEngineBadge,
@@ -218,7 +219,7 @@ final class MicButtonChromeView: UIControl {
 
     /// Drives the ring or orb from `source` while recording, read at up to 30 fps while the
     /// button is on screen. Off screen, hidden, or in the background nothing reads it.
-    func setLiveSpectrumSource(_ source: (@MainActor () -> VoiceSpectrumFrame)?) {
+    func setLiveSpectrumSource(_ source: (@MainActor () -> DictationLevelFrame)?) {
         liveSpectrum = source
         if source == nil, liveLink != nil {
             voiceSpectrum = .zero

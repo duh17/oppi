@@ -1,5 +1,6 @@
 import AVFoundation
 import DictationCore
+import DictationAudio
 import Foundation
 import Speech
 import Testing
@@ -341,7 +342,7 @@ struct AppleOnDeviceCaptureStartupTests {
         let session = makeSession()
         let inputs = session._testInstallAnalyzerInputStream()
         var captures: [FakeCaptureEngine] = []
-        await #expect(throws: VoiceInputError.self) {
+        await #expect(throws: DictationCaptureError.self) {
             try await session.startAudioCapture(makeCapture: {
                 let capture = FakeCaptureEngine()
                 captures.append(capture)
@@ -380,7 +381,7 @@ struct AppleOnDeviceCaptureStartupTests {
             starts += 1
             return starts == 1 ? stopped : live
         }, sleep: { _ in
-            live.continuation.yield(VoiceSpectrumFrame(level: 0.2))
+            live.continuation.yield(DictationLevelFrame(level: 0.2))
             await Task.yield()
         })
         #expect(starts == 2)
@@ -394,7 +395,7 @@ struct AppleOnDeviceCaptureStartupTests {
         let session = makeSession()
         let first = FakeCaptureEngine()
         try await session.startAudioCapture(makeCapture: { first }, sleep: { _ in
-            first.continuation.yield(VoiceSpectrumFrame(level: 0.1))
+            first.continuation.yield(DictationLevelFrame(level: 0.1))
             await Task.yield()
         })
         // rebuildAudioCapture starts the live microphone, which needs a real input.
@@ -550,7 +551,7 @@ struct AppleOnDeviceCaptureStartupTests {
 private final class DelayedAppleSessionEvents: VoiceTranscriptionSession {
     let session: AppleOnDeviceVoiceSession
     let events: AsyncThrowingStream<DictationEvent, Error>
-    var audioLevels: AsyncStream<VoiceSpectrumFrame> { session.audioLevels }
+    var audioLevels: AsyncStream<DictationLevelFrame> { session.audioLevels }
     let deliverError = AsyncGate()
     private(set) var cancelCalls = 0
 

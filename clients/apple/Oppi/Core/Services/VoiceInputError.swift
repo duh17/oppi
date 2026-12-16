@@ -1,6 +1,7 @@
+import DictationCore
 import Foundation
 
-enum VoiceInputError: LocalizedError {
+enum VoiceInputError: LocalizedError, Equatable {
     case captureBusy
     case microphoneHeldByLiveVoice
     case audioCaptureUnavailable
@@ -20,6 +21,26 @@ enum VoiceInputError: LocalizedError {
     case remoteInvalidResponse
     case remoteDecodeFailed
     case internalError(String)
+
+    /// Capture errors thrown by YuwpKit's DictationAudio.
+    init(capture error: DictationCaptureError) {
+        switch error {
+        case .audioCaptureUnavailable:
+            self = .audioCaptureUnavailable
+        case .captureBufferOverflow:
+            self = .captureBufferOverflow
+        case .invalidAudioFormat(let message):
+            self = .invalidAudioFormat(message)
+        case .audioConverterFailed(let message):
+            self = .audioConverterFailed(message)
+        }
+    }
+
+    /// A capture start or rebuild error as the user sees it: YuwpKit's capture errors become
+    /// their `VoiceInputError`; any other error passes through.
+    static func surfacing(_ error: Error) -> Error {
+        (error as? DictationCaptureError).map(Self.init(capture:)) ?? error
+    }
 
     var telemetryKind: TelemetryTag.ErrorKind {
         switch self {

@@ -4,11 +4,12 @@ import Foundation
 import Synchronization
 import Testing
 import UIKit
+import DictationAudio
 
 @testable import Oppi
 
 @MainActor
-final class TestDictationTransport: DictationTransport {
+final class TestDictationTransport: Oppi.DictationTransport {
     var sentMessages: [ClientMessage] = []
     var sentAudio: [Data] = []
     var closeCount = 0
@@ -47,7 +48,7 @@ private func installTestDictationTransport(
 final class TestPCMDictationSession: VoiceTranscriptionSession {
     let session: OppiDictationSession
     var events: AsyncThrowingStream<DictationEvent, Error> { session.events }
-    var audioLevels: AsyncStream<VoiceSpectrumFrame> { session.audioLevels }
+    var audioLevels: AsyncStream<DictationLevelFrame> { session.audioLevels }
 
     init(_ session: OppiDictationSession) { self.session = session }
 
@@ -246,9 +247,9 @@ struct PCMConversionTests {
         )
         let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         withExtendedLifetime(stream) {
-            #expect(DictationAudioCapture.enqueueCaptureInput(Data([1]), into: continuation, events: events.continuation))
-            #expect(!DictationAudioCapture.enqueueCaptureInput(Data([2]), into: continuation, events: events.continuation))
-            #expect(!DictationAudioCapture.enqueueCaptureInput(Data([3]), into: continuation, events: events.continuation))
+            #expect(DictationMicrophone.enqueueCaptureInput(Data([1]), into: continuation, events: events.continuation))
+            #expect(!DictationMicrophone.enqueueCaptureInput(Data([2]), into: continuation, events: events.continuation))
+            #expect(!DictationMicrophone.enqueueCaptureInput(Data([3]), into: continuation, events: events.continuation))
         }
     }
 
@@ -1358,7 +1359,7 @@ struct DictationServerCaptureTests {
         let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let source = try #require(AVAudioFormat(standardFormatWithSampleRate: inputRate, channels: 1))
         let feed = try DictationPCMFeed(
-            from: source, to: DictationAudioCapture.speechFormat(),
+            from: source, to: DictationMicrophone.speechFormat(),
             sink: DictationServerPCMSink(audio: audio.continuation, events: events.continuation),
             level: .converted
         )
@@ -1407,38 +1408,57 @@ struct DictationServerCaptureTests {
 
 // MARK: - A lost server ends the take like Stop
 
-/// A microphone for a real server session: each push sends a 16 kHz tone through the
-/// session's own sink (the Int16 stream and the kept PCM) and reports its level.
-final class ServerTestMicrophone: DictationCaptureEngine, @unchecked Sendable {
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
-    let metadata: [String: String] = [:]
-    private let levels: AsyncStream<VoiceSpectrumFrame>.Continuation
-    private let sink: DictationServerPCMSink
+/// A microphone source for a real server session: each push sends a 16 kHz tone through the
+/// session's feed (the Int16 stream and the kept PCM) and reports its level.
+@MainActor
+final class ServerTestMicrophone: DictationAudioSource, @unchecked Sendable {
+    let levels: AsyncStream<DictationLevelFrame>
+    var metadata: [String: String] { [:] }
+    var hearsReadyHaptic: Bool { false }
+    private let levelContinuation: AsyncStream<DictationLevelFrame>.Continuation
+    private var feed: (any DictationCaptureFeed)?
+    private let initialSeconds: Double
     private let lock = NSLock()
     private var stopFlushes: [Bool] = []
+    var rebuildError: Error?
     var stops: [Bool] { lock.withLock { stopFlushes } }
     var isRunning: Bool { lock.withLock { stopFlushes.isEmpty } }
 
-    init(sink: DictationServerPCMSink) {
-        self.sink = sink
-        (audioLevels, levels) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
+    init(initialSeconds: Double = 0) {
+        self.initialSeconds = initialSeconds
+        (levels, levelContinuation) = AsyncStream.makeStream(of: DictationLevelFrame.self)
+    }
+
+    func start(
+        feeding makeFeed: @escaping @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed,
+        format _: DictationCaptureFormat
+    ) async throws -> DictationStartTimings {
+        let format = try DictationMicrophone.speechFormat()
+        self.feed = try makeFeed(format)
+        if initialSeconds > 0 { push(seconds: initialSeconds) }
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+    }
+
+    func rebuild() async throws {
+        if let rebuildError { throw rebuildError }
     }
 
     /// Speech-level tone, half a second by default, as one tap buffer.
     func push(seconds: Double = 0.5) {
         let frames = AVAudioFrameCount(16_000 * seconds)
-        guard let format = try? DictationAudioCapture.speechFormat(),
+        guard let format = try? DictationMicrophone.speechFormat(),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
               let samples = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = frames
         for i in 0..<Int(frames) { samples[i] = 0.2 * sin(2 * .pi * 440 * Float(i) / 16_000) }
-        _ = try? sink.receive(buffer)
-        levels.yield(VoiceSpectrumFrame(level: 0.3))
+        let level = feed?.feed(buffer, at: nil, nativeLevel: 0.3)
+        if level != nil { levelContinuation.yield(DictationLevelFrame(level: 0.3)) }
     }
 
     func stop(flush: Bool) {
         lock.withLock { stopFlushes.append(flush) }
-        levels.finish()
+        if flush { feed?.flush() }
+        levelContinuation.finish()
     }
 }
 
@@ -1489,10 +1509,9 @@ struct ServerTakeLostTests {
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             finalLimit: finalLimit,
             appleOfflineFallback: offline.fallback,
-            captureFactory: { sink in
-                let mic = ServerTestMicrophone(sink: sink)
+            audioSourceFactory: {
+                let mic = ServerTestMicrophone(initialSeconds: 0.5)
                 microphone = mic
-                mic.push()
                 return mic
             }
         )
@@ -1639,6 +1658,82 @@ struct ServerTakeLostTests {
     }
 }
 
+/// A server error while the microphone is still starting surfaces at once, as Stop used to.
+@Suite("Server error during microphone start")
+@MainActor
+struct ServerErrorDuringMicStartTests {
+    @MainActor
+    private final class SlowMicrophone: DictationAudioSource {
+        let levels: AsyncStream<DictationLevelFrame>
+        private let continuation: AsyncStream<DictationLevelFrame>.Continuation
+        private(set) var startAttempts = 0
+
+        init() {
+            (levels, continuation) = AsyncStream.makeStream(of: DictationLevelFrame.self)
+        }
+
+        func start(
+            feeding makeFeed: @escaping @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed,
+            format _: DictationCaptureFormat
+        ) async throws -> DictationStartTimings {
+            startAttempts += 1
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+            } catch is CancellationError {
+                throw CancellationError()
+            }
+            if startAttempts == 1 {
+                // The microphone coordinator's single retry when a start fails.
+                startAttempts += 1
+                try await Task.sleep(for: .milliseconds(400))
+            }
+            throw VoiceInputError.audioCaptureUnavailable
+        }
+
+        func rebuild() async throws {
+            throw VoiceInputError.audioCaptureUnavailable
+        }
+
+        func stop(flush _: Bool) async {
+            continuation.finish()
+        }
+    }
+
+    @Test func serverErrorBeforeFirstAudioRejectsStartWithThatErrorAndNoRetry() async {
+        let transport = TestDictationTransport()
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        var microphone: SlowMicrophone?
+        let session = OppiDictationSession(
+            transport: transport,
+            readinessTask: Task { nil },
+            messages: messages.stream,
+            audioSourceFactory: {
+                let mic = SlowMicrophone()
+                microphone = mic
+                return mic
+            }
+        )
+        let start = Task { @MainActor in
+            do {
+                _ = try await session.start()
+                return nil as Error?
+            } catch {
+                return error
+            }
+        }
+        #expect(await waitForMainActorCondition { microphone?.startAttempts == 1 })
+        messages.continuation.yield(.dictationError(error: "backend down", fatal: true))
+        let error = await start.value
+        if case VoiceInputError.remoteServerError(let message)? = error {
+            #expect(message.contains("backend down"))
+        } else {
+            Issue.record("Expected the server error, got \(String(describing: error))")
+        }
+        #expect(microphone?.startAttempts == 1, "The server error must cancel the pending mic start without a retry")
+        await session.cancel()
+    }
+}
+
 /// The manager ends a server take that lost its microphone route or its connection the way
 /// Stop does: final text to the composer, the notice, and nothing cancelled.
 @Suite("Server take lost through the manager")
@@ -1651,16 +1746,13 @@ struct ServerTakeLostManagerTests {
         let offline = TestOfflinePass(answer: .success("offline words"))
         let transport = TestDictationTransport()
         let messages = AsyncStream<ServerMessage>.makeStream()
-        var microphones = 0
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             appleOfflineFallback: offline.fallback,
-            captureFactory: { sink in
-                microphones += 1
+            audioSourceFactory: {
                 // The headset is gone and no microphone comes back.
-                guard microphones == 1 else { throw VoiceInputError.audioCaptureUnavailable }
-                let mic = ServerTestMicrophone(sink: sink)
-                mic.push()
+                let mic = ServerTestMicrophone(initialSeconds: 0.5)
+                mic.rebuildError = VoiceInputError.audioCaptureUnavailable
                 return mic
             }
         )
@@ -1702,10 +1794,8 @@ struct ServerTakeLostManagerTests {
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             finalLimit: { _ in .milliseconds(100) },
             appleOfflineFallback: offline.fallback,
-            captureFactory: { sink in
-                let mic = ServerTestMicrophone(sink: sink)
-                mic.push()
-                return mic
+            audioSourceFactory: {
+                ServerTestMicrophone(initialSeconds: 0.5)
             }
         )
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
@@ -1737,10 +1827,8 @@ struct ServerTakeLostManagerTests {
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             appleOfflineFallback: offline.fallback,
-            captureFactory: { sink in
-                let mic = ServerTestMicrophone(sink: sink)
-                mic.push()
-                return mic
+            audioSourceFactory: {
+                ServerTestMicrophone(initialSeconds: 0.5)
             }
         )
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)

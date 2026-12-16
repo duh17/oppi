@@ -4,6 +4,7 @@ import DictationCore
 import CoreAudio
 import Foundation
 import Speech
+import DictationAudio
 
 /// Single-consumer FIFO between the microphone and SpeechAnalyzer. Route rebuilds
 /// replace the producer, not this queue. Never block the tap waiting for ASR, drop
@@ -270,16 +271,24 @@ final class AnalyzerInputSink: DictationPCMSink {
 
     static func fail(_ inputBuilder: AnalyzerInputBuffer, with error: Error, flushing: Bool) {
         inputBuilder.fail(error)
-        DictationAudioCapture.logConversionFailure(error, flushing: flushing)
+        var metadata = DictationMicrophone.sessionRouteMetadata()
+        metadata["error_domain"] = (error as NSError).domain
+        metadata["error_code"] = String((error as NSError).code)
+        ClientLog.error("VoiceInput", flushing
+            ? "Microphone audio converter flush failed"
+            : "Microphone audio conversion failed", metadata: metadata)
     }
 }
 
 extension AnalyzerInputBuffer {
-    /// The microphone feed for this analyzer input. iOS 27 converts with Speech's
+    /// The microphone feed for one capture attempt. iOS 27 converts with Speech's
     /// `AnalyzerInputConverter`, which keeps each buffer's start time; earlier systems
     /// resample to `targetFormat` (the analyzer's format; nil passes audio through).
     /// Levels are the spectrum's native-rate level.
-    func makeCaptureFeed(from inputFormat: AVAudioFormat, to targetFormat: AVAudioFormat?) throws -> any DictationCaptureFeed {
+    func makeCaptureFeed(
+        inputFormat: AVAudioFormat,
+        targetFormat: AVAudioFormat?
+    ) throws -> any DictationCaptureFeed {
 #if compiler(>=6.4)
         if #available(iOS 27, *) {
             return SpeechConverterFeed(

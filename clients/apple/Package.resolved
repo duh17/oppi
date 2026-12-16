@@ -221,8 +221,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/duh17/yuwp-kit",
       "state" : {
-        "revision" : "ec9ce2b69d1f066877b77e32fcdc11943b114884",
-        "version" : "0.2.0"
+        "revision" : "4c7911c6f39da04355f786fc92e09a10ec9e2730",
+        "version" : "0.4.0"
       }
     }
   ],

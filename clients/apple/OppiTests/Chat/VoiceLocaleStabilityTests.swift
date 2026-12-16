@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UIKit
+import DictationCore
 @testable import Oppi
 
 /// Tests for voice input locale stability across recording sessions.

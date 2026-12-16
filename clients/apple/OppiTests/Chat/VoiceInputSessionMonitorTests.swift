@@ -10,7 +10,7 @@ struct VoiceInputSessionMonitorTests {
         let session = TestVoiceSession()
         let monitor = VoiceInputSessionMonitor()
 
-        var receivedLevels: [VoiceSpectrumFrame] = []
+        var receivedLevels: [DictationLevelFrame] = []
         var receivedEvents: [DictationEvent] = []
         var firstTranscript: (Int, String)?
 
@@ -177,7 +177,7 @@ struct VoiceInputSessionMonitorTests {
         let sessionB = MockVoiceSession()
         let monitor = VoiceInputSessionMonitor()
         var receivedEvents: [DictationEvent] = []
-        var receivedLevels: [VoiceSpectrumFrame] = []
+        var receivedLevels: [DictationLevelFrame] = []
 
         bindMonitor(monitor, session: sessionA)
 
@@ -200,7 +200,7 @@ struct VoiceInputSessionMonitorTests {
         #expect(sessionB.cancelCallCount == 0)
         sessionB.yieldAudioLevel(0.5)
         sessionB.yieldEvent(.partialTranscript("keep-b"))
-        #expect(await waitForMainActorCondition { receivedLevels == [VoiceSpectrumFrame(level: 0.5)] })
+        #expect(await waitForMainActorCondition { receivedLevels == [DictationLevelFrame(level: 0.5)] })
         #expect(await waitForMainActorCondition {
             receivedEvents.contains { eventText($0, expecting: .partialTranscript) == "keep-b" }
         })
@@ -342,7 +342,7 @@ struct VoiceInputSessionMonitorTests {
 private func bindMonitor(
     _ monitor: VoiceInputSessionMonitor,
     session: any VoiceTranscriptionSession,
-    onAudioLevel: @escaping @MainActor (VoiceSpectrumFrame) -> Void = { _ in },
+    onAudioLevel: @escaping @MainActor (DictationLevelFrame) -> Void = { _ in },
     onEvent: @escaping @MainActor (DictationEvent) -> Void = { _ in },
     onError: @escaping @MainActor (Error) -> Void = { error in
         Issue.record("Unexpected monitor error: \(error)")
@@ -393,10 +393,10 @@ private actor TestCounter {
 
 private final class TestVoiceSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
 
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let audioContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let audioContinuation: AsyncStream<DictationLevelFrame>.Continuation
     private let stopCounter = TestCounter()
     private let cancelCounter = TestCounter()
 
@@ -405,7 +405,7 @@ private final class TestVoiceSession: VoiceTranscriptionSession {
         events = eventPair.stream
         eventContinuation = eventPair.continuation
 
-        let audioPair = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
+        let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
         audioLevels = audioPair.stream
         audioContinuation = audioPair.continuation
     }
@@ -441,7 +441,7 @@ private final class TestVoiceSession: VoiceTranscriptionSession {
     }
 
     func yieldAudioLevel(_ level: Float) {
-        audioContinuation.yield(VoiceSpectrumFrame(level: level))
+        audioContinuation.yield(DictationLevelFrame(level: level))
     }
 
     var stopCallCount: Int {

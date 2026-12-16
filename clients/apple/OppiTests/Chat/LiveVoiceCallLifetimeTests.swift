@@ -1,5 +1,6 @@
 import Testing
 import UIKit
+import DictationCore
 @testable import Oppi
 
 /// A Live Voice call belongs to the app, not to the chat that shows it: leaving the chat

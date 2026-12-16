@@ -7,6 +7,7 @@ import OSLog
 import Speech
 import Synchronization
 import UIKit
+import DictationAudio
 
 private let cohereVoiceLogger = Logger(
     subsystem: AppIdentifiers.subsystem,
@@ -177,7 +178,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let appleOfflineFallback: AppleOfflineFallback
     private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine
+    private let audioSourceFactory: DictationAudioSourceFactory
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
     /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
@@ -204,14 +205,10 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
-            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
-            return try DictationMicrophone.start(voiceEngine: .cohere, openerFallback: .readyAtMic) { inputFormat in
-                try DictationPCMFeed(
-                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
-                )
-            }
-        },
+        audioSourceFactory: @escaping DictationAudioSourceFactory = OppiDictationAudioSession.sourceFactory(
+            voiceEngine: .cohere,
+            openerFallback: .readyAtMic
+        ),
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) {
@@ -225,7 +222,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.appleOfflineFallback = appleOfflineFallback
         self.stopLimits = stopLimits
         self.idleUnloadTimeout = idleUnloadTimeout
-        self.captureFactory = captureFactory
+        self.audioSourceFactory = audioSourceFactory
         self.preferredLanguages = preferredLanguages
         self.voiceActivityFactory = voiceActivityFactory
 
@@ -312,7 +309,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             waitUntilAppActive: waitUntilAppActive,
             appleOfflineFallback: appleOfflineFallback,
             stopLimits: stopLimits,
-            captureFactory: captureFactory,
+            audioSourceFactory: audioSourceFactory,
             voiceActivityFactory: voiceActivityFactory,
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
@@ -591,7 +588,7 @@ final class CohereSession: VoiceTranscriptionSession {
     static let transcriptMode = "clean"
 
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
     private(set) var liveMetrics: VoiceSessionLiveMetrics?
 
     private let locale: Locale
@@ -606,13 +603,12 @@ final class CohereSession: VoiceTranscriptionSession {
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
     private let appleOfflineFallback: AppleOfflineFallback
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let capture: DictationAudioCapture
+    private let audioSource: any DictationAudioSource
 
     private var liveSession: CohereLiveSession?
     private var liveLoopTask: Task<Void, Never>?
@@ -679,7 +675,7 @@ final class CohereSession: VoiceTranscriptionSession {
         waitUntilAppActive: @escaping @MainActor () async -> Void,
         appleOfflineFallback: @escaping AppleOfflineFallback,
         stopLimits: StopLimits,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
+        audioSourceFactory: @escaping DictationAudioSourceFactory,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
@@ -694,7 +690,6 @@ final class CohereSession: VoiceTranscriptionSession {
         self.waitUntilAppActive = waitUntilAppActive
         self.appleOfflineFallback = appleOfflineFallback
         self.stopLimits = stopLimits
-        self.captureFactory = captureFactory
         self.voiceActivityFactory = voiceActivityFactory
         self.onSessionEnded = onSessionEnded
 
@@ -702,9 +697,9 @@ final class CohereSession: VoiceTranscriptionSession {
         self.events = events
         self.eventContinuation = eventContinuation
 
-        let capture = DictationAudioCapture()
-        self.capture = capture
-        self.audioLevels = capture.levels
+        let audioSource = audioSourceFactory()
+        self.audioSource = audioSource
+        self.audioLevels = audioSource.levels
     }
 
     func start() async throws -> VoiceSessionStartTimings {
@@ -717,7 +712,7 @@ final class CohereSession: VoiceTranscriptionSession {
             let recordingStarted = ContinuousClock.now
             recordingStartedAt = recordingStarted
             // The app plays its ready haptic as this returns.
-            readySample = capture.hearsReadyHaptic ? sampleBuffer.count : nil
+            readySample = audioSource.hearsReadyHaptic ? sampleBuffer.count : nil
             if let liveSession {
                 await liveSession.markRecordingStarted(at: recordingStarted, readySample: readySample)
             }
@@ -742,8 +737,11 @@ final class CohereSession: VoiceTranscriptionSession {
             throw VoiceInputError.audioCaptureUnavailable
         }
         // The old engine's converter tail is audio the take heard: keep it ahead of the new engine's.
-        await capture.stop(flush: true)
-        _ = try await startAudioCapture(waitForPreferredRoute: false)
+        do {
+            try await audioSource.rebuild()
+        } catch {
+            throw VoiceInputError.surfacing(error)
+        }
     }
 
     func stop() async {
@@ -751,7 +749,7 @@ final class CohereSession: VoiceTranscriptionSession {
         stopped = true
         defer { finishAndNotifyEnded() }
 
-        await capture.stop(flush: true)
+        await audioSource.stop(flush: true)
         await stopLiveLoop()
 
         let currentThermal = thermalState()
@@ -895,7 +893,7 @@ final class CohereSession: VoiceTranscriptionSession {
 
     /// False when the app did not become active within the limit.
     private func waitForActiveApp() async -> Bool {
-        await DictationAudioCapture.finishes(within: stopLimits.appActive) { @MainActor [weak self] in
+        await DictationBoundedWait.finishes(within: stopLimits.appActive) { @MainActor [weak self] in
             await self?.waitUntilAppActive()
         }
     }
@@ -905,7 +903,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private func transcribeWithCohere(samples: [Float]) async throws {
         let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         let liveHeardTake = liveEnd == nil && (liveCatchupMs ?? 0) <= liveConfig.windowSec * 1_000
-        let transcript = try await DictationAudioCapture.waitAtMost(limit) { @MainActor [weak self] in
+        let transcript = try await DictationBoundedWait.waitAtMost(limit) { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
             let engine = try await engineProvider()
             return try await languageSplit.transcribe(
@@ -946,7 +944,7 @@ final class CohereSession: VoiceTranscriptionSession {
     func cancel() async {
         guard !stopped else { return }
         stopped = true
-        await capture.stop(flush: false)
+        await audioSource.stop(flush: false)
         // A cancel returns at once even while the model loads: the pipeline checks `stopped`
         // once the engine is ready and starts nothing.
         await stopLiveLoop(waitingForPipelineStart: false)
@@ -1174,7 +1172,7 @@ final class CohereSession: VoiceTranscriptionSession {
         let hints = dictionaryPhrases
         let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         do {
-            let text = try await DictationAudioCapture.waitAtMost(limit) { try await fallback(samples, locale, hints) }
+            let text = try await DictationBoundedWait.waitAtMost(limit) { try await fallback(samples, locale, hints) }
             if text == nil {
                 cohereVoiceLogger.error("Apple offline fallback did not finish in time; keeping the live text")
             }
@@ -1198,16 +1196,22 @@ final class CohereSession: VoiceTranscriptionSession {
     @discardableResult
     private func startAudioCapture(
         waitForPreferredRoute: Bool
-    ) async throws -> DictationAudioCapture.CaptureStartTimings {
-        try await capture.start(
-            waitForPreferredRoute: waitForPreferredRoute,
-            isCancelled: { stopped },
-            makeEngine: { try captureFactory(sampleBuffer, eventContinuation) }
-        )
+    ) async throws -> DictationStartTimings {
+        let sink = CohereTakeSink(sampleBuffer: sampleBuffer, events: eventContinuation)
+        do {
+            let format = try DictationMicrophone.speechFormat()
+            return try await audioSource.start(
+                feeding: { inputFormat in
+                    try DictationPCMFeed(from: inputFormat, to: format, sink: sink, level: .converted)
+                },
+                format: DictationCaptureFormat(format: format, waitForPreferredRoute: waitForPreferredRoute)
+            )
+        } catch {
+            throw VoiceInputError.surfacing(error)
+        }
     }
 
     private func finishAndNotifyEnded() {
-        capture.finish()
         if !endedNotified {
             endedNotified = true
             onSessionEnded()

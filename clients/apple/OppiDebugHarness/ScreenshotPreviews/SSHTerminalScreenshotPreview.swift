@@ -679,9 +679,9 @@ final class SSHTerminalPreviewController: PreviewRootController {
 @MainActor
 final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let audioLevels: AsyncStream<DictationLevelFrame>
     private let eventSink: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    private let levelSink: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let levelSink: AsyncStream<DictationLevelFrame>.Continuation
     private var playback: Task<Void, Never>?
 
     static let script: [DictationEvent] = [
@@ -722,7 +722,7 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
                 for tick in 0..<14 {
                     try? await Task.sleep(for: .milliseconds(50))
                     if Task.isCancelled { return }
-                    levelSink.yield(VoiceSpectrumFrame(level: 0.35 + 0.3 * Float((tick + step) % 5) / 4))
+                    levelSink.yield(DictationLevelFrame(level: 0.35 + 0.3 * Float((tick + step) % 5) / 4))
                 }
                 eventSink.yield(event)
             }

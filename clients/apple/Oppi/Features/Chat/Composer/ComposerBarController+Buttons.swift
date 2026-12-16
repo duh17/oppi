@@ -1,4 +1,5 @@
 import UIKit
+import DictationCore
 
 /// The send, End call, and mic slots, plus the Live Voice entry points.
 extension ComposerBarController {
@@ -159,7 +160,7 @@ extension ComposerBarController {
         let hears = call.isLive && !call.isMuted
         let speaking = call.isSpeaking
         let meter = call.meter
-        var source: (@MainActor () -> VoiceSpectrumFrame)?
+        var source: (@MainActor () -> DictationLevelFrame)?
         if hears, !call.isConnecting {
             source = {
                 let levels = meter.current
