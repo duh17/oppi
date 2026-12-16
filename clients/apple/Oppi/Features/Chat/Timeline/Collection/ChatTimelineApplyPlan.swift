@@ -5,7 +5,7 @@ import Foundation
 struct ChatTimelineApplyPlan {
     /// The applied inputs the streaming fast path compares before skipping the
     /// full plan build. Plain values; the controller stores the last applied state.
-    struct StructuralState: Equatable {
+    struct StructuralState {
         var streamingAssistantID: String?
         var showsWorkingIndicator = false
         var hiddenCount = 0

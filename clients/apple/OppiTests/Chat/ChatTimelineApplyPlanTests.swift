@@ -139,21 +139,42 @@ struct ChatTimelineApplyPlanTests {
         #expect(!unchanged(expandedChanged: ["tool-1"]))
         #expect(!unchanged(appearanceChanged: true))
 
-        var changedLabel = previous
-        changedLabel.extensionHiddenThinkingLabel = "Thought"
-        #expect(!unchanged(next: changedLabel))
+        func mutated(
+            _ update: (inout ChatTimelineApplyPlan.StructuralState) -> Void
+        ) -> ChatTimelineApplyPlan.StructuralState {
+            var copy = previous
+            update(&copy)
+            return copy
+        }
 
-        var changedWorkLine = previous
-        changedWorkLine.workLineByID = ["quiet-work-line:u1": QuietTimelineWorkLine(
-            id: "quiet-work-line:u1",
-            turnID: "u1",
-            sourceItemIDs: ["tool-1"],
-            buckets: [.init(kind: .tooling, count: 1)],
-            isExpanded: false,
-            isLive: true,
-            liveStartedAt: nil
-        )]
-        #expect(!unchanged(next: changedWorkLine))
+        #expect(!unchanged(next: mutated { $0.streamingAssistantID = "assistant-2" }))
+        #expect(!unchanged(next: mutated { $0.showsWorkingIndicator = false }))
+        #expect(!unchanged(next: mutated { $0.hiddenCount = 1 }))
+        #expect(!unchanged(next: mutated { $0.hasOlderServerPage = false }))
+        #expect(!unchanged(next: mutated { $0.extensionHiddenThinkingLabel = "Thought" }))
+        #expect(!unchanged(next: mutated {
+            $0.workLineByID = ["quiet-work-line:u1": QuietTimelineWorkLine(
+                id: "quiet-work-line:u1",
+                turnID: "u1",
+                sourceItemIDs: ["tool-1"],
+                buckets: [.init(kind: .tooling, count: 1)],
+                isExpanded: false,
+                isLive: true,
+                liveStartedAt: nil
+            )]
+        }))
+        #expect(!unchanged(next: mutated {
+            $0.childTailByID = ["child-tail:7": ConversationChildTail(
+                reference: ConversationChildReference(conversationId: 7, sessionId: "child", toolCallId: "sub-1"),
+                lines: [.init(kind: .text, text: "working")]
+            )]
+        }))
+        #expect(!unchanged(next: mutated {
+            $0.liveStreamByID = ["live-stream:sim": TimelineLiveStreamTail(
+                stream: ToolLiveStream(name: "sim", label: "Simulator"),
+                serverID: "s1"
+            )]
+        }))
     }
 
     @Test func changedMutableItemRefusesNoOpFastPath() {
@@ -295,7 +316,8 @@ struct ChatTimelineApplyPlanTests {
             )
         }
 
-        #expect(reconfigureIDs() == [
+        let ids = reconfigureIDs()
+        let expected: Set<String> = [
             "assistant-1",
             "tool-1",
             "agent-1",
@@ -303,8 +325,135 @@ struct ChatTimelineApplyPlanTests {
             "child-tail:7",
             "live-stream:sim",
             "think-1"
-        ])
+        ]
+        #expect(Set(ids) == expected)
+        #expect(ids.count == expected.count)
         #expect(!reconfigureIDs(rowWidth: 350).contains("agent-1"))
+    }
+
+    @Test func reconfigureIncludesChangedWorkingRowLinesStillInPlan() {
+        let timestamp = Date(timeIntervalSince1970: 0)
+        let previousWorkLine = QuietTimelineWorkLine(
+            id: "quiet-work-line:w0",
+            turnID: "w0",
+            sourceItemIDs: ["tool-0"],
+            buckets: [.init(kind: .tooling, count: 1)],
+            isExpanded: false,
+            isLive: false,
+            liveStartedAt: nil
+        )
+        let currentWorkLine = QuietTimelineWorkLine(
+            id: "quiet-work-line:w1",
+            turnID: "w1",
+            sourceItemIDs: ["tool-1"],
+            buckets: [.init(kind: .tooling, count: 1)],
+            isExpanded: false,
+            isLive: true,
+            liveStartedAt: timestamp
+        )
+        let plan = ChatTimelineApplyPlan.build(
+            rows: [.quietWork(previousWorkLine), .quietWork(currentWorkLine)],
+            hiddenCount: 0,
+            isBusy: true,
+            showsWorkingIndicator: true,
+            streamingAssistantID: nil
+        )
+        #expect(plan.workingRowLineID == currentWorkLine.id)
+
+        let workLines = [previousWorkLine.id: previousWorkLine, currentWorkLine.id: currentWorkLine]
+        func reconfigure(previousWorkingRowLineID: String?) -> [String] {
+            plan.reconfigureIDs(
+                toolArgsChangedIDs: [],
+                kindChangedIDs: [],
+                previousWorkingRowLineID: previousWorkingRowLineID,
+                assistantPresentationChanged: false,
+                timelineBusyChanged: false,
+                streamingAssistantID: nil,
+                previousStreamingAssistantID: nil,
+                liveRowsChanged: [],
+                askRecapChangedIDs: [],
+                expandedChanged: [],
+                rowWidth: 390,
+                previousFoldDecisionRowWidth: 390,
+                previousWorkLineByID: workLines,
+                workLineByID: workLines,
+                previousChildTailByID: [:],
+                childTailByID: [:],
+                previousLiveStreamByID: [:],
+                liveStreamByID: [:],
+                extensionHiddenThinkingLabel: nil,
+                previousHiddenThinkingLabel: nil
+            )
+        }
+
+        let bothKept = reconfigure(previousWorkingRowLineID: previousWorkLine.id)
+        #expect(Set(bothKept) == [previousWorkLine.id, currentWorkLine.id])
+        #expect(bothKept.count == 2)
+
+        let droppedPrevious = reconfigure(previousWorkingRowLineID: "quiet-work-line:gone")
+        #expect(Set(droppedPrevious) == [currentWorkLine.id])
+        #expect(droppedPrevious.count == 1)
+
+        #expect(reconfigure(previousWorkingRowLineID: currentWorkLine.id).isEmpty)
+    }
+
+    @Test func reconfigureFallsBackToPreviousStreamingAssistantWhenBusyChanges() {
+        let plan = ChatTimelineApplyPlan.build(
+            items: [.assistantMessage(id: "assistant-1", text: "Done", timestamp: Date(timeIntervalSince1970: 0))],
+            hiddenCount: 0,
+            isBusy: false,
+            streamingAssistantID: nil
+        )
+        func reconfigure(
+            timelineBusyChanged: Bool,
+            streamingAssistantID: String?,
+            previousStreamingAssistantID: String?
+        ) -> [String] {
+            plan.reconfigureIDs(
+                toolArgsChangedIDs: [],
+                kindChangedIDs: [],
+                previousWorkingRowLineID: plan.workingRowLineID,
+                assistantPresentationChanged: false,
+                timelineBusyChanged: timelineBusyChanged,
+                streamingAssistantID: streamingAssistantID,
+                previousStreamingAssistantID: previousStreamingAssistantID,
+                liveRowsChanged: [],
+                askRecapChangedIDs: [],
+                expandedChanged: [],
+                rowWidth: 390,
+                previousFoldDecisionRowWidth: 390,
+                previousWorkLineByID: [:],
+                workLineByID: [:],
+                previousChildTailByID: [:],
+                childTailByID: [:],
+                previousLiveStreamByID: [:],
+                liveStreamByID: [:],
+                extensionHiddenThinkingLabel: nil,
+                previousHiddenThinkingLabel: nil
+            )
+        }
+
+        let fallback = reconfigure(
+            timelineBusyChanged: true,
+            streamingAssistantID: nil,
+            previousStreamingAssistantID: "assistant-1"
+        )
+        #expect(Set(fallback) == ["assistant-1"])
+        #expect(fallback.count == 1)
+
+        #expect(reconfigure(
+            timelineBusyChanged: false,
+            streamingAssistantID: nil,
+            previousStreamingAssistantID: "assistant-1"
+        ).isEmpty)
+
+        let currentPreferred = reconfigure(
+            timelineBusyChanged: true,
+            streamingAssistantID: "assistant-2",
+            previousStreamingAssistantID: "assistant-1"
+        )
+        #expect(Set(currentPreferred) == ["assistant-2"])
+        #expect(currentPreferred.count == 1)
     }
 
     @Test func workLineCountChangesReconfigureExistingSyntheticIDs() {
