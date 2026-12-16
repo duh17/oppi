@@ -60,7 +60,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
     private var hostFilePath: String? {
         let path = resource.path
         guard isHostSession, path.hasPrefix("/"),
-              ContextInspectorViewController.isHostReadablePath(path) else { return nil }
+              ContextInspectorPresentation.isHostReadablePath(path) else { return nil }
         return path
     }
 
@@ -142,7 +142,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
         case .tools:
             tools.isEmpty
                 ? "Tools in this session"
-                : "Tools in this session · \(ContextInspectorViewController.toolCountDetail(tools))"
+                : "Tools in this session · \(ContextInspectorPresentation.toolCountDetail(tools))"
         case nil: nil
         }
     }
@@ -158,7 +158,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
             var content = UIListContentConfiguration.cell()
             content.text = resource.path.isEmpty
                 ? "Provided by the session runtime"
-                : ContextInspectorViewController.displayPath(resource.path)
+                : ContextInspectorPresentation.displayPath(resource.path)
             content.textProperties.font = .monospacedSystemFont(
                 ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
                 weight: .regular

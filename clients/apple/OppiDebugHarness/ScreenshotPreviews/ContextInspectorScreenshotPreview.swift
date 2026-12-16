@@ -103,7 +103,7 @@ final class ContextInspectorPreviewController: PreviewRootController {
         )
         // The card's split: the whole prompt (its AGENTS files and Skills list included), then the
         // conversation's messages. Both totals are the panel's own measure of the rows above.
-        let promptTokens = sections.reduce(0) { $0 + ContextInspectorViewController.promptTokens($1.chars ?? 0) }
+        let promptTokens = sections.reduce(0) { $0 + ContextInspectorPresentation.promptTokens($1.chars ?? 0) }
         let agentsTokens = 2_229
         let skillsTokens = 2_997
         let contextTokens = promptTokens + 43_400
