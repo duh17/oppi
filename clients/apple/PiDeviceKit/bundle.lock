@@ -1,0 +1,13 @@
+{
+	"sha256": "461bda2da1d15c0f2f99f55893e675fcf51df58814e0f2e05f2a02d85927a8fd",
+	"bytes": 747406,
+	"unminifiedBytes": 1903655,
+	"esbuild": "0.28.2",
+	"versions": {
+		"@earendil-works/pi-durable": "1.10.0",
+		"@earendil-works/pi-ai": "1.10.0",
+		"@earendil-works/pi-schema": "1.10.0",
+		"@earendil-works/chord": "1.10.0",
+		"@anthropic-ai/sdk": "0.129.0"
+	}
+}

@@ -1,0 +1,811 @@
+import Foundation
+import JavaScriptCore
+import os
+import SQLite3
+
+/// One JavaScriptCore context running the pinned Pi bundle on one serial queue. The queue owns the context and
+/// everything the context reaches: timers, the URLSession delegate, the SQLite connection and open files.
+public final class PiRuntime: @unchecked Sendable {
+    public struct Configuration: Sendable {
+        /// The only folder the agent's tools can read or write.
+        public var workspace: URL
+        /// The SQLite store file; it sits outside the workspace.
+        public var store: URL
+        /// Returns the pi-ai Credential JSON for a provider id, or nil when none is stored. Read per request.
+        /// The runtime cannot refresh or write credentials: the host refreshes OAuth itself and must return an
+        /// access token valid for at least 5 more minutes, or pi-ai's own refresh attempt fails the turn.
+        public var credentialProvider: @Sendable (String) async throws -> String?
+
+        public init(
+            workspace: URL,
+            store: URL,
+            credentialProvider: @escaping @Sendable (String) async throws -> String? = { _ in nil }
+        ) {
+            self.workspace = workspace
+            self.store = store
+            self.credentialProvider = credentialProvider
+        }
+    }
+
+    public enum Failure: Error, CustomStringConvertible {
+        case script(String)
+        case tornDown
+        case missingBundle
+        case storeInsideWorkspace
+
+        public var description: String {
+            switch self {
+            case let .script(message): "JavaScript error: \(message)"
+            case .tornDown: "the runtime was torn down"
+            case .missingBundle: "pi-device.js is missing from the package resources"
+            case .storeInsideWorkspace: "the store must sit outside the workspace"
+            }
+        }
+    }
+
+    /// Log levels of `console`: 0 debug, 1 log and info, 2 warn, 3 error.
+    public typealias LogHandler = @Sendable (_ level: Int, _ message: String) -> Void
+    public typealias EventHandler = @Sendable (_ name: String, _ json: String) -> Void
+
+    private static let logger = Logger(subsystem: "PiDeviceKit", category: "js")
+    private static let retainedLock = NSLock()
+    nonisolated(unsafe) private static var retainedDatabases: [NativeSQLite] = []
+
+    let queue = DispatchQueue(label: "PiDeviceKit.js", qos: .userInitiated)
+    private let configuration: Configuration
+    private let onLog: LogHandler?
+    private let onEvent: EventHandler?
+    private let files: ConfinedFileSystem
+    private let started = ContinuousClock.now
+
+    private var context: JSContext?
+    private var timers: [Int: JSValue] = [:]
+    private var nextTimer = 1
+    private var fetches: [Int: (task: URLSessionDataTask, callbacks: JSValue)] = [:]
+    private var rejectedRedirects: Set<Int> = []
+    private var session: URLSession?
+    private var database: NativeSQLite?
+    private var descriptors: Set<Int32> = []
+    private var calls: [Int: CheckedContinuation<String, Error>] = [:]
+    private var nextCall = 1
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    /// Time from the start of `init` until the bundle finished evaluating.
+    public private(set) var coldStart: Duration = .zero
+
+    /// Exact byte size of the bundled `pi-device.js` resource.
+    public static func bundleBytes() throws -> Int {
+        guard let bundleURL = Bundle.module.url(forResource: "pi-device", withExtension: "js") else {
+            throw Failure.missingBundle
+        }
+        return try Data(contentsOf: bundleURL, options: .mappedIfSafe).count
+    }
+
+    public init(configuration: Configuration, onLog: LogHandler? = nil, onEvent: EventHandler? = nil) async throws {
+        self.configuration = configuration
+        self.onLog = onLog
+        self.onEvent = onEvent
+        files = try ConfinedFileSystem(workspace: configuration.workspace)
+        let storePath = Self.resolvedPath(configuration.store)
+        let root = files.root
+        if root == "/" ? storePath.hasPrefix("/") : storePath == root || storePath.hasPrefix(root + "/") {
+            throw Failure.storeInsideWorkspace
+        }
+        guard let bundleURL = Bundle.module.url(forResource: "pi-device", withExtension: "js") else {
+            throw Failure.missingBundle
+        }
+        let source = try String(contentsOf: bundleURL, encoding: .utf8)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                do {
+                    try self.start(source: source, sourceURL: bundleURL)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Calls `PiDevice[name](...arguments)` and waits for the promise it returns.
+    public func call(_ name: String, _ arguments: String...) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard let context = self.context else { return continuation.resume(throwing: Failure.tornDown) }
+                let id = self.nextCall
+                self.nextCall += 1
+                self.calls[id] = continuation
+                let function = context.objectForKeyedSubscript("PiDevice")?.objectForKeyedSubscript(name)
+                guard let function, !function.isUndefined, !function.isNull else {
+                    self.calls.removeValue(forKey: id)
+                    return continuation.resume(throwing: Failure.script("PiDevice.\(name) is not defined"))
+                }
+                let promise = function.call(withArguments: arguments)
+                if let exception = context.exception {
+                    context.exception = nil
+                    self.calls.removeValue(forKey: id)
+                    return continuation.resume(throwing: Failure.script(Self.describe(exception)))
+                }
+                self.attachPromise(promise, id: id, context: context, continuation: continuation)
+            }
+        }
+    }
+
+    /// Evaluates a script returning a value or promise and resolves it to a string.
+    func evaluateAsync(_ script: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard let context = self.context else { return continuation.resume(throwing: Failure.tornDown) }
+                let id = self.nextCall
+                self.nextCall += 1
+                self.calls[id] = continuation
+                let result = context.evaluateScript(script)
+                if let exception = context.exception {
+                    context.exception = nil
+                    self.calls.removeValue(forKey: id)
+                    return continuation.resume(throwing: Failure.script(Self.describe(exception)))
+                }
+                self.attachPromise(result, id: id, context: context, continuation: continuation)
+            }
+        }
+    }
+
+    private func attachPromise(_ value: JSValue?, id: Int, context: JSContext, continuation: CheckedContinuation<String, Error>) {
+        let settle: @convention(block) (JSValue, Bool) -> Void = { [weak self] resolved, ok in
+            guard let self, let continuation = self.calls.removeValue(forKey: id) else { return }
+            if ok {
+                continuation.resume(returning: resolved.toString() ?? "")
+            } else {
+                continuation.resume(throwing: Failure.script(Self.describe(resolved)))
+            }
+        }
+        let settleValue = JSValue(object: settle, in: context)
+        let resolver = context.evaluateScript("(value, settle) => Promise.resolve(value).then((v) => settle(v, true), (e) => settle(e, false))")
+        _ = resolver?.call(withArguments: [value as Any, settleValue as Any])
+    }
+
+    /// Evaluates a script in the context and returns its value as a string; for tests and diagnostics.
+    func evaluate(_ script: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                guard let context = self.context else { return continuation.resume(throwing: Failure.tornDown) }
+                let value = context.evaluateScript(script)
+                if let exception = context.exception {
+                    context.exception = nil
+                    return continuation.resume(throwing: Failure.script(Self.describe(exception)))
+                }
+                continuation.resume(returning: value?.toString() ?? "")
+            }
+        }
+    }
+
+    /// Drops the context at once, as a killed process would: no close, no checkpoint, and the SQLite connection
+    /// stays open in a static list so its WAL survives. Timers stop, requests are cancelled, files close, and
+    /// waiting calls fail with `Failure.tornDown`.
+    public func tearDown() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.timers.removeAll()
+                for fetch in self.fetches.values { fetch.task.cancel() }
+                self.fetches.removeAll()
+                self.session?.invalidateAndCancel()
+                self.session = nil
+                for descriptor in self.descriptors { close(descriptor) }
+                self.descriptors.removeAll()
+                if let database = self.database {
+                    Self.retainedLock.withLock { Self.retainedDatabases.append(database) }
+                }
+                self.database = nil
+                let calls = self.calls
+                self.calls.removeAll()
+                for continuation in calls.values { continuation.resume(throwing: Failure.tornDown) }
+                self.context = nil
+                continuation.resume()
+            }
+        }
+    }
+
+    /// The path with every existing ancestor's symbolic links resolved and the missing tail appended.
+    private static func resolvedPath(_ url: URL) -> String {
+        var current = url.standardizedFileURL
+        var suffix: [String] = []
+        while !FileManager.default.fileExists(atPath: current.path) {
+            let name = current.lastPathComponent
+            let parent = current.deletingLastPathComponent()
+            if name.isEmpty || parent.path == current.path { break }
+            suffix.insert(name, at: 0)
+            current = parent
+        }
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let resolved: String = current.path.withCString { source in
+            realpath(source, &buffer).map { String(cString: $0) } ?? current.standardizedFileURL.path
+        }
+        var path = resolved
+        for component in suffix where !component.isEmpty {
+            path = path == "/" ? "/\(component)" : "\(path)/\(component)"
+        }
+        return path
+    }
+
+    // MARK: Start
+
+    private func start(source: String, sourceURL: URL) throws {
+        guard let context = JSContext() else { throw Failure.script("JSContext could not be created") }
+        context.name = "PiDeviceKit"
+        context.exceptionHandler = { context, exception in
+            context?.exception = exception
+        }
+        self.context = context
+        let delegateQueue = OperationQueue()
+        delegateQueue.underlyingQueue = queue
+        delegateQueue.maxConcurrentOperationCount = 1
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.timeoutIntervalForRequest = 600
+        sessionConfiguration.httpCookieStorage = nil
+        sessionConfiguration.urlCache = nil
+        session = URLSession(configuration: sessionConfiguration, delegate: FetchDelegate(runtime: self), delegateQueue: delegateQueue)
+
+        let native = JSValue(newObjectIn: context)!
+        installCore(native, context: context)
+        installFetch(native, context: context)
+        installSQLite(native, context: context)
+        installFiles(native, context: context)
+        context.setObject(native, forKeyedSubscript: "__native" as NSString)
+
+        context.evaluateScript(source, withSourceURL: sourceURL)
+        if let exception = context.exception {
+            context.exception = nil
+            throw Failure.script(Self.describe(exception))
+        }
+        coldStart = ContinuousClock.now - started
+    }
+
+    private func define(_ native: JSValue, _ name: String, _ block: Any) {
+        native.setObject(block, forKeyedSubscript: name as NSString)
+    }
+
+    /// Runs a native function body; a thrown failure becomes a JS `Error` with `code`.
+    private func throwing(_ body: () throws -> Any?) -> Any? {
+        do {
+            return try body()
+        } catch {
+            guard let context = JSContext.current() else { return nil }
+            let (code, message): (String, String) = switch error {
+            case let failure as ConfinedFileSystem.Failure: (failure.code, failure.message)
+            case let failure as NativeSQLite.Failure: ("sqlite", failure.message)
+            default: ("unknown", "\(error)")
+            }
+            let exception = JSValue(newErrorFromMessage: message, in: context)
+            exception?.setValue(code, forProperty: "code")
+            context.exception = exception
+            return nil
+        }
+    }
+
+    // MARK: Core
+
+    private func installCore(_ native: JSValue, context: JSContext) {
+        let onLog = onLog
+        define(native, "log", { (level: Int, message: String) in
+            switch level {
+            case 0: Self.logger.debug("\(message)")
+            case 2: Self.logger.warning("\(message)")
+            case 3: Self.logger.error("\(message)")
+            default: Self.logger.info("\(message)")
+            }
+            onLog?(level, message)
+        } as @convention(block) (Int, String) -> Void)
+
+        let onEvent = onEvent
+        define(native, "emit", { (name: String, json: String) in
+            onEvent?(name, json)
+        } as @convention(block) (String, String) -> Void)
+
+        let credentialProvider = configuration.credentialProvider
+        define(native, "credentialRead", { [weak self] (providerId: String, callback: JSValue) in
+            guard let self else { return }
+            let callback = Unchecked(value: callback)
+            Task {
+                do {
+                    let json = try await credentialProvider(providerId)
+                    self.queue.async {
+                        guard self.context != nil else { return }
+                        if let json {
+                            callback.value.call(withArguments: [NSNull(), json])
+                        } else {
+                            callback.value.call(withArguments: [NSNull(), NSNull()])
+                        }
+                        self.reportUncaught()
+                    }
+                } catch {
+                    self.queue.async {
+                        guard self.context != nil else { return }
+                        callback.value.call(withArguments: ["credential provider failed", NSNull()])
+                        self.reportUncaught()
+                    }
+                }
+            }
+        } as @convention(block) (String, JSValue) -> Void)
+
+        let origin = ContinuousClock.now
+        define(native, "now", {
+            let elapsed = ContinuousClock.now - origin
+            return Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        } as @convention(block) () -> Double)
+        native.setValue(Date().timeIntervalSince1970 * 1000, forProperty: "timeOrigin")
+
+        define(native, "setTimer", { [weak self] (milliseconds: Double, callback: JSValue) -> Int in
+            guard let self else { return 0 }
+            let id = nextTimer
+            nextTimer += 1
+            timers[id] = callback
+            let clampedMs = milliseconds.isFinite ? min(max(milliseconds, 0), 2_147_483_647) : 0
+            let microseconds = Int(clamping: Int64((clampedMs * 1000).rounded()))
+            queue.asyncAfter(deadline: .now() + .microseconds(microseconds)) { [weak self] in
+                guard let self, let callback = timers.removeValue(forKey: id) else { return }
+                callback.call(withArguments: [])
+                reportUncaught()
+            }
+            return id
+        } as @convention(block) (Double, JSValue) -> Int)
+
+        define(native, "clearTimer", { [weak self] (id: Int) in
+            self?.timers.removeValue(forKey: id)
+        } as @convention(block) (Int) -> Void)
+
+        define(native, "randomBytes", { [weak self] (target: JSValue) in
+            guard let self else { return }
+            _ = throwing {
+                try self.withBytes(of: target) { bytes in
+                    guard let base = bytes.baseAddress, bytes.count > 0 else { return }
+                    _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, UnsafeMutableRawPointer(mutating: base))
+                }
+                return nil
+            }
+        } as @convention(block) (JSValue) -> Void)
+    }
+
+    private func reportUncaught() {
+        guard let context, let exception = context.exception else { return }
+        context.exception = nil
+        let message = "uncaught: \(Self.describe(exception))"
+        Self.logger.error("\(message)")
+        onLog?(3, message)
+    }
+
+    // MARK: Fetch
+
+    private func installFetch(_ native: JSValue, context: JSContext) {
+        define(native, "fetchStart", { [weak self] (method: String, url: String, headers: JSValue, body: JSValue, callbacks: JSValue) -> Int in
+            guard let self, let session else { return 0 }
+            return throwing { () -> Any? in
+                guard let target = URL(string: url) else { throw ConfinedFileSystem.Failure(code: "invalid", message: "invalid URL \(url)") }
+                guard Self.allowedFetchURL(target) else {
+                    throw ConfinedFileSystem.Failure(code: "invalid", message: "fetch allows only https, or http to loopback, not \(target.absoluteString)")
+                }
+                var request = URLRequest(url: target)
+                request.httpMethod = method
+                let flat = headers.toArray() as? [String] ?? []
+                var index = 0
+                while index + 1 < flat.count {
+                    request.setValue(flat[index + 1], forHTTPHeaderField: flat[index])
+                    index += 2
+                }
+                if body.isString {
+                    request.httpBody = Data((body.toString() ?? "").utf8)
+                } else if !body.isNull, !body.isUndefined {
+                    try withBytes(of: body) { request.httpBody = Data($0) }
+                }
+                let task = session.dataTask(with: request)
+                fetches[task.taskIdentifier] = (task, callbacks)
+                task.resume()
+                return task.taskIdentifier
+            } as? Int ?? 0
+        } as @convention(block) (String, String, JSValue, JSValue, JSValue) -> Int)
+
+        define(native, "fetchCancel", { [weak self] (id: Int) in
+            self?.fetches.removeValue(forKey: id)?.task.cancel()
+        } as @convention(block) (Int) -> Void)
+    }
+
+    private static func allowedFetchURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return false }
+        if scheme == "https" { return true }
+        guard scheme == "http" else { return false }
+        return host == "127.0.0.1" || host == "::1" || host == "localhost"
+    }
+
+    private static func sameOrigin(_ first: URL, _ second: URL) -> Bool {
+        func origin(_ url: URL) -> (String, String, Int?) {
+            let scheme = url.scheme?.lowercased() ?? ""
+            let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+            return (scheme, url.host?.lowercased() ?? "", port)
+        }
+        let a = origin(first)
+        let b = origin(second)
+        return a.0 == b.0 && a.1 == b.1 && a.2 == b.2
+    }
+
+    fileprivate func fetchRedirect(_ task: URLSessionTask, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let target = newRequest.url, Self.allowedFetchURL(target) else {
+            rejectedRedirects.insert(task.taskIdentifier)
+            completionHandler(nil)
+            return
+        }
+        var request = newRequest
+        if let original = task.originalRequest?.url, !Self.sameOrigin(original, target) {
+            for name in (request.allHTTPHeaderFields ?? [:]).keys {
+                let lowered = name.lowercased()
+                if lowered == "x-api-key" || lowered == "authorization" {
+                    request.setValue(nil, forHTTPHeaderField: name)
+                }
+            }
+        }
+        completionHandler(request)
+    }
+
+    fileprivate func fetchResponse(_ task: URLSessionTask, response: URLResponse) {
+        guard let fetch = fetches[task.taskIdentifier] else { return }
+        if rejectedRedirects.remove(task.taskIdentifier) != nil {
+            fetches.removeValue(forKey: task.taskIdentifier)
+            task.cancel()
+            fetch.callbacks.invokeMethod("end", withArguments: ["redirect to an unsupported URL"])
+            reportUncaught()
+            return
+        }
+        let http = response as? HTTPURLResponse
+        var flat: [String] = []
+        for (name, value) in http?.allHeaderFields ?? [:] {
+            flat.append("\(name)".lowercased())
+            flat.append("\(value)")
+        }
+        let status = http?.statusCode ?? 200
+        fetch.callbacks.invokeMethod("response", withArguments: [
+            status,
+            HTTPURLResponse.localizedString(forStatusCode: status),
+            flat,
+            response.url?.absoluteString ?? "",
+        ])
+        reportUncaught()
+    }
+
+    fileprivate func fetchData(_ task: URLSessionTask, data: Data) {
+        guard let context, let fetch = fetches[task.taskIdentifier] else { return }
+        let chunk = data.withUnsafeBytes { Self.makeBytes($0, in: context) }
+        fetch.callbacks.invokeMethod("chunk", withArguments: [chunk as Any])
+        reportUncaught()
+    }
+
+    fileprivate func fetchComplete(_ task: URLSessionTask, error: Error?) {
+        rejectedRedirects.remove(task.taskIdentifier)
+        guard let fetch = fetches.removeValue(forKey: task.taskIdentifier) else { return }
+        fetch.callbacks.invokeMethod("end", withArguments: [error.map { $0.localizedDescription as Any } ?? NSNull()])
+        reportUncaught()
+    }
+
+    // MARK: SQLite
+
+    private func installSQLite(_ native: JSValue, context: JSContext) {
+        let storePath = configuration.store.path
+        define(native, "sqliteOpen", { [weak self] in
+            guard let self else { return }
+            _ = throwing {
+                guard database == nil else { throw NativeSQLite.Failure(message: "the store is already open") }
+                try FileManager.default.createDirectory(at: configuration.store.deletingLastPathComponent(), withIntermediateDirectories: true)
+                database = try NativeSQLite(path: storePath)
+                return nil
+            }
+        } as @convention(block) () -> Void)
+
+        define(native, "sqliteExec", { [weak self] (sql: String) in
+            guard let self else { return }
+            _ = throwing {
+                try openDatabase().exec(sql)
+                return nil
+            }
+        } as @convention(block) (String) -> Void)
+
+        define(native, "sqliteQuery", { [weak self] (sql: String, params: JSValue, mode: Int) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing { try self.query(sql, params: params, mode: mode, context: context) } as? JSValue
+        } as @convention(block) (String, JSValue, Int) -> JSValue?)
+
+        define(native, "sqliteClose", { [weak self] in
+            self?.database?.close()
+            self?.database = nil
+        } as @convention(block) () -> Void)
+    }
+
+    private func openDatabase() throws -> NativeSQLite {
+        guard let database else { throw NativeSQLite.Failure(message: "the store is not open") }
+        return database
+    }
+
+    /// Modes: 0 run, 1 run and count changes, 2 first row or null, 3 every row.
+    private func query(_ sql: String, params: JSValue, mode: Int, context: JSContext) throws -> JSValue {
+        let database = try openDatabase()
+        var rows: [JSValue] = []
+        var columns: [String] = []
+        let changes = try database.query(sql, bind: { statement in
+            let count = Int(params.forProperty("length")?.toInt32() ?? 0)
+            for position in 0 ..< count {
+                guard let value = params.atIndex(position) else { continue }
+                let index = Int32(position + 1)
+                if value.isNull || value.isUndefined {
+                    try database.bind(statement, index: index, .null)
+                } else if value.isNumber {
+                    let number = value.toDouble()
+                    if number.rounded() == number, abs(number) < 9.2e18 {
+                        try database.bind(statement, index: index, .integer(Int64(number)))
+                    } else {
+                        try database.bind(statement, index: index, .real(number))
+                    }
+                } else if value.isBoolean {
+                    try database.bind(statement, index: index, .integer(value.toBool() ? 1 : 0))
+                } else if value.isString {
+                    try database.bind(statement, index: index, .text(value.toString() ?? ""))
+                } else {
+                    var bound = false
+                    try withBytes(of: value) { bytes in
+                        try database.bind(statement, index: index, .bytes(bytes))
+                        bound = true
+                    }
+                    if !bound { throw NativeSQLite.Failure(message: "unsupported parameter \(position + 1)") }
+                }
+            }
+        }, row: { statement in
+            guard mode >= 2 else { return true }
+            if columns.isEmpty {
+                columns = (0 ..< sqlite3_column_count(statement)).map { String(cString: sqlite3_column_name(statement, $0)) }
+            }
+            let row = JSValue(newObjectIn: context)!
+            for (index, name) in columns.enumerated() {
+                row.setValue(Self.column(statement, Int32(index), context: context), forProperty: name)
+            }
+            rows.append(row)
+            return mode == 3
+        })
+        switch mode {
+        case 1: return JSValue(int32: Int32(clamping: changes), in: context)
+        case 2: return rows.first ?? JSValue(nullIn: context)
+        case 3: return JSValue(object: rows, in: context)
+        default: return JSValue(undefinedIn: context)
+        }
+    }
+
+    private static func column(_ statement: OpaquePointer, _ index: Int32, context: JSContext) -> JSValue {
+        switch sqlite3_column_type(statement, index) {
+        case SQLITE_INTEGER: return JSValue(double: Double(sqlite3_column_int64(statement, index)), in: context)
+        case SQLITE_FLOAT: return JSValue(double: sqlite3_column_double(statement, index), in: context)
+        case SQLITE_TEXT:
+            let count = Int(sqlite3_column_bytes(statement, index))
+            guard count > 0, let ptr = sqlite3_column_text(statement, index) else {
+                return JSValue(object: "", in: context)
+            }
+            let text = String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+            return JSValue(object: text, in: context)
+        case SQLITE_BLOB:
+            let count = Int(sqlite3_column_bytes(statement, index))
+            let bytes = UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, index), count: count)
+            return makeBytes(bytes, in: context)
+        default: return JSValue(nullIn: context)
+        }
+    }
+
+    // MARK: Files
+
+    private func installFiles(_ native: JSValue, context: JSContext) {
+        let files = files
+        define(native, "fsRoot", { files.root } as @convention(block) () -> String)
+
+        define(native, "fsResolve", { [weak self] (cwd: String, path: String) -> String? in
+            self?.throwing { try files.resolve(path, cwd: cwd).lexical } as? String
+        } as @convention(block) (String, String) -> String?)
+
+        define(native, "fsCanonical", { [weak self] (cwd: String, path: String) -> String? in
+            self?.throwing { () -> Any? in
+                let resolved = try files.resolve(path, cwd: cwd)
+                guard FileManager.default.fileExists(atPath: resolved.real) else {
+                    throw ConfinedFileSystem.Failure(code: "not_found", message: "\(path) does not exist")
+                }
+                return resolved.real
+            } as? String
+        } as @convention(block) (String, String) -> String?)
+
+        define(native, "fsRead", { [weak self] (cwd: String, path: String) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing { try files.read(path, cwd: cwd).withUnsafeBytes { Self.makeBytes($0, in: context) } } as? JSValue
+        } as @convention(block) (String, String) -> JSValue?)
+
+        define(native, "fsWrite", { [weak self] (cwd: String, path: String, content: JSValue, append: Bool) in
+            guard let self else { return }
+            _ = throwing { () -> Any? in
+                if content.isString {
+                    var text = content.toString() ?? ""
+                    try text.withUTF8 { try files.write(path, cwd: cwd, bytes: UnsafeRawBufferPointer($0), append: append) }
+                } else {
+                    var written = false
+                    try withBytes(of: content) { bytes in
+                        try files.write(path, cwd: cwd, bytes: bytes, append: append)
+                        written = true
+                    }
+                    if !written { throw ConfinedFileSystem.Failure(code: "invalid", message: "content must be text or bytes") }
+                }
+                return nil
+            }
+        } as @convention(block) (String, String, JSValue, Bool) -> Void)
+
+        define(native, "fsTruncate", { [weak self] (cwd: String, path: String, size: Int) in
+            _ = self?.throwing { try files.truncate(path, cwd: cwd, size: size) }
+        } as @convention(block) (String, String, Int) -> Void)
+
+        define(native, "fsFlush", { [weak self] (cwd: String, path: String) in
+            _ = self?.throwing { try files.flush(path, cwd: cwd) }
+        } as @convention(block) (String, String) -> Void)
+
+        define(native, "fsRename", { [weak self] (cwd: String, source: String, destination: String) in
+            _ = self?.throwing { try files.rename(source, to: destination, cwd: cwd) }
+        } as @convention(block) (String, String, String) -> Void)
+
+        define(native, "fsInfo", { [weak self] (cwd: String, path: String) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing { Self.infoValue(try files.info(path, cwd: cwd), in: context) } as? JSValue
+        } as @convention(block) (String, String) -> JSValue?)
+
+        define(native, "fsList", { [weak self] (cwd: String, path: String) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing {
+                JSValue(object: try files.list(path, cwd: cwd).map { Self.infoValue($0, in: context) }, in: context)
+            } as? JSValue
+        } as @convention(block) (String, String) -> JSValue?)
+
+        define(native, "fsExists", { [weak self] (cwd: String, path: String) -> Bool in
+            (self?.throwing { try files.exists(path, cwd: cwd) } as? Bool) ?? false
+        } as @convention(block) (String, String) -> Bool)
+
+        define(native, "fsMkdir", { [weak self] (cwd: String, path: String, recursive: Bool) in
+            _ = self?.throwing { try files.makeDirectory(path, cwd: cwd, recursive: recursive) }
+        } as @convention(block) (String, String, Bool) -> Void)
+
+        define(native, "fsRemove", { [weak self] (cwd: String, path: String, recursive: Bool, force: Bool) in
+            _ = self?.throwing { try files.remove(path, cwd: cwd, recursive: recursive, force: force) }
+        } as @convention(block) (String, String, Bool, Bool) -> Void)
+
+        define(native, "fsTemp", { [weak self] (prefix: String, suffix: String, directory: Bool) -> String? in
+            self?.throwing { try files.temporary(prefix: prefix, suffix: suffix, directory: directory) } as? String
+        } as @convention(block) (String, String, Bool) -> String?)
+
+        define(native, "fsOpen", { [weak self] (cwd: String, path: String, noFollow: Bool) -> Int32 in
+            guard let self else { return -1 }
+            return throwing { () -> Any? in
+                let descriptor = try files.open(path, cwd: cwd, noFollow: noFollow)
+                descriptors.insert(descriptor)
+                return descriptor
+            } as? Int32 ?? -1
+        } as @convention(block) (String, String, Bool) -> Int32)
+
+        define(native, "fsFdInfo", { [weak self] (descriptor: Int32) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing { () -> Any? in
+                guard descriptors.contains(descriptor) else { throw ConfinedFileSystem.Failure(code: "invalid", message: "file is closed") }
+                var info = stat()
+                guard fstat(descriptor, &info) == 0 else { throw ConfinedFileSystem.posix("file") }
+                var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                let path = fcntl(descriptor, F_GETPATH, &buffer) == 0 ? buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } : ""
+                return Self.infoValue(ConfinedFileSystem.fileInfo(info, path: path), in: context)
+            } as? JSValue
+        } as @convention(block) (Int32) -> JSValue?)
+
+        define(native, "fsFdRead", { [weak self] (descriptor: Int32, offset: Double, length: Int) -> JSValue? in
+            guard let self, let context = JSContext.current() else { return nil }
+            return throwing { () -> Any? in
+                guard descriptors.contains(descriptor) else { throw ConfinedFileSystem.Failure(code: "invalid", message: "file is closed") }
+                guard offset.isFinite, let position = Int64(exactly: offset), position >= 0 else {
+                    throw ConfinedFileSystem.Failure(code: "invalid", message: "offset must be a finite non-negative number")
+                }
+                guard length > 0 else { return Self.makeBytes(UnsafeRawBufferPointer(start: nil, count: 0), in: context) }
+                var data = Data(count: length)
+                let count = data.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, length, off_t(position)) }
+                guard count >= 0 else { throw ConfinedFileSystem.posix("file") }
+                return data.withUnsafeBytes { Self.makeBytes(UnsafeRawBufferPointer(rebasing: $0.prefix(count)), in: context) }
+            } as? JSValue
+        } as @convention(block) (Int32, Double, Int) -> JSValue?)
+
+        define(native, "fsFdClose", { [weak self] (descriptor: Int32) in
+            guard let self, descriptors.remove(descriptor) != nil else { return }
+            close(descriptor)
+        } as @convention(block) (Int32) -> Void)
+    }
+
+    private static func infoValue(_ info: ConfinedFileSystem.FileInfo, in context: JSContext) -> JSValue {
+        let value = JSValue(newObjectIn: context)!
+        value.setValue(info.name, forProperty: "name")
+        value.setValue(info.path, forProperty: "path")
+        value.setValue(info.kind, forProperty: "kind")
+        value.setValue(info.size, forProperty: "size")
+        value.setValue(info.mtimeMs, forProperty: "mtimeMs")
+        return value
+    }
+
+    // MARK: Bytes
+
+    /// A new `Uint8Array` holding a copy of `bytes`.
+    static func makeBytes(_ bytes: UnsafeRawBufferPointer, in context: JSContext) -> JSValue {
+        let ref = context.jsGlobalContextRef
+        let array = JSObjectMakeTypedArray(ref, kJSTypedArrayTypeUint8Array, bytes.count, nil)!
+        if bytes.count > 0, let base = bytes.baseAddress, let target = JSObjectGetTypedArrayBytesPtr(ref, array, nil) {
+            target.copyMemory(from: base, byteCount: bytes.count)
+        }
+        return JSValue(jsValueRef: array, in: context)
+    }
+
+    /// Calls `body` with the bytes of a typed array or ArrayBuffer; does nothing for other values. The pointer is
+    /// valid only inside `body`, which must make no JavaScriptCore calls.
+    private func withBytes(of value: JSValue, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
+        guard let context = value.context else { return }
+        let ref = context.jsGlobalContextRef
+        let type = JSValueGetTypedArrayType(ref, value.jsValueRef, nil)
+        guard type != kJSTypedArrayTypeNone else { return }
+        guard let object = JSValueToObject(ref, value.jsValueRef, nil) else { return }
+        if type == kJSTypedArrayTypeArrayBuffer {
+            let length = JSObjectGetArrayBufferByteLength(ref, object, nil)
+            if length == 0 { return try body(UnsafeRawBufferPointer(start: nil, count: 0)) }
+            guard let base = JSObjectGetArrayBufferBytesPtr(ref, object, nil) else {
+                throw ConfinedFileSystem.Failure(code: "invalid", message: "ArrayBuffer bytes are unavailable")
+            }
+            return try body(UnsafeRawBufferPointer(start: base, count: length))
+        }
+        let offset = JSObjectGetTypedArrayByteOffset(ref, object, nil)
+        let length = JSObjectGetTypedArrayByteLength(ref, object, nil)
+        if length == 0 { return try body(UnsafeRawBufferPointer(start: nil, count: 0)) }
+        guard let base = JSObjectGetTypedArrayBytesPtr(ref, object, nil) else {
+            throw ConfinedFileSystem.Failure(code: "invalid", message: "typed array bytes are unavailable")
+        }
+        try body(UnsafeRawBufferPointer(start: base.advanced(by: offset), count: length))
+    }
+
+    private static func describe(_ value: JSValue) -> String {
+        let message = value.forProperty("message")?.toString()
+        let stack = value.forProperty("stack")?.toString()
+        if let message, message != "undefined" {
+            return stack.map { $0 == "undefined" ? message : "\(message)\n\($0)" } ?? message
+        }
+        return value.toString() ?? "unknown error"
+    }
+}
+
+/// A JSValue that crosses from the credential provider's task back to the JS queue, which owns it.
+private final class Unchecked<Value>: @unchecked Sendable {
+    let value: Value
+    init(value: Value) { self.value = value }
+}
+
+/// URLSession delegate whose callbacks arrive on the runtime's queue (its delegate queue runs there).
+private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    weak var runtime: PiRuntime?
+
+    init(runtime: PiRuntime) {
+        self.runtime = runtime
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let runtime else { return completionHandler(nil) }
+        runtime.fetchRedirect(task, newRequest: request, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        runtime?.fetchResponse(dataTask, response: response)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        runtime?.fetchData(dataTask, data: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        runtime?.fetchComplete(task, error: error)
+    }
+}

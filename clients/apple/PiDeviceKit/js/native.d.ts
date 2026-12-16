@@ -1,0 +1,63 @@
+// Functions the Swift host installs on `globalThis.__native` before the bundle runs (PiRuntime.swift).
+// Every call happens on the JS thread; file and SQLite calls are synchronous and throw an Error with `code`.
+
+type NativeFetchCallbacks = {
+	response(status: number, statusText: string, headers: string[], url: string): void;
+	chunk(bytes: Uint8Array): void;
+	end(error: string | null): void;
+};
+
+type NativeSqliteValue = null | number | string | Uint8Array;
+
+interface PiDeviceNative {
+	log(level: number, message: string): void;
+	emit(name: string, json: string): void;
+	/** Reads the host's credential JSON for a provider id, or null; a string error on failure. */
+	credentialRead(providerId: string, callback: (error: string | null, credentialJson: string | null) => void): void;
+	now(): number;
+	timeOrigin: number;
+	setTimer(milliseconds: number, callback: () => void): number;
+	clearTimer(id: number): void;
+	randomBytes(target: Uint8Array): void;
+
+	fetchStart(
+		method: string,
+		url: string,
+		headers: string[],
+		body: string | Uint8Array | null,
+		callbacks: NativeFetchCallbacks,
+	): number;
+	fetchCancel(id: number): void;
+
+	/** Opens the store file the host configured; one connection per context. */
+	sqliteOpen(): void;
+	sqliteExec(sql: string): void;
+	/** Modes: 0 run, 1 run and return the change count, 2 first row or null, 3 every row. */
+	sqliteQuery(sql: string, params: NativeSqliteValue[], mode: number): unknown;
+	sqliteClose(): void;
+
+	/** The workspace folder the host configured, canonical. Every fs call is confined to it. */
+	fsRoot(): string;
+	/** The absolute path, `.` and `..` applied, after the confinement check. */
+	fsResolve(cwd: string, path: string): string;
+	/** The absolute path with links resolved; the path must exist. */
+	fsCanonical(cwd: string, path: string): string;
+	fsRead(cwd: string, path: string): Uint8Array;
+	fsWrite(cwd: string, path: string, content: string | Uint8Array, append: boolean): void;
+	fsTruncate(cwd: string, path: string, size: number): void;
+	fsFlush(cwd: string, path: string): void;
+	fsRename(cwd: string, source: string, destination: string): void;
+	fsInfo(cwd: string, path: string): unknown;
+	fsList(cwd: string, path: string): unknown[];
+	fsExists(cwd: string, path: string): boolean;
+	fsMkdir(cwd: string, path: string, recursive: boolean): void;
+	fsRemove(cwd: string, path: string, recursive: boolean, force: boolean): void;
+	fsTemp(prefix: string, suffix: string, directory: boolean): string;
+	fsOpen(cwd: string, path: string, noFollow: boolean): number;
+	fsFdInfo(fd: number): unknown;
+	fsFdRead(fd: number, offset: number, length: number): Uint8Array;
+	fsFdClose(fd: number): void;
+}
+
+declare var __native: PiDeviceNative;
+declare var PiDevice: Record<string, (...args: string[]) => Promise<string>>;
