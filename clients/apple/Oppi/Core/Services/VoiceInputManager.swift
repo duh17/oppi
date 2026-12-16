@@ -785,6 +785,11 @@ final class VoiceInputManager {
     var onDevicePauseSettleDelay: Duration = .milliseconds(700)
     /// Upper bound on pre-mic Dictation Dictionary HTTP reads so a sleeping server never stalls startup.
     var dictionaryFetchTimeout: Duration = .milliseconds(350)
+    /// Upper bound on a dictionary read no take waits for: Cohere's, and the device copy's
+    /// refresh after an on-device take's read missed `dictionaryFetchTimeout`.
+    var lateDictionaryFetchTimeout: Duration = .seconds(10)
+    /// The device's copy of each server's last dictionary selection, for on-device takes.
+    var dictionaryCache = DictationDictionaryCache.shared
     private var lastCaptureAudioAt: ContinuousClock.Instant?
     private var captureHealthTask: Task<Void, Never>?
     /// Text that was already in the composer before the active take began.
@@ -980,52 +985,38 @@ final class VoiceInputManager {
         connection: ServerConnection?,
         workspaceId: String?,
         serverId: String?,
-        shouldFetchDictionary: Bool
+        engine: TranscriptionEngine
     ) async -> AuthorizedTakeSnapshot {
         // Ownership and credentials were captured synchronously before any suspension.
-        // Failure or timeout is an ordinary take without hints, never a stale cache.
         var fetched: DictationTakeDictionarySnapshot?
-        if shouldFetchDictionary, let api = connection?.apiClient {
+        if let api = connection?.apiClient {
             fetched = await api.fetchDictationTakeDictionary(
                 workspaceId: workspaceId,
                 serverId: serverId,
                 timeout: dictionaryFetchTimeout
             )
         }
+        var selected = fetched?.selected
+        if let serverId {
+            if let fetched {
+                dictionaryCache.store(fetched.selected, serverId: serverId, workspaceId: workspaceId)
+            } else if engine != .serverDictation {
+                // An on-device take uses the device's copy, and the read goes on for the next
+                // take. Server dictation sends only what the server just gave, with its consent.
+                selected = dictionaryCache.selection(serverId: serverId, workspaceId: workspaceId)
+                if !Task.isCancelled {
+                    refreshDictionaryCache(connection: connection, workspaceId: workspaceId, serverId: serverId)
+                }
+            }
+        }
         return AuthorizedTakeSnapshot(
             credentials: credentials,
             connection: connection,
             workspaceId: workspaceId,
-            selected: fetched?.selected,
+            selected: selected,
             sendToServer: fetched?.sendToServer ?? false,
             provider: fetched?.provider
         )
-    }
-
-    /// Fetches the dictionary without holding the take: the phrases land in the returned hints
-    /// when the fetch finishes, within `dictionaryFetchTimeout`.
-    private func fetchLateHints(connection: ServerConnection?, workspaceId: String?, serverId: String?) -> DictationLateHints? {
-        guard let api = connection?.apiClient else { return nil }
-        let hints = DictationLateHints()
-        let timeout = dictionaryFetchTimeout
-        Task {
-            let fetched = await api.fetchDictationTakeDictionary(workspaceId: workspaceId, serverId: serverId, timeout: timeout)
-            hints.deliver(fetched?.selected ?? [])
-        }
-        return hints
-    }
-
-    /// Called with the frozen selection only; nil means a dictionary fetch failed.
-    /// Consent controls network hints, not on-device SpeechAnalyzer hints.
-    static func contextualStringsForTake(
-        selected: [String]?, engine: TranscriptionEngine, sendToServer: Bool, provider: String?
-    ) -> [String] {
-        guard let selected else { return [] }
-        guard engine == .serverDictation else { return selected }
-        guard sendToServer else { return [] }
-        return provider == "xai"
-            ? selected.filter { $0.unicodeScalars.count <= 50 }
-            : selected
     }
 
     func currentCaptureTakeIdentity() -> VoiceCaptureTakeIdentity? {
@@ -1253,11 +1244,12 @@ final class VoiceInputManager {
         }
 
         // Skip the HTTP round-trip on server dictation when server-send consent is off. Cohere
-        // reads no phrases, so it does not wait: its Apple fallback takes them if they come in time.
-        // Apple on-device dictation consumes phrases without server-send consent, bounded by
-        // `dictionaryFetchTimeout`.
+        // reads its phrases only at stop, so it does not wait: it starts with the device's copy,
+        // and a fetch that finishes before stop replaces it. Apple on-device dictation consumes
+        // phrases without server-send consent, bounded by `dictionaryFetchTimeout`, else the
+        // device's copy.
         let lateHints = engine == .cohere
-            ? fetchLateHints(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
+            ? lateDictionaryHints(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
             : nil
         let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil || engine == .cohere {
             false
@@ -1275,18 +1267,22 @@ final class VoiceInputManager {
                     connection: frozenConnection,
                     workspaceId: frozenWorkspaceId,
                     serverId: frozenServerId,
-                    shouldFetchDictionary: true
+                    engine: engine
                 )
             }
             dictionaryFetchTask = fetchTask
             frozenTake = await fetchTask.value
             if activeStartRequestID == requestID { dictionaryFetchTask = nil }
         } else {
+            // Without a server to ask, Apple on-device dictation uses the device's copy.
+            let cached = engine == .serverDictation || engine == .cohere
+                ? nil
+                : frozenServerId.flatMap { dictionaryCache.selection(serverId: $0, workspaceId: frozenWorkspaceId) }
             frozenTake = AuthorizedTakeSnapshot(
                 credentials: frozenCredentials,
                 connection: frozenConnection,
                 workspaceId: frozenWorkspaceId,
-                selected: nil,
+                selected: cached,
                 sendToServer: false,
                 provider: nil
             )

@@ -58,7 +58,7 @@ struct DictationDictionarySelectionTests {
     }
 
     @Test func takePayloadFailsClosedAfterDictionaryFetchFailure() {
-        // nil represents either the global or workspace fetch failing. Never reuse an earlier take.
+        // nil represents either the global or workspace fetch failing with no device copy to use.
         #expect(VoiceInputManager.contextualStringsForTake(
             selected: nil, engine: .modernSpeech, sendToServer: true, provider: "xai"
         ).isEmpty)

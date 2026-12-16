@@ -238,8 +238,22 @@ struct LocalCacheAtRestTests {
         await files.cacheFileIndex(["kept"], workspaceId: "w-disk", serverId: kept.id)
         goneConnection.workspaceStore.upsert(makeTestWorkspace(id: "w-memory", name: "Memory"), serverId: gone.id)
         _ = goneConnection.sessionStore.upsert(makeTestSession(id: "s1", name: "S"))
+        let dictionary = DictationDictionaryCache.shared
+        dictionary.store(["Gone"], serverId: gone.id, workspaceId: nil)
+        dictionary.store(["Gone"], serverId: gone.id, workspaceId: "w-disk")
+        dictionary.store(["Kept"], serverId: kept.id, workspaceId: nil)
+        defer {
+            for id in [gone.id, kept.id] {
+                dictionary.forget(serverId: id)
+                dictionary.resumeServer(id)
+            }
+        }
 
         await coordinator.removeServer(id: gone.id)
+
+        #expect(dictionary.selection(serverId: gone.id, workspaceId: nil) == nil)
+        #expect(dictionary.selection(serverId: gone.id, workspaceId: "w-disk") == nil)
+        #expect(dictionary.selection(serverId: kept.id, workspaceId: nil) == ["Kept"])
 
         #expect(await timeline.loadWorkspaces(serverId: gone.id) == nil)
         #expect(await timeline.loadTrace("s1", serverId: gone.id) == nil)
@@ -262,11 +276,21 @@ struct LocalCacheAtRestTests {
         coordinator.serverStore.addOrUpdate(server)
         coordinator.restoreActiveServer(server.id)
         await timeline.saveSessionList([makeTestSession(id: "s1", name: "S")], serverId: server.id)
+        let dictionary = DictationDictionaryCache.shared
+        dictionary.store(["Before"], serverId: server.id, workspaceId: nil)
+        defer {
+            dictionary.forget(serverId: server.id)
+            dictionary.resumeServer(server.id)
+        }
 
         await coordinator.removeServer(id: server.id)
 
         // In-flight work finishing after the wipe: list refresh, workspace load,
-        // trace save, skills, file-index fetch.
+        // trace save, skills, file-index fetch, dictionary read.
+        dictionary.store(["Late"], serverId: server.id, workspaceId: nil)
+        dictionary.store(["Late"], serverId: server.id, workspaceId: "w1")
+        #expect(dictionary.selection(serverId: server.id, workspaceId: nil) == nil)
+        #expect(dictionary.selection(serverId: server.id, workspaceId: "w1") == nil)
         await timeline.saveSessionList([makeTestSession(id: "s1", name: "Late")], serverId: server.id)
         await timeline.saveWorkspaces([makeTestWorkspace(id: "w1", name: "Late")], serverId: server.id)
         await timeline.saveTrace("s1", serverId: server.id, events: [makeTraceEvent()])
@@ -284,6 +308,8 @@ struct LocalCacheAtRestTests {
 
         await timeline.saveSessionList([makeTestSession(id: "s1", name: "Again")], serverId: server.id)
         await files.cacheFileIndex(["again"], workspaceId: "w1", serverId: server.id)
+        dictionary.store(["Again"], serverId: server.id, workspaceId: nil)
+        #expect(dictionary.selection(serverId: server.id, workspaceId: nil) == ["Again"])
         #expect(await timeline.loadSessionList(serverId: server.id)?.map(\.name) == ["Again"])
         #expect(await files.fileIndex(workspaceId: "w1", serverId: server.id) == ["again"])
     }
@@ -308,6 +334,31 @@ struct LocalCacheAtRestTests {
         #expect(await timeline.loadTrace("s1", serverId: server.id) == nil)
         #expect(await files.fileIndex(workspaceId: "w1", serverId: server.id) == nil)
         #expect(!fileManager.fileExists(atPath: base.appending(path: "timeline/traces/\(server.id)").path))
+    }
+
+    /// A removal that ran while a re-pair held the row skipped its purge; the re-pair failing
+    /// then purges, and the dictionary copy goes with the other caches.
+    @Test func aFailedPairingPurgesTheDictionaryCopyASkippedRemovalLeft() async throws {
+        let base = try makeTempDirectory()
+        defer { try? fileManager.removeItem(at: base) }
+        let (coordinator, _, _) = makeCoordinator(base: base)
+        let server = makeServer(id: "sha256:cache-skipped-purge")
+        let dictionary = DictationDictionaryCache.shared
+        dictionary.store(["Stale"], serverId: server.id, workspaceId: nil)
+        defer {
+            dictionary.forget(serverId: server.id)
+            dictionary.resumeServer(server.id)
+        }
+        coordinator._serverInfoBootstrapForTesting = { _, _ in
+            throw APIError.server(status: 401, message: "Unauthorized")
+        }
+
+        #expect(await coordinator.addServerReady(server, switchTo: false) == .failed)
+
+        #expect(dictionary.selection(serverId: server.id, workspaceId: nil) == nil)
+        // A dictionary read still in flight from before lands now.
+        dictionary.store(["Late"], serverId: server.id, workspaceId: nil)
+        #expect(dictionary.selection(serverId: server.id, workspaceId: nil) == nil)
     }
 
     @Test func unscopedFileBrowserEntriesFromOlderBuildsAreDeletedOnce() async throws {

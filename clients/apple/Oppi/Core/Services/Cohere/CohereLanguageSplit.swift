@@ -33,12 +33,16 @@ final class CohereLanguageSplit {
     }
 
     /// The final text decoded per language stretch when live decoding heard the whole take
-    /// and saw a script change, or one whole-take auto pass otherwise.
+    /// and saw a script change, or one whole-take auto pass otherwise. The whole-take pass
+    /// corrects its text with `dictionary` (`CohereDictionaryCorrector`, the default
+    /// conservative setting); a take split by language keeps its stretches' plain text.
     func transcribe(
         samples: [Float],
         liveHeardTake: Bool,
         engine: any CohereTranscribing,
-        mode: String
+        mode: String,
+        dictionary: [String] = [],
+        speechRMSThreshold: Float = CohereLiveConfig.defaultSpeechRMSThreshold
     ) async throws -> String {
         guard liveHeardTake, !skippedAudio,
               let stretches = CohereStretchPlanner.plan(
@@ -48,7 +52,20 @@ final class CohereLanguageSplit {
                   candidates: candidates
               )
         else {
-            return try await engine.transcribe(samples: samples, language: nil, mode: mode)
+            guard !dictionary.isEmpty else {
+                return try await engine.transcribe(samples: samples, language: nil, mode: mode)
+            }
+            let corrector = CohereDictionaryCorrector(
+                phrases: dictionary, timer: engine.liveWordTimer as? CohereWordTimer
+            )
+            return try await corrector.finalPass(
+                engine: engine,
+                samples: samples,
+                language: nil,
+                mode: mode,
+                speechRMSThreshold: speechRMSThreshold,
+                knownWords: { await DictationKnownWords.known($0, in: $1) }
+            ).text
         }
         self.result = VoiceSessionLiveMetrics.FinalSplit(
             languages: stretches.map(Self.plannedLanguage(for:)),

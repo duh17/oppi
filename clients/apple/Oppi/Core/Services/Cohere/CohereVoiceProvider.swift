@@ -593,7 +593,9 @@ final class CohereSession: VoiceTranscriptionSession {
     private let locale: Locale
     private let languageSplit: CohereLanguageSplit
     private let contextualStrings: [String]
-    /// Dictionary hints the take did not wait for, for the Apple fallback if they came in time.
+    /// Dictionary phrases the take did not wait for: the device's cached selection, replaced
+    /// by a fetch that finishes before stop. The final pass corrects with them, and the Apple
+    /// fallback takes them as hints.
     private let lateContextualStrings: DictationLateHints?
     private let liveConfig: CohereLiveConfig
     private let engineProvider: @MainActor () async throws -> any CohereTranscribing
@@ -904,7 +906,12 @@ final class CohereSession: VoiceTranscriptionSession {
             guard let self else { throw CancellationError() }
             let engine = try await engineProvider()
             return try await languageSplit.transcribe(
-                samples: samples, liveHeardTake: liveHeardTake, engine: engine, mode: Self.transcriptMode
+                samples: samples,
+                liveHeardTake: liveHeardTake,
+                engine: engine,
+                mode: Self.transcriptMode,
+                dictionary: dictionaryPhrases,
+                speechRMSThreshold: liveConfig.speechRMSThreshold
             )
         }
         guard let transcript else {
@@ -1178,7 +1185,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private func transcribeWithAppleFallback(samples: [Float]) async {
         let fallback = appleOfflineFallback
         let locale = locale
-        let hints = contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
+        let hints = dictionaryPhrases
         let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         do {
             let text = try await DictationAudioCapture.waitAtMost(limit) { try await fallback(samples, locale, hints) }
@@ -1195,6 +1202,11 @@ final class CohereSession: VoiceTranscriptionSession {
             finalPassReport.fallback = .liveText
             eventContinuation.finish(throwing: error)
         }
+    }
+
+    /// The take's dictionary phrases as of now.
+    private var dictionaryPhrases: [String] {
+        contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
     }
 
     @discardableResult

@@ -18,8 +18,8 @@ struct VoiceProviderContext {
     let serverConnection: ServerConnection?
     /// Selected dictionary hints frozen for this take (not a promise of application).
     let contextualStrings: [String]
-    /// Hints for a take that started without waiting for the dictionary; filled if the fetch
-    /// finishes during the take.
+    /// Hints for a take that started without waiting for the dictionary: the device's cached
+    /// selection, replaced if the fetch finishes during the take.
     let lateContextualStrings: DictationLateHints?
 
     init(
@@ -39,10 +39,15 @@ struct VoiceProviderContext {
     }
 }
 
-/// Dictionary hints that arrive after a take has started: Cohere does not wait for them, and
-/// hands them to its Apple fallback if they came before it runs.
+/// Dictionary phrases for a take that does not wait for them: Cohere starts with the cached
+/// selection, and a fetch that finishes before stop replaces it for its final pass and its
+/// Apple fallback.
 final class DictationLateHints: Sendable {
-    private let phrases = Mutex<[String]>([])
+    private let phrases: Mutex<[String]>
+
+    init(_ initial: [String] = []) {
+        phrases = Mutex(initial)
+    }
 
     var current: [String] { phrases.withLock { $0 } }
 

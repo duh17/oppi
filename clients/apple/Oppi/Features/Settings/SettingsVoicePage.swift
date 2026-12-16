@@ -269,7 +269,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     /// What Send Selected Phrases means. Never names a local ASR implementation.
     static func sendHintsFooter(serverName: String, provider: String) -> String {
         let service = provider == "xai" ? "xAI speech-to-text service" : "speech-to-text service"
-        return "When enabled, selected Dictation Dictionary phrases leave this device for paired server \(serverName) and its configured \(service). Default off. On-device dictation can use phrases without sending them. Selected does not mean applied; the speech provider may ignore hints."
+        return "When enabled, selected Dictation Dictionary phrases leave this device for paired server \(serverName) and its configured \(service). Default off. The phrases also improve on-device dictation without being sent; this device keeps a copy for when the server can't be reached. Selected does not mean applied; the speech provider may ignore hints."
     }
 
     override func inputs(of item: Item) -> AnyHashable {

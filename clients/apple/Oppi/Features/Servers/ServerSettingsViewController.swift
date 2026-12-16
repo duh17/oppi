@@ -117,6 +117,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 if hasFeatures { _ = await settings.reload(SettingsCatalog.feature(.schedules)) }
             }
         }
+        // Back from a page it pushed, such as the Dictation Dictionary: on-device dictation's
+        // copy of the dictionary reads it again.
+        if hasAppeared, let api = model.connection()?.apiClient {
+            let serverId = server.id
+            Task { await DictationDictionaryCache.shared.refresh(serverId: serverId, api: api) }
+        }
         hasAppeared = true
         // The WireGuard row names the chosen configuration; a read that failed reads again here.
         if PlatformCapabilities.inAppWireGuard, coordinator.wireGuardProfiles.loadState != .loaded {

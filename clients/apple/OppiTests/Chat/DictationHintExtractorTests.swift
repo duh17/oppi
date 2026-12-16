@@ -212,22 +212,119 @@ struct DictationHintWiringTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+        let cache = try makeDictionaryCache()
+        cache.store(["Old"], serverId: "server", workspaceId: nil)
+        manager.dictionaryCache = cache
         _ = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
         )
 
-        // The take starts while the dictionary is still held, so it did not wait for it.
-        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
+        // The take starts while the dictionary is still held, so it did not wait for it, and
+        // it has the device's copy at once.
+        manager.lateDictionaryFetchTimeout = fetchBoundOutOfTheWay
         try await manager.startRecording(source: "test")
         #expect(manager.activeEngine == .cohere)
         #expect(cohereProvider.lastContext?.contextualStrings.isEmpty == true)
         let late = try #require(cohereProvider.lastContext?.lateContextualStrings)
-        #expect(late.current.isEmpty)
+        #expect(late.current == ["Old"])
 
-        // Its Apple fallback still gets the phrases once the fetch finishes. The answer
-        // arrives on URLSession's queue, which a loaded gate can hold for seconds.
+        // The fetch that finishes during the take replaces it for the final pass and updates
+        // the device's copy. The answer arrives on URLSession's queue, which a loaded gate can
+        // hold for seconds.
         await release.open()
         #expect(await waitForMainActorCondition(timeout: .seconds(15)) { late.current == ["Yuwp", "kypu"] })
+        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
+        await manager.cancelRecording()
+    }
+
+    @Test func onDeviceTakeUsesTheDeviceCopyWhenTheDictionaryReadStallsOrFails() async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        TestURLProtocol.handler = { _ in
+            throw TestURLProtocol.Held { _ in }
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        let cache = try makeDictionaryCache()
+        cache.store(["Yuwp", "kypu"], serverId: "server", workspaceId: nil)
+        manager.dictionaryCache = cache
+        manager.dictionaryFetchTimeout = .milliseconds(80)
+        manager.setEngineSelection(.init(mode: .onDevice))
+        _ = manager.beginStandaloneComposer(
+            serverId: "server", credentials: nil, connection: connection
+        )
+
+        try await manager.startRecording(source: "stalled")
+        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp", "kypu"])
+        await manager.cancelRecording()
+
+        // A failed read uses the copy too, and leaves it as it was.
+        TestURLProtocol.handler = { request in
+            let url = testUnwrap(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil))
+            return (Data(), response)
+        }
+        try await manager.startRecording(source: "failed")
+        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp", "kypu"])
+        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
+        await manager.cancelRecording()
+    }
+
+    @Test func freshDictionaryReadOverridesAndUpdatesTheDeviceCopy() async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        TestURLProtocol.handler = { request in
+            let url = testUnwrap(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (Data(#"{"phrases":["Yuwp"],"revision":2}"#.utf8), response)
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        let cache = try makeDictionaryCache()
+        cache.store(["Old"], serverId: "server", workspaceId: nil)
+        manager.dictionaryCache = cache
+        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
+        manager.setEngineSelection(.init(mode: .onDevice))
+        _ = manager.beginStandaloneComposer(
+            serverId: "server", credentials: nil, connection: connection
+        )
+
+        try await manager.startRecording(source: "test")
+        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp"])
+        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp"])
         await manager.cancelRecording()
     }
 
@@ -1012,8 +1109,19 @@ private func testDictationServer(host: String) async -> (credentials: ServerCred
     return (credentials, connection)
 }
 
+@MainActor
 private func resetHintPreferences() {
     AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+    // A take that read the dictionary keeps a copy: the next test starts without one.
+    DictationDictionaryCache.shared.forget(serverId: "server")
+    DictationDictionaryCache.shared.resumeServer("server")
+}
+
+/// A dictionary copy in defaults of its own.
+@MainActor
+private func makeDictionaryCache() throws -> DictationDictionaryCache {
+    let defaults = try #require(UserDefaults(suiteName: "DictationDictionaryCache.\(UUID().uuidString)"))
+    return DictationDictionaryCache(defaults: defaults)
 }
 
 private func restorePreference(_ value: Any?, forKey key: String) {

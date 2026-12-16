@@ -1348,6 +1348,9 @@ final class ConnectionCoordinator {
         // resumes them during the deletes below stays resumed.
         timelineCache.markRemoved(serverId)
         fileBrowserCache.markRemoved(serverId)
+        // On-device dictation's copy of its Dictation Dictionary; reads still in flight store
+        // none of it back until a pairing of this id commits (`resumeCaches`).
+        DictationDictionaryCache.shared.forget(serverId: serverId)
         connection?.sessionStore.removeServer(serverId)
         seenStorage?.remove(serverId: serverId)
         connection?.workspaceStore.removeServer(serverId)
@@ -1364,6 +1367,7 @@ final class ConnectionCoordinator {
     private func resumeCaches(for serverId: String) {
         timelineCache.resumeServer(serverId)
         fileBrowserCache.resumeServer(serverId)
+        DictationDictionaryCache.shared.resumeServer(serverId)
     }
 
     // MARK: - Multi-Server Refresh

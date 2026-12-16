@@ -158,6 +158,12 @@ final class WorkspaceSettingsViewController: ListScreenController<
         navigationController?.setToolbarHidden(true, animated: animated)
         // The lock footer names the App Lock method, which Privacy changes.
         setNeedsUpdateProperties()
+        // Back from a page it pushed, such as the Dictation Dictionary: on-device dictation's
+        // copy of the dictionary reads it again.
+        if !isMovingToParent, let api = connection?.apiClient {
+            let serverId = serverId
+            Task { await DictationDictionaryCache.shared.refresh(serverId: serverId, api: api) }
+        }
     }
 
     override func viewDidLayoutSubviews() {

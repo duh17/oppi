@@ -29,12 +29,33 @@
 //       the app. Off is the A/B baseline.
 //     --silero-model <path>: load Silero from this .mlmodelc instead of CohereKit's bundle.
 //     --pause-pre-roll-ms, --pause-off-frames, --pause-on-frames: the pause rule's knobs.
+//     --dictionary <file>: the app's dictionary correction on the final pass (live text is
+//       unchanged; a take split by language keeps its plain pass, as in the app). The file holds
+//       one phrase per line (`#` starts a comment). The summary row gains a `dictionary` object
+//       (plain text, swaps, candidates). A window whose loudest 100 ms is under the speech gate
+//       (--speech-rms) is never corrected. Real words come from the system spell checker.
+//       The pass rewrites each run of up to --dict-max-span (3) words that respells a phrase
+//       (case, spaces, hyphens; never a real word only recased, never words that already write
+//       a phrase) or whose spelling and Metaphone code are at least --dict-sigma (0.80) similar.
+//       --dict-check text|known|all: which near matches need the phrase's CTC forced alignment
+//         over the words' frames ± --dict-delta (2) frames to beat theirs by more than
+//         --dict-theta (1) nats per frame: none (a near match of real words is dropped), those
+//         of real words only (default), or all. The defaults are the app's setting.
+//       --dict-tau <nats>: only spans with a token below this log-probability (default: all).
+//       --dict-prior <alpha>, --dict-ctc-mask <class|off>: CTC scoring with class priors removed,
+//         after leaving one class out of the softmax (default 0, off). --dict-report: list every
+//         candidate.
+//     --final-only: skip the live steps and run only the final pass (fast final-pass sweeps; the
+//       live fields of the summary are empty).
+//     --final-auto-language: the whole-take final pass (plain or --dictionary) detects the
+//       language itself, as the app's does, instead of taking the clip's.
 //     --preferred: comma-separated device languages (`en,zh`, the app's `Locale.preferredLanguages`):
 //       the languages a mixed take's final pass may try, and whose scripts live steps and
 //       pause passes may write (`CohereSuppressedScripts`).
 //     --variant <name>: a sweep in one process. The model loads once and the manifest runs once per
 //       variant. The setting flags after a --variant (--speech-rms, --preferred, --chunk-ms,
-//       --evidence, --veto-*, --silero-*, --pause-*) belong to that variant, on top of the same flags
+//       --evidence, --veto-*, --silero-*, --pause-*, --dictionary, --dict-*, --final-only,
+//       --final-auto-language) belong to that variant, on top of the same flags
 //       given before the first --variant; --model, --mode, --out-dir, --metallib and --limit are
 //       shared wherever they appear. Needs --out-dir: variant <name> writes <out-dir>/<name>/<id>.jsonl
 //       and summary.jsonl, and its stdout summary rows add "variant":"<name>". Without --variant the
@@ -42,6 +63,7 @@
 //   CohereBench dump-mel <audio> <out.bin>
 //   CohereBench test-q8-kernel [--metallib <path>]
 
+import AppKit
 import AVFoundation
 import CohereKit
 import Darwin
@@ -152,6 +174,8 @@ struct LiveSummaryOutputRow: Encodable {
     let non_vetoed_decodes: Int
     /// True when the final pass was skipped because every live decode was vetoed.
     let final_pass_skipped: Bool
+    /// `--dictionary`: what the dictionary pass did (omitted without it).
+    let dictionary: DictionaryReportRow?
     /// Silero pause stream cost: frames scored and inference time per live step.
     let silero_frames: Int
     let silero_ms: Double
@@ -178,6 +202,62 @@ struct LiveSettings {
     var sileroPause = true
     var sileroModelPath: String?
     var pauseDetection = CoherePauseDetection()
+    var dictionaryPath: String?
+    var dictionary = CohereDictionaryParameters()
+    var finalOnly = false
+    var finalAutoLanguage = false
+}
+
+/// The phrases of a dictionary file: one per line, `#` starts a comment, duplicates dropped.
+func loadDictionary(path: String) throws -> [String] {
+    let text = try String(contentsOfFile: NSString(string: path).expandingTildeInPath, encoding: .utf8)
+    var phrases: [String] = []
+    for line in text.split(whereSeparator: \.isNewline) {
+        let phrase = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
+            .trimmingCharacters(in: .whitespaces)
+        if !phrase.isEmpty, !phrases.contains(phrase) { phrases.append(phrase) }
+    }
+    return phrases
+}
+
+/// Real words by the system spell checker of the text's language (the Mac's analogue of
+/// UITextChecker on iPhone, chosen as the app chooses it) or of the Mac's preferred languages,
+/// cached. Words the user taught the spell checker count as real too; a text language without
+/// one counts every word as real.
+final class SpellCheckedWords: @unchecked Sendable {
+    static let shared = SpellCheckedWords()
+    private let lock = NSLock()
+    private var cache: [String: Bool] = [:]
+
+    func known(_ words: Set<String>, in text: String) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return CohereDictionaryMatcher.knownWords(
+            words,
+            detected: CohereDictionaryMatcher.dominantLanguage(of: text),
+            preferred: Locale.preferredLanguages,
+            available: NSSpellChecker.shared.availableLanguages
+        ) { word, language in
+            let key = language + "\t" + word
+            if let known = cache[key] { return known }
+            let miss = NSSpellChecker.shared.checkSpelling(
+                of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil
+            )
+            let known = miss.location == NSNotFound
+            cache[key] = known
+            return known
+        }
+    }
+}
+
+struct DictionaryReportRow: Encodable {
+    let check: String
+    /// The final pass without the dictionary.
+    let plain_text: String
+    let swaps: [CohereDictionarySwap]
+    let candidates: [CohereDictionaryCandidate]
+    let triggered_words: Int
+    let skipped: [String]
 }
 
 /// One pass over the manifest. `name` is nil for a run without `--variant`.
@@ -258,6 +338,62 @@ func applyLiveSetting(_ args: [String], at index: Int, to settings: inout LiveSe
         guard index + 1 < args.count, let threshold = Float(args[index + 1]) else { exit(2) }
         settings.speechRMS = threshold
         return index + 2
+    case "--dictionary":
+        guard index + 1 < args.count else { exit(2) }
+        settings.dictionaryPath = args[index + 1]
+        return index + 2
+    case "--dict-check":
+        guard index + 1 < args.count else { exit(2) }
+        switch args[index + 1] {
+        case "text": settings.dictionary.check = .text
+        case "known": settings.dictionary.check = .knownWords
+        case "all": settings.dictionary.check = .all
+        default: exit(2)
+        }
+        return index + 2
+    case "--dict-sigma":
+        guard index + 1 < args.count, let value = Double(args[index + 1]) else { exit(2) }
+        settings.dictionary.similarity = value
+        return index + 2
+    case "--dict-ctc-mask":
+        guard index + 1 < args.count else { exit(2) }
+        if args[index + 1] == "off" {
+            settings.dictionary.maskedClass = nil
+        } else if let value = Int(args[index + 1]) {
+            settings.dictionary.maskedClass = value
+        } else {
+            exit(2)
+        }
+        return index + 2
+    case "--dict-tau":
+        guard index + 1 < args.count, let value = Float(args[index + 1]) else { exit(2) }
+        settings.dictionary.trigger = value
+        return index + 2
+    case "--dict-theta":
+        guard index + 1 < args.count, let value = Double(args[index + 1]) else { exit(2) }
+        settings.dictionary.margin = value
+        return index + 2
+    case "--dict-delta":
+        guard index + 1 < args.count, let value = Int(args[index + 1]), value >= 0 else { exit(2) }
+        settings.dictionary.paddingFrames = value
+        return index + 2
+    case "--dict-max-span":
+        guard index + 1 < args.count, let value = Int(args[index + 1]), value > 0 else { exit(2) }
+        settings.dictionary.maxSpanWords = value
+        return index + 2
+    case "--dict-prior":
+        guard index + 1 < args.count, let value = Float(args[index + 1]) else { exit(2) }
+        settings.dictionary.priorWeight = value
+        return index + 2
+    case "--dict-report":
+        settings.dictionary.report = true
+        return index + 1
+    case "--final-only":
+        settings.finalOnly = true
+        return index + 1
+    case "--final-auto-language":
+        settings.finalAutoLanguage = true
+        return index + 1
     default:
         return nil
     }
@@ -1134,6 +1270,9 @@ func runLivePass(
     // The final pass is the word rule's alone: a live step rule never changes the final
     // text. With Silero only, a take whose every decode was vetoed skips the final pass.
     let finalWordVeto = vetoWordCTC
+    let dictionaryCorrector = try settings.dictionaryPath.map { path in
+        CohereDictionaryCorrector(phrases: try loadDictionary(path: path), timer: wordTimer, parameters: settings.dictionary)
+    }
     let chunkSamples = max(1, Int((Double(chunkMilliseconds) / 1_000.0 * Double(CohereAudioFrontEnd.sampleRate)).rounded()))
     let noiseFloorSamples = 3 * CohereAudioFrontEnd.sampleRate
     var allDecodeLatenciesMs: [Double] = []
@@ -1193,7 +1332,8 @@ func runLivePass(
         /// the take's own speech level, taken so far.
         var textSliceRMS: [Double] = []
 
-        while offset < samples.count {
+        // --final-only feeds no live steps: the take is only the final pass.
+        while !settings.finalOnly, offset < samples.count {
             let chunkEnd = min(offset + chunkSamples, samples.count)
             let chunk = Array(samples[offset ..< chunkEnd])
             let chunkLen = chunkEnd - offset
@@ -1293,20 +1433,40 @@ func runLivePass(
 
         var batchText = ""
         var batchProcSec = 0.0
+        var dictionaryReport: DictionaryReportRow?
         if !skipFinalPass {
             let batchStart = CFAbsoluteTimeGetCurrent()
-            if let threshold = finalWordVeto {
+            let batchLanguage = settings.finalAutoLanguage ? nil : row.language
+            if let dictionaryCorrector {
+                let pass = try await dictionaryCorrector.finalPass(
+                    engine: engine,
+                    samples: samples,
+                    language: batchLanguage,
+                    mode: mode,
+                    speechRMSThreshold: speechRMSThreshold,
+                    knownWords: { SpellCheckedWords.shared.known($0, in: $1) }
+                )
+                batchText = pass.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                dictionaryReport = DictionaryReportRow(
+                    check: settings.dictionary.check.rawValue,
+                    plain_text: pass.plainText,
+                    swaps: pass.swaps,
+                    candidates: pass.candidates,
+                    triggered_words: pass.triggeredWords,
+                    skipped: pass.skipped
+                )
+            } else if let threshold = finalWordVeto {
                 batchText = try await finalPassTranscription(
                     engine: engine,
                     timer: wordTimer,
                     samples: samples,
-                    language: row.language,
+                    language: batchLanguage,
                     mode: mode,
                     threshold: threshold,
                     scoring: false
                 ).text.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                batchText = try await engine.transcribe(samples: samples, language: row.language, mode: mode)
+                batchText = try await engine.transcribe(samples: samples, language: batchLanguage, mode: mode)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             batchProcSec = CFAbsoluteTimeGetCurrent() - batchStart
@@ -1395,6 +1555,7 @@ func runLivePass(
             vetoed_steps: vetoedSteps,
             non_vetoed_decodes: nonVetoedDecodes,
             final_pass_skipped: skipFinalPass,
+            dictionary: dictionaryReport,
             silero_frames: stopResult.metrics.voiceActivityFrames,
             silero_ms: stopResult.metrics.voiceActivityMs,
             silero_ms_per_step: stopResult.metrics.voiceActivityMs
