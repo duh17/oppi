@@ -1,0 +1,1 @@
+- **Client:** A session deleted while the app was in the background or offline no longer lingers in the session lists as Working.

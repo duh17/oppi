@@ -968,6 +968,144 @@ struct SessionStorePartitioningTests {
         #expect(store.activeSessionId == "open-archive")
     }
 
+    @Test func deletedWorkingSessionDoesNotResurrectAfterProjectionRefreshAndUnrelatedSummary() {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        let now = Date(timeIntervalSince1970: 1_700_100_000)
+
+        let deletedWorking = makeTestSession(
+            id: "mcp-proof",
+            workspaceId: "w1",
+            status: .busy,
+            createdAt: now.addingTimeInterval(-600),
+            lastActivity: now.addingTimeInterval(-300)
+        )
+        let other = makeTestSession(
+            id: "other",
+            workspaceId: "w1",
+            status: .ready,
+            createdAt: now.addingTimeInterval(-500),
+            lastActivity: now.addingTimeInterval(-100)
+        )
+        store.upsert(deletedWorking)
+        store.upsert(other)
+
+        // Authoritative /sessions/recent omits the deleted working session.
+        store.applyRecentWorkspaceSummaryProjection(
+            workspaceIds: Set(["w1"]),
+            summaries: [SessionSummary(from: other)],
+            requestStartedAt: now
+        )
+
+        #expect(!store.listProjectionSessions.contains(where: { $0.id == "mcp-proof" }))
+        #expect(store.session(id: "mcp-proof") == nil)
+
+        // An unrelated summary event must never resurrect the pruned row.
+        let otherBusy = makeTestSession(
+            id: "other",
+            workspaceId: "w1",
+            status: .busy,
+            createdAt: now.addingTimeInterval(-500),
+            lastActivity: now.addingTimeInterval(10)
+        )
+        _ = store.applySummary(SessionSummary(from: otherBusy))
+
+        #expect(store.listProjectionSessions.map(\.id) == ["other"])
+        #expect(store.session(id: "mcp-proof") == nil)
+    }
+
+    @Test func recentWorkspaceSummaryProjectionKeepsWorkingRowsTheSnapshotCannotList() {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        let now = Date(timeIntervalSince1970: 1_700_100_000)
+        // Started after the refresh began, and in a workspace the catalog does not hold yet.
+        store.upsert(makeTestSession(
+            id: "just-started",
+            workspaceId: "w1",
+            status: .starting,
+            createdAt: now.addingTimeInterval(5),
+            lastActivity: now.addingTimeInterval(5)
+        ))
+        store.upsert(makeTestSession(id: "new-workspace", workspaceId: "w2", status: .busy, lastActivity: now))
+
+        store.applyRecentWorkspaceSummaryProjection(
+            workspaceIds: Set(["w1"]),
+            summaries: [],
+            requestStartedAt: now
+        )
+
+        #expect(store.session(id: "just-started")?.status == .starting)
+        #expect(store.session(id: "new-workspace")?.status == .busy)
+    }
+
+    @Test func unrelatedUpdatesDoNotResurrectPrunedArchiveSessionIntoListProjection() {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        let now = Date(timeIntervalSince1970: 1_700_100_000)
+
+        // Opened from the archive, in a worktree the workspace poll below does not list.
+        var archive = makeTestSession(
+            id: "open-archive",
+            workspaceId: "w1",
+            status: .stopped,
+            createdAt: now.addingTimeInterval(-86_400),
+            lastActivity: now.addingTimeInterval(-86_400)
+        )
+        archive.worktreeId = "wt-archive"
+        let activeA = makeTestSession(
+            id: "active-a",
+            workspaceId: "w1",
+            status: .ready,
+            createdAt: now.addingTimeInterval(-300),
+            lastActivity: now
+        )
+        let activeB = makeTestSession(
+            id: "active-b",
+            workspaceId: "w1",
+            status: .ready,
+            createdAt: now.addingTimeInterval(-200),
+            lastActivity: now
+        )
+        store.upsertMany([archive, activeA, activeB])
+
+        store.applyRecentWorkspaceSummaryProjection(
+            workspaceIds: Set(["w1"]),
+            summaries: [SessionSummary(from: activeA), SessionSummary(from: activeB)],
+            requestStartedAt: now
+        )
+        #expect(store.session(id: "open-archive") != nil)
+        #expect(Set(store.listProjectionSessions.map(\.id)) == Set(["active-a", "active-b"]))
+
+        let activeABusy = makeTestSession(
+            id: "active-a",
+            workspaceId: "w1",
+            status: .busy,
+            createdAt: now.addingTimeInterval(-300),
+            lastActivity: now.addingTimeInterval(10)
+        )
+        _ = store.applySummary(SessionSummary(from: activeABusy))
+        #expect(Set(store.listProjectionSessions.map(\.id)) == Set(["active-a", "active-b"]))
+
+        let activeBBusy = makeTestSession(
+            id: "active-b",
+            workspaceId: "w1",
+            status: .busy,
+            createdAt: now.addingTimeInterval(-200),
+            lastActivity: now.addingTimeInterval(20)
+        )
+        store.applyWorkspaceRecentSnapshot(
+            workspaceId: "w1",
+            worktreeId: WorkspaceWorktree.mainId,
+            summaries: [SessionSummary(from: activeABusy), SessionSummary(from: activeBBusy)],
+            requestStartedAt: now
+        )
+        #expect(Set(store.listProjectionSessions.map(\.id)) == Set(["active-a", "active-b"]))
+
+        store.remove(id: "active-b")
+        #expect(store.listProjectionSessions.map(\.id) == ["active-a"])
+        #expect(store.session(id: "open-archive") != nil)
+    }
+
     @Test func recentWorkspaceSummaryProjectionDropsForeignAndNilWorkspaceRows() {
         let store = SessionStore()
         store.switchServer(to: "srv1")

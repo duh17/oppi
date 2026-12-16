@@ -362,7 +362,7 @@ final class SessionStore {
     /// Returns true only when the backing array was actually mutated.
     @discardableResult
     func upsert(_ session: Session) -> Bool {
-        upsertMerged(session)
+        upsertMerged([session])
     }
 
     /// Cache a session for direct navigation without broadening the cold list projection.
@@ -390,17 +390,7 @@ final class SessionStore {
     /// per response instead of once per returned session.
     @discardableResult
     func upsertMany(_ incoming: [Session]) -> Bool {
-        guard !incoming.isEmpty else { return false }
-
-        var list = sessions
-        var didMutate = false
-        for session in incoming {
-            didMutate = merge(session, into: &list) || didMutate
-        }
-
-        guard didMutate else { return false }
-        setActiveSessionsPreservingListProjection(list)
-        return true
+        upsertMerged(incoming)
     }
 
     /// Apply the cold-lane session list projection from the stream.
@@ -411,7 +401,7 @@ final class SessionStore {
     @discardableResult
     func applySummary(_ summary: SessionSummary) -> Bool {
         let didMutateSession = upsertMerged(
-            summary.session,
+            [summary.session],
             preserveNewerLifecycle: true,
             preserveRicherChangeStats: true
         )
@@ -422,19 +412,11 @@ final class SessionStore {
     /// Insert or update several session summaries as a single store mutation.
     @discardableResult
     func upsertManySummaries(_ summaries: [SessionSummary]) -> Bool {
-        var list = sessions
-        var didMutateSessions = false
-        for summary in summaries {
-            didMutateSessions = merge(
-                summary.session,
-                into: &list,
-                preserveNewerLifecycle: true,
-                preserveRicherChangeStats: true
-            ) || didMutateSessions
-        }
-        if didMutateSessions {
-            setActiveSessionsPreservingListProjection(list)
-        }
+        let didMutateSessions = upsertMerged(
+            summaries.map(\.session),
+            preserveNewerLifecycle: true,
+            preserveRicherChangeStats: true
+        )
         let didMutateAttention = applyListAttentionCounts(from: summaries)
         return didMutateSessions || didMutateAttention
     }
@@ -484,13 +466,24 @@ final class SessionStore {
         let targetWorkspaceIds = workspaceIds.filter { !$0.isEmpty }
         guard !targetWorkspaceIds.isEmpty else { return upsertManySummaries(incomingSummaries) }
 
-        let current = sessions
+        let key = activeServerKey
+        let currentBacking = sessions
         let incomingForWorkspaces = normalizedRecentWorkspaceSessions(
             targetWorkspaceIds: targetWorkspaceIds,
             summaries: incomingSummaries
         )
-        let next = recentWorkspaceSnapshot(
-            current: current,
+        let nextBacking = recentWorkspaceSnapshot(
+            current: currentBacking,
+            targetWorkspaceIds: targetWorkspaceIds,
+            targetWorktreeId: worktreeId,
+            incomingForWorkspaces: incomingForWorkspaces,
+            requestStartedAt: requestStartedAt,
+            preserveRecentWindow: preserveRecentWindow,
+            keepUntargetedRows: true
+        )
+        let currentProjection = listProjectionSessions
+        let nextProjection = recentWorkspaceSnapshot(
+            current: currentProjection,
             targetWorkspaceIds: targetWorkspaceIds,
             targetWorktreeId: worktreeId,
             incomingForWorkspaces: incomingForWorkspaces,
@@ -503,17 +496,24 @@ final class SessionStore {
             replacingWorkspaceIds: targetWorkspaceIds,
             worktreeId: worktreeId
         )
-        guard next != current else { return didMutateAttention }
+        let didMutateBacking = nextBacking != currentBacking
+        let didMutateProjection = listProjectionChanged(from: currentProjection, to: nextProjection)
+        guard didMutateBacking || didMutateProjection else { return didMutateAttention }
 
-        let nextIds = Set(next.map(\.id))
-        let removedIds = Set(current.map(\.id)).subtracting(nextIds)
-        // Leaving the hot list is not a delete. The seen watermark stays, so a
-        // completion from this launch does not turn green again when the row returns.
-        if let activeSessionId, removedIds.contains(activeSessionId) {
-            self.activeSessionId = nil
+        if didMutateBacking {
+            let nextIds = Set(nextBacking.map(\.id))
+            let removedIds = Set(currentBacking.map(\.id)).subtracting(nextIds)
+            // Leaving the hot list is not a delete. The seen watermark stays, so a
+            // completion from this launch does not turn green again when the row returns.
+            if let activeSessionId, removedIds.contains(activeSessionId) {
+                self.activeSessionId = nil
+            }
+            serverSessions[key] = nextBacking
         }
-
-        setActiveSessionsPreservingListProjection(next)
+        if didMutateProjection {
+            serverListProjectionSessions[key] = nextProjection
+        }
+        pruneListAttentionCounts(key: key, keepingSessionIds: Set(nextProjection.map(\.id)))
         return true
     }
 
@@ -521,7 +521,10 @@ final class SessionStore {
     ///
     /// Home refreshes own the cold list projection, not every cached session in
     /// the backing store. Missing rows leave workspace lists, while direct
-    /// navigation/cache-only sessions stay available for the active chat.
+    /// navigation/cache-only sessions stay available for the active chat. The
+    /// snapshot lists every session that is not stopped, so a working row it omits
+    /// is gone (deleted or stopped while this device was not listening): it leaves
+    /// the backing store too, where it would read Working for good.
     @discardableResult
     func applyRecentWorkspaceSummaryProjection(
         workspaceIds: Set<String>,
@@ -535,8 +538,20 @@ final class SessionStore {
             targetWorkspaceIds: targetWorkspaceIds,
             summaries: incomingSummaries
         )
+        let incomingIds = Set(incomingForWorkspaces.map(\.id))
         var backing = sessions
-        var didMutateBacking = false
+        let countBeforePrune = backing.count
+        backing.removeAll { existing in
+            isWorkingStatus(existing.status)
+                && !incomingIds.contains(existing.id)
+                && recentSnapshotCovers(existing, workspaceIds: targetWorkspaceIds, worktreeId: nil)
+                && !shouldPreserveMissingWorkspaceRecentRow(
+                    existing,
+                    requestStartedAt: requestStartedAt,
+                    preserveRecentWindow: preserveRecentWindow
+                )
+        }
+        var didMutateBacking = backing.count != countBeforePrune
         for session in incomingForWorkspaces {
             didMutateBacking = merge(
                 session,
@@ -722,19 +737,44 @@ final class SessionStore {
         return true
     }
 
+    /// Merges `incoming` into the backing store and copies the rows that changed into the list
+    /// projection, adding any it lacks. Only those: a row the projection left out (a home
+    /// refresh, `cacheSessionForNavigation`) returns when its own update changes it, never with
+    /// another session's, so a session deleted while this device was not listening stays off
+    /// the lists.
     private func upsertMerged(
-        _ session: Session,
+        _ incoming: [Session],
         preserveNewerLifecycle: Bool = false,
         preserveRicherChangeStats: Bool = false
     ) -> Bool {
-        var list = sessions
-        guard merge(
+        let key = activeServerKey
+        var backing = serverSessions[key] ?? []
+        var changedIds: Set<String> = []
+        for session in incoming where merge(
             session,
-            into: &list,
+            into: &backing,
             preserveNewerLifecycle: preserveNewerLifecycle,
             preserveRicherChangeStats: preserveRicherChangeStats
-        ) else { return false }
-        setActiveSessionsPreservingListProjection(list)
+        ) {
+            changedIds.insert(session.id)
+        }
+        guard !changedIds.isEmpty else { return false }
+        serverSessions[key] = backing
+
+        var projection = serverListProjectionSessions[key] ?? []
+        var listChanged = false
+        var added: [Session] = []
+        for row in backing where changedIds.contains(row.id) {
+            if let index = projection.firstIndex(where: { $0.id == row.id }) {
+                listChanged = listChanged || SessionSummary(from: projection[index]) != SessionSummary(from: row)
+                projection[index] = row
+            } else {
+                added.append(row)
+            }
+        }
+        guard listChanged || !added.isEmpty else { return true }
+        projection.insert(contentsOf: added, at: 0)
+        serverListProjectionSessions[key] = projection
         return true
     }
 
@@ -805,15 +845,6 @@ final class SessionStore {
         pruneListAttentionCounts(key: key, keepingSessionIds: Set(list.map(\.id)))
     }
 
-    private func setActiveSessionsPreservingListProjection(_ list: [Session]) {
-        let key = activeServerKey
-        serverSessions[key] = list
-        if listProjectionChanged(key: key, newSessions: list) {
-            serverListProjectionSessions[key] = list
-        }
-        pruneListAttentionCounts(key: key, keepingSessionIds: Set(list.map(\.id)))
-    }
-
     @discardableResult
     private func pruneListAttentionCounts(key: String, keepingSessionIds ids: Set<String>) -> Bool {
         guard let current = serverListAttentionCounts[key] else { return false }
@@ -827,8 +858,7 @@ final class SessionStore {
         return true
     }
 
-    private func listProjectionChanged(key: String, newSessions: [Session]) -> Bool {
-        let current = serverListProjectionSessions[key] ?? []
+    private func listProjectionChanged(from current: [Session], to newSessions: [Session]) -> Bool {
         guard current.count == newSessions.count else { return true }
         let currentSummaries = current.map { SessionSummary(from: $0) }
         let newSummaries = newSessions.map { SessionSummary(from: $0) }
@@ -974,11 +1004,25 @@ final class SessionStore {
     func remove(id: String) {
         markDeletedSessionTombstone(id)
 
-        var list = sessions
-        list.removeAll { $0.id == id }
-        sessions = list
         let key = activeServerKey
+        if var currentSessions = serverSessions[key] {
+            let countBefore = currentSessions.count
+            currentSessions.removeAll { $0.id == id }
+            if currentSessions.count != countBefore {
+                serverSessions[key] = currentSessions
+            }
+        }
+        if var currentProjection = serverListProjectionSessions[key] {
+            let countBefore = currentProjection.count
+            currentProjection.removeAll { $0.id == id }
+            if currentProjection.count != countBefore {
+                serverListProjectionSessions[key] = currentProjection
+            }
+        }
         serverListAttentionCounts[key]?.removeValue(forKey: id)
+        if serverListAttentionCounts[key]?.isEmpty == true {
+            serverListAttentionCounts.removeValue(forKey: key)
+        }
         serverSeenLedgers[key]?.forget(id)
         if let activeServerId, let ledger = serverSeenLedgers[key] {
             seenStorage?.save(ledger, serverId: activeServerId)
