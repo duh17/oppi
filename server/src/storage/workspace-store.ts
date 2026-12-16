@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -36,7 +37,11 @@ import {
   parseSandboxConfig,
   validateWorkspaceWrite,
 } from "../settings/registry.js";
-import { defaultHostWorkspaceFolder, defaultSandboxHostMount } from "../workspace-folder.js";
+import {
+  defaultHostFolderSlug,
+  defaultHostWorkspaceFolder,
+  legacySandboxHostMount,
+} from "../workspace-folder.js";
 import { type AtomicWriteStep, writeFileAtomic } from "./atomic-file.js";
 import type { ConfigStore } from "./config-store.js";
 
@@ -246,11 +251,11 @@ export class WorkspaceStore {
 
   /**
    * The folder to store for a create or update: the owner's choice, else Oppi's default
-   * (`~/sandbox/<slug>` for a sandbox, which appears at session start; `<dataDir>/workspaces/<slug>`
-   * for host, created here). Never `~` itself: longest-prefix cwd matching would let such a
-   * workspace claim every session under home.
+   * (`~/sandbox/<slug>` for a sandbox, `<dataDir>/workspaces/<slug>` for host — both created
+   * here). Never `~` itself: longest-prefix cwd matching would let such a workspace claim every
+   * session under home.
    *
-   * A host default is only ever a folder this call created: the mkdir is exclusive, and a path
+   * A default folder is only ever one this call created: the mkdir is exclusive, and a path
    * that exists (a leftover, a planted symlink or directory, a race) is taken, never adopted.
    * The one exception is the folder `current` already stores for this workspace, which is reused
    * after an `lstat` that refuses a symlink. So a deleted workspace's leftover folder is never
@@ -266,16 +271,16 @@ export class WorkspaceStore {
     if (chosen) {
       return { hostMount: chosen };
     }
-    if (workspace.runtime === "sandbox") {
-      return { hostMount: defaultSandboxHostMount(workspace) };
-    }
 
-    const workspacesDir = this.configStore.getWorkspacesDir();
-    mkdirSync(workspacesDir, { recursive: true, mode: 0o700 });
+    const isSandbox = workspace.runtime === "sandbox";
+    const parentDir = isSandbox
+      ? resolveHostPath("~/sandbox")
+      : this.configStore.getWorkspacesDir();
+    mkdirSync(parentDir, { recursive: true, mode: 0o700 });
     const owned = this.ownedHostFolders(workspace.id);
     const own = current ? resolveHostPath(current) : undefined;
     let created = false;
-    const hostMount = defaultHostWorkspaceFolder(workspacesDir, workspace, (path) => {
+    const claimedPath = defaultHostWorkspaceFolder(parentDir, workspace, (path) => {
       if (owned.has(path)) return false;
       if (path === own && pathEntryExists(path)) {
         ensureOwnerOnlyRealDirectory(path, `Workspace folder is not a real directory: ${path}`);
@@ -292,12 +297,13 @@ export class WorkspaceStore {
       created = true;
       return true;
     });
+    const hostMount = isSandbox ? `~/sandbox/${basename(claimedPath)}` : claimedPath;
     return {
       hostMount,
       undo: created
         ? () => {
             try {
-              rmdirSync(hostMount);
+              rmdirSync(claimedPath);
             } catch {
               // Not empty or already gone: nothing of ours to remove.
             }
@@ -316,6 +322,26 @@ export class WorkspaceStore {
       }
     }
     return owned;
+  }
+
+  /**
+   * The folder old builds created on demand for an empty sandbox workspace
+   * (`~/sandbox/<untruncated slug>`), when it is a real directory owned by this user that no
+   * other record stores. A symlink, a file or another workspace's folder is never adopted.
+   */
+  private adoptLegacySandboxFolder(workspace: Pick<Workspace, "id" | "name">): string | undefined {
+    const hostMount = legacySandboxHostMount(workspace);
+    const path = resolveHostPath(hostMount);
+    if (this.ownedHostFolders(workspace.id).has(path)) return undefined;
+    try {
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
+      const uid = process.getuid?.();
+      if (uid === undefined || stat.uid !== uid) return undefined;
+      return hostMount;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -373,7 +399,8 @@ export class WorkspaceStore {
    * them throw, so an out-of-server reader cannot silently drop or rewrite it.
    */
   migrateMissingHostMounts(): void {
-    const pending = this.readWorkspaceRecords()
+    const records = this.readWorkspaceRecords();
+    const pending = records
       .filter(({ raw }) => needsHostMountFill(raw))
       .sort(
         (a, b) =>
@@ -390,6 +417,64 @@ export class WorkspaceStore {
         );
       }
     }
+    for (const { path, raw } of records) {
+      try {
+        this.ensureDefaultSandboxFolder(raw);
+      } catch (error) {
+        // Best-effort repair: one folder that cannot be made must never stop the server.
+        log.error("workspace_store.sandbox_folder_migration.failed", {
+          workspaceFilePath: path,
+          error: safeErrorMessage(error),
+        });
+      }
+    }
+  }
+
+  /** True when a sandbox record stores one of the default `~/sandbox/...` folder forms. */
+  private isDefaultSandboxHostMount(
+    hostMount: string,
+    workspace: Pick<Workspace, "id" | "name">,
+  ): boolean {
+    const stored = resolveHostPath(hostMount);
+    const slug = defaultHostFolderSlug(workspace);
+    return [
+      legacySandboxHostMount(workspace),
+      `~/sandbox/${slug}`,
+      `~/sandbox/${slug}-${workspace.id}`,
+    ].some((candidate) => resolveHostPath(candidate) === stored);
+  }
+
+  /**
+   * Startup repair for empty sandbox workspaces created on builds that stored a default folder
+   * but never made it: create the missing default folder owner-only, one level under ~/sandbox.
+   * The parent is made the same way the create path makes it (following a user symlink and never
+   * changing an existing parent's mode); only the leaf is created exclusively and checked, and
+   * only a leaf created here gets 0700.
+   */
+  private ensureDefaultSandboxFolder(raw: Record<string, unknown>): void {
+    if (raw.runtime !== "sandbox") return;
+    const hostMount = normalizeHostMount(raw.hostMount);
+    if (!hostMount) return;
+    const workspace = {
+      id: String(raw.id),
+      name: typeof raw.name === "string" ? raw.name : "",
+    };
+    if (!this.isDefaultSandboxHostMount(hostMount, workspace)) return;
+    const folder = resolveHostPath(hostMount);
+    const parent = resolveHostPath("~/sandbox");
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    let created = false;
+    try {
+      mkdirSync(folder, { mode: 0o700 });
+      created = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") throw error;
+    }
+    const stat = lstatSync(folder);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Workspace folder is not a real directory: ${folder}`);
+    }
+    if (created) chmodSync(folder, 0o700);
   }
 
   private fillMissingFields(path: string): void {
@@ -404,15 +489,22 @@ export class WorkspaceStore {
             return undefined;
           }
           const runtime = isRuntimeMode(parsed.runtime) ? parsed.runtime : "host";
+          const workspace = {
+            id: String(parsed.id),
+            name: typeof parsed.name === "string" ? parsed.name : "",
+            runtime,
+          };
           const filled: Record<string, unknown> = { runtime };
           if (!normalizeHostMount(parsed.hostMount)) {
-            const folder = this.chooseHostMount(undefined, {
-              id: String(parsed.id),
-              name: typeof parsed.name === "string" ? parsed.name : "",
-              runtime,
-            });
-            undo = folder.undo;
-            filled.hostMount = folder.hostMount;
+            const legacy =
+              runtime === "sandbox" ? this.adoptLegacySandboxFolder(workspace) : undefined;
+            if (legacy) {
+              filled.hostMount = legacy;
+            } else {
+              const folder = this.chooseHostMount(undefined, workspace);
+              undo = folder.undo;
+              filled.hostMount = folder.hostMount;
+            }
           }
           return Buffer.from(JSON.stringify({ ...parsed, ...filled }, null, 2));
         },

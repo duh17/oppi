@@ -5,14 +5,33 @@
  * sandbox tool wiring path using a mocked Gondolin VM.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { createRouteHelpers } from "../src/routes/http.js";
+import { createSessionRoutes } from "../src/routes/sessions.js";
+import type { RouteContext } from "../src/routes/types.js";
+import { createWorkspaceRoutes } from "../src/routes/workspaces.js";
 import { Storage } from "../src/storage.js";
 import { ConfigStore } from "../src/storage/config-store.js";
 import type { AtomicWriteStep } from "../src/storage/atomic-file.js";
 import { WorkspaceStore } from "../src/storage/workspace-store.js";
-import type { Workspace, CreateWorkspaceRequest } from "../src/types.js";
+import type { Workspace, CreateWorkspaceRequest, Session } from "../src/types.js";
+import { normalizeSessionWorktreeId } from "../src/worktrees.js";
+import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 import {
   GondolinManager,
   type VmFactory,
@@ -30,10 +49,22 @@ import {
 // ─── Helpers ───
 
 let dataDir: string;
+let isolatedHome: string;
+let previousHome: string | undefined;
 
 function createTempStorage(): Storage {
   dataDir = mkdtempSync(join(tmpdir(), "sandbox-test-"));
+  isolatedHome = mkdtempSync(join(tmpdir(), "sandbox-home-"));
+  previousHome = process.env.HOME;
+  process.env.HOME = isolatedHome;
   return new Storage(dataDir);
+}
+
+function cleanupTempStorage(): void {
+  if (previousHome === undefined) delete process.env.HOME;
+  else process.env.HOME = previousHome;
+  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(isolatedHome, { recursive: true, force: true });
 }
 
 function createMockProcess(
@@ -96,7 +127,7 @@ describe("Sandbox workspace CRUD", () => {
   });
 
   afterEach(() => {
-    rmSync(dataDir, { recursive: true, force: true });
+    cleanupTempStorage();
   });
 
   it("creates workspace with runtime=sandbox", () => {
@@ -245,21 +276,150 @@ describe("Sandbox empty-folder hostMount persistence", () => {
   });
 
   afterEach(() => {
-    rmSync(dataDir, { recursive: true, force: true });
+    cleanupTempStorage();
   });
 
-  it("persists ~/sandbox/<slug> when creating a sandbox workspace with an empty folder", () => {
+  it("persists and creates ~/sandbox/<slug> when creating a sandbox workspace with an empty folder", () => {
     const ws = storage.createWorkspace({
       name: "Empty Sandbox",
       runtime: "sandbox",
     } as CreateWorkspaceRequest);
 
     expect(ws.hostMount).toBe("~/sandbox/empty-sandbox");
+    expect(statSync(join(isolatedHome, "sandbox", "empty-sandbox")).isDirectory()).toBe(true);
     const raw = JSON.parse(readFileSync(workspaceFilePath(ws.id), "utf-8")) as {
       hostMount?: string;
     };
     expect(raw.hostMount).toBe("~/sandbox/empty-sandbox");
     expect(storage.getWorkspace(ws.id)?.hostMount).toBe("~/sandbox/empty-sandbox");
+  });
+
+  it("creates ~/sandbox/<slug> through POST /workspaces so the first session resolves main without Unknown worktree", async () => {
+    const helpers = createRouteHelpers();
+    const workspaceDispatch = createWorkspaceRoutes(
+      { storage } as unknown as RouteContext,
+      helpers,
+    );
+
+    const createWsRes = makeResponse();
+    await workspaceDispatch({
+      method: "POST",
+      path: "/workspaces",
+      url: new URL("http://localhost/workspaces"),
+      req: makeRequest({ name: "Fresh Sandbox", runtime: "sandbox" }) as never,
+      res: createWsRes as never,
+    });
+
+    expect(createWsRes.statusCode).toBe(201);
+    const { workspace } = JSON.parse(createWsRes.body) as { workspace: Workspace };
+    expect(workspace.hostMount).toBe("~/sandbox/fresh-sandbox");
+
+    const worktreeSelection = await normalizeSessionWorktreeId(workspace, undefined, { dataDir });
+    expect(worktreeSelection).toEqual({ worktreeId: "main" });
+
+    const createdSession: Session = {
+      id: "sess-sandbox-1",
+      workspaceId: workspace.id,
+      status: "ready",
+      createdAt: 1,
+      lastActivity: 1,
+      messageCount: 0,
+      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      cost: 0,
+    };
+    const startSession = vi.fn(async () => createdSession);
+    const sendPrompt = vi.fn(async () => undefined);
+    const sessionDispatch = createSessionRoutes(
+      {
+        storage: {
+          getWorkspace: (id: string) => storage.getWorkspace(id),
+          getDataDir: () => storage.getDataDir(),
+          createSession: vi.fn(() => createdSession),
+          saveSession: vi.fn((updated: Session) => Object.assign(createdSession, updated)),
+          listSessions: vi.fn(() => []),
+          findSessionByLaunchIdempotencyKey: vi.fn(() => undefined),
+          claimSessionLaunchRecovery: vi.fn(() => undefined),
+        },
+        sessions: {
+          mobileRenderer: new MobileRendererRegistry(),
+          durableSessionsAvailable: () => false,
+          startSession,
+          sendPrompt,
+        },
+        sessionRuntimes: {
+          getActiveSessionIds: vi.fn(() => new Set()),
+          getActiveSession: vi.fn(() => undefined),
+          getPendingUIRequestMessages: vi.fn(() => []),
+        },
+        gate: { getPendingForUser: vi.fn(() => []) },
+        ensureSessionContextWindow: vi.fn((s: unknown) => s),
+      } as unknown as RouteContext,
+      helpers,
+    );
+
+    const createSessionRes = makeResponse();
+    await sessionDispatch({
+      method: "POST",
+      path: `/workspaces/${workspace.id}/sessions`,
+      url: new URL(`http://localhost/workspaces/${workspace.id}/sessions`),
+      req: makeRequest({ prompt: "hello sandbox" }) as never,
+      res: createSessionRes as never,
+    });
+
+    expect(createSessionRes.statusCode).toBe(201);
+    const body = JSON.parse(createSessionRes.body) as { session: Session };
+    expect(body.session.worktreeId).toBe("main");
+    expect(startSession).toHaveBeenCalledTimes(1);
+    expect(statSync(join(isolatedHome, "sandbox", "fresh-sandbox")).isDirectory()).toBe(true);
+  });
+
+  it("adds the workspace id when another sandbox workspace or leftover folder already occupies ~/sandbox/<slug>", () => {
+    const first = storage.createWorkspace({ name: "Same Box", runtime: "sandbox" });
+    const second = storage.createWorkspace({ name: "Same Box", runtime: "sandbox" });
+    expect(first.hostMount).toBe("~/sandbox/same-box");
+    expect(second.hostMount).toBe(`~/sandbox/same-box-${second.id}`);
+    expect(statSync(join(isolatedHome, "sandbox", "same-box")).isDirectory()).toBe(true);
+    expect(statSync(join(isolatedHome, "sandbox", `same-box-${second.id}`)).isDirectory()).toBe(
+      true,
+    );
+
+    writeFileSync(join(isolatedHome, "sandbox", "same-box", "keep.txt"), "precious");
+    storage.deleteWorkspace(first.id);
+    const third = storage.createWorkspace({ name: "Same Box", runtime: "sandbox" });
+    expect(third.hostMount).toBe(`~/sandbox/same-box-${third.id}`);
+    expect(readdirSync(join(isolatedHome, "sandbox", `same-box-${third.id}`))).toEqual([]);
+    expect(readFileSync(join(isolatedHome, "sandbox", "same-box", "keep.txt"), "utf-8")).toBe(
+      "precious",
+    );
+  });
+
+  it("never adopts a symlink planted at ~/sandbox/<slug>", () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "sandbox-elsewhere-"));
+    try {
+      mkdirSync(join(isolatedHome, "sandbox"), { recursive: true });
+      symlinkSync(elsewhere, join(isolatedHome, "sandbox", "planted-box"));
+
+      const ws = storage.createWorkspace({ name: "Planted Box", runtime: "sandbox" });
+
+      expect(ws.hostMount).toBe(`~/sandbox/planted-box-${ws.id}`);
+      expect(lstatSync(join(isolatedHome, "sandbox", `planted-box-${ws.id}`)).isDirectory()).toBe(
+        true,
+      );
+      expect(readdirSync(elsewhere)).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps its own ~/sandbox/<slug> folder when an update clears hostMount", () => {
+    const ws = storage.createWorkspace({ name: "Keep Box", runtime: "sandbox" });
+    const folder = join(isolatedHome, "sandbox", "keep-box");
+    writeFileSync(join(folder, "work.txt"), "work");
+
+    const cleared = storage.updateWorkspace(ws.id, { hostMount: null });
+
+    expect(cleared?.hostMount).toBe("~/sandbox/keep-box");
+    expect(readFileSync(join(folder, "work.txt"), "utf-8")).toBe("work");
   });
 
   it("keeps the persisted folder when the sandbox workspace is renamed", () => {
@@ -352,6 +512,184 @@ describe("Sandbox empty-folder hostMount persistence", () => {
     });
   });
 
+  function writeLegacySandboxRecord(name: string): { id: string; path: string } {
+    const ws = storage.createWorkspace({ name, runtime: "host" } as CreateWorkspaceRequest);
+    const path = workspaceFilePath(ws.id);
+    const raw = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+    raw.runtime = "sandbox";
+    delete raw.hostMount;
+    writeFileSync(path, JSON.stringify(raw, null, 2));
+    return { id: ws.id, path };
+  }
+
+  it.each([
+    { name: "Legacy Box", slug: "legacy-box" },
+    { name: `Legacy ${"a".repeat(70)}`, slug: `legacy-${"a".repeat(70)}` },
+  ])(
+    "adopts the legacy ~/sandbox/<untruncated slug> folder holding work: $slug",
+    ({ name, slug }) => {
+      const { id, path: recordPath } = writeLegacySandboxRecord(name);
+      const folder = join(isolatedHome, "sandbox", slug);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "keep.txt"), "legacy work");
+
+      const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+      expect(migrated.getWorkspace(id)?.hostMount).toBe(`~/sandbox/${slug}`);
+      expect(JSON.parse(readFileSync(recordPath, "utf-8"))).toMatchObject({
+        hostMount: `~/sandbox/${slug}`,
+      });
+      expect(readFileSync(join(folder, "keep.txt"), "utf-8")).toBe("legacy work");
+    },
+  );
+
+  it("does not adopt a legacy folder another workspace records", () => {
+    const { id } = writeLegacySandboxRecord("Shared Box");
+    const owner = storage.createWorkspace({
+      name: "Owner",
+      runtime: "sandbox",
+      hostMount: "~/sandbox/shared-box",
+    } as CreateWorkspaceRequest);
+    const folder = join(isolatedHome, "sandbox", "shared-box");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "keep.txt"), "owned");
+
+    const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+    expect(owner.hostMount).toBe("~/sandbox/shared-box");
+    expect(migrated.getWorkspace(id)?.hostMount).toBe(`~/sandbox/shared-box-${id}`);
+    expect(readFileSync(join(folder, "keep.txt"), "utf-8")).toBe("owned");
+  });
+
+  it("never adopts a symlink planted at the legacy sandbox path", () => {
+    const { id } = writeLegacySandboxRecord("Symlink Box");
+    const elsewhere = mkdtempSync(join(tmpdir(), "sandbox-legacy-link-"));
+    try {
+      mkdirSync(join(isolatedHome, "sandbox"), { recursive: true });
+      const link = join(isolatedHome, "sandbox", "symlink-box");
+      symlinkSync(elsewhere, link);
+
+      const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+      expect(migrated.getWorkspace(id)?.hostMount).toBe(`~/sandbox/symlink-box-${id}`);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(readdirSync(elsewhere)).toEqual([]);
+      expect(statSync(join(isolatedHome, "sandbox", `symlink-box-${id}`)).isDirectory()).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("recreates a missing default ~/sandbox folder stored by a 63-65 sandbox record, owner-only", () => {
+    const ws = storage.createWorkspace({ name: "Missing Default", runtime: "sandbox" });
+    const folder = join(isolatedHome, "sandbox", "missing-default");
+    rmSync(join(isolatedHome, "sandbox"), { recursive: true, force: true });
+
+    const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+    expect(migrated.getWorkspace(ws.id)?.hostMount).toBe("~/sandbox/missing-default");
+    expect(lstatSync(folder).isDirectory()).toBe(true);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(statSync(join(isolatedHome, "sandbox")).mode & 0o777).toBe(0o700);
+  });
+
+  it("recreates a missing legacy untruncated default folder stored by a 63-65 record", () => {
+    const slug = `old-${"b".repeat(70)}`;
+    const ws = storage.createWorkspace({ name: `Old ${"b".repeat(70)}`, runtime: "host" });
+    const recordPath = workspaceFilePath(ws.id);
+    const raw = JSON.parse(readFileSync(recordPath, "utf-8")) as Record<string, unknown>;
+    raw.runtime = "sandbox";
+    raw.hostMount = `~/sandbox/${slug}`;
+    writeFileSync(recordPath, JSON.stringify(raw, null, 2));
+
+    const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+    expect(migrated.getWorkspace(ws.id)?.hostMount).toBe(`~/sandbox/${slug}`);
+    expect(lstatSync(join(isolatedHome, "sandbox", slug)).isDirectory()).toBe(true);
+    expect(statSync(join(isolatedHome, "sandbox", slug)).mode & 0o777).toBe(0o700);
+  });
+
+  it("starts with ~/sandbox symlinked to a folder, creating the missing workspace folder inside it", () => {
+    const ws = storage.createWorkspace({ name: "Linked Default", runtime: "sandbox" });
+    const target = mkdtempSync(join(tmpdir(), "sandbox-link-target-"));
+    try {
+      chmodSync(target, 0o755);
+      rmSync(join(isolatedHome, "sandbox"), { recursive: true, force: true });
+      const link = join(isolatedHome, "sandbox");
+      symlinkSync(target, link);
+      const linkMode = lstatSync(link).mode & 0o777;
+
+      const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+      expect(migrated.getWorkspace(ws.id)?.hostMount).toBe("~/sandbox/linked-default");
+      const folder = join(target, "linked-default");
+      expect(lstatSync(folder).isSymbolicLink()).toBe(false);
+      expect(statSync(folder).isDirectory()).toBe(true);
+      expect(statSync(folder).mode & 0o777).toBe(0o700);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(lstatSync(link).mode & 0o777).toBe(linkMode);
+      expect(statSync(target).mode & 0o777).toBe(0o755);
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  it("logs and skips a default folder that cannot be created, still repairing others and starting", () => {
+    const blocked = storage.createWorkspace({ name: "Blocked Default", runtime: "sandbox" });
+    const healthy = storage.createWorkspace({ name: "Healthy Default", runtime: "sandbox" });
+    const blockedFolder = join(isolatedHome, "sandbox", "blocked-default");
+    rmSync(blockedFolder, { recursive: true, force: true });
+    writeFileSync(blockedFolder, "not a folder");
+    rmSync(join(isolatedHome, "sandbox", "healthy-default"), { recursive: true, force: true });
+
+    const writes: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(((
+      chunk: string | Uint8Array,
+    ) => {
+      writes.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+      expect(migrated.getWorkspace(blocked.id)?.hostMount).toBe("~/sandbox/blocked-default");
+      expect(readFileSync(blockedFolder, "utf-8")).toBe("not a folder");
+      expect(statSync(join(isolatedHome, "sandbox", "healthy-default")).isDirectory()).toBe(true);
+      expect(statSync(join(isolatedHome, "sandbox", "healthy-default")).mode & 0o777).toBe(
+        0o700,
+      );
+
+      const failedLogs = writes
+        .join("")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((entry) => entry.event === "workspace_store.sandbox_folder_migration.failed");
+      expect(failedLogs).toHaveLength(1);
+      expect(failedLogs[0]).toMatchObject({
+        level: "error",
+        workspaceFilePath: workspaceFilePath(blocked.id),
+      });
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it("does not recreate a missing custom folder under ~/sandbox", () => {
+    const ws = storage.createWorkspace({
+      name: "Custom Sandbox",
+      runtime: "sandbox",
+      hostMount: "~/sandbox/elsewhere",
+    } as CreateWorkspaceRequest);
+    rmSync(join(isolatedHome, "sandbox"), { recursive: true, force: true });
+
+    const migrated = new Storage(dataDir, { migrateWorkspaceFolders: true });
+
+    expect(migrated.getWorkspace(ws.id)?.hostMount).toBe("~/sandbox/elsewhere");
+    expect(existsSync(join(isolatedHome, "sandbox", "elsewhere"))).toBe(false);
+  });
+
   it.each(["after_temp_write", "after_temp_fsync", "before_rename", "after_rename"] as const)(
     "preserves the original sandbox workspace file after a %s hostMount fill failure",
     (faultPhase) => {
@@ -377,6 +715,7 @@ describe("Sandbox empty-folder hostMount persistence", () => {
 
       expect(() => faulty.migrateMissingHostMounts()).toThrow(`injected ${faultPhase}`);
       expect(readFileSync(path, "utf-8")).toBe(original);
+      expect(existsSync(join(isolatedHome, "sandbox", "atomic-fill"))).toBe(false);
       expect(
         readdirSync(configStore.getWorkspacesDir()).filter((name) => name.endsWith(".tmp")),
       ).toEqual([]);
