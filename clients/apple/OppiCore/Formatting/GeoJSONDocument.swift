@@ -1,68 +1,25 @@
 import Foundation
 
-/// Routes GeoJSON/TopoJSON into the map/source document viewer without rewriting bytes.
+/// Routes a geo format into the map/source document viewer without rewriting
+/// bytes: the source as written, and the GeoJSON its adapter reads it as.
 struct GeoJSONViewerPlan: Equatable, Sendable {
-    /// A geo row the map reads: a raw value is its row's `FormatID`.
-    enum Kind: String, Equatable, Sendable {
-        case geojson
-        case topojson
-
-        var fileKind: FileKind {
-            switch self {
-            case .geojson: .geojson
-            case .topojson: .topojson
-            }
-        }
-
-        /// The kind that reads `format`; nil for a format the map cannot read.
-        init?(format: FormatID) {
-            self.init(rawValue: format.rawValue)
-        }
-    }
-
-    let kind: Kind
+    let format: FormatID
     let source: String
     /// FeatureCollection / GeoJSON bytes for `MKGeoJSONDecoder`. Nil on failure.
     let geoJSONData: Data?
     let failureReason: String?
 
-    /// `text` read as `kind`. The caller knows the kind: from the file's
-    /// `FileKind` (extension or JSON sniff) or from the fence's language.
-    static func parsing(_ text: String, as kind: Kind) -> GeoJSONViewerPlan {
-        switch kind {
-        case .geojson:
-            guard let data = text.data(using: .utf8),
-                  (try? JSONSerialization.jsonObject(with: data)) != nil else {
-                return GeoJSONViewerPlan(
-                    kind: kind,
-                    source: text,
-                    geoJSONData: nil,
-                    failureReason: "Invalid JSON"
-                )
-            }
-            return GeoJSONViewerPlan(
-                kind: kind,
-                source: text,
-                geoJSONData: data,
-                failureReason: nil
-            )
-        case .topojson:
-            switch TopoJSON.convertToGeoJSONFeatureCollection(text) {
-            case .success(let data):
-                return GeoJSONViewerPlan(
-                    kind: kind,
-                    source: text,
-                    geoJSONData: data,
-                    failureReason: nil
-                )
-            case .failure(let error):
-                return GeoJSONViewerPlan(
-                    kind: kind,
-                    source: text,
-                    geoJSONData: nil,
-                    failureReason: error.reason
-                )
-            }
+    /// `text` read as `format` by its `GeoFormatAdapter`. The caller knows the
+    /// format: from the file's row (extension or JSON sniff) or from the
+    /// fence's language, and asks only for a format a map reads.
+    static func parsing(_ text: String, as format: FormatID) -> GeoJSONViewerPlan {
+        guard let adapter = FormatAdapters.geo(for: format) else {
+            preconditionFailure("no map reads \(format)")
+        }
+        do throws(FormatAdapterFailure) {
+            return GeoJSONViewerPlan(format: format, source: text, geoJSONData: try adapter.adapt(text), failureReason: nil)
+        } catch {
+            return GeoJSONViewerPlan(format: format, source: text, geoJSONData: nil, failureReason: error.reason)
         }
     }
 }
@@ -90,8 +47,17 @@ enum GeographicJSONSniffer {
 }
 
 /// TopoJSON → GeoJSON FeatureCollection. No extra package; RFC-style arcs + transform.
-enum TopoJSON {
-    enum ConversionError: Error, Equatable, Sendable {
+enum TopoJSONAdapter: GeoFormatAdapter {
+    static let format = FormatID.topojson
+
+    static func adapt(_ text: String) throws(FormatAdapterFailure) -> Data {
+        switch featureCollection(text) {
+        case .success(let data): return data
+        case .failure(let error): throw FormatAdapterFailure(reason: error.reason)
+        }
+    }
+
+    private enum ConversionError: Error, Equatable, Sendable {
         case invalidJSON
         case notTopology
         case invalidArcs
@@ -121,7 +87,7 @@ enum TopoJSON {
         let translateY: Double
     }
 
-    static func convertToGeoJSONFeatureCollection(_ text: String) -> Result<Data, ConversionError> {
+    private static func featureCollection(_ text: String) -> Result<Data, ConversionError> {
         guard let data = text.data(using: .utf8) else {
             return .failure(.invalidJSON)
         }

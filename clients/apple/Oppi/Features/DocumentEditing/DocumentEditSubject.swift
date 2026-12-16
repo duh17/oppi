@@ -193,13 +193,13 @@ extension DocumentEditSubject {
         }
     }
 
-    /// The type the reader renders the bytes as; nil for a snapshot. A record's
-    /// prompt is Markdown, as the reader shows it.
-    var fileKind: FileKind? {
+    /// The format the reader renders the bytes as; nil for a snapshot. A
+    /// record's prompt is Markdown, as the reader shows it.
+    var format: ContentFormat? {
         switch self {
-        case .file(let file): file.fileKind
-        case .agentInstructions, .schedulePrompt: .markdown
-        case .piFile(let path, _), .oppiFile(let path, _): FileKind.detect(from: path)
+        case .file(let file): ContentFormat(kind: file.fileKind, path: file.path)
+        case .agentInstructions, .schedulePrompt: ContentFormat(row: FileKindTable.row(for: .markdown))
+        case .piFile(let path, _), .oppiFile(let path, _): ContentFormat(path: path)
         case .snapshot: nil
         }
     }

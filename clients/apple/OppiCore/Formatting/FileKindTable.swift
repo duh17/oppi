@@ -46,6 +46,15 @@ enum FileKindTable {
         }
     }
 
+    private static let rowsByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+
+    /// The row of a format id: every id is a row's (both are generated from
+    /// the rows with an `appKind`).
+    static func row(for id: FormatID) -> Row {
+        guard let row = rowsByID[id] else { preconditionFailure("\(id) has no row") }
+        return row
+    }
+
     private static let rowsByFence: [String: Row] = {
         var table: [String: Row] = [:]
         for row in rows {
@@ -102,6 +111,13 @@ struct ContentFormat: Sendable {
 
     init(path: String?, content: String? = nil) {
         self.init(kind: FileKind.detect(from: path, content: content), path: path)
+    }
+
+    /// The format of a row the caller already holds, as a map block holds its
+    /// linked row.
+    init(row: FileKindTable.Row) {
+        kind = row.kind
+        self.row = row
     }
 
     /// The format of a file whose kind is already detected (`FileKind.detect`

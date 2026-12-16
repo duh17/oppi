@@ -248,7 +248,7 @@ struct FileKindTableTests {
     }
 
     /// A block draws as its row's family does: a table row as rows in a grid,
-    /// a geo row as the map that reads its format.
+    /// a geo row as the map of its format, which an adapter reads.
     @Test func everyLinkedRowDrawsAsItsFamily() throws {
         for row in FileKindTable.rows where !row.fences.isEmpty {
             let kind = try #require(MarkdownDataKind(row: row), "\(row.id)")
@@ -256,8 +256,8 @@ struct FileKindTableTests {
             case .table:
                 #expect(kind.presentation == .table, "\(row.id)")
             case .geo:
-                let map = try #require(GeoJSONViewerPlan.Kind(format: row.id), "\(row.id)")
-                #expect(kind.presentation == .map(map), "\(row.id)")
+                #expect(FormatAdapters.geo(for: row.id) != nil, "\(row.id) has no map adapter")
+                #expect(kind.presentation == .map(row.id), "\(row.id)")
             default:
                 Issue.record("\(row.id) is linked in family \(row.family), which draws no block")
             }

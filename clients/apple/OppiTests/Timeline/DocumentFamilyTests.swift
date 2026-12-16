@@ -100,7 +100,7 @@ struct DocumentFamilyTests {
 
         let block = NativeGeoJSONBlockView()
         host.view.addSubview(block)
-        block.applyAsMap(code: topology, kind: .topojson, palette: ThemeRuntimeState.currentPalette())
+        block.applyAsMap(code: topology, format: .topojson, palette: ThemeRuntimeState.currentPalette())
         host.view.layoutIfNeeded()
 
         #expect(block.accessibilityActivate())
@@ -113,7 +113,7 @@ struct DocumentFamilyTests {
         reader.view.layoutIfNeeded()
         let map = try #require(reader.installedBodyViewForTesting as? GeoJSONMapView)
         let plan = GeoJSONViewerPlan.parsing(topology, as: .topojson)
-        #expect(plan.kind == .topojson)
+        #expect(plan.format == .topojson)
         #expect(plan.geoJSONData != nil)
         #expect(map.displays(plan))
         #expect(!map.isUnavailable)

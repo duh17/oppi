@@ -90,7 +90,7 @@ struct GeoJSONDocumentTests {
 
     @Test func invalidJSONSurfacesAFailureReasonInsteadOfABlankMap() {
         let plan = GeoJSONViewerPlan.parsing("{not json", as: .geojson)
-        #expect(plan.kind == .geojson)
+        #expect(plan.format == .geojson)
         #expect(plan.source == "{not json")
         #expect(plan.geoJSONData == nil)
         #expect(plan.failureReason == "Invalid JSON")
@@ -101,13 +101,13 @@ struct GeoJSONDocumentTests {
             #"{"type":"FeatureCollection","features":[]}"#,
             as: .topojson
         )
-        #expect(plan.kind == .topojson)
+        #expect(plan.format == .topojson)
         #expect(plan.geoJSONData == nil)
         #expect(plan.failureReason == "Not a TopoJSON Topology")
     }
 
     @Test func sharedArcPolygonConvertsToClosedGeoJSONRings() throws {
-        let data = try TopoJSON.convertToGeoJSONFeatureCollection(sharedArcTopology).get()
+        let data = try TopoJSONAdapter.adapt(sharedArcTopology)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(root["type"] as? String == "FeatureCollection")
         let features = try #require(root["features"] as? [[String: Any]])
@@ -157,7 +157,7 @@ struct GeoJSONDocumentTests {
           "arcs": [[[0, 0], [2, 0], [0, 4]]]
         }
         """
-        let data = try TopoJSON.convertToGeoJSONFeatureCollection(topology).get()
+        let data = try TopoJSONAdapter.adapt(topology)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let features = try #require(root["features"] as? [[String: Any]])
         let byName = Dictionary(uniqueKeysWithValues: features.map { feature in
@@ -181,7 +181,7 @@ struct GeoJSONDocumentTests {
 
     @Test func viewerPlanConvertsTopoJSONForTheMapDecoder() throws {
         let plan = GeoJSONViewerPlan.parsing(sharedArcTopology, as: .topojson)
-        #expect(plan.kind == .topojson)
+        #expect(plan.format == .topojson)
         #expect(plan.failureReason == nil)
         let data = try #require(plan.geoJSONData)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -207,7 +207,7 @@ struct GeoJSONDocumentTests {
           ]
         }
         """
-        let data = try TopoJSON.convertToGeoJSONFeatureCollection(topology).get()
+        let data = try TopoJSONAdapter.adapt(topology)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let features = try #require(root["features"] as? [[String: Any]])
         #expect(features.count == 1)
@@ -243,7 +243,7 @@ struct GeoJSONDocumentTests {
           "arcs": []
         }
         """
-        let data = try TopoJSON.convertToGeoJSONFeatureCollection(topology).get()
+        let data = try TopoJSONAdapter.adapt(topology)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let features = try #require(root["features"] as? [[String: Any]])
         #expect(features.count == 1)
@@ -269,7 +269,7 @@ struct GeoJSONDocumentTests {
           ]
         }
         """
-        let data = try TopoJSON.convertToGeoJSONFeatureCollection(topology).get()
+        let data = try TopoJSONAdapter.adapt(topology)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let features = try #require(root["features"] as? [[String: Any]])
         let geometry = try #require(features.first?["geometry"] as? [String: Any])

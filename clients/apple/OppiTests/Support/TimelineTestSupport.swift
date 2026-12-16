@@ -926,12 +926,12 @@ extension DocumentFamily {
         return document
     }
 
-    /// The map a block of `kind` opens, read from `filePath` when it names one.
-    static func geoJSON(text: String, filePath: String?, kind: GeoJSONViewerPlan.Kind) -> DocumentFamily {
+    /// The map a block of format `kind` opens, read from `filePath` when it names one.
+    static func geoJSON(text: String, filePath: String?, kind: FormatID) -> DocumentFamily {
         guard let document = DocumentFamily(
             text: text,
             filePath: filePath,
-            format: ContentFormat(kind: kind.fileKind, path: nil)
+            format: ContentFormat(row: FileKindTable.row(for: kind))
         ) else {
             preconditionFailure("\(kind) does not render as a map")
         }

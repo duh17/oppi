@@ -214,7 +214,7 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         mapView.isScrollEnabled = allowsInteraction
         mapView.isZoomEnabled = allowsInteraction
         mapView.accessibilityIdentifier = "geojson.map"
-        mapView.accessibilityLabel = plan.kind.fileKind.displayLabel
+        mapView.accessibilityLabel = FileKindTable.row(for: plan.format).kind.displayLabel
 
         statusView.translatesAutoresizingMaskIntoConstraints = false
         statusView.isHidden = true

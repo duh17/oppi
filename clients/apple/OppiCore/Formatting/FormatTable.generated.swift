@@ -129,3 +129,34 @@ extension FileKindTable {
         Row(.binary, ["bin", "gz", "zip", "tar", "bz2", "xz", "7z", "rar", "dmg", "iso", "img", "car", "nib", "mobileprovision", "p12", "cer", "dylib", "so", "a", "o", "exe", "dll", "woff", "woff2", "ttf", "otf", "eot"], .binary, family: .binary),
     ]
 }
+
+/// The text kinds rows declare with an `appLabel`.
+extension FileKind {
+    static let latex = Self("LaTeX", .text, syntax: .latex)
+    static let orgMode = Self("Org", .text, syntax: .orgMode)
+    static let mermaid = Self("Mermaid", .text, syntax: .mermaid)
+    static let graphviz = Self("Graphviz", .text, syntax: .dot)
+    static let markdown = Self("Markdown", .text)
+    static let html = Self("HTML", .text, syntax: .html)
+    static let csv = Self("CSV", .text)
+    static let tsv = Self("TSV", .text)
+    static let geojson = Self("GeoJSON", .text, syntax: .json)
+    static let topojson = Self("TopoJSON", .text, syntax: .json)
+}
+
+/// The linked rows: data a document draws in place (`ResourceReference.swift`).
+enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
+    case csv
+    case tsv
+    case geojson
+    case topojson
+
+    var format: FormatID {
+        switch self {
+        case .csv: .csv
+        case .tsv: .tsv
+        case .geojson: .geojson
+        case .topojson: .topojson
+        }
+    }
+}

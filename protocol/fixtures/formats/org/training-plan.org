@@ -1,0 +1,16 @@
+#+TITLE: Base block
+#+STARTUP: overview
+
+* Week 1
+** DONE Easy run :run:
+   3 mi at conversation pace.
+** TODO Hill repeats :run:hills:
+   SCHEDULED: <2026-09-03 Thu>
+   - 6 x 90 s uphill
+   - jog down to recover
+* Week 2
+| Day | Session   | Miles |
+|-----+-----------+-------|
+| Mon | Rest      |     0 |
+| Tue | Intervals |     5 |
+| Sat | Long run  |    12 |

@@ -36,7 +36,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private var mapHeightConstraint: NSLayoutConstraint?
     private var unavailableHeightConstraint: NSLayoutConstraint?
     private var currentCode: String?
-    private var currentKind: GeoJSONViewerPlan.Kind = .geojson
+    private var currentFormat: FormatID = .geojson
     private var isShowingMap = false
     /// The embedded file the block shows (`applyAsMap(file:)`), with the
     /// identity it reads through; nil for a fence.
@@ -91,12 +91,12 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// charts use as categories (`VegaLiteChartLoader.linkedColumns`).
     func applyAsMap(
         code: String,
-        kind: GeoJSONViewerPlan.Kind,
+        format: FormatID,
         categories: Set<String> = [],
         palette: ThemePalette
     ) {
         forgetFile()
-        drawMap(code: code, kind: kind, categories: categories)
+        drawMap(code: code, format: format, categories: categories)
     }
 
     /// Shows the map of a file the document embeds: the text last read at
@@ -128,13 +128,13 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             )
             return
         }
-        guard case .map(let kind) = embed.kind.presentation else {
+        guard case .map(let format) = embed.kind.presentation else {
             preconditionFailure("a \(embed.kind) table never draws as a map")
         }
         let draw = { [weak self] (text: String) in
             guard let self else { return }
-            if let stillWidth, self.applyAsStill(code: text, kind: kind, width: stillWidth) { return }
-            self.drawMap(code: text, kind: kind, categories: categories)
+            if let stillWidth, self.applyAsStill(code: text, format: format, width: stillWidth) { return }
+            self.drawMap(code: text, format: format, categories: categories)
         }
         if let text = VegaLiteChartLoader.cachedMap(embed, access: access) {
             draw(text)
@@ -211,11 +211,11 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         removePlaceholder()
     }
 
-    private func drawMap(code: String, kind: GeoJSONViewerPlan.Kind, categories: Set<String>) {
+    private func drawMap(code: String, format: FormatID, categories: Set<String>) {
         removePlaceholder()
         currentCode = code
-        currentKind = kind
-        let plan = GeoJSONViewerPlan.parsing(code, as: kind)
+        currentFormat = format
+        let plan = GeoJSONViewerPlan.parsing(code, as: format)
         self.categories = categories
         if let mapView, mapView.displays(plan) {
             showMap(mapView)
@@ -349,13 +349,13 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// which has no tiles to draw off screen. False when no still was prepared
     /// at `width`, so the caller applies the map itself.
     @discardableResult
-    func applyAsStill(code: String, kind: GeoJSONViewerPlan.Kind, width: CGFloat) -> Bool {
-        let plan = GeoJSONViewerPlan.parsing(code, as: kind)
+    func applyAsStill(code: String, format: FormatID, width: CGFloat) -> Bool {
+        let plan = GeoJSONViewerPlan.parsing(code, as: format)
         let size = CGSize(width: width, height: Self.inlineHeight)
         guard width > 0, let image = GeoJSONMapSnapshot.cached(plan: plan, size: size) else { return false }
         removePlaceholder()
         currentCode = code
-        currentKind = kind
+        currentFormat = format
         codeBlockView.isHidden = true
         mapView?.isHidden = true
         isShowingMap = false
@@ -400,7 +400,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         if !isUnavailable {
             isAccessibilityElement = true
             accessibilityIdentifier = "geojson.diagram.open"
-            accessibilityLabel = currentKind.fileKind.displayLabel
+            accessibilityLabel = FileKindTable.row(for: currentFormat).kind.displayLabel
             accessibilityHint = String(localized: "Opens map full screen")
             accessibilityTraits = [.button]
             accessibilityValue = selectionSummary
@@ -464,7 +464,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
               let document = DocumentFamily(
                   text: code,
                   filePath: file?.embed.sourcePath == nil ? file?.embed.filePath : nil,
-                  format: ContentFormat(kind: currentKind.fileKind, path: nil)
+                  format: ContentFormat(row: FileKindTable.row(for: currentFormat))
               ) else { return false }
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
             .document(document),

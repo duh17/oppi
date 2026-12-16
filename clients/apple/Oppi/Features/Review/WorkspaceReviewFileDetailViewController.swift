@@ -10,7 +10,7 @@ enum WorkspaceReviewFileRenderingPolicy {
         if status?.trimmingCharacters(in: .whitespacesAndNewlines) == "D" {
             return .review
         }
-        return FileKind.detect(from: path).previewCategory == .text ? .review : .workspaceFile
+        return RendererRegistry.fileRenderer(for: ContentFormat(path: path)) == nil ? .review : .workspaceFile
     }
 }
 

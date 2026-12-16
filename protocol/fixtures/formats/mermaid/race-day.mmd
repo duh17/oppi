@@ -1,0 +1,7 @@
+flowchart TD
+    wake[Wake 5:00] --> eat[Breakfast]
+    eat --> drive[Drive to start]
+    drive --> warm{Warm-up done?}
+    warm -->|yes| corral[Corral]
+    warm -->|no| jog[Jog 10 min] --> corral
+    corral --> race[Race]

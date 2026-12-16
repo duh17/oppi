@@ -190,7 +190,7 @@ final class DocumentEditOwner {
     func read() async -> ReadResult {
         let generation = generation
         let serverId = serverIdSource()
-        guard subject.fileKind?.previewCategory == .text,
+        guard let format = subject.format, RendererRegistry.fileRenderer(for: format) == nil,
               let backend = backendSource() else {
             reset()
             return .ownRead

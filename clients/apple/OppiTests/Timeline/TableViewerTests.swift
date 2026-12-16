@@ -11,7 +11,7 @@ struct TableViewerTests {
 
     private func makeGrid(rows: Int) throws -> (view: DelimitedTableRenderView, grid: UICollectionView, window: UIWindow) {
         let csv = "alpha,beta,gamma\n" + (1 ... rows).map { "r\($0),v\($0),w\($0)" }.joined(separator: "\n")
-        let plan = try #require(DelimitedTableViewerPlan.opening(path: "t.csv", text: csv))
+        let plan = DelimitedTableViewerPlan.parsing(csv, as: .csv)
         let view = DelimitedTableRenderView(plan: plan, palette: palette)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
         view.frame = window.bounds
@@ -125,7 +125,7 @@ struct TableViewerTests {
     /// A table of the kind a tool report draws: a name, a count, a percentage.
     private func makeCountGrid() throws -> (view: DelimitedTableRenderView, grid: UICollectionView, window: UIWindow) {
         let csv = "tool,calls,err_pct\nbuild,1702,0.5\nlint,9,99.95\ntest,120,0.0"
-        let plan = try #require(DelimitedTableViewerPlan.opening(path: "tools.csv", text: csv))
+        let plan = DelimitedTableViewerPlan.parsing(csv, as: .csv)
         let view = DelimitedTableRenderView(plan: plan, palette: palette)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 520, height: 400))
         view.frame = window.bounds
@@ -237,7 +237,7 @@ struct TableViewerTests {
     /// and a tap that selects nothing. The measures' names are words, and sort.
     @Test func aColumnWithNothingToSortIsNotAButton() throws {
         let csv = "measure,latest\nStart time (mean),03:45 (Nov 30)\nLap pace (min/mi),4:11 (Nov 30)\nDaily steps,83 (Dec 1)\nFlux reading,53 (Dec 1)\nStart spread (SD, min),"
-        let plan = try #require(DelimitedTableViewerPlan.opening(path: "measures.csv", text: csv))
+        let plan = DelimitedTableViewerPlan.parsing(csv, as: .csv)
         let view = DelimitedTableRenderView(plan: plan, palette: palette)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 400))
         view.frame = window.bounds

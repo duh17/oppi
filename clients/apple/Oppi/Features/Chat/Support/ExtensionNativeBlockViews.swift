@@ -849,7 +849,7 @@ final class ExtensionNativeTableBlockView: UIView, ExtensionNativeBlockRendering
             truncatedColumns: false,
             truncatedCells: truncated
         )
-        return DelimitedTableViewerPlan(kind: .csv, source: "", table: table)
+        return DelimitedTableViewerPlan(format: .csv, source: "", table: table)
     }
 }
 

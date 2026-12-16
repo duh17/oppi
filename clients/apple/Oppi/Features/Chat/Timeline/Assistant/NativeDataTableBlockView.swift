@@ -345,7 +345,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             shownTable = table
             let shown = table.count > Self.maxRows ? VegaLiteTable(fields: table.fields, rows: Array(table.rows.prefix(Self.maxRows))) : table
             let plan = DelimitedTableViewerPlan(
-                kind: block.data.kind == .tsv ? .tsv : .csv, source: "", table: Self.grid(shown, totalRows: table.count)
+                format: block.data.kind.format, source: "", table: Self.grid(shown, totalRows: table.count)
             )
             let grid = DelimitedTableRenderView(plan: plan, palette: palette)
             grid.sitsInScrollingPage = true

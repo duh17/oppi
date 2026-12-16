@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 
 /// What a file is, as far as the app decides how to detect, label, and open it.
 ///
-/// Every kind is declared here and found through `FileKindTable`; callers read
+/// Every kind is declared here or, for a text kind a format row names with an
+/// `appLabel`, in `FormatTable.generated.swift`, and found through
+/// `FileKindTable`; callers read
 /// what a kind says about itself (`previewCategory`, `syntaxLanguage`) and never
 /// look at an extension. Kinds compare by value, so `kind == .markdown` names a
 /// kind, not a path suffix.
@@ -19,7 +21,8 @@ struct FileKind: Equatable, Sendable {
     let syntaxLanguage: SyntaxLanguage?
     private let isSourceCode: Bool
 
-    private init(
+    /// For the kinds below and the generated text kinds.
+    init(
         _ displayLabel: String,
         _ previewCategory: FilePreviewCategory,
         syntax: SyntaxLanguage? = nil,
@@ -38,8 +41,6 @@ struct FileKind: Equatable, Sendable {
         Self(language.displayName, .text, syntax: language, isSourceCode: true)
     }
 
-    static let markdown = Self("Markdown", .text)
-    static let html = Self("HTML", .text, syntax: .html)
     static let json = Self("JSON", .text, syntax: .json)
     static let image = Self("Image", .image)
     static let audio = Self("Audio", .audio)
@@ -58,16 +59,6 @@ struct FileKind: Equatable, Sendable {
     static let book = Self("EPUB", .book)
     static let binary = Self("Binary", .binary)
     static let plain = Self("Text", .text)
-
-    // Document renderers: native rendering from spec.
-    static let latex = Self("LaTeX", .text, syntax: .latex)
-    static let orgMode = Self("Org", .text, syntax: .orgMode)
-    static let mermaid = Self("Mermaid", .text, syntax: .mermaid)
-    static let graphviz = Self("Graphviz", .text, syntax: .dot)
-    static let csv = Self("CSV", .text)
-    static let tsv = Self("TSV", .text)
-    static let geojson = Self("GeoJSON", .text, syntax: .json)
-    static let topojson = Self("TopoJSON", .text, syntax: .json)
 
     /// Detect from file path extension (or well-known filenames), with
     /// optional shebang fallback for extensionless scripts.

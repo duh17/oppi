@@ -177,32 +177,10 @@ struct DelimitedTable: Equatable, Sendable {
     }
 }
 
-/// Routes CSV/TSV into the table/source document viewer without rewriting bytes.
+/// Routes a table format into the table/source document viewer without
+/// rewriting bytes: the source as written, and the rows its adapter reads.
 struct DelimitedTableViewerPlan: Equatable, Sendable {
-    /// A table row the grid reads: a raw value is its row's `FormatID`.
-    enum Kind: String, Equatable, Sendable {
-        case csv
-        case tsv
-
-        var separator: Character {
-            switch self {
-            case .csv: ","
-            case .tsv: "\t"
-            }
-        }
-
-        /// The kind that reads `format`; nil for a format the grid cannot read.
-        init?(format: FormatID) {
-            self.init(rawValue: format.rawValue)
-        }
-
-        init?(path: String) {
-            guard let format = ContentFormat(path: path).id else { return nil }
-            self.init(format: format)
-        }
-    }
-
-    let kind: Kind
+    let format: FormatID
     let source: String
     let table: DelimitedTable
 
@@ -221,34 +199,12 @@ struct DelimitedTableViewerPlan: Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    static func opening(
-        path: String,
-        text: String,
-        limits: DelimitedTable.Limits = .display
-    ) -> DelimitedTableViewerPlan? {
-        guard let kind = Kind(path: path) else { return nil }
-        return make(kind: kind, text: text, limits: limits)
-    }
-
-    /// The table of `path`'s format, read as CSV when the path names neither
-    /// table format (a fence or a block's rows have no file of their own).
-    static func resolved(
-        path: String?,
-        text: String,
-        limits: DelimitedTable.Limits = .display
-    ) -> DelimitedTableViewerPlan {
-        make(kind: path.flatMap(Kind.init(path:)) ?? .csv, text: text, limits: limits)
-    }
-
-    private static func make(
-        kind: Kind,
-        text: String,
-        limits: DelimitedTable.Limits
-    ) -> DelimitedTableViewerPlan {
-        DelimitedTableViewerPlan(
-            kind: kind,
-            source: text,
-            table: DelimitedTable.parse(text, separator: kind.separator, limits: limits)
-        )
+    /// `text` read as `format` by its `TableFormatAdapter`. The caller knows
+    /// the format from the document's row, and asks only for one a grid reads.
+    static func parsing(_ text: String, as format: FormatID) -> DelimitedTableViewerPlan {
+        guard let adapter = FormatAdapters.table(for: format) else {
+            preconditionFailure("no grid reads \(format)")
+        }
+        return DelimitedTableViewerPlan(format: format, source: text, table: adapter.adapt(text))
     }
 }

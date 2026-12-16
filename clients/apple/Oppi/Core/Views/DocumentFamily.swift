@@ -107,7 +107,8 @@ protocol NativeDocumentRenderer: ContentRenderer {
     /// Reader-preference family; nil when the rendered view ignores preferences.
     static var readerFamily: FullScreenReaderContentFamily? { get }
     static func sourceToggleTitle(showingSource: Bool) -> String
-    /// Whether it draws `format`, a row of its family, natively.
+    /// Whether it draws `format`, a row of its family, natively: whether an
+    /// adapter reads the format as the family's model (`FormatAdapters`).
     static func renders(_ format: FormatID) -> Bool
 
     /// Content the reader shows when the user toggles to Source.
@@ -163,7 +164,7 @@ extension NativeDocumentRenderer {
     }
 }
 
-/// CSV and TSV, drawn as a table.
+/// A table format, drawn as a grid of the rows its adapter reads.
 enum TableContentRenderer: NativeDocumentRenderer {
     static let kindName = "delimitedTable"
     static let minInlineViewportHeight: CGFloat = 1
@@ -174,7 +175,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
     }
 
     static func renders(_ format: FormatID) -> Bool {
-        DelimitedTableViewerPlan.Kind(format: format) != nil
+        FormatAdapters.table(for: format) != nil
     }
 
     static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
@@ -187,7 +188,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
 
     @MainActor
     static func makeInlineView(of document: DocumentFamily, itemID: String, reusing existing: UIView?) -> UIView? {
-        let plan = DelimitedTableViewerPlan.resolved(path: document.filePath, text: document.text)
+        let plan = plan(of: document)
         if let table = existing as? DelimitedTableRenderView, table.displays(plan) {
             return nil
         }
@@ -202,10 +203,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        let view = DelimitedTableRenderView(
-            plan: DelimitedTableViewerPlan.resolved(path: document.filePath, text: document.text),
-            palette: palette
-        )
+        let view = DelimitedTableRenderView(plan: plan(of: document), palette: palette)
         view.applyReaderPreferences(readerPreferences)
         view.allowsCellDetail = true
         view.bouncesVertically = true
@@ -213,9 +211,13 @@ enum TableContentRenderer: NativeDocumentRenderer {
         view.accessibilityIdentifier = "full-screen.delimited-table.body"
         return view
     }
+
+    private static func plan(of document: DocumentFamily) -> DelimitedTableViewerPlan {
+        DelimitedTableViewerPlan.parsing(document.text, as: document.format)
+    }
 }
 
-/// GeoJSON and TopoJSON, drawn as a map.
+/// A geo format, drawn as a map of the GeoJSON its adapter reads.
 enum GeoContentRenderer: NativeDocumentRenderer {
     static let kindName = "geoJSON"
     static let minInlineViewportHeight: CGFloat = 180
@@ -226,15 +228,26 @@ enum GeoContentRenderer: NativeDocumentRenderer {
     }
 
     static func renders(_ format: FormatID) -> Bool {
-        GeoJSONViewerPlan.Kind(format: format) != nil
+        FormatAdapters.geo(for: format) != nil
     }
 
+    /// The source as its format's language: JSON for GeoJSON and TopoJSON.
     static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
-        .code(content: document.text, language: "json", filePath: document.filePath, startLine: 1)
+        switch sourceLanguage(of: document) {
+        case .json: .code(content: document.text, language: "json", filePath: document.filePath, startLine: 1)
+        case let language: .code(content: document.text, language: language?.displayName, filePath: document.filePath, startLine: 1)
+        }
     }
 
     static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent {
-        .json(document.text, fileName: fileName)
+        switch sourceLanguage(of: document) {
+        case .json: .json(document.text, fileName: fileName)
+        case let language: .code(document.text, language: language?.displayName, fileName: fileName)
+        }
+    }
+
+    private static func sourceLanguage(of document: DocumentFamily) -> SyntaxLanguage? {
+        FileKindTable.row(for: document.format).kind.syntaxLanguage
     }
 
     @MainActor
@@ -261,9 +274,6 @@ enum GeoContentRenderer: NativeDocumentRenderer {
     }
 
     private static func plan(of document: DocumentFamily) -> GeoJSONViewerPlan {
-        guard let kind = GeoJSONViewerPlan.Kind(format: document.format) else {
-            preconditionFailure("a map is built only for a format it renders, not \(document.format)")
-        }
-        return GeoJSONViewerPlan.parsing(document.text, as: kind)
+        GeoJSONViewerPlan.parsing(document.text, as: document.format)
     }
 }

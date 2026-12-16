@@ -1623,11 +1623,11 @@ final class AssistantMarkdownSegmentApplier {
                 mapView.applyAsCode(language: kind.rawValue, code: code, palette: palette, isOpen: true)
                 return
             }
-            guard case .map(let mapKind) = kind.presentation else {
+            guard case .map(let format) = kind.presentation else {
                 preconditionFailure("a \(kind) table never draws as a map")
             }
-            if let stillWidth, mapView.applyAsStill(code: code, kind: mapKind, width: stillWidth) { return }
-            mapView.applyAsMap(code: code, kind: mapKind, categories: categories, palette: palette)
+            if let stillWidth, mapView.applyAsStill(code: code, format: format, width: stillWidth) { return }
+            mapView.applyAsMap(code: code, format: format, categories: categories, palette: palette)
         case .file(let embed):
             mapView.applyAsMap(
                 file: embed,

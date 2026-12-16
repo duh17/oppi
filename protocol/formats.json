@@ -1,5 +1,5 @@
 {
-  "description": "Every file format the server and the app know, one row per format; an extension appears in one row only. Server: `mime` is the content type `server/src/file-serving-policy.ts` serves the extensions as and `sizeClass` its `FileKindClass` (both absent: served as application/octet-stream). App: `appKind` is the `FileKind` the app opens the extensions as and `appMime` what it tells a player or decoder; `webString` paints the file by loading its text into a web view (absent `appKind`: source code by `SyntaxLanguage.detect`, else plain text). `family` names what renders the format, from `families`. `linked` rows draw in place and link with a document's charts by column name; their `fences` are the fence languages, which are `oppi render`'s and `MarkdownDataKind`'s linked languages. `clients/apple/scripts/generate-format-table.ts` writes the app's rows into `FormatTable.generated.swift`; `server/tests/formats.test.ts` fails when that file is stale.",
+  "description": "Every file format the server and the app know, one row per format; an extension appears in one row only. Server: `mime` is the content type `server/src/file-serving-policy.ts` serves the extensions as and `sizeClass` its `FileKindClass` (both absent: served as application/octet-stream). App: `appKind` is the `FileKind` the app opens the extensions as and `appMime` what it tells a player or decoder; a row with `appLabel` declares its `appKind` as a text kind with that label and the `appSyntax` highlighting (one row per kind); `webString` paints the file by loading its text into a web view (absent `appKind`: source code by `SyntaxLanguage.detect`, else plain text). `family` names what renders the format, from `families`. `linked` rows draw in place and link with a document's charts by column name; their `fences` are the fence languages, which are `oppi render`'s and `MarkdownDataKind`'s linked languages. `clients/apple/scripts/generate-format-table.ts` writes the app's rows into `FormatTable.generated.swift`; `server/tests/formats.test.ts` fails when that file is stale. Every row the app renders from its text has a sample under `protocol/fixtures/formats/<id>/`, which Apple `FormatFixtureRenderTests` draws on every surface; a table or geo row also needs the app's `FormatAdapter` for its id.",
   "families": {
     "document": "Text documents and pages the app renders natively: Markdown, Org, LaTeX, PDF, EPUB",
     "diagram": "Diagram sources drawn natively: Mermaid, Graphviz",
@@ -14,17 +14,17 @@
     "binary": "Archives, executables, fonts and other files shown as binary"
   },
   "formats": [
-    { "id": "latex", "extensions": ["tex", "latex"], "family": "document", "appKind": "latex" },
-    { "id": "org", "extensions": ["org"], "family": "document", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "orgMode" },
-    { "id": "mermaid", "extensions": ["mmd", "mermaid"], "family": "diagram", "appKind": "mermaid" },
-    { "id": "graphviz", "extensions": ["dot", "gv"], "family": "diagram", "appKind": "graphviz" },
-    { "id": "markdown", "extensions": ["md", "markdown"], "family": "document", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "markdown" },
+    { "id": "latex", "extensions": ["tex", "latex"], "family": "document", "appKind": "latex", "appLabel": "LaTeX", "appSyntax": "latex" },
+    { "id": "org", "extensions": ["org"], "family": "document", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "orgMode", "appLabel": "Org", "appSyntax": "orgMode" },
+    { "id": "mermaid", "extensions": ["mmd", "mermaid"], "family": "diagram", "appKind": "mermaid", "appLabel": "Mermaid", "appSyntax": "mermaid" },
+    { "id": "graphviz", "extensions": ["dot", "gv"], "family": "diagram", "appKind": "graphviz", "appLabel": "Graphviz", "appSyntax": "dot" },
+    { "id": "markdown", "extensions": ["md", "markdown"], "family": "document", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "markdown", "appLabel": "Markdown" },
     { "id": "mdx", "extensions": ["mdx"], "family": "document", "appKind": "markdown" },
-    { "id": "html", "extensions": ["html", "htm"], "family": "html", "mime": "text/html; charset=utf-8", "sizeClass": "text", "appKind": "html", "webString": true },
-    { "id": "csv", "extensions": ["csv"], "family": "table", "mime": "text/csv; charset=utf-8", "sizeClass": "text", "appKind": "csv", "linked": true, "fences": ["csv"] },
-    { "id": "tsv", "extensions": ["tsv"], "family": "table", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "tsv", "linked": true, "fences": ["tsv"] },
-    { "id": "geojson", "extensions": ["geojson"], "family": "geo", "appKind": "geojson", "linked": true, "fences": ["geojson"] },
-    { "id": "topojson", "extensions": ["topojson"], "family": "geo", "appKind": "topojson", "linked": true, "fences": ["topojson"] },
+    { "id": "html", "extensions": ["html", "htm"], "family": "html", "mime": "text/html; charset=utf-8", "sizeClass": "text", "appKind": "html", "appLabel": "HTML", "appSyntax": "html", "webString": true },
+    { "id": "csv", "extensions": ["csv"], "family": "table", "mime": "text/csv; charset=utf-8", "sizeClass": "text", "appKind": "csv", "appLabel": "CSV", "linked": true, "fences": ["csv"] },
+    { "id": "tsv", "extensions": ["tsv"], "family": "table", "mime": "text/plain; charset=utf-8", "sizeClass": "text", "appKind": "tsv", "appLabel": "TSV", "linked": true, "fences": ["tsv"] },
+    { "id": "geojson", "extensions": ["geojson"], "family": "geo", "appKind": "geojson", "appLabel": "GeoJSON", "appSyntax": "json", "linked": true, "fences": ["geojson"] },
+    { "id": "topojson", "extensions": ["topojson"], "family": "geo", "appKind": "topojson", "appLabel": "TopoJSON", "appSyntax": "json", "linked": true, "fences": ["topojson"] },
 
     { "id": "jpeg", "extensions": ["jpg", "jpeg"], "family": "image", "mime": "image/jpeg", "sizeClass": "image", "appKind": "image", "appMime": "image/jpeg" },
     { "id": "png", "extensions": ["png"], "family": "image", "mime": "image/png", "sizeClass": "image", "appKind": "image", "appMime": "image/png" },

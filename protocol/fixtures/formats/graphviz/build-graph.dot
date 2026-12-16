@@ -1,0 +1,8 @@
+digraph build {
+    rankdir=LR;
+    node [shape=box];
+    protocol -> server;
+    protocol -> app;
+    server -> "release bundle";
+    app -> "release bundle";
+}

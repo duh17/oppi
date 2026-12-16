@@ -330,7 +330,7 @@ struct UserMessagePathPill: Equatable, Sendable {
         case .gitCommit:
             return false
         case .uploadedFile, .reviewFile, .repoFile:
-            if FileKind.detect(from: path).previewCategory == .image { return true }
+            if ContentFormat(path: path).family == .image { return true }
             let ext = (path as NSString).pathExtension.lowercased()
             if let type = UTType(filenameExtension: ext) {
                 return type.conforms(to: .image)

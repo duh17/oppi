@@ -1,0 +1,81 @@
+import Foundation
+
+/// Reads one format's text as the model its family's renderer draws: the step
+/// between a `protocol/formats.json` row and the renderer of its family. Pure:
+/// text in, model out, and the same model for the same text (a map's GeoJSON
+/// bytes too, so write JSON with `.sortedKeys`): a view keeps itself when it
+/// already shows the model (`displays(_:)`).
+///
+/// A family's renderer draws a format when an adapter of that family exists
+/// for its id (`FormatAdapters`), so a new format of an existing family is its
+/// row, its adapter in `FormatAdapters.all` and its fixture
+/// (`protocol/fixtures/formats/<id>/`).
+protocol FormatAdapter: Sendable {
+    static var format: FormatID { get }
+}
+
+/// A geo format read as the GeoJSON `MKGeoJSONDecoder` decodes.
+protocol GeoFormatAdapter: FormatAdapter {
+    static func adapt(_ text: String) throws(FormatAdapterFailure) -> Data
+}
+
+/// A table format read as the grid's rows, at the grid's display limits.
+protocol TableFormatAdapter: FormatAdapter {
+    static func adapt(_ text: String) -> DelimitedTable
+}
+
+/// Why text does not read as its format: the reason the renderer shows.
+struct FormatAdapterFailure: Error, Equatable, Sendable {
+    let reason: String
+}
+
+/// The adapters, one per format, and the lookups the renderers ask.
+enum FormatAdapters {
+    static let all: [any FormatAdapter.Type] = [
+        CSVAdapter.self,
+        TSVAdapter.self,
+        GeoJSONAdapter.self,
+        TopoJSONAdapter.self,
+    ]
+
+    private static let byFormat = Dictionary(uniqueKeysWithValues: all.map { ($0.format, $0) })
+
+    /// The adapter that reads `format` for the map; nil when no map reads it.
+    static func geo(for format: FormatID) -> (any GeoFormatAdapter.Type)? {
+        byFormat[format] as? any GeoFormatAdapter.Type
+    }
+
+    /// The adapter that reads `format` for the grid; nil when no grid reads it.
+    static func table(for format: FormatID) -> (any TableFormatAdapter.Type)? {
+        byFormat[format] as? any TableFormatAdapter.Type
+    }
+}
+
+enum CSVAdapter: TableFormatAdapter {
+    static let format = FormatID.csv
+
+    static func adapt(_ text: String) -> DelimitedTable {
+        DelimitedTable.parse(text, separator: ",")
+    }
+}
+
+enum TSVAdapter: TableFormatAdapter {
+    static let format = FormatID.tsv
+
+    static func adapt(_ text: String) -> DelimitedTable {
+        DelimitedTable.parse(text, separator: "\t")
+    }
+}
+
+/// GeoJSON is the map's own model: its bytes as they are, once they parse.
+enum GeoJSONAdapter: GeoFormatAdapter {
+    static let format = FormatID.geojson
+
+    static func adapt(_ text: String) throws(FormatAdapterFailure) -> Data {
+        guard let data = text.data(using: .utf8),
+              (try? JSONSerialization.jsonObject(with: data)) != nil else {
+            throw FormatAdapterFailure(reason: "Invalid JSON")
+        }
+        return data
+    }
+}

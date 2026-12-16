@@ -1,0 +1,16 @@
+{
+  "type": "Topology",
+  "transform": { "scale": [0.0001, 0.0001], "translate": [-121.80, 46.80] },
+  "objects": {
+    "trails": {
+      "type": "GeometryCollection",
+      "geometries": [
+        { "type": "LineString", "arcs": [0], "properties": { "name": "Skyline Trail" } },
+        { "type": "Point", "coordinates": [397, 523], "properties": { "name": "Paradise trailhead" } }
+      ]
+    }
+  },
+  "arcs": [
+    [[397, 523], [40, 85], [62, 41], [-25, 70], [-90, 18]]
+  ]
+}

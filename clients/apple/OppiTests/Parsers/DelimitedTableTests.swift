@@ -134,24 +134,25 @@ struct DelimitedTableViewerPlanTests {
         let csv = "name,watts\nEasy,150\n"
         let tsv = "name\twatts\nEasy\t150\n"
 
-        let csvPlan = try #require(DelimitedTableViewerPlan.opening(path: "rides.csv", text: csv))
-        let tsvPlan = try #require(DelimitedTableViewerPlan.opening(path: "rides.tsv", text: tsv))
+        let csvPlan = DelimitedTableViewerPlan.parsing(csv, as: .csv)
+        let tsvPlan = DelimitedTableViewerPlan.parsing(tsv, as: .tsv)
 
-        #expect(csvPlan.kind == .csv)
-        #expect(tsvPlan.kind == .tsv)
+        #expect(csvPlan.format == .csv)
+        #expect(tsvPlan.format == .tsv)
         #expect(csvPlan.table.headers == ["name", "watts"])
         #expect(tsvPlan.table.rows == [["Easy", "150"]])
         #expect(FileKind.detect(from: "rides.csv") == .csv)
         #expect(FileKind.detect(from: "rides.tsv") == .tsv)
         #expect(FileKind.detect(from: "rides.csv") != .plain)
         #expect(FileKind.detect(from: "notes.txt") == .plain)
-        #expect(DelimitedTableViewerPlan.opening(path: "notes.txt", text: csv) == nil)
-        #expect(DelimitedTableViewerPlan.opening(path: "sheet.xlsx", text: csv) == nil)
+        #expect(TableContentRenderer.renders(.csv) && TableContentRenderer.renders(.tsv))
+        #expect(ContentFormat(path: "notes.txt").id == nil)
+        #expect(ContentFormat(path: "sheet.xlsx").id == nil)
     }
 
     @Test func sourceModeKeepsOriginalBytesIncludingBomAndTrailingNewline() throws {
         let original = "\u{FEFF}name,note\n\"a,b\",\n"
-        let plan = try #require(DelimitedTableViewerPlan.opening(path: "export.csv", text: original))
+        let plan = DelimitedTableViewerPlan.parsing(original, as: .csv)
 
         #expect(plan.source == original)
         #expect(plan.source != plan.table.headers.joined(separator: ","))

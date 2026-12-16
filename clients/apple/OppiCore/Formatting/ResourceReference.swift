@@ -309,23 +309,22 @@ typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -
 /// with the document's charts by column name. A kind comes only from a
 /// `linked` row of `protocol/formats.json` (`FileKindTable.Row.fences`), the
 /// rows `oppi render` checks too (`server/src/view-check/check-view.ts`); the
-/// cases are those rows' ids.
-enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
-    case csv, tsv, geojson, topojson
-
-    /// How a block of this kind draws: rows in a grid, or a map.
+/// generated cases are those rows' ids.
+extension MarkdownDataKind {
+    /// How a block of this kind draws: rows in a grid, or the map of its format.
     enum Presentation: Hashable, Sendable {
         case table
-        case map(GeoJSONViewerPlan.Kind)
+        case map(FormatID)
     }
 
-    /// The one place a kind picks its view, so a new kind does not compile
-    /// until it says how it draws.
+    /// The one place a kind picks its view: its row's family, so a new family
+    /// does not compile until it says how its blocks draw.
     var presentation: Presentation {
-        switch self {
-        case .csv, .tsv: .table
-        case .geojson: .map(.geojson)
-        case .topojson: .map(.topojson)
+        switch FileKindTable.row(for: format).family {
+        case .table: .table
+        case .geo: .map(format)
+        case .document, .diagram, .html, .image, .audio, .video, .model3d, .text, .binary:
+            preconditionFailure("formats.json links \(rawValue) in a family that draws no block")
         }
     }
 

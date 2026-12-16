@@ -17,8 +17,10 @@ interface FormatRow {
   mime?: string;
   /** Present exactly when `mime` is. */
   sizeClass?: FileKindClass;
-  /** The app's `FileKind`; the server does not read it. */
+  /** The app's `FileKind`; the server does not read it, nor `appLabel` and `appSyntax`. */
   appKind?: string;
+  appLabel?: string;
+  appSyntax?: string;
   appMime?: string;
   webString?: boolean;
   /** Drawn in place and linked with a document's charts by column name. */

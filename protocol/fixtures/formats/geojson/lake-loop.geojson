@@ -1,0 +1,21 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "name": "Green Lake loop", "stroke": "#2e86de" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-122.3405, 47.6812], [-122.3341, 47.6838], [-122.3279, 47.6815],
+          [-122.3290, 47.6762], [-122.3358, 47.6741], [-122.3405, 47.6812]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Start", "marker-color": "#27ae60" },
+      "geometry": { "type": "Point", "coordinates": [-122.3405, 47.6812] }
+    }
+  ]
+}
