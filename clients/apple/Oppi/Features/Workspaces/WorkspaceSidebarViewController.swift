@@ -44,6 +44,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     private var isPresentingCreate = false
     /// The next snapshot animates: the user toggled the disclosure.
     private var animatesNextSnapshot = false
+    nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
 
     private enum Section: Hashable { case main }
 
@@ -223,13 +224,21 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
 
         dataSource = makeDataSource(for: list)
         footerDataSource = makeDataSource(for: footerList)
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(defaultsDidChange),
-            name: UserDefaults.didChangeNotification,
-            object: nil
-        )
+        // Not "queue: .main" (rule 8's exception): any thread writes defaults, and a
+        // main-queue observer would hold that writer until main runs it, which deadlocks
+        // a main thread waiting on a queue that writes defaults. Hop with a Task instead.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.defaultsDidChange() }
+        }
         setNeedsUpdateProperties()
+    }
+
+    deinit {
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
     }
 
     override func updateProperties() {
@@ -253,15 +262,12 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
 
     /// The disclosure or the places' layout changed, here, in Edit Sidebar,
     /// or in another window. Posted on whichever thread wrote the default.
-    @objc nonisolated private func defaultsDidChange() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let defaults = Defaults.read()
-            guard defaults != lastDefaults else { return }
-            // A place shown, hidden, or dragged in Edit Sidebar moves in view.
-            if defaults.placesLayout != lastDefaults?.placesLayout { animatesNextSnapshot = true }
-            setNeedsUpdateProperties()
-        }
+    private func defaultsDidChange() {
+        let defaults = Defaults.read()
+        guard defaults != lastDefaults else { return }
+        // A place shown, hidden, or dragged in Edit Sidebar moves in view.
+        if defaults.placesLayout != lastDefaults?.placesLayout { animatesNextSnapshot = true }
+        setNeedsUpdateProperties()
     }
 
     // MARK: Model

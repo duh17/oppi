@@ -25,6 +25,8 @@ final class DeviceResourceSampler {
     private var samplingTask: Task<Void, Never>?
     private var previousCPUSample: CPUSample?
     private var configured = false
+    private var didBecomeActiveObserver: NSObjectProtocol?
+    private var willResignActiveObserver: NSObjectProtocol?
 
     private struct CPUSample {
         let timestamp: ContinuousClock.Instant
@@ -41,18 +43,22 @@ final class DeviceResourceSampler {
         configured = true
 
         let nc = NotificationCenter.default
-        nc.addObserver(
-            self,
-            selector: #selector(appDidBecomeActive),
-            name: UIApplication.didBecomeActiveNotification,
-            object: nil
-        )
-        nc.addObserver(
-            self,
-            selector: #selector(appWillResignActive),
-            name: UIApplication.willResignActiveNotification,
-            object: nil
-        )
+        // "queue: .main" so lifecycle notifications posted from any thread run
+        // the sampler's main-actor work on the main thread instead of trapping.
+        didBecomeActiveObserver = nc.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+        willResignActiveObserver = nc.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appWillResignActive() }
+        }
 
         startIfAllowed()
     }
@@ -68,11 +74,11 @@ final class DeviceResourceSampler {
 
     // MARK: - Notifications
 
-    @objc private func appDidBecomeActive() {
+    private func appDidBecomeActive() {
         startIfAllowed()
     }
 
-    @objc private func appWillResignActive() {
+    private func appWillResignActive() {
         stopSampling()
     }
 

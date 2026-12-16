@@ -20,6 +20,7 @@ final class FullScreenImageViewController: UIViewController {
     private var annotateButton: UIButton?
     private var savedFeedbackLabel: UILabel?
     private(set) var didDismissAfterCanvasDeliveryForTesting = false
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     init(
         image: UIImage,
@@ -38,18 +39,21 @@ final class FullScreenImageViewController: UIViewController {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: .oppiThemeDidChange, object: nil)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = palette.ui.bgDark
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleThemeChangeNotification),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleThemeChangeNotification() }
+        }
 
         setupNavigationChrome()
         setupSwipeDismiss()
@@ -178,7 +182,7 @@ final class FullScreenImageViewController: UIViewController {
         view.bringSubviewToFront(button)
     }
 
-    @objc private func handleThemeChangeNotification(_: Notification) {
+    private func handleThemeChangeNotification() {
         let themeID = ThemeRuntimeState.currentThemeID()
         palette = themeID.palette
         let interfaceStyle: UIUserInterfaceStyle = themeID.preferredColorScheme == .light ? .light : .dark

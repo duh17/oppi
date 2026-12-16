@@ -95,6 +95,7 @@ final class PaneHostController: UIViewController {
     private var geometryObservation: NSKeyValueObservation?
     /// Parked companions whose time ran out during a live resize.
     private var releasesAfterLiveResize: [UIViewController] = []
+    nonisolated(unsafe) private var keyboardInputObservers: [NSObjectProtocol] = []
 
     /// The screens on either side that hold their heavy views while the
     /// divider moves or the window resizes, and settle once.
@@ -299,15 +300,34 @@ final class PaneHostController: UIViewController {
         // Tab and Full Keyboard Access move between panes as groups.
         primary.view.focusGroupIdentifier = "pane.\(panes.mainLeafID.raw)"
         view.accessibilityCustomRotors = [makePanesRotor()]
+        // "queue: .main" so text and keyboard notifications posted from any
+        // thread run the host's main-actor work on the main thread instead of trapping.
         for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(inputBeganEditing(_:)), name: name, object: nil
-            )
+            keyboardInputObservers.append(NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let input = notification.object as? UIView
+                MainActor.assumeIsolated { self?.inputBeganEditing(input) }
+            })
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(keyboardWillChangeFrame(_:)),
-            name: UIResponder.keyboardWillChangeFrameNotification, object: nil
-        )
+        keyboardInputObservers.append(NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval
+            let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int
+            MainActor.assumeIsolated {
+                self?.keyboardWillChangeFrame(end: end, duration: duration, curve: curve)
+            }
+        })
+    }
+
+    deinit {
+        keyboardInputObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     override func updateProperties() {
@@ -825,8 +845,8 @@ final class PaneHostController: UIViewController {
     /// follows the keyboard. A field outside both (a sheet over the window)
     /// leaves every leaf following it. A field begins editing before the
     /// keyboard moves, so the leaves are settled when it does.
-    @objc private func inputBeganEditing(_ notification: Notification) {
-        guard let input = notification.object as? UIView, let window = view.window, input.window === window else { return }
+    private func inputBeganEditing(_ input: UIView?) {
+        guard let input, let window = view.window, input.window === window else { return }
         if let (id, _) = splitLeaves.first(where: { input.isDescendant(of: $0.value.controller.view) }) {
             applyKeyboardFollowing(firstResponderIn: nil)
             focus(cell: id)
@@ -848,9 +868,9 @@ final class PaneHostController: UIViewController {
     /// column (`presentation(of:)`) as the keyboard rises, and gives it back
     /// as it falls. One pane has nothing to give way to: its screens follow
     /// the keyboard themselves.
-    @objc private func keyboardWillChangeFrame(_ notification: Notification) {
+    private func keyboardWillChangeFrame(end: CGRect?, duration: TimeInterval?, curve: Int?) {
         guard let space = view.window?.windowScene?.screen.coordinateSpace,
-              let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+              let end else { return }
         let frame = space.convert(end, to: view)
         // Only a keyboard docked at the bottom takes room; a floating one
         // (or a split one) sits over the panes.
@@ -859,8 +879,8 @@ final class PaneHostController: UIViewController {
         guard overlap != keyboardHeight else { return }
         keyboardHeight = overlap
         guard panes.cellLayout.leaves.count > 1 else { return }
-        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
-        let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
+        let duration = duration ?? 0.25
+        let curve = curve ?? UIView.AnimationCurve.easeInOut.rawValue
         UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: UInt(curve) << 16)) {
             self.view.setNeedsLayout()
             self.view.layoutIfNeeded()

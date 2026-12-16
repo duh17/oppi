@@ -478,6 +478,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     private weak var controlsHolder: UICollectionViewListCell?
     private var controlsSlot: HostControlsSlot?
     private var changedRows = ChangedRows<ListSlot<Section, Item>>()
+    nonisolated(unsafe) private var pageObservers: [NSObjectProtocol] = []
     private var models: [Section: ListSection<Section, Item>] = [:]
     /// Which registration drew each shown row, by `cellKind(of:)`, as of the last snapshot.
     private var drawnKinds: [Item: AnyHashable] = [:]
@@ -536,7 +537,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        pageObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: - Page hooks
@@ -944,8 +945,17 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             self.updatePropertiesIfNeeded()
             self.applyPendingSnapshot()
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(redrawRows), name: .oppiThemeDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(redrawRows), name: .oppiEntityIconDidLoad, object: nil)
+        // "queue: .main" so theme and icon changes posted from any thread run
+        // this screen's main-actor work on the main thread; selector observers
+        // would run them on the posting thread and trap in `MainActor.assumeIsolated`.
+        pageObservers = [
+            NotificationCenter.default.addObserver(forName: .oppiThemeDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.redrawRows() }
+            },
+            NotificationCenter.default.addObserver(forName: .oppiEntityIconDidLoad, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.redrawRows() }
+            },
+        ]
         setNeedsUpdateProperties()
     }
 
@@ -1015,7 +1025,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
 
     /// A theme change repaints the rows, and so does artwork arriving: a row that
     /// drew an Agent's fallback symbol redraws once its Genmoji is decoded.
-    @objc private func redrawRows() { setNeedsUpdateProperties() }
+    private func redrawRows() { setNeedsUpdateProperties() }
 
     /// Whether the page's last load failed because it had no API client, and why
     /// it has none: the pass keeps the row's words in step with the connection and

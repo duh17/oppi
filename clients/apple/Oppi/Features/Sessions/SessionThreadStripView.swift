@@ -418,6 +418,7 @@ final class SessionThreadStatusDotsView: UIView {
     var reducesMotion = UIAccessibility.isReduceMotionEnabled
     /// Working dots pulse; a lead's card inside an open thread keeps them still.
     var pulsesWorking = true
+    nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -434,16 +435,25 @@ final class SessionThreadStatusDotsView: UIView {
             view.invalidateIntrinsicContentSize()
             view.setNeedsLayout()
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(motionPreferenceChanged),
-            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil
-        )
+        // "queue: .main" so a Reduce Motion change posted from any thread runs
+        // this view's main-actor work on the main thread instead of trapping.
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.motionPreferenceChanged() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    @objc private func motionPreferenceChanged() {
+    deinit {
+        if let reduceMotionObserver { NotificationCenter.default.removeObserver(reduceMotionObserver) }
+    }
+
+    private func motionPreferenceChanged() {
         reducesMotion = UIAccessibility.isReduceMotionEnabled
         reapply()
     }

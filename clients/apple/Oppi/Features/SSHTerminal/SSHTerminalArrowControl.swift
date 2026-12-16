@@ -36,6 +36,7 @@ final class SSHTerminalArrowButton: UIButton {
     private var repeatTask: Task<Void, Never>?
     /// True while a recognized hold owns the drag; the key row must not scroll then.
     private(set) var isHolding = false
+    nonisolated(unsafe) private var resignActiveObserver: NSObjectProtocol?
 
     init(label: String, key: GhosttyKey, id: String, send: @escaping (GhosttyKey) -> Bool) {
         heldKey = key
@@ -57,15 +58,22 @@ final class SSHTerminalArrowButton: UIButton {
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
         hold.minimumPressDuration = 0.35
         addGestureRecognizer(hold)
-        NotificationCenter.default.addObserver(self, selector: #selector(stopRepeating),
-                                               name: UIApplication.willResignActiveNotification, object: nil)
+        // "queue: .main" so leaving the foreground posted from any thread stops
+        // repeating on the main thread instead of trapping.
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopRepeating() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
         repeatTask?.cancel()
-        NotificationCenter.default.removeObserver(self)
+        if let resignActiveObserver { NotificationCenter.default.removeObserver(resignActiveObserver) }
     }
 
     override func accessibilityActivate() -> Bool { sendArrow(heldKey) }
@@ -102,7 +110,7 @@ final class SSHTerminalArrowButton: UIButton {
         if window == nil { stopRepeating() }
     }
 
-    @objc func stopRepeating() {
+    func stopRepeating() {
         repeatTask?.cancel()
         repeatTask = nil
     }

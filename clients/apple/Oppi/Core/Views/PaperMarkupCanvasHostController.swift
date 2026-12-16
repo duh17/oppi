@@ -16,6 +16,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
     private var undoButton: UIBarButtonItem?
     private var redoButton: UIBarButtonItem?
     private var isObservingUndoManager = false
+    nonisolated(unsafe) private var undoObservers: [NSObjectProtocol] = []
     private var toolPicker: PKToolPicker?
     private var paperBottomConstraint: NSLayoutConstraint?
     private var canApplyInitialFit = false
@@ -120,6 +121,10 @@ final class PaperMarkupCanvasHostController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        undoObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     static func makeFullScreenController(
         background: PaperMarkupCanvasSession.Background,
@@ -417,17 +422,20 @@ final class PaperMarkupCanvasHostController: UIViewController {
             Notification.Name.NSUndoManagerCheckpoint,
             Notification.Name.NSUndoManagerDidCloseUndoGroup,
         ] {
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(undoStateDidChange),
-                name: name,
-                object: manager
-            )
+            // "queue: .main" so undo notifications posted from any thread run
+            // this screen's main-actor work on the main thread instead of trapping.
+            undoObservers.append(NotificationCenter.default.addObserver(
+                forName: name,
+                object: manager,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.undoStateDidChange() }
+            })
         }
         updateUndoButtons()
     }
 
-    @objc private func undoStateDidChange(_ notification: Notification) {
+    private func undoStateDidChange() {
         updateUndoButtons()
     }
 

@@ -501,25 +501,29 @@ final class InlineAnimatedRasterView: UIImageView {
     private var sourceData: Data?
     private var sourceIdentity: String?
     private var maxPixelSize: CGFloat = 1_600
+    nonisolated(unsafe) private var animatedImagesObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentMode = .scaleAspectFit
         clipsToBounds = true
         isUserInteractionEnabled = true
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(animatedImagesSettingChanged),
-            name: AccessibilitySettings.animatedImagesEnabledDidChangeNotification,
-            object: nil
-        )
+        // "queue: .main" so an accessibility change posted from any thread runs
+        // this view's main-actor work on the main thread instead of trapping.
+        animatedImagesObserver = NotificationCenter.default.addObserver(
+            forName: AccessibilitySettings.animatedImagesEnabledDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.animatedImagesSettingChanged() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let animatedImagesObserver { NotificationCenter.default.removeObserver(animatedImagesObserver) }
     }
 
     func display(data: Data, maxPixelSize: CGFloat) {
@@ -545,7 +549,7 @@ final class InlineAnimatedRasterView: UIImageView {
         playback.stop()
     }
 
-    @objc private func animatedImagesSettingChanged() {
+    private func animatedImagesSettingChanged() {
         guard let sourceData else { return }
         playback.start(data: sourceData, imageView: self, maxPixelSize: maxPixelSize)
     }

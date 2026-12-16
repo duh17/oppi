@@ -990,6 +990,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
 
 private final class ReviewCommentInlineInputTextView: PastableUITextView {
     private let placeholderLabel = UILabel()
+    nonisolated(unsafe) private var textChangeObserver: NSObjectProtocol?
 
     var placeholder: String = "" {
         didSet {
@@ -1012,7 +1013,7 @@ private final class ReviewCommentInlineInputTextView: PastableUITextView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let textChangeObserver { NotificationCenter.default.removeObserver(textChangeObserver) }
     }
 
     private func setupPlaceholder() {
@@ -1028,12 +1029,15 @@ private final class ReviewCommentInlineInputTextView: PastableUITextView {
             placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
         ])
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(textDidChange),
-            name: UITextView.textDidChangeNotification,
-            object: self
-        )
+        // "queue: .main" so a text change posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        textChangeObserver = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidChangeNotification,
+            object: self,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.textDidChange() }
+        }
     }
 
     func refreshPlaceholder() {
@@ -1041,7 +1045,7 @@ private final class ReviewCommentInlineInputTextView: PastableUITextView {
         placeholderLabel.isHidden = !currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    @objc private func textDidChange() {
+    private func textDidChange() {
         refreshPlaceholder()
     }
 }

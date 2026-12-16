@@ -52,6 +52,7 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
     /// The whole row's tap and accessibility element while it carries work.
     private let workButton = UIButton(type: .custom)
     nonisolated(unsafe) private var workTimer: Timer?
+    nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
     private var currentConfiguration: WorkingIndicatorTimelineRowConfiguration
     nonisolated(unsafe) private var customTimer: Timer?
@@ -70,12 +71,16 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
     init(configuration: WorkingIndicatorTimelineRowConfiguration) {
         self.currentConfiguration = configuration
         super.init(frame: .zero)
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(reduceMotionStatusDidChange),
-            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
-            object: nil
-        )
+        // "queue: .main" so a Reduce Motion change posted from any thread runs
+        // this row's main-actor work on the main thread; a selector observer
+        // would run it on the posting thread and trap in `MainActor.assumeIsolated`.
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reduceMotionStatusDidChange() }
+        }
         setupViews()
         apply(configuration: configuration)
     }
@@ -86,7 +91,7 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let reduceMotionObserver { NotificationCenter.default.removeObserver(reduceMotionObserver) }
         customTimer?.invalidate()
         workTimer?.invalidate()
     }
@@ -376,7 +381,7 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
         }
     }
 
-    @objc private func reduceMotionStatusDidChange() {
+    private func reduceMotionStatusDidChange() {
         apply(configuration: currentConfiguration)
     }
 

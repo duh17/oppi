@@ -280,6 +280,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     private var keyActions: [SSHTerminalKeyAction] = []
     private var passwordFillHost: String?
     private(set) var foreground = UIColor.label
+    nonisolated(unsafe) private var fontPreferencesObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
     /// The cursor's color: the theme's, or the foreground.
     private var cursorColor: UIColor?
     /// What the incoming side of a swipe paints its cursor with.
@@ -323,14 +325,27 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             self.requestDisplayLink()
         }
         if let shown = channel.rex?.latest.shown { present(shown) }
-        NotificationCenter.default.addObserver(self, selector: #selector(fontPreferencesChanged),
-                                               name: AppFont.didRebuildNotification, object: nil)
+        // "queue: .main" so a font rebuild posted from any thread runs this
+        // grid's main-actor work on the main thread; a selector observer would
+        // run it on the posting thread and trap in `MainActor.assumeIsolated`.
+        fontPreferencesObserver = NotificationCenter.default.addObserver(
+            forName: AppFont.didRebuildNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fontPreferencesChanged() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        if let fontPreferencesObserver { NotificationCenter.default.removeObserver(fontPreferencesObserver) }
+        sceneObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
     /// Posted on the main thread after `AppFont` rebuilds.
-    @objc private func fontPreferencesChanged() {
+    private func fontPreferencesChanged() {
         metrics = SSHTerminalCellMetrics.codeFont(scale: traitCollection.displayScale)
         renderer?.setMetrics(metrics, scale: max(traitCollection.displayScale, 1))
         panePreview.fontPreferencesChanged()
@@ -396,10 +411,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             endScrollVisit()
             // The page is not in view: the swipe renderer kept between drags goes.
             panePreview.releaseRenderer()
-            NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
-            NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
-            NotificationCenter.default.removeObserver(self, name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-            NotificationCenter.default.removeObserver(self, name: UIApplication.didEnterBackgroundNotification, object: nil)
+            sceneObservers.forEach(NotificationCenter.default.removeObserver)
+            sceneObservers.removeAll()
             return
         }
         setNeedsLayout()
@@ -407,23 +420,33 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         needsPaint = true
         needsFullPaint = true
         requestDisplayLink()
+        sceneObservers.forEach(NotificationCenter.default.removeObserver)
+        sceneObservers.removeAll()
         let center = NotificationCenter.default
-        center.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
-        center.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneBecameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneResignedActive), name: UIApplication.willResignActiveNotification, object: nil)
-        center.removeObserver(self, name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-        center.removeObserver(self, name: UIApplication.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(releaseSwipeRenderer), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-        center.addObserver(self, selector: #selector(releaseSwipeRenderer), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // "queue: .main" so lifecycle notifications posted from any thread run
+        // the grid's main-actor work on the main thread instead of trapping.
+        sceneObservers = [
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sceneBecameActive() }
+            },
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sceneResignedActive() }
+            },
+            center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseSwipeRenderer() }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseSwipeRenderer() }
+            },
+        ]
     }
 
     /// Memory is short or the app went to the background: the swipe's renderer goes.
-    @objc private func releaseSwipeRenderer() {
+    private func releaseSwipeRenderer() {
         panePreview.releaseRenderer()
     }
 
-    @objc private func sceneBecameActive() {
+    private func sceneBecameActive() {
         sceneActive = true
         needsPaint = true
         needsFullPaint = true
@@ -435,7 +458,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         drawFrame()
     }
 
-    @objc private func sceneResignedActive() {
+    private func sceneResignedActive() {
         sceneActive = false
         endScrollVisit()
         stopDisplayLink()

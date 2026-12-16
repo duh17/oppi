@@ -122,6 +122,9 @@ final class BookReaderBody: UIView {
     private var hasRegisteredTraitChanges = false
     private var isPaginationScheduled = false
     private var isChromeVisible = true
+    nonisolated(unsafe) private var backgroundingObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var voiceOverObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
 
     /// The reader fades its own controls while the book is the only thing on
     /// screen. See `ReaderBody.onImmersiveChromeChange`.
@@ -184,18 +187,27 @@ final class BookReaderBody: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        if let backgroundingObserver { NotificationCenter.default.removeObserver(backgroundingObserver) }
+        if let voiceOverObserver { NotificationCenter.default.removeObserver(voiceOverObserver) }
+        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
+    }
+
     /// A force-quit mid-chapter would rewind to the last chapter change; the
     /// system says it is going away first, which is the last chance to write.
     private func observeBackgrounding() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(persistOnBackgrounding),
-            name: UIApplication.didEnterBackgroundNotification,
-            object: nil
-        )
+        // "queue: .main" so backgrounding posted from any thread runs this
+        // body's main-actor work on the main thread instead of trapping.
+        backgroundingObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.persistOnBackgrounding() }
+        }
     }
 
-    @objc private func persistOnBackgrounding() {
+    private func persistOnBackgrounding() {
         persistPosition()
     }
 
@@ -203,15 +215,16 @@ final class BookReaderBody: UIView {
     /// current state is re-resolved against the new status, so the header comes
     /// back rather than leaving the reader with no way out.
     private func observeVoiceOverStatus() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(voiceOverStatusDidChange),
-            name: UIAccessibility.voiceOverStatusDidChangeNotification,
-            object: nil
-        )
+        voiceOverObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.voiceOverStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.voiceOverStatusDidChange() }
+        }
     }
 
-    @objc private func voiceOverStatusDidChange() {
+    private func voiceOverStatusDidChange() {
         guard mode == .pages else { return }
         setChromeVisible(isChromeVisible, animated: false)
     }
@@ -474,15 +487,16 @@ final class BookReaderBody: UIView {
     }
 
     private func observeAppearanceChanges() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(appearanceDidChange),
-            name: BookReaderAppearanceStore.didChangeNotification,
-            object: appearanceStore
-        )
+        appearanceObserver = NotificationCenter.default.addObserver(
+            forName: BookReaderAppearanceStore.didChangeNotification,
+            object: appearanceStore,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appearanceDidChange() }
+        }
     }
 
-    @objc private func appearanceDidChange() {
+    private func appearanceDidChange() {
         let next = appearanceStore.appearance
         guard next != appearance else { return }
         // The person's page, read before the layout underneath it changes: a

@@ -39,6 +39,8 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
     /// `nonisolated(unsafe)` only so the nonisolated `deinit` can hand it back to
     /// NotificationCenter; it is written once, on the main actor, in `viewDidLoad`.
     nonisolated(unsafe) private var autoSaveObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var fontObserver: NSObjectProtocol?
     private var appliedTabWidth: Int?
     private var keyCommandCache: (key: String, commands: [UIKeyCommand])?
     /// Set while this controller moves the selection, so the change is not
@@ -75,8 +77,9 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
         if let autoSaveObserver { NotificationCenter.default.removeObserver(autoSaveObserver) }
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
     }
 
     private var vimEnabled: Bool { preferences.keybindings == .vim }
@@ -163,18 +166,22 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         appliedTabWidth = indentation.width
         applyColors()
         session.attachEditor { [weak textView] in textView?.text ?? "" }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(themeDidChange),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(fontDidChange),
-            name: AppFont.didRebuildNotification,
-            object: nil
-        )
+        // "queue: .main" so theme and font changes posted from any thread run
+        // this editor's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        }
+        fontObserver = NotificationCenter.default.addObserver(
+            forName: AppFont.didRebuildNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fontDidChange() }
+        }
         // Auto-Save is a stored setting: Settings > Editor writes it without a
         // redraw here, so the editor hears the change instead (see
         // `updateProperties`, which starts or stops the idle save it owes).
@@ -715,11 +722,11 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         if isShowingPreview { installPreview() }
     }
 
-    @objc private func themeDidChange() {
+    private func themeDidChange() {
         applyThemeIfNeeded(ThemeRuntimeState.currentThemeID())
     }
 
-    @objc private func fontDidChange() {
+    private func fontDidChange() {
         textView.font = editorFont
         restyleBuffer()
     }

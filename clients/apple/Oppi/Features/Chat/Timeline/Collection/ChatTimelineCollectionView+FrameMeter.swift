@@ -7,21 +7,17 @@ import UIKit
 /// and a drag starts a scroll; leaving the window, the app going inactive,
 /// `dismantle`, or a new session scope end the visit.
 extension ChatTimelineController {
-    /// Selector observers need no removal: NotificationCenter drops them with the controller.
+    /// Block observer tokens are appended to `notificationObservers` and removed in `deinit`.
     func installFrameMeter() {
         frameMeter.currentActivity = { [weak self] in self?.currentFrameActivity() }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleFrameMeterAppWillResignActive),
-            name: UIApplication.willResignActiveNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleFrameMeterAppDidBecomeActive),
-            name: UIApplication.didBecomeActiveNotification,
-            object: nil
-        )
+        notificationObservers.append(contentsOf: [
+            NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleFrameMeterAppWillResignActive() }
+            },
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleFrameMeterAppDidBecomeActive() }
+            },
+        ])
     }
 
     /// What the timeline does now: scrolling under the user's finger or
@@ -47,11 +43,11 @@ extension ChatTimelineController {
         }
     }
 
-    @objc private func handleFrameMeterAppWillResignActive() {
+    private func handleFrameMeterAppWillResignActive() {
         endFrameVisit()
     }
 
-    @objc private func handleFrameMeterAppDidBecomeActive() {
+    private func handleFrameMeterAppDidBecomeActive() {
         frameMeter.activityMayHaveStarted()
     }
 }

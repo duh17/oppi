@@ -335,6 +335,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// Layout skipped while the timeline was out of the window, owed to its
     /// next appearance (`settleOffscreenUpdates(in:)`).
     var offscreenSettle: OffscreenTimelineSettle?
+    /// Block observer tokens removed in `deinit`; the frame meter appends its own.
+    nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var audioStateObserver: NSObjectProtocol?
 
     override init() {
         super.init()
@@ -342,48 +345,29 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             self?.handlePreparedArtifact(scope: scope, itemID: itemID)
         }
         applyResourcePressure(.current())
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleThemeDidChange),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleFontsDidChange),
-            name: AppFont.didRebuildNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleTimelineMemoryWarning),
-            name: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleResourcePressureDidChange),
-            name: ProcessInfo.thermalStateDidChangeNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleResourcePressureDidChange),
-            name: .NSProcessInfoPowerStateDidChange,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleSpeakerAccessibilityDidChange),
-            name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleSpeakerAccessibilityDidChange),
-            name: UIAccessibility.differentiateWithoutColorDidChangeNotification,
-            object: nil
-        )
+        notificationObservers = [
+            NotificationCenter.default.addObserver(forName: .oppiThemeDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleThemeDidChange() }
+            },
+            NotificationCenter.default.addObserver(forName: AppFont.didRebuildNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleFontsDidChange() }
+            },
+            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleTimelineMemoryWarning() }
+            },
+            NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleResourcePressureDidChange() }
+            },
+            NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleResourcePressureDidChange() }
+            },
+            NotificationCenter.default.addObserver(forName: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleSpeakerAccessibilityDidChange() }
+            },
+            NotificationCenter.default.addObserver(forName: UIAccessibility.differentiateWithoutColorDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleSpeakerAccessibilityDidChange() }
+            },
+        ]
         installFrameMeter()
         let traits = UITraitCollection.current
         speakerIncreasedContrast = TimelineSpeakerChrome.increasedContrast(traitCollection: traits)
@@ -710,44 +694,12 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             readerTraces.settleAll()
             ownedClock.isObserving = false
             ownedClock.emptyOverlay = nil
-            let observedAudioPlayer = audioPlayer
             toolOutputLoader.cancelAllWork()
             preparationRunway.cancelAll()
-            NotificationCenter.default.removeObserver(
-                self,
-                name: AudioPlayerService.stateDidChangeNotification,
-                object: observedAudioPlayer
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: .oppiThemeDidChange,
-                object: nil
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: UIApplication.didReceiveMemoryWarningNotification,
-                object: nil
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: ProcessInfo.thermalStateDidChangeNotification,
-                object: nil
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: .NSProcessInfoPowerStateDidChange,
-                object: nil
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
-                object: nil
-            )
-            NotificationCenter.default.removeObserver(
-                self,
-                name: UIAccessibility.differentiateWithoutColorDidChangeNotification,
-                object: nil
-            )
+            notificationObservers.forEach(NotificationCenter.default.removeObserver)
+            if let audioStateObserver {
+                NotificationCenter.default.removeObserver(audioStateObserver)
+            }
         }
     }
 
@@ -825,22 +777,29 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             return
         }
 
-        NotificationCenter.default.removeObserver(
-            self,
-            name: AudioPlayerService.stateDidChangeNotification,
-            object: self.audioPlayer
-        )
+        if let audioStateObserver {
+            NotificationCenter.default.removeObserver(audioStateObserver)
+            self.audioStateObserver = nil
+        }
 
         self.audioPlayer = audioPlayer
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAudioStateChangeNotification(_:)),
-            name: AudioPlayerService.stateDidChangeNotification,
-            object: audioPlayer
-        )
+        // "queue: .main" so playback state posted from any thread runs this
+        // timeline's main-actor work on the main thread; a selector observer
+        // would run it on the posting thread and trap in `MainActor.assumeIsolated`.
+        audioStateObserver = NotificationCenter.default.addObserver(
+            forName: AudioPlayerService.stateDidChangeNotification,
+            object: audioPlayer,
+            queue: .main
+        ) { [weak self] notification in
+            let userInfo = notification.userInfo
+            let hasIdentityChange = userInfo?[AudioPlayerService.previousPlayingItemIDUserInfoKey] != nil
+            let changedIDs = hasIdentityChange ? Self.audioStateItemIDs(from: userInfo) : []
+            MainActor.assumeIsolated {
+                self?.handleAudioStateChangeNotification(hasIdentityChange: hasIdentityChange, changedItemIDs: changedIDs)
+            }
+        }
     }
 
-    @objc
     private func handleThemeDidChange() {
         guard let collectionView else { return }
         let currentThemeID = ThemeRuntimeState.currentThemeID()
@@ -856,7 +815,6 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// Font preference and Dynamic Type changes rebuild `AppFont`; visible
     /// rows baked the old fonts into their rendered text, and every cached
     /// row height was measured with them.
-    @objc
     private func handleFontsDidChange() {
         guard let collectionView else { return }
         (collectionView.collectionViewLayout as? ChatTimelineCachedHeightLayout)?
@@ -867,7 +825,6 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         )
     }
 
-    @objc
     func handleSpeakerAccessibilityDidChange() {
         guard let collectionView else { return }
         let resolved = resolvedSpeakerAccessibility(traitCollection: collectionView.traitCollection)
@@ -950,21 +907,20 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         }
     }
 
-    @objc
-    private func handleAudioStateChangeNotification(_ notification: Notification) {
+    private func handleAudioStateChangeNotification(hasIdentityChange: Bool, changedItemIDs: [String]) {
         guard let collectionView else { return }
 
         // Progress ticks (elapsed time, pause, seek, chapters) omit previous*
         // keys and arrive four times a second. Rows follow them through UIKit
         // observation; what a row configures depends only on which item plays
         // or loads, so only identity changes (start, stop, load) reconfigure.
-        guard notification.userInfo?[AudioPlayerService.previousPlayingItemIDUserInfoKey] != nil else { return }
+        guard hasIdentityChange else { return }
 
         // Identity changes must republish unobstructed strip IDs because idle
         // scrolling skipped the walk.
         publishVisibleAudioStripItemIDs(in: collectionView)
 
-        let changedIDs = Set(Self.audioStateItemIDs(from: notification.userInfo))
+        let changedIDs = Set(changedItemIDs)
         let correlatedIDs = Set(changedIDs.flatMap { id -> [String] in
             if let toolID = Self.toolItemID(fromAudioPlaybackItemID: id) {
                 return [id, toolID]
@@ -1003,7 +959,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         return String(id.dropFirst(prefix.count))
     }
 
-    private static func audioStateItemIDs(from userInfo: [AnyHashable: Any]?) -> [String] {
+    nonisolated private static func audioStateItemIDs(from userInfo: [AnyHashable: Any]?) -> [String] {
         guard let userInfo else { return [] }
 
         let keys = [

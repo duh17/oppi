@@ -163,6 +163,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     let headingNotice: (@MainActor @Sendable (String) -> Void)?
     /// Find in file (`NativeFullScreenMarkdownBody+Find`).
     var findState = ReaderFindState()
+    nonisolated(unsafe) var findKeyboardObservers: [NSObjectProtocol] = []
     let lineAnchor: SourceLineAnchor?
     private let lineAnchorResolution: SourceLineAnchorResolution?
     private let maximumViewportHeight: CGFloat?
@@ -438,6 +439,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         asyncRenderTask?.cancel()
         renderAheadTask?.cancel()
         lineAnchorFocusTask?.cancel()
+        findKeyboardObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     override func layoutSubviews() {

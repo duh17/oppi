@@ -15,6 +15,7 @@ final class SettingsEditorViewController: ListScreenController<SettingsEditorVie
     }
 
     private let preferences: CodeEditorPreferences
+    nonisolated(unsafe) private var readerBarObserver: NSObjectProtocol?
 
     /// Auto-Save is declared in `SettingsCatalog` and stored on the key the
     /// editor's "…" menu writes, so this row and that menu are one setting. The
@@ -34,13 +35,22 @@ final class SettingsEditorViewController: ListScreenController<SettingsEditorVie
     override func viewDidLoad() {
         super.viewDidLoad()
         // The Reader Bar row's summary follows the layout Customize writes.
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(readerBarDidChange),
-            name: AppPreferences.ReaderBar.preference.didChangeNotification, object: nil
-        )
+        // "queue: .main" so the layout change posted from any thread runs this
+        // page's main-actor work on the main thread instead of trapping.
+        readerBarObserver = NotificationCenter.default.addObserver(
+            forName: AppPreferences.ReaderBar.preference.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readerBarDidChange() }
+        }
     }
 
-    @objc private func readerBarDidChange() { setNeedsUpdateProperties() }
+    deinit {
+        if let readerBarObserver { NotificationCenter.default.removeObserver(readerBarObserver) }
+    }
+
+    private func readerBarDidChange() { setNeedsUpdateProperties() }
 
     override func sections() -> [ListSection<Section, Item>] {
         // Read every value so any change re-runs this pass.

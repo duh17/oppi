@@ -108,6 +108,7 @@ final class CodeEditorTextView: UITextView {
     private var cachedLineIndex: CodeLineIndex?
     private var gutterWidth: CGFloat = 0
     private var revealedWidth: CGFloat = 0
+    nonisolated(unsafe) private var storageObserver: NSObjectProtocol?
 
     init() {
         // A nil container on iOS 16+ means TextKit 2.
@@ -125,24 +126,27 @@ final class CodeEditorTextView: UITextView {
         addSubview(blockCursor)
         addSubview(gutter)
         textContainer.lineFragmentPadding = 4
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(storageDidProcessEditing),
-            name: NSTextStorage.didProcessEditingNotification,
-            object: textStorage
-        )
+        // "queue: .main" so a storage edit posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        storageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification,
+            object: textStorage,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.storageDidProcessEditing() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
     }
 
     /// Every character change, including undo and Use Disk Version; attribute
     /// painting is ignored.
-    @objc private func storageDidProcessEditing() {
+    private func storageDidProcessEditing() {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
         textDidChangeCharacters(editedRange: textStorage.editedRange, changeInLength: textStorage.changeInLength)
     }

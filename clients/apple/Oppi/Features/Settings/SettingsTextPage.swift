@@ -12,6 +12,7 @@ final class SettingsTextViewController: ListScreenController<SettingsTextViewCon
 
     /// The size sliders move in whole percents of five.
     static let step: Float = 0.05
+    nonisolated(unsafe) private var fontsObserver: NSObjectProtocol?
 
     init() {
         super.init(
@@ -26,12 +27,22 @@ final class SettingsTextViewController: ListScreenController<SettingsTextViewCon
         super.viewDidLoad()
         // `AppFont` is rebuilt after the preference notification, so the preview
         // reads the new fonts from this one.
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(fontsDidRebuild), name: AppFont.didRebuildNotification, object: nil
-        )
+        // "queue: .main" so a font rebuild posted from any thread runs this
+        // page's main-actor work on the main thread instead of trapping.
+        fontsObserver = NotificationCenter.default.addObserver(
+            forName: AppFont.didRebuildNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fontsDidRebuild() }
+        }
     }
 
-    @objc private func fontsDidRebuild() { setNeedsUpdateProperties() }
+    deinit {
+        if let fontsObserver { NotificationCenter.default.removeObserver(fontsObserver) }
+    }
+
+    private func fontsDidRebuild() { setNeedsUpdateProperties() }
 
     override func sections() -> [ListSection<Section, Item>] {
         [

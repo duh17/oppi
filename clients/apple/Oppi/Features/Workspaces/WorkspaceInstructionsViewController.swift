@@ -30,6 +30,7 @@ final class WorkspaceInstructionsViewController: UIViewController, UITextViewDel
     }
     /// A save that finishes after Back must not pop whatever is on top now.
     private var isOnScreen = false
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     private lazy var saveItem: UIBarButtonItem = {
         let item = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.save() })
@@ -139,15 +140,23 @@ final class WorkspaceInstructionsViewController: UIViewController, UITextViewDel
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.setNeedsUpdateProperties()
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: .oppiThemeDidChange, object: nil)
+        // "queue: .main" so a theme change posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        }
         setNeedsUpdateProperties()
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
-    @objc private func themeDidChange() { setNeedsUpdateProperties() }
+    private func themeDidChange() { setNeedsUpdateProperties() }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)

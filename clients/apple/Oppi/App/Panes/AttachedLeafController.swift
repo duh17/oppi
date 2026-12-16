@@ -76,6 +76,7 @@ final class AttachedLeafController: UIViewController {
     private var isRemoving = false
     /// Work waiting for the panel being removed to be gone (`whenClosed`).
     private var closedWaiters: [() -> Void] = []
+    nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
 
     init(screen: UIViewController) {
         owningScreen = screen
@@ -84,6 +85,10 @@ final class AttachedLeafController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
+    }
 
     override func loadView() {
         // Never drawn: the panel shows in the host. Hidden, so a walk of the
@@ -96,12 +101,15 @@ final class AttachedLeafController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(memoryWarning),
-            name: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil
-        )
+        // "queue: .main" so a memory warning posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.memoryWarning() }
+        }
     }
 
     /// Whether a panel opens beside the screen: a wide screen in a pane
@@ -293,7 +301,7 @@ final class AttachedLeafController: UIViewController {
 
     /// A parked leaf gives its screens back; the panel rebuilds them when
     /// the screen returns.
-    @objc private func memoryWarning() {
+    private func memoryWarning() {
         guard !isMounted, !isRemoving, let container else { return }
         host?.releaseParked(container)
         self.container = nil

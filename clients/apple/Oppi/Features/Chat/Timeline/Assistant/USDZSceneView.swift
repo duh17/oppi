@@ -112,6 +112,8 @@ final class USDZSceneView: UIView, UIGestureRecognizerDelegate {
     /// The nearest scroll view's offset: scrolling moves this view on and off screen.
     private var scrollObservation: NSKeyValueObservation?
     private var isAppInForeground = UIApplication.shared.applicationState != .background
+    nonisolated(unsafe) private var backgroundObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var foregroundObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -136,18 +138,32 @@ final class USDZSceneView: UIView, UIGestureRecognizerDelegate {
 
         setUpOverlay()
         updateAccessibilityElements()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(appDidEnterBackground),
-            name: UIApplication.didEnterBackgroundNotification, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(appWillEnterForeground),
-            name: UIApplication.willEnterForegroundNotification, object: nil
-        )
+        // "queue: .main" so backgrounding posted from any thread runs this
+        // view's main-actor work on the main thread; a selector observer would
+        // run it on the posting thread and trap in `MainActor.assumeIsolated`.
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appDidEnterBackground() }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appWillEnterForeground() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+    }
 
     /// Loads `fileURL` in a fresh canvas with the pose reset.
     func show(fileURL: URL) {
@@ -304,12 +320,12 @@ final class USDZSceneView: UIView, UIGestureRecognizerDelegate {
             : String(localized: "Play animation")
     }
 
-    @objc private func appDidEnterBackground() {
+    private func appDidEnterBackground() {
         isAppInForeground = false
         updateOnScreen()
     }
 
-    @objc private func appWillEnterForeground() {
+    private func appWillEnterForeground() {
         isAppInForeground = true
         updateOnScreen()
     }

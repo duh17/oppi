@@ -67,6 +67,7 @@ final class DiffReaderView: UIView {
     private var generation = 0
     private var openStartedAt: CFTimeInterval = 0
     private var openMilliseconds: Double?
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -79,7 +80,7 @@ final class DiffReaderView: UIView {
     deinit {
         indexTask?.cancel()
         renderTasks.values.forEach { $0.cancel() }
-        NotificationCenter.default.removeObserver(self)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
     var backSwipeHostView: UIView { collectionView }
@@ -130,12 +131,15 @@ final class DiffReaderView: UIView {
         ])
         applyReaderScrolling()
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(themeDidChange),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        }
     }
 
     private var currentPalette: ThemePalette {
@@ -150,7 +154,7 @@ final class DiffReaderView: UIView {
 
     /// Chunk text and tints carry theme colors; the index does not, so a theme
     /// change only re-styles chunks.
-    @objc private func themeDidChange() {
+    private func themeDidChange() {
         applyThemeColors()
         restyleChunks()
     }

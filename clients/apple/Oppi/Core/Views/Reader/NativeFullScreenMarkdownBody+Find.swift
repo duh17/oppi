@@ -39,19 +39,29 @@ extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate, FindableConte
         findState.interaction = interaction
         // The did-notifications too: with a hardware keyboard on iPad the find
         // bar alone stands in for the keyboard, and only those are posted for it.
+        // "queue: .main" so keyboard notifications posted from any thread run
+        // the body's main-actor work on the main thread instead of trapping.
         for name in [
             UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification,
             UIResponder.keyboardDidChangeFrameNotification, UIResponder.keyboardDidHideNotification,
         ] {
-            NotificationCenter.default.addObserver(self, selector: #selector(findKeyboardChanged), name: name, object: nil)
+            findKeyboardObservers.append(NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let name = note.name
+                let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                MainActor.assumeIsolated { self?.findKeyboardChanged(name: name, end: end) }
+            })
         }
     }
 
-    @objc private func findKeyboardChanged(_ note: Notification) {
+    private func findKeyboardChanged(name: Notification.Name, end: CGRect?) {
         let top: CGFloat?
-        if note.name == UIResponder.keyboardWillHideNotification || note.name == UIResponder.keyboardDidHideNotification {
+        if name == UIResponder.keyboardWillHideNotification || name == UIResponder.keyboardDidHideNotification {
             top = nil
-        } else if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+        } else if let end {
             // A floating keyboard is assumed to cover no edge of the page: no frame to keep clear of.
             top = end.isEmpty ? nil : convert(end, from: nil).minY
         } else {

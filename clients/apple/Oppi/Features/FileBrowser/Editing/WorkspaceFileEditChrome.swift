@@ -91,6 +91,7 @@ private final class WorkspaceFileEditStatusSymbolCanvas: UIView {
     }
 
     private var symbolImage: UIImage?
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -99,19 +100,22 @@ private final class WorkspaceFileEditStatusSymbolCanvas: UIView {
         isUserInteractionEnabled = false
         // `WorkspaceFileEditStatusView` speaks the status.
         isAccessibilityElement = false
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(themeDidChange),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
     override var intrinsicContentSize: CGSize { CGSize(width: 22, height: 22) }
@@ -122,7 +126,7 @@ private final class WorkspaceFileEditStatusSymbolCanvas: UIView {
 
     /// The palette's comment color is a snapshot. UIKit toolbar glyphs are not
     /// recreated when the palette changes, so redraw from the live palette.
-    @objc private func themeDidChange() {
+    private func themeDidChange() {
         redrawSymbol()
     }
 

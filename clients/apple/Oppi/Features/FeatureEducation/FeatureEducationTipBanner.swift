@@ -120,23 +120,26 @@ final class FeatureEducationTipBannerView: UIView {
     private let messageLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     private var onClose: (() -> Void)?
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         setupViews()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleThemeDidChange),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleThemeDidChange() }
+        }
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
-    @objc
     private func handleThemeDidChange() {
         applyThemeColors()
     }

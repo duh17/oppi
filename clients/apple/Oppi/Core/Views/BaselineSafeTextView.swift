@@ -25,6 +25,7 @@ final class BaselineSafeTextView: UITextView, ReviewCommentSourceLineRangeResolv
     lazy var taskTouchTarget = ReaderTaskTouchTarget()
 
     private weak var observedTextStorage: NSTextStorage?
+    nonisolated(unsafe) private var textStorageObserver: NSObjectProtocol?
 
     /// Ends the scan and accessibility cache when the text changes. Every
     /// change (`attributedText`, `text`, an edit of `textStorage`) ends in the
@@ -36,23 +37,27 @@ final class BaselineSafeTextView: UITextView, ReviewCommentSourceLineRangeResolv
     func observeTextEdits() {
         guard observedTextStorage !== textStorage else { return }
         invalidateTaskControls()
-        if let previous = observedTextStorage {
-            NotificationCenter.default.removeObserver(
-                self,
-                name: NSTextStorage.didProcessEditingNotification,
-                object: previous
-            )
+        if let textStorageObserver {
+            NotificationCenter.default.removeObserver(textStorageObserver)
+            self.textStorageObserver = nil
         }
         observedTextStorage = textStorage
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(textStorageDidProcessEditing),
-            name: NSTextStorage.didProcessEditingNotification,
-            object: textStorage
-        )
+        // "queue: .main" so a storage edit posted from any thread runs this
+        // view's main-actor work on the main thread instead of trapping.
+        textStorageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification,
+            object: textStorage,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.textStorageDidProcessEditing() }
+        }
     }
 
-    @objc private func textStorageDidProcessEditing() {
+    deinit {
+        if let textStorageObserver { NotificationCenter.default.removeObserver(textStorageObserver) }
+    }
+
+    private func textStorageDidProcessEditing() {
         invalidateTaskControls()
         fittedHeights.removeAll()
     }

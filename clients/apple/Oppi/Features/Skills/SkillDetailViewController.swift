@@ -43,6 +43,7 @@ final class SkillDetailViewController: UIViewController {
     private var loadTask: Task<Void, Never>?
     private var renderedDetailFiles: [String]?
     private var appliedThemeID: ThemeID?
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
@@ -80,6 +81,7 @@ final class SkillDetailViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
     // MARK: - Lifecycle
@@ -87,9 +89,15 @@ final class SkillDetailViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         buildLayout()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(themeDidChange), name: .oppiThemeDidChange, object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        }
         // A live text-size change draws the file rows again.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.renderedDetailFiles = nil
@@ -122,7 +130,7 @@ final class SkillDetailViewController: UIViewController {
         if width > 0 { markdownView.hostLayoutWidth = width }
     }
 
-    @objc private func themeDidChange() { setNeedsUpdateProperties() }
+    private func themeDidChange() { setNeedsUpdateProperties() }
 
     override func updateProperties() {
         super.updateProperties()

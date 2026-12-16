@@ -97,8 +97,18 @@ final class LivingPiMarkView: UIView {
         addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:))))
         let center = NotificationCenter.default
         motionObservers = MotionPolicy.observe { [weak self] in self?.updateRunning() }
-        center.addObserver(self, selector: #selector(sceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneWillEnterForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
+        // "queue: .main" so scene notifications posted from any thread run this
+        // view's main-actor work on the main thread instead of trapping.
+        motionObservers.append(contentsOf: [
+            center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] notification in
+                let scene = ObjectIdentifier(notification.object as AnyObject)
+                MainActor.assumeIsolated { self?.sceneDidEnterBackground(scene) }
+            },
+            center.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] notification in
+                let scene = ObjectIdentifier(notification.object as AnyObject)
+                MainActor.assumeIsolated { self?.sceneWillEnterForeground(scene) }
+            },
+        ])
     }
 
     @available(*, unavailable)
@@ -240,14 +250,12 @@ final class LivingPiMarkView: UIView {
         return false
     }
 
-    @objc nonisolated private func sceneDidEnterBackground(_ note: Notification) {
-        let scene = ObjectIdentifier(note.object as AnyObject)
-        Task { @MainActor [weak self] in self?.sceneChanged(scene, inBackground: true) }
+    private func sceneDidEnterBackground(_ scene: ObjectIdentifier) {
+        sceneChanged(scene, inBackground: true)
     }
 
-    @objc nonisolated private func sceneWillEnterForeground(_ note: Notification) {
-        let scene = ObjectIdentifier(note.object as AnyObject)
-        Task { @MainActor [weak self] in self?.sceneChanged(scene, inBackground: false) }
+    private func sceneWillEnterForeground(_ scene: ObjectIdentifier) {
+        sceneChanged(scene, inBackground: false)
     }
 
     private func sceneChanged(_ scene: ObjectIdentifier, inBackground: Bool) {

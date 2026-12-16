@@ -14,6 +14,7 @@ final class MacServerSettingsViewController: ListScreenController<MacServerSetti
     private var state: BundledServerAgent.State { didSet { setNeedsUpdateProperties() } }
     private var isRegistered: Bool { didSet { setNeedsUpdateProperties() } }
     private var failure: String? { didSet { setNeedsUpdateProperties() } }
+    nonisolated(unsafe) private var activeObserver: NSObjectProtocol?
 
     init(agent: BundledServerAgent) {
         self.agent = agent
@@ -31,7 +32,19 @@ final class MacServerSettingsViewController: ListScreenController<MacServerSetti
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: UIApplication.didBecomeActiveNotification, object: nil)
+        // "queue: .main" so becoming active posted from any thread runs this
+        // page's main-actor work on the main thread instead of trapping.
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    deinit {
+        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -39,7 +52,7 @@ final class MacServerSettingsViewController: ListScreenController<MacServerSetti
         super.viewWillAppear(animated)
     }
 
-    @objc private func refresh() {
+    private func refresh() {
         state = agent.state
         isRegistered = agent.isRegistered
     }

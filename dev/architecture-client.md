@@ -36,7 +36,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 5. **A list cell that changes its own layout re-measures:** session lists set `selfSizingInvalidation = .enabledIncludingConstraints` and a rearranging row invalidates its intrinsic size, or lines overlap.
 6. **SwiftUI only where Apple requires it:** widgets, control widgets, Live Activities (`OppiControlWidget`, `OppiActivityExtension`), App Intents UI.
 7. **A file imports SwiftUI only if the guard's `swiftUIImporters` names it, with a reason** ([the SwiftUI allow-list](#the-swiftui-allow-list)); `import Charts`, `import TipKit`, and `import struct SwiftUI.X` count too, and a new entry needs the owner's approval.
-8. **Observe notifications with a block on the main queue:** a `@MainActor` type uses `addObserver(forName:object:queue: .main)`, keeps the token, and removes it in `isolated deinit` or when it leaves; selector observers trap when the poster is off the main thread (`bd3b2b5d4`, `415f62e75`).
+8. **Observe notifications with a block on the main queue:** a `@MainActor` type uses `addObserver(forName:object:queue: .main)`, keeps the token, and removes it in `isolated deinit` or when it leaves; selector observers trap when the poster is off the main thread (`bd3b2b5d4`, `415f62e75`). A notification posted from a thread the main thread may wait on (`UserDefaults.didChangeNotification`) uses `queue: nil` and a `Task { @MainActor }` hop instead, since a main-queue block holds its poster until main runs it.
 
 ### Shared UIKit building blocks
 

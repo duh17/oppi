@@ -35,6 +35,7 @@ final class CodeEditorParagraphStyler: NSObject, @preconcurrency NSTextContentSt
     /// edits), and the deepest hang any of it wanted before the cap.
     private var builtRange: NSRange?
     private var deepestHang = 0
+    nonisolated(unsafe) private var storageObserver: NSObjectProtocol?
 
     /// Width of the wrapped text area in points; nil when lines do not wrap.
     /// A new width changes the cap on hangs; paragraphs TextKit built that
@@ -78,16 +79,19 @@ final class CodeEditorParagraphStyler: NSObject, @preconcurrency NSTextContentSt
         self.tabWidth = tabWidth
         super.init()
         (textView.textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = self
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(storageDidProcessEditing(_:)),
-            name: NSTextStorage.didProcessEditingNotification,
-            object: textView.textStorage
-        )
+        // "queue: .main" so a storage edit posted from any thread runs this
+        // styler's main-actor work on the main thread instead of trapping.
+        storageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification,
+            object: textView.textStorage,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.storageDidProcessEditing() }
+        }
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
     }
 
     /// The font or tab width changed. The caller restyles the buffer next,
@@ -155,8 +159,8 @@ final class CodeEditorParagraphStyler: NSObject, @preconcurrency NSTextContentSt
     /// index see it: an edit can open or close a fence, which changes how the
     /// lines after it are styled. Paragraphs that asked about fences are built
     /// again; paragraphs nothing asked about are not styled differently.
-    @objc private func storageDidProcessEditing(_ note: Notification) {
-        guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+    private func storageDidProcessEditing() {
+        guard let storage = textView?.textStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let edited = storage.editedRange
         guard edited.location != NSNotFound else {
             // Unknown range: anything built may be gone or moved.

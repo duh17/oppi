@@ -78,6 +78,8 @@ final class FullScreenCodeViewController: UIViewController {
     private let orgFolds: OrgFoldMemory?
     private let lineAnchorNotice: (@MainActor @Sendable (String) -> Void)?
     private var lineAnchorNoticeDelivered = false
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
+    nonisolated(unsafe) var voiceOverStatusObserver: NSObjectProtocol?
     /// What the screen that owns this reader adds to its bar: the document's
     /// Edit, and the previous and next file. `hostMenu` joins the … menu.
     private var hostOffers: [ReaderBarAction: [UIBarButtonItem]]
@@ -216,7 +218,8 @@ final class FullScreenCodeViewController: UIViewController {
 
     deinit {
         rawSidecarTask?.cancel()
-        NotificationCenter.default.removeObserver(self, name: .oppiThemeDidChange, object: nil)
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        if let voiceOverStatusObserver { NotificationCenter.default.removeObserver(voiceOverStatusObserver) }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -241,12 +244,15 @@ final class FullScreenCodeViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleThemeChangeNotification),
-            name: .oppiThemeDidChange,
-            object: nil
-        )
+        // "queue: .main" so a theme change posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleThemeChangeNotification() }
+        }
         observeVoiceOverStatusChanges()
 
         let themeID = appliedThemeID ?? ThemeRuntimeState.currentThemeID()
@@ -275,7 +281,7 @@ final class FullScreenCodeViewController: UIViewController {
         nav.didMove(toParent: self)
     }
 
-    @objc private func handleThemeChangeNotification(_: Notification) {
+    private func handleThemeChangeNotification() {
         applyThemeIfNeeded(ThemeRuntimeState.currentThemeID())
     }
 

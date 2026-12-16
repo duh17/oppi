@@ -1339,10 +1339,8 @@ extension ChatTimelineController: UICollectionViewDataSourcePrefetching {
         preparationRunway.resourcePressure = pressure
     }
 
-    @objc nonisolated func handleResourcePressureDidChange() {
-        Task { @MainActor [weak self] in
-            self?.applyResourcePressureFromNotification()
-        }
+    func handleResourcePressureDidChange() {
+        applyResourcePressureFromNotification()
     }
 
     private func applyResourcePressureFromNotification() {
@@ -1368,7 +1366,7 @@ extension ChatTimelineController: UICollectionViewDataSourcePrefetching {
     }
     #endif
 
-    @objc func handleTimelineMemoryWarning() {
+    func handleTimelineMemoryWarning() {
         preparationRunway.trimUnreferencedArtifacts()
     }
 

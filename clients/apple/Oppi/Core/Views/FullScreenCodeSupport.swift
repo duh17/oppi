@@ -1665,17 +1665,24 @@ extension FullScreenCodeViewController {
     /// reader turned on beside a body that asked for the page alone gets the bar
     /// and the pills back.
     func observeVoiceOverStatusChanges() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(voiceOverStatusDidChange),
-            name: UIAccessibility.voiceOverStatusDidChangeNotification,
-            object: nil
-        )
+        if let voiceOverStatusObserver {
+            NotificationCenter.default.removeObserver(voiceOverStatusObserver)
+            self.voiceOverStatusObserver = nil
+        }
+        // "queue: .main" so a VoiceOver change posted from any thread runs this
+        // screen's main-actor work on the main thread instead of trapping.
+        voiceOverStatusObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.voiceOverStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.voiceOverStatusDidChange() }
+        }
     }
 
     /// The body's request is kept and re-resolved against the new status, so a
     /// reader left alone on a page can be got out of it.
-    @objc private func voiceOverStatusDidChange() {
+    private func voiceOverStatusDidChange() {
         setImmersiveChromeHidden(isImmersiveChromeHidden, animated: false)
     }
 }

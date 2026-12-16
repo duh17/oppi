@@ -78,6 +78,7 @@ final class SessionInboxViewController: UIViewController {
     /// The active server's refresh, run on appearance and server change and
     /// cancelled when the screen leaves (SwiftUI `.task(id:)`).
     private var serverTask: Task<Void, Never>?
+    nonisolated(unsafe) private var pushDiscoveryObserver: NSObjectProtocol?
     private var serverTaskServerId: String??
 
     /// The listed sessions' context and routing, by session id.
@@ -171,7 +172,7 @@ final class SessionInboxViewController: UIViewController {
 
     deinit {
         serverTask?.cancel()
-        NotificationCenter.default.removeObserver(self)
+        if let pushDiscoveryObserver { NotificationCenter.default.removeObserver(pushDiscoveryObserver) }
     }
 
     // MARK: Lifecycle
@@ -212,15 +213,18 @@ final class SessionInboxViewController: UIViewController {
         SessionListBarItems.updatesWithVerticalBarEdge(self)
         // The card's stage lives in UserDefaults: a first finished session, a dismissal, or
         // turning push on elsewhere changes whether it shows.
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(pushDiscoveryDidChange),
-            name: PushDiscovery.didChangeNotification,
-            object: nil
-        )
+        // "queue: .main" so the change posted from any thread runs this screen's
+        // main-actor work on the main thread instead of trapping.
+        pushDiscoveryObserver = NotificationCenter.default.addObserver(
+            forName: PushDiscovery.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pushDiscoveryDidChange() }
+        }
     }
 
-    @objc private func pushDiscoveryDidChange() {
+    private func pushDiscoveryDidChange() {
         setNeedsUpdateProperties()
     }
 
