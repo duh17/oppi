@@ -78,7 +78,7 @@ export default function (pi) {
 let usage: HttpServer;
 let usageOrigin: string;
 let usageRequests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
-let previous: { agentDir?: string; tls?: string; agyBin?: string; fetch: typeof fetch };
+let previous: { agentDir?: string; tls?: string; fetch: typeof fetch };
 const cleanups: Array<() => Promise<void> | void> = [];
 
 function devicePublicKey(): { kty: string; crv: string; x: string; y: string } {
@@ -149,10 +149,8 @@ beforeAll(async () => {
   previous = {
     agentDir: process.env.PI_CODING_AGENT_DIR,
     tls: process.env.NODE_TLS_REJECT_UNAUTHORIZED,
-    agyBin: process.env.OPPI_AGY_BIN,
     fetch: globalThis.fetch,
   };
-  process.env.OPPI_AGY_BIN = join(makeTempDir("oppi-quota-wrapper-agy-"), "agy");
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 
   const reset = Math.floor(Date.now() / 1000);
@@ -204,8 +202,6 @@ afterAll(async () => {
   else process.env.PI_CODING_AGENT_DIR = previous.agentDir;
   if (previous.tls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous.tls;
-  if (previous.agyBin === undefined) delete process.env.OPPI_AGY_BIN;
-  else process.env.OPPI_AGY_BIN = previous.agyBin;
 });
 
 describe("GET /server/provider-quotas with global provider extensions", () => {
@@ -236,18 +232,7 @@ describe("GET /server/provider-quotas with global provider extensions", () => {
       ],
     });
     expect(openai[0]?.error).toBeUndefined();
-    expect(quotas.providers.map((p) => p.providerId).sort()).toEqual([
-      "antigravity",
-      "openai",
-      "openai-codex",
-    ]);
-    const antigravity = quotas.providers.find((p) => p.providerId === "antigravity");
-    expect(antigravity).toMatchObject({
-      displayName: "Antigravity",
-      authenticated: false,
-      windows: [],
-    });
-    expect(antigravity?.error).toBeUndefined();
+    expect(quotas.providers.map((p) => p.providerId).sort()).toEqual(["openai", "openai-codex"]);
 
     // One legacy-only usage call; the official token never leaves the machine.
     expect(usageRequests).toHaveLength(1);

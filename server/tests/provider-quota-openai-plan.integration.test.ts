@@ -29,7 +29,7 @@ let token: string;
 let usage: HttpServer;
 let usageOrigin: string;
 let usageRequests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
-let previous: { agentDir?: string; tls?: string; agyBin?: string; fetch: typeof fetch };
+let previous: { agentDir?: string; tls?: string; fetch: typeof fetch };
 
 function devicePublicKey(): { kty: string; crv: string; x: string; y: string } {
   const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -66,12 +66,10 @@ beforeAll(async () => {
   previous = {
     agentDir: process.env.PI_CODING_AGENT_DIR,
     tls: process.env.NODE_TLS_REJECT_UNAUTHORIZED,
-    agyBin: process.env.OPPI_AGY_BIN,
     fetch: globalThis.fetch,
   };
 
   agentDir = mkdtempSync(join(tmpdir(), "oppi-quota-agent-"));
-  process.env.OPPI_AGY_BIN = join(agentDir, "agy");
   mkdirSync(agentDir, { recursive: true });
   const farFuture = Date.now() + 365 * 24 * 60 * 60 * 1000;
   writeFileSync(
@@ -143,8 +141,6 @@ afterAll(async () => {
   else process.env.PI_CODING_AGENT_DIR = previous.agentDir;
   if (previous.tls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous.tls;
-  if (previous.agyBin === undefined) delete process.env.OPPI_AGY_BIN;
-  else process.env.OPPI_AGY_BIN = previous.agyBin;
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(agentDir, { recursive: true, force: true });
 }, 45_000);
@@ -156,13 +152,6 @@ describe("GET /server/provider-quotas OpenAI Codex plan opt-in", () => {
     const offOfficial = off.providers.find((p) => p.providerId === "openai");
     expect(offOfficial).toMatchObject({ displayName: "OpenAI", authenticated: true, windows: [] });
     expect(offOfficial?.note).toContain("https://chatgpt.com/settings/usage");
-    const antigravity = off.providers.find((p) => p.providerId === "antigravity");
-    expect(antigravity).toMatchObject({
-      displayName: "Antigravity",
-      authenticated: false,
-      windows: [],
-    });
-    expect(antigravity?.error).toBeUndefined();
     expect(usageRequests).toHaveLength(1);
 
     // `oppi config set` runs in another process with its own config owner. It persists the

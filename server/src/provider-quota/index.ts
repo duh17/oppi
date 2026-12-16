@@ -20,7 +20,6 @@ export { deriveProviderQuotaPacing, normalizeProviderQuotaWindows } from "./shar
 
 export { fetchProviderQuotas, quotaAdaptersForProviders } from "./fetch.js";
 export { defaultProviderQuotaAdapters } from "./adapters/registry.js";
-export { fetchAntigravityProviderQuota } from "./adapters/antigravity.js";
 export { fetchCodexProviderQuota } from "./adapters/codex.js";
 export { fetchOpenAIProviderQuota } from "./adapters/openai.js";
 export { fetchOpenCodeGoProviderQuota } from "./adapters/opencode-go.js";
