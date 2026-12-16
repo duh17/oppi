@@ -38,9 +38,9 @@ struct ChatSessionManagerTests {
         let sessionId = "voice-fact-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1", status: .busy))
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let store = SessionStore()
@@ -135,9 +135,9 @@ struct ChatSessionManagerTests {
 
     @Test func swiftUITaskCancelDoesNotRestartConnectLoopWhileStreaming() async {
         let sessionId = "covered-loop-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -187,10 +187,10 @@ struct ChatSessionManagerTests {
 
     @Test func releasingRuntimeLeaseDisconnectsLiveConnectLoop() async {
         let sessionId = "lease-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
+        var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -225,13 +225,13 @@ struct ChatSessionManagerTests {
 
     @Test func releasingRuntimeLeaseForStoppedChatClearsStillOwnedFocus() async {
         let sessionId = "stopped-lease-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
         var streamCreated = false
-        manager._streamSessionForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
-        }
+        })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
+        var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -273,11 +273,11 @@ struct ChatSessionManagerTests {
 
     @Test func cleanupDoesNotStealNewerSessionFocusAfterStoppedConnect() async {
         let sessionId = "stopped-cleanup-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        manager._streamSessionForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in
             Issue.record("Stopped connect must not open a stream")
             return AsyncStream { $0.finish() }
-        }
+        })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -631,9 +631,9 @@ struct ChatSessionManagerTests {
 
     @Test func unexpectedConnectedStreamExitSchedulesReconnect() async {
         let sessionId = "auto-reconnect"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -670,8 +670,7 @@ struct ChatSessionManagerTests {
         client.setStreamURL(URL(string: "ws://127.0.0.1:7749/session/stream")!)
         let frames = client.connect()
 
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        manager._streamEventsForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamEvents: { _ in
             AsyncStream { continuation in
                 let relay = Task { @MainActor in
                     for await frame in frames {
@@ -685,7 +684,13 @@ struct ChatSessionManagerTests {
                 }
                 continuation.onTermination = { _ in relay.cancel() }
             }
-        }
+        })
+        let manager = ChatSessionManager(
+            sessionId: sessionId,
+            workspaceIdHint: "w1",
+            historyPort: FakeChatSessionHistory(),
+            focusedStreamPort: focused
+        )
         let sessionStore = connection.sessionStore
 
         let connectTask = Task { @MainActor in
@@ -774,8 +779,7 @@ struct ChatSessionManagerTests {
         client.setStreamURL(URL(string: "ws://127.0.0.1:7749/session/stream")!)
         let frames = client.connect()
 
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        manager._streamEventsForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamEvents: { _ in
             AsyncStream { continuation in
                 let relay = Task { @MainActor in
                     for await frame in frames {
@@ -789,7 +793,12 @@ struct ChatSessionManagerTests {
                 }
                 continuation.onTermination = { _ in relay.cancel() }
             }
-        }
+        })
+        let manager = ChatSessionManager(
+            sessionId: sessionId,
+            historyPort: FakeChatSessionHistory(),
+            focusedStreamPort: focused
+        )
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -826,9 +835,9 @@ struct ChatSessionManagerTests {
     }
 
     @Test func cancelledStreamExitDoesNotScheduleReconnect() async {
-        let manager = ChatSessionManager(sessionId: "cancelled-exit")
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: "cancelled-exit", workspaceIdHint: "w1", focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -854,9 +863,9 @@ struct ChatSessionManagerTests {
     @Test func defocusedStreamExitDoesNotScheduleReconnect() async {
         let focusedId = "focused-session"
         let otherId = "other-session"
-        let manager = ChatSessionManager(sessionId: focusedId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: focusedId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -892,12 +901,12 @@ struct ChatSessionManagerTests {
         let sessionId = "stopped-session"
         let history = FakeChatSessionHistory()
         history.latestTrace = { throw URLError(.timedOut) }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         var streamCreated = false
-        manager._streamSessionForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
-        }
+        })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -926,13 +935,12 @@ struct ChatSessionManagerTests {
         let targetId = "target-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.latestTrace = { throw URLError(.timedOut) }
-        let manager = ChatSessionManager(sessionId: staleId, historyPort: history)
-
         var streamCreated = false
-        manager._streamSessionForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
-        }
+        })
+        let manager = ChatSessionManager(sessionId: staleId, historyPort: history, focusedStreamPort: focused)
 
         let (connection, _) = await makeTestConnection(sessionId: staleId)
         connection.setSplitStreamCapabilitiesForTesting(sessionStream: true)
@@ -965,10 +973,9 @@ struct ChatSessionManagerTests {
         let history = FakeChatSessionHistory()
         history.cache([makeTraceEvent(id: "cached-1")])
         history.latestTrace = { throw URLError(.timedOut) }
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1014,9 +1021,9 @@ struct ChatSessionManagerTests {
             session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .stopped),
             trace: openToolTrace
         )
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1054,10 +1061,9 @@ struct ChatSessionManagerTests {
         let sessionId = "reentry-cache-\(UUID().uuidString)"
         // The app's own history port: this connection has no API client, so it reads only
         // the timeline cache.
-        let manager = ChatSessionManager(sessionId: sessionId)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", focusedStreamPort: focused)
 
         // Cache with 2 events (user + assistant).
         await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: [
@@ -1092,10 +1098,9 @@ struct ChatSessionManagerTests {
             try await Task.sleep(for: .milliseconds(250))
             throw URLError(.timedOut)
         }
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1121,10 +1126,9 @@ struct ChatSessionManagerTests {
 
     @Test func generationChangeDuringStreamingLeavesReplacementStateUntouched() async {
         let sessionId = "state-generation-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1160,16 +1164,15 @@ struct ChatSessionManagerTests {
         let sessionId = "first-connect-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // Simulate server at currentSeq=5 — first connect seeds seq directly.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 5),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -1202,16 +1205,15 @@ struct ChatSessionManagerTests {
         let sessionId = "nogap-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // currentSeq == 0, lastSeenSeq == 0 → noGap in old code would cancel reload.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -1248,10 +1250,9 @@ struct ChatSessionManagerTests {
             messageCount: 1,
             firstMessage: firstMessage
         ))
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1311,9 +1312,9 @@ struct ChatSessionManagerTests {
             try await Task.sleep(for: .milliseconds(120))
             return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
@@ -1381,10 +1382,9 @@ struct ChatSessionManagerTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1439,10 +1439,9 @@ struct ChatSessionManagerTests {
         let sessionId = "regress-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // Persist a lastSeenSeq that is AHEAD of currentSeq to trigger regression.
         UserDefaults.standard.set(100, forKey: "chat.lastSeenSeq.\(sessionId)")
@@ -1450,7 +1449,7 @@ struct ChatSessionManagerTests {
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 5),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -1485,9 +1484,9 @@ struct ChatSessionManagerTests {
     // MARK: - Lifecycle race harness
 
     @Test func staleGenerationCleanupDoesNotDisconnectNewerReconnectStream() async {
-        let manager = ChatSessionManager(sessionId: "s1")
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: "s1", workspaceIdHint: "w1", focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1540,9 +1539,9 @@ struct ChatSessionManagerTests {
     }
 
     @Test func staleCleanupSkipsDisconnectWhenSocketOwnershipMoved() async {
-        let manager = ChatSessionManager(sessionId: "s1")
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: "s1", workspaceIdHint: "w1", focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1578,10 +1577,9 @@ struct ChatSessionManagerTests {
             makeTraceEvent(id: "u1", type: .user, text: "Hello"),
             makeTraceEvent(id: "a1", text: "Hi"),
         ])
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1611,10 +1609,9 @@ struct ChatSessionManagerTests {
 
     @Test func liveStateReadyFinalizesTerminalTimelineArtifacts() async {
         let sessionId = "live-state-recovery-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let (screenAwakeController, updates) = makeImmediateReleaseScreenAwakeController()
         let connection = ServerConnection()
@@ -1672,10 +1669,9 @@ struct ChatSessionManagerTests {
     @Test func reconnectCatchUpStateReadyFinalizesTerminalTimelineArtifacts() async {
         let sessionId = "catchup-state-recovery-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         // One meta entry per stream message: connected, state(busy), agentStart,
         // thinkingDelta, then the reconnecting connected.
@@ -1686,7 +1682,7 @@ struct ChatSessionManagerTests {
             nil,
             .init(seq: nil, currentSeq: 2, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -1762,16 +1758,15 @@ struct ChatSessionManagerTests {
         let sessionId = "seq-catchup-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0, runtimeEpoch: "epoch-1"),
             .init(seq: nil, currentSeq: 2, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -1830,10 +1825,9 @@ struct ChatSessionManagerTests {
             completions += 1
             return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
         }
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1863,11 +1857,10 @@ struct ChatSessionManagerTests {
 
     @Test func stateSyncRequestedOnConnectedMessagesOnly() async {
         let sessionId = "state-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
         let counter = StateSyncCounter()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         let connection = ServerConnection()
         connection._sendMessageForTesting = { message in
@@ -1919,10 +1912,9 @@ struct ChatSessionManagerTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1989,10 +1981,9 @@ struct ChatSessionManagerTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -2043,17 +2034,16 @@ struct ChatSessionManagerTests {
     @Test func reconnectCatchUpReplaysStopConfirmedDeterministically() async {
         let sessionId = "catch-stop-ok-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // First .connected seeds seq=0, second triggers reconnect catch-up.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0, runtimeEpoch: "epoch-1"),
             .init(seq: nil, currentSeq: 2, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -2104,17 +2094,16 @@ struct ChatSessionManagerTests {
     @Test func reconnectCatchUpStopFailedLeavesNoStuckStoppingState() async {
         let sessionId = "catch-stop-fail-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // First .connected seeds seq=0, second triggers reconnect catch-up.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0, runtimeEpoch: "epoch-1"),
             .init(seq: nil, currentSeq: 2, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -2170,17 +2159,16 @@ struct ChatSessionManagerTests {
             session: makeTestSession(id: sessionId, workspaceId: "w1", status: .busy),
             trace: [makeTraceEvent(id: "u1", type: .user, text: "Hello")]
         )
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // First .connected seeds seq=0, second triggers reconnect with ring miss.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0, runtimeEpoch: "epoch-1"),
             .init(seq: nil, currentSeq: 5, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -2231,16 +2219,15 @@ struct ChatSessionManagerTests {
             session: makeTestSession(id: sessionId, workspaceId: "w1", status: .stopped),
             trace: [makeTraceEvent(id: "u1", type: .user, text: "Hello")]
         )
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 4, runtimeEpoch: "epoch-1"),
             .init(seq: nil, currentSeq: 4, runtimeEpoch: "epoch-1"),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -2283,17 +2270,16 @@ struct ChatSessionManagerTests {
 
     @Test func duplicateSeqEventsAreDroppedAfterReconnect() async {
         let sessionId = "seq-dedupe-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: nil),
             .init(seq: 5, currentSeq: nil),
             .init(seq: 5, currentSeq: nil),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
@@ -2359,10 +2345,9 @@ struct ChatSessionManagerTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -2469,10 +2454,9 @@ struct ChatSessionManagerTests {
 
     @Test func pausedDirectMutationsMarkReloadAndDoNotMutateReducer() async {
         let sessionId = "pause-gate-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2545,9 +2529,9 @@ struct ChatSessionManagerTests {
 
     @Test func queuedPlacementDoesNotDuplicateTheOpenUserTurn() async {
         let sessionId = "queue-dedupe-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2605,9 +2589,9 @@ struct ChatSessionManagerTests {
     /// Earlier messages with the same words are other messages.
     @Test func userEchoSkipsOnlyItsOwnRow() async {
         let sessionId = "user-echo-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2691,10 +2675,10 @@ struct ChatSessionManagerTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
-        manager.coalescer.pause()
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
+        manager.coalescer.pause()
 
         let connection = ServerConnection()
         connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "localhost", scheme: "http"))
@@ -2858,11 +2842,10 @@ struct ChatSessionManagerTests {
             if loads == 2 { throw URLError(.timedOut) }
             return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
         }
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
-        manager._presentationReloadRetryDelayForTesting = .milliseconds(20)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
+        manager._presentationReloadRetryDelayForTesting = .milliseconds(20)
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -3143,10 +3126,9 @@ struct ChatSessionManagerTests {
     /// starts, rather than being delayed by upstream blocking.
     @Test func connectedMessageIsProcessedWithoutExcessiveDispatchLag() async {
         let sessionId = "dispatch-lag-test"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -3164,7 +3146,7 @@ struct ChatSessionManagerTests {
 
         // Yield .connected with inbound meta (simulating WS receive)
         let connectedYieldMs = Date.nowMs()
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             WebSocketClient.InboundMeta(seq: nil, currentSeq: 0, receivedAtMs: connectedYieldMs)
         }
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
@@ -3201,13 +3183,12 @@ struct ChatSessionManagerTests {
         let sessionId = "meta-race-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         // Simulate the old race: inboundMeta has nil currentSeq.
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             WebSocketClient.InboundMeta(seq: nil, currentSeq: nil)
         }
 
@@ -3257,15 +3238,14 @@ struct ChatSessionManagerTests {
         let sessionId = "meta-fixed-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 10),
         ]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }

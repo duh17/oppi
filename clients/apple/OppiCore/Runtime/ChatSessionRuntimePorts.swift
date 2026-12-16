@@ -241,7 +241,6 @@ protocol ChatSessionFocusedStreamPort: AnyObject {
     func isFocused(sessionId: String) -> Bool
     func setStreamRecovering(_ recovering: Bool, sessionId: String)
     func externalOpenClaimBlocks(sessionId: String) -> Bool
-    func setActiveSessionIdForTesting(_ sessionId: String)
 
     func loadPersistedSeq(sessionId: String) -> Int
     func persistSeq(_ seq: Int, sessionId: String)

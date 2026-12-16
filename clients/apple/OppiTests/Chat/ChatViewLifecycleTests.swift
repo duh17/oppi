@@ -608,8 +608,6 @@ struct ChatViewLifecycleTests {
             historyPort: FakeChatSessionHistory()
         )
         let host = try #require(chat.map { chat in
-            // The scripted stream has no URL-bound socket; report it live.
-            chat.sessionManager._focusedStreamLivenessForTesting = { .connected }
             return show(chat, in: chat, appRoot: makeTestAppRoot(composerDraftStore: draftStore))
         })
         let key = try #require(chat?.composerDraftKey)

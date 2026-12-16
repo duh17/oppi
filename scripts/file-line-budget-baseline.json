@@ -116,7 +116,7 @@
       "reason": "One interpreter: parse, execute, motions; splitting scatters shared state."
     },
     "clients/apple/OppiCore/Runtime/ChatSessionManager.swift": {
-      "budget": 2900,
+      "budget": 2793,
       "owner": "RT2 session history and conversation streams",
       "reason": "Lifecycle, timeline routing, and history paging share 31 test hooks; the split is last on the plan."
     },

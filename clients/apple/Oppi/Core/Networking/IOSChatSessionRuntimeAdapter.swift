@@ -187,10 +187,6 @@ final class IOSChatSessionRuntimeAdapter:
         connection?.focusedStreamBinder.externalOpenClaimBlocks(sessionId) == true
     }
 
-    func setActiveSessionIdForTesting(_ sessionId: String) {
-        connection?._setActiveSessionIdForTesting(sessionId)
-    }
-
     func loadPersistedSeq(sessionId: String) -> Int {
         UserDefaults.standard.integer(forKey: Self.seqDefaultsKey(sessionId: sessionId))
     }

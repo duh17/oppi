@@ -1394,7 +1394,7 @@ struct ConversationChildTailPerfTests {
 private final class Harness {
     let sessionId = "durable-\(UUID().uuidString)"
     let manager: ChatSessionManager
-    let streams = ScriptedStreamFactory()
+    let streams: ScriptedStreamFactory
     let connection = ServerConnection()
     /// Shared store updates land in the connection's store.
     var store: SessionStore { connection.sessionStore }
@@ -1403,11 +1403,13 @@ private final class Harness {
     private var connectTask: Task<Void, Never>?
 
     init(engine: SessionEngine = .durable) {
-        manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
+        let streams = ScriptedStreamFactory()
+        self.streams = streams
+        let focused = ScriptedFocusedStreamPort(streamSession: { [streams] _ in streams.makeStream() })
+        manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
         var session = makeTestSession(id: sessionId, workspaceId: "w1", status: .ready)
         session.engine = engine
         self.session = session
-        manager._streamSessionForTesting = { [streams] _ in streams.makeStream() }
         connection._sendMessageForTesting = { [weak self] message in self?.sent.append(message) }
         store.upsert(session)
     }

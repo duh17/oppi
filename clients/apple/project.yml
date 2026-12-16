@@ -870,6 +870,8 @@ targets:
     sources:
       - path: OppiPerfTests
         type: group
+      - path: OppiTests/Support/ScriptedFocusedStreamPort.swift
+        type: file
     dependencies:
       - target: Oppi
       - package: YuwpKit

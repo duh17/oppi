@@ -30,14 +30,14 @@ struct ChatSessionLoadTelemetryTests {
                 page: nil
             )
         }
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [.init(seq: nil, currentSeq: 5)]
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
             return inboundMetaQueue.removeFirst()
         }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())

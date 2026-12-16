@@ -367,9 +367,9 @@ final class BusyReentryBench {
         }
 
         // 3. Set up manager with scripted stream
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
 
         // Subscribe ack metadata
         let subscribeSeq = scenario.traceEventCount + 10 // seq beyond trace
@@ -379,7 +379,7 @@ final class BusyReentryBench {
             startingSeq: subscribeSeq
         )
 
-        manager._consumeInboundMetaForTesting = {
+        focused.consumeInboundMeta = {
             defer { inboundMetaIndex += 1 }
             if inboundMetaIndex == 0 {
                 // Subscribe ack

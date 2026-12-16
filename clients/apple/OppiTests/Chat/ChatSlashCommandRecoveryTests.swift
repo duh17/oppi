@@ -114,8 +114,6 @@ private final class SlashChatRig {
             navigation: appNavigation,
             historyPort: FakeChatSessionHistory()
         )
-        // The scripted stream has no URL-bound socket; report it live.
-        chat.sessionManager._focusedStreamLivenessForTesting = { .connected }
         stack = UINavigationController(rootViewController: chat)
         window = makeSceneWindow()
         window.traitOverrides.appRootEnvironment = makeTestAppRoot()

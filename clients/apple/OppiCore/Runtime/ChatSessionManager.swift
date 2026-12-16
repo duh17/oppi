@@ -49,13 +49,8 @@ final class ChatSessionManager {
         }
     }
 
-    private enum SessionStreamInput {
-        case events(AsyncStream<SessionStreamEvent>)
-        case bareMessages(AsyncStream<ServerMessage>)
-    }
-
     private enum FocusedStreamSetupDisposition {
-        case bound(SessionStreamInput)
+        case bound(AsyncStream<SessionStreamEvent>)
         case retryable
         case missingRoute
         case terminalUnavailable
@@ -180,21 +175,6 @@ final class ChatSessionManager {
     var composerSuggestions: [String] {
         conversationStream?.composerSuggestions ?? []
     }
-
-    /// Test seam: inject a scripted bare message stream to exercise lifecycle
-    /// races without opening a real WebSocket. Production streams use
-    /// `SessionStreamEvent` so metadata travels in-band.
-    var _streamSessionForTesting: ((String) -> AsyncStream<ServerMessage>?)?
-
-    /// Test seam: report focused socket liveness for scripted streams, which
-    /// have no real WebSocket.
-    var _focusedStreamLivenessForTesting: (() -> FocusedStreamLiveness)?
-
-    /// Test seam: inject a scripted event stream with in-band metadata.
-    var _streamEventsForTesting: ((String) -> AsyncStream<SessionStreamEvent>?)?
-
-    /// Test seam: attach inbound sequence metadata to `_streamSessionForTesting` events.
-    var _consumeInboundMetaForTesting: (() -> InboundStreamMeta?)?
 
 #if DEBUG
     // periphery:ignore - shortens deterministic retry tests without changing
@@ -392,17 +372,7 @@ final class ChatSessionManager {
         }
     }
 
-    private func openSessionStream() async -> SessionStreamInput? {
-        if let eventStreamForTesting = _streamEventsForTesting?(sessionId) {
-            focusedStreamPort.setActiveSessionIdForTesting(sessionId)
-            return .events(eventStreamForTesting)
-        }
-
-        if let streamForTesting = _streamSessionForTesting?(sessionId) {
-            focusedStreamPort.setActiveSessionIdForTesting(sessionId)
-            return .bareMessages(streamForTesting)
-        }
-
+    private func openSessionStream() async -> AsyncStream<SessionStreamEvent>? {
         guard let routeScope = resolveRouteScope(),
               let focusClaim,
               let stream = await focusedStreamPort.open(
@@ -412,12 +382,12 @@ final class ChatSessionManager {
               ) else {
             return nil
         }
-        return .events(stream)
+        return stream
     }
 
     private static let focusedStreamSetupMaxAttempts = 8
 
-    private func bindFocusedSessionStream(generation: Int) async -> SessionStreamInput? {
+    private func bindFocusedSessionStream(generation: Int) async -> AsyncStream<SessionStreamEvent>? {
         var attempt = 0
         while true {
             // Reconnect retains the focus claim but replaces this generation.
@@ -607,8 +577,7 @@ final class ChatSessionManager {
     }
 
     private var focusedStreamLiveness: FocusedStreamLiveness {
-        _focusedStreamLivenessForTesting?()
-            ?? focusedStreamPort.focusedStreamLiveness(sessionId: sessionId)
+        focusedStreamPort.focusedStreamLiveness(sessionId: sessionId)
     }
 
     /// Make the focused stream ready before a turn is dispatched, re-checking
@@ -927,32 +896,14 @@ final class ChatSessionManager {
         }
 
         var hasReceivedConnected = false
-        switch stream {
-        case .events(let eventStream):
-            for await event in eventStream {
-                guard generation == connectionGeneration else { return }
-                await handleStreamEvent(
-                    event,
-                    generation: generation,
-                    hasReceivedConnected: &hasReceivedConnected
-                )
-                if case .disconnected = entryState { break }
-            }
-
-        case .bareMessages(let messageStream):
-            for await message in messageStream {
-                guard generation == connectionGeneration else { return }
-                await handleStreamEvent(
-                    SessionStreamEvent(
-                        sessionId: sessionId,
-                        message: message,
-                        meta: _consumeInboundMetaForTesting?()
-                    ),
-                    generation: generation,
-                    hasReceivedConnected: &hasReceivedConnected
-                )
-                if case .disconnected = entryState { break }
-            }
+        for await event in stream {
+            guard generation == connectionGeneration else { return }
+            await handleStreamEvent(
+                event,
+                generation: generation,
+                hasReceivedConnected: &hasReceivedConnected
+            )
+            if case .disconnected = entryState { break }
         }
 
         handleStreamEnded(

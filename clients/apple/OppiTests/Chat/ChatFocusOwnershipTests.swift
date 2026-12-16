@@ -21,10 +21,10 @@ struct ChatFocusOwnershipTests {
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
-        let oldManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
-        var oldLease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: oldManager)
         let oldStreams = ScriptedStreamFactory()
-        oldManager._streamSessionForTesting = { _ in oldStreams.makeStream() }
+        let oldFocused = ScriptedFocusedStreamPort(streamSession: { _ in oldStreams.makeStream() })
+        let oldManager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: oldFocused)
+        var oldLease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: oldManager)
         oldManager.markAppeared()
         oldManager.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await oldStreams.waitForCreated(1))
@@ -39,9 +39,9 @@ struct ChatFocusOwnershipTests {
         #expect(connection.focusedSessionId == nil)
 
         // Re-enter the same session with a new runtime.
-        let newManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let newStreams = ScriptedStreamFactory()
-        newManager._streamSessionForTesting = { _ in newStreams.makeStream() }
+        let newFocused = ScriptedFocusedStreamPort(streamSession: { _ in newStreams.makeStream() })
+        let newManager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: newFocused)
         newManager.markAppeared()
         newManager.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await newStreams.waitForCreated(1))
@@ -79,7 +79,6 @@ struct ChatFocusOwnershipTests {
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
         func startStreaming(_ manager: ChatSessionManager, _ streams: ScriptedStreamFactory, index: Int) async {
-            manager._streamSessionForTesting = { _ in streams.makeStream() }
             manager.markAppeared()
             manager.ensureConnected(connection: connection, sessionStore: sessionStore)
             _ = await streams.waitForCreated(index + 1)
@@ -89,14 +88,16 @@ struct ChatFocusOwnershipTests {
             }
         }
 
-        let oldManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let oldStreams = ScriptedStreamFactory()
+        let oldFocused = ScriptedFocusedStreamPort(streamSession: { _ in oldStreams.makeStream() })
+        let oldManager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: oldFocused)
         await startStreaming(oldManager, oldStreams, index: 0)
         #expect(connection.silenceWatchdog.onReconnect != nil)
 
         // A new chat for the same session claims while the old loop is still live.
-        let newManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let newStreams = ScriptedStreamFactory()
+        let newFocused = ScriptedFocusedStreamPort(streamSession: { _ in newStreams.makeStream() })
+        let newManager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: newFocused)
         await startStreaming(newManager, newStreams, index: 0)
         let ownerClaim = connection.focusedSessionStore.focused
         #expect(newManager.ownsFocusClaim)
@@ -226,9 +227,9 @@ struct ChatFocusOwnershipTests {
         let harness = await makeStreamingManager()
         let ownerClaim = harness.connection.focusedSessionStore.focused
 
-        let stale = ChatSessionManager(sessionId: harness.sessionId, historyPort: FakeChatSessionHistory())
         let staleStreams = ScriptedStreamFactory()
-        stale._streamSessionForTesting = { _ in staleStreams.makeStream() }
+        let staleFocused = ScriptedFocusedStreamPort(streamSession: { _ in staleStreams.makeStream() })
+        let stale = ChatSessionManager(sessionId: harness.sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: staleFocused)
         stale.markAppeared()
         stale.cleanup()
         await stale.connect(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -284,17 +285,19 @@ struct ChatFocusOwnershipTests {
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
-        let visible = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let visibleStreams = ScriptedStreamFactory()
-        visible._streamSessionForTesting = { _ in visibleStreams.makeStream() }
-        visible._focusedStreamLivenessForTesting = { .connected }
+        let visibleFocused = ScriptedFocusedStreamPort(
+            streamSession: { _ in visibleStreams.makeStream() },
+            liveness: .connected
+        )
+        let visible = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: visibleFocused)
         visible.markAppeared()
         visible.claimFocusOnAppear(connection: connection, sessionStore: sessionStore)
         let visibleClaim = connection.focusedSessionStore.focused
 
-        let transient = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let transientStreams = ScriptedStreamFactory()
-        transient._streamSessionForTesting = { _ in transientStreams.makeStream() }
+        let transientFocused = ScriptedFocusedStreamPort(streamSession: { _ in transientStreams.makeStream() })
+        let transient = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: transientFocused)
 
         if transientBound {
             visible.ensureConnected(connection: connection, sessionStore: sessionStore)
@@ -349,9 +352,9 @@ struct ChatFocusOwnershipTests {
         let harness = await makeStreamingManager()
         let background = harness.manager
 
-        let other = ChatSessionManager(sessionId: "other-\(UUID().uuidString)", historyPort: FakeChatSessionHistory())
         let otherStreams = ScriptedStreamFactory()
-        other._streamSessionForTesting = { _ in otherStreams.makeStream() }
+        let otherFocused = ScriptedFocusedStreamPort(streamSession: { _ in otherStreams.makeStream() })
+        let other = ChatSessionManager(sessionId: "other-\(UUID().uuidString)", workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: otherFocused)
         other.markAppeared()
         other.claimFocusOnAppear(connection: harness.connection, sessionStore: harness.sessionStore)
         other.ensureConnected(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -610,8 +613,8 @@ struct ChatFocusOwnershipTests {
     @Test func readinessRestartsADroppedSocketOnceAndWaitsForTheBoundStream() async throws {
         let harness = await makeStreamingManager()
         let manager = harness.manager
-        var liveness = FocusedStreamLiveness.down
-        manager._focusedStreamLivenessForTesting = { liveness }
+        let focused = harness.focused
+        focused.liveness = .down
 
         // Entry state still says streaming, but the socket is gone.
         #expect(manager.entryState == .streaming)
@@ -636,7 +639,7 @@ struct ChatFocusOwnershipTests {
         #expect(manager.connectionGeneration == generationAfterRestart, "Joining senders must not reconnect again")
         #expect(harness.streams.streamsCreated == 2)
 
-        liveness = .connected
+        focused.liveness = .connected
         harness.streams.yield(index: 1, message: .connected(session: makeTestSession(id: harness.sessionId)))
 
         try await first.value
@@ -655,14 +658,16 @@ struct ChatFocusOwnershipTests {
     @Test func supersededRuntimeNeverReconnectsOrBecomesSendReady() async {
         let harness = await makeStreamingManager()
         let stale = harness.manager
-        stale._focusedStreamLivenessForTesting = { .recovering }
+        harness.focused.liveness = .recovering
         let waitingSend = Task { try await stale.ensureReadyForSend(timeout: .seconds(3)) }
         try? await Task.sleep(for: .milliseconds(50))
 
-        let newer = ChatSessionManager(sessionId: harness.sessionId, historyPort: FakeChatSessionHistory())
         let newerStreams = ScriptedStreamFactory()
-        newer._streamSessionForTesting = { _ in newerStreams.makeStream() }
-        newer._focusedStreamLivenessForTesting = { .connected }
+        let newerFocused = ScriptedFocusedStreamPort(
+            streamSession: { _ in newerStreams.makeStream() },
+            liveness: .connected
+        )
+        let newer = ChatSessionManager(sessionId: harness.sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: newerFocused)
         newer.markAppeared()
         newer.claimFocusOnAppear(connection: harness.connection, sessionStore: harness.sessionStore)
         newer.ensureConnected(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -716,21 +721,21 @@ struct ChatFocusOwnershipTests {
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
         // Stale runtime claims first, fails to bind, and parks in a retry sleep.
-        let stale = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var staleOpenAttempts = 0
-        stale._streamSessionForTesting = { _ in
+        let staleFocused = ScriptedFocusedStreamPort(streamSession: { _ in
             staleOpenAttempts += 1
             return nil
-        }
+        })
+        let stale = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: staleFocused)
         stale._focusedStreamSetupRetryDelayForTesting = .milliseconds(400)
         stale.markAppeared()
         stale.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await waitForMainActorCondition { staleOpenAttempts >= 1 })
 
         // The visible chat appears, claims, and streams.
-        let owner = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let ownerStreams = ScriptedStreamFactory()
-        owner._streamSessionForTesting = { _ in ownerStreams.makeStream() }
+        let ownerFocused = ScriptedFocusedStreamPort(streamSession: { _ in ownerStreams.makeStream() })
+        let owner = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: ownerFocused)
         owner.markAppeared()
         owner.claimFocusOnAppear(connection: connection, sessionStore: sessionStore)
         owner.ensureConnected(connection: connection, sessionStore: sessionStore)
@@ -772,13 +777,13 @@ struct ChatFocusOwnershipTests {
     @Test func readinessWaitsForASelfRecoveringSocketWithoutRestarting() async throws {
         let harness = await makeStreamingManager()
         let manager = harness.manager
-        var liveness = FocusedStreamLiveness.recovering
-        manager._focusedStreamLivenessForTesting = { liveness }
+        let focused = harness.focused
+        focused.liveness = .recovering
 
         let ready = Task { try await manager.ensureReadyForSend(timeout: .seconds(2)) }
         try? await Task.sleep(for: .milliseconds(250))
         #expect(harness.streams.streamsCreated == 1, "A transport reconnecting on its own is awaited, not restarted")
-        liveness = .connected
+        focused.liveness = .connected
 
         try await ready.value
         #expect(harness.streams.streamsCreated == 1)
@@ -787,7 +792,7 @@ struct ChatFocusOwnershipTests {
 
     @Test func readinessTimesOutWithinItsBound() async {
         let harness = await makeStreamingManager()
-        harness.manager._focusedStreamLivenessForTesting = { .down }
+        harness.focused.liveness = .down
 
         let start = ContinuousClock.now
         do {
@@ -804,12 +809,12 @@ struct ChatFocusOwnershipTests {
 
     @Test func readinessKeepsStoppedSessionsHistoryOnly() async {
         let sessionId = "stopped-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var streamsOpened = 0
-        manager._streamSessionForTesting = { _ in
+        let focused = ScriptedFocusedStreamPort(streamSession: { _ in
             streamsOpened += 1
             return AsyncStream { $0.finish() }
-        }
+        })
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
@@ -836,8 +841,8 @@ struct ChatFocusOwnershipTests {
 
     @Test func sendWaitsForReadinessShowingConnectingThenDispatchesOnce() async {
         let harness = await makeStreamingManager()
-        var liveness = FocusedStreamLiveness.down
-        harness.manager._focusedStreamLivenessForTesting = { liveness }
+        let focused = harness.focused
+        focused.liveness = .down
         let handler = ChatActionHandler()
         let reducer = TimelineReducer()
         let pipe = TestEventPipeline(sessionId: harness.sessionId, connection: harness.connection)
@@ -872,7 +877,7 @@ struct ChatFocusOwnershipTests {
         #expect(Self.userMessages(in: reducer).isEmpty, "No optimistic bubble while connecting")
 
         #expect(await harness.streams.waitForCreated(2))
-        liveness = .connected
+        focused.liveness = .connected
         harness.streams.yield(index: 1, message: .connected(session: makeTestSession(id: harness.sessionId)))
 
         #expect(await waitForTestCondition(timeoutMs: 2_000) {
@@ -886,7 +891,7 @@ struct ChatFocusOwnershipTests {
 
     @Test func readinessFailureRestoresDraftWithoutBubbleOrDispatch() async {
         let harness = await makeStreamingManager()
-        harness.manager._focusedStreamLivenessForTesting = { .down }
+        harness.focused.liveness = .down
         let handler = ChatActionHandler()
         let reducer = TimelineReducer()
         var dispatchCount = 0
@@ -1012,6 +1017,7 @@ struct ChatFocusOwnershipTests {
     private struct StreamingHarness {
         let sessionId: String
         let manager: ChatSessionManager
+        let focused: ScriptedFocusedStreamPort
         let streams: ScriptedStreamFactory
         let connection: ServerConnection
         let sessionStore: SessionStore
@@ -1024,10 +1030,12 @@ struct ChatFocusOwnershipTests {
 
     private func makeStreamingManager() async -> StreamingHarness {
         let sessionId = "ready-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._focusedStreamLivenessForTesting = { .connected }
+        let focused = ScriptedFocusedStreamPort(
+            streamSession: { _ in streams.makeStream() },
+            liveness: .connected
+        )
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
@@ -1042,6 +1050,7 @@ struct ChatFocusOwnershipTests {
         return StreamingHarness(
             sessionId: sessionId,
             manager: manager,
+            focused: focused,
             streams: streams,
             connection: connection,
             sessionStore: sessionStore

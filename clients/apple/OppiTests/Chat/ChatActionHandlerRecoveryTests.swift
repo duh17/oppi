@@ -25,13 +25,14 @@ struct ChatActionHandlerRecoveryTests {
 
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: "w1", status: .ready))
-        let sessionManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
+        let streams = RecoveryScriptedStreamFactory()
         // The scripted stream has no URL-bound socket; report it live so the
         // send exercises ack recovery rather than pre-send readiness.
-        sessionManager._focusedStreamLivenessForTesting = { .connected }
-
-        let streams = RecoveryScriptedStreamFactory()
-        sessionManager._streamSessionForTesting = { _ in streams.makeStream() }
+        let focused = ScriptedFocusedStreamPort(
+            streamSession: { _ in streams.makeStream() },
+            liveness: .connected
+        )
+        let sessionManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
 
         let initialConnectTask = Task { @MainActor in
             await sessionManager.connect(connection: connection, sessionStore: sessionStore)
