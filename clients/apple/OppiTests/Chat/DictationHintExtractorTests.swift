@@ -1,6 +1,8 @@
+import DictationCore
 import Foundation
 import os
 import Speech
+import Synchronization
 import Testing
 @testable import Oppi
 
@@ -54,7 +56,7 @@ struct DictationHintWiringTests {
         try await manager.startRecording(source: "test")
 
         #expect(manager.activeEngine == .classicDictation)
-        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
         #expect(!DictationDictionaryConsent.isEnabled(serverId: "server", provider: "xai"))
         await manager.cancelRecording()
     }
@@ -99,7 +101,7 @@ struct DictationHintWiringTests {
         try await manager.startRecording(source: "test")
         #expect(manager.activeEngine == .serverDictation)
         #expect(requestCount == 0, "Server dictation must not fetch dictionary HTTP when consent is off")
-        #expect(serverProvider.lastContext?.contextualStrings.isEmpty == true)
+        #expect(serverProvider.lastRequest?.vocabulary.phrases.isEmpty == true)
         await manager.cancelRecording()
     }
 
@@ -143,7 +145,7 @@ struct DictationHintWiringTests {
         )
 
         try await manager.startRecording(source: "test")
-        #expect(serverProvider.lastContext?.contextualStrings == ["Yuwp", "Oppi"])
+        #expect(serverProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "Oppi"])
         await manager.cancelRecording()
 
         // Part 2: Stalled server times out at dictionaryFetchTimeout (not 15 s) and
@@ -160,7 +162,7 @@ struct DictationHintWiringTests {
         }
         let elapsedMs = wallStart.elapsedMs()
         #expect(elapsedMs >= 70 && elapsedMs < 2_000, "Stalled fetch should time out near 80 ms, got \(elapsedMs) ms")
-        #expect(serverProvider.lastContext?.contextualStrings.isEmpty == true)
+        #expect(serverProvider.lastRequest?.vocabulary.phrases.isEmpty == true)
         let setups = capture.events(named: "app.dictation_setup")
         let totalMs = try #require(setups.first?.fields["total_ms"])
         #expect(totalMs >= 70, "startTime must be captured before dictionary fetch so total_ms includes it")
@@ -224,16 +226,137 @@ struct DictationHintWiringTests {
         manager.lateDictionaryFetchTimeout = fetchBoundOutOfTheWay
         try await manager.startRecording(source: "test")
         #expect(manager.activeEngine == .cohere)
-        #expect(cohereProvider.lastContext?.contextualStrings.isEmpty == true)
-        let late = try #require(cohereProvider.lastContext?.lateContextualStrings)
-        #expect(late.current == ["Old"])
+        #expect(cohereProvider.lastRequest?.vocabulary.phrases == ["Old"])
+        let late = try #require(cohereProvider.lastRequest?.lateVocabulary)
+        let latestVocabulary = Mutex<[String]>([])
+        let lateTask = Task {
+            for await updated in late {
+                latestVocabulary.withLock { $0 = updated.phrases }
+            }
+        }
 
         // The fetch that finishes during the take replaces it for the final pass and updates
         // the device's copy. The answer arrives on URLSession's queue, which a loaded gate can
         // hold for seconds.
         await release.open()
-        #expect(await waitForMainActorCondition(timeout: .seconds(15)) { late.current == ["Yuwp", "kypu"] })
+        #expect(await waitForMainActorCondition(timeout: .seconds(15)) {
+            latestVocabulary.withLock { $0 } == ["Yuwp", "kypu"]
+        })
+        await lateTask.value
         #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
+        await manager.cancelRecording()
+    }
+
+    @Test(arguments: [true, false])
+    func cohereBuiltInMicRetryPreservesLateVocabulary(arrivedBeforeRetry: Bool) async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let release = AsyncGate()
+        let asks = OSAllocatedUnfairLock(initialState: 0)
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test",
+            configuration: config
+        )
+        TestURLProtocol.handler = { req in
+            if asks.withLock({ $0 += 1; return $0 }) == 1 {
+                throw TestURLProtocol.Held { resume in
+                    Task { await release.wait(); resume() }
+                }
+            }
+            let url = testUnwrap(req.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (Data(#"{"phrases":["Yuwp","kypu"],"revision":1}"#.utf8), response)
+        }
+
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+
+        let attempt1Consumed = AsyncGate()
+        let attempt1CancelTask = Mutex<Task<Void, Never>?>(nil)
+        let attempt1Session = MockVoiceSession()
+        attempt1Session.startError = VoiceInputError.audioCaptureUnavailable
+        attempt1Session.startHandler = {
+            if arrivedBeforeRetry {
+                await release.open()
+                await attempt1Consumed.wait()
+            }
+        }
+        attempt1Session.cancelHandler = {
+            if let task = attempt1CancelTask.withLock({ $0 }) {
+                task.cancel()
+                await task.value
+            }
+        }
+
+        let attempt2Session = MockVoiceSession()
+        let attempt2Vocabulary = Mutex<[String]>([])
+        var attempt2LateTask: Task<Void, Never>?
+
+        let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
+        cohereProvider.makeSessionHandler = { request, _ in
+            if cohereProvider.makeSessionCallCount == 1 {
+                if let late = request.lateVocabulary {
+                    let task = Task {
+                        for await _ in late {
+                            await attempt1Consumed.open()
+                        }
+                    }
+                    attempt1CancelTask.withLock { $0 = task }
+                }
+                return attempt1Session
+            } else {
+                if let late = request.lateVocabulary {
+                    attempt2LateTask = Task {
+                        for await updated in late {
+                            attempt2Vocabulary.withLock { $0 = updated.phrases }
+                        }
+                    }
+                }
+                return attempt2Session
+            }
+        }
+
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [cohereProvider]),
+            routeResolver: VoiceInputRouteResolver(
+                cohereGates: CohereRoutingGates(
+                    isPlatformEnabled: { true },
+                    isDeviceSupported: { true },
+                    isModelReady: { true },
+                    availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+                    thermalState: { .nominal }
+                )
+            ) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+        let cache = try makeDictionaryCache()
+        cache.store(["Old"], serverId: "server", workspaceId: nil)
+        manager.dictionaryCache = cache
+        _ = manager.beginStandaloneComposer(
+            serverId: "server", credentials: nil, connection: connection
+        )
+
+        manager.lateDictionaryFetchTimeout = fetchBoundOutOfTheWay
+        try await manager.startRecording(source: "test")
+        #expect(cohereProvider.makeSessionCallCount == 2)
+        if !arrivedBeforeRetry {
+            await release.open()
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(15)) {
+            attempt2Vocabulary.withLock { $0 } == ["Yuwp", "kypu"]
+        })
+        await attempt2LateTask?.value
         await manager.cancelRecording()
     }
 
@@ -270,7 +393,7 @@ struct DictationHintWiringTests {
         )
 
         try await manager.startRecording(source: "stalled")
-        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
         await manager.cancelRecording()
 
         // A failed read uses the copy too, and leaves it as it was.
@@ -280,7 +403,7 @@ struct DictationHintWiringTests {
             return (Data(), response)
         }
         try await manager.startRecording(source: "failed")
-        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
         #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
         await manager.cancelRecording()
     }
@@ -323,7 +446,7 @@ struct DictationHintWiringTests {
         )
 
         try await manager.startRecording(source: "test")
-        #expect(classicProvider.lastContext?.contextualStrings == ["Yuwp"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp"])
         #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp"])
         await manager.cancelRecording()
     }
@@ -362,7 +485,7 @@ struct DictationHintWiringTests {
         let elapsedMs = wallStart.elapsedMs()
         #expect(elapsedMs >= 70 && elapsedMs < 2_000, "Stalled on-device fetch should time out near 80 ms, got \(elapsedMs) ms")
         #expect(manager.activeEngine == .classicDictation)
-        #expect(classicProvider.lastContext?.contextualStrings.isEmpty == true)
+        #expect(classicProvider.lastRequest?.vocabulary.phrases.isEmpty == true)
         await manager.cancelRecording()
     }
 
@@ -386,13 +509,13 @@ struct DictationHintWiringTests {
             connection: nil
         )
         try await manager.startRecording(source: "qs")
-        #expect(classicProvider.lastContext?.serverCredentials?.host == "qs.example")
+        #expect(classicProvider.lastServerCredentials?.host == "qs.example")
         await manager.cancelRecording()
 
         manager.endComposer(generation: generation)
         manager.activateTestChat(serverId: "chat", sessionId: "s1", credentials: chatCreds)
         try await manager.startRecording(source: "chat")
-        #expect(classicProvider.lastContext?.serverCredentials?.host == "chat.example")
+        #expect(classicProvider.lastServerCredentials?.host == "chat.example")
         await manager.cancelRecording()
     }
 
@@ -483,8 +606,8 @@ struct DictationHintWiringTests {
             connection: chat.connection
         )
         try await manager.startRecording(source: "negative_control")
-        #expect(classicProvider.lastContext?.serverCredentials?.host == "chat.example")
-        #expect(classicProvider.lastContext?.serverConnection === chat.connection)
+        #expect(classicProvider.lastServerCredentials?.host == "chat.example")
+        #expect(classicProvider.lastServerConnection === chat.connection)
         await manager.cancelRecording()
 
         var textBeforeRecording: String?
@@ -510,10 +633,10 @@ struct DictationHintWiringTests {
             }
         )
 
-        #expect(classicProvider.lastContext?.serverCredentials?.host == "editor.example")
-        #expect(classicProvider.lastContext?.serverConnection === editor.connection)
+        #expect(classicProvider.lastServerCredentials?.host == "editor.example")
+        #expect(classicProvider.lastServerConnection === editor.connection)
         #expect(
-            classicProvider.lastContext?.source
+            manager.activeRecordingSource
                 == ComposerShared.VoiceInputOwner.expandedComposer.rawValue
         )
         #expect(
@@ -534,10 +657,7 @@ struct DictationHintWiringTests {
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         classicProvider.prepareSessionHandler = { _ in
             await prepareGate.wait()
-            return VoiceProviderPreparation(
-                audioFormat: nil,
-                modelPath: .cold
-            )
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in session }
 
@@ -608,7 +728,7 @@ struct DictationHintWiringTests {
         try await startTask.value
         #expect(manager.state == .recording)
         #expect(
-            classicProvider.lastContext?.source
+            manager.activeRecordingSource
                 == ComposerShared.VoiceInputOwner.inboxComposer.rawValue
         )
         #expect(session.cancelCallCount == 0)
@@ -720,10 +840,7 @@ struct DictationHintWiringTests {
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         classicProvider.prepareSessionHandler = { _ in
             await prepareGate.wait()
-            return VoiceProviderPreparation(
-                audioFormat: nil,
-                modelPath: .cold
-            )
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in session }
         let manager = VoiceInputManager(
@@ -875,8 +992,8 @@ struct DictationHintWiringTests {
         )
         try await manager.startRecording(source: ComposerShared.VoiceInputOwner.inboxComposer.rawValue)
 
-        #expect(classicProvider.lastContext?.serverCredentials == nil)
-        #expect(classicProvider.lastContext?.serverConnection == nil)
+        #expect(classicProvider.lastServerCredentials == nil)
+        #expect(classicProvider.lastServerConnection == nil)
         #expect(
             manager._testComposerOwner
                 == VoiceComposerOwner(serverId: "new", kind: .standalone)
@@ -927,8 +1044,8 @@ struct DictationHintWiringTests {
         try await startTask.value
 
         #expect(serverProvider.prepareSessionCallCount == 1)
-        #expect(serverProvider.lastContext?.serverCredentials?.host == "frozen.example")
-        #expect(serverProvider.lastContext?.serverConnection === original.connection)
+        #expect(serverProvider.lastServerCredentials?.host == "frozen.example")
+        #expect(serverProvider.lastServerConnection === original.connection)
         #expect(manager.state == .recording)
         await manager.cancelRecording()
     }
@@ -955,6 +1072,7 @@ struct DictationHintWiringTests {
             source: ComposerShared.VoiceInputOwner.inlineComposer.rawValue
         )
         #expect(manager.state == .recording)
+        #expect(manager.activeRecordingSource == ComposerShared.VoiceInputOwner.inlineComposer.rawValue)
         let takeBeforeReconfigure = manager.currentCaptureTakeIdentity()
         #expect(takeBeforeReconfigure != nil)
         #expect(takeBeforeReconfigure?.composerGeneration == voiceComposerGeneration)
@@ -974,7 +1092,6 @@ struct DictationHintWiringTests {
         #expect(manager.state == .idle)
         #expect(session.cancelCallCount == 1)
         #expect(manager.currentCaptureTakeIdentity() == nil)
-        #expect(classicProvider.lastContext?.source == ComposerShared.VoiceInputOwner.inlineComposer.rawValue)
     }
 
     @Test func quickSessionReconfigureWhilePreparingStillDismissesTheActiveTake() async throws {
@@ -986,10 +1103,7 @@ struct DictationHintWiringTests {
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         classicProvider.prepareSessionHandler = { _ in
             await prepareGate.wait()
-            return VoiceProviderPreparation(
-                audioFormat: nil,
-                modelPath: .cold
-            )
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in session }
         let manager = VoiceInputManager(

@@ -677,9 +677,12 @@ final class SSHTerminalPreviewController: PreviewRootController {
 /// goes, then the phrase's final result. Its last phrase is still a guess when
 /// the script ends, so Stop has words left to type.
 @MainActor
-final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
+final class PreviewScriptedVoiceSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
+    var keptAudio: DictationKeptAudio? { nil }
     private let eventSink: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let levelSink: AsyncStream<DictationLevelFrame>.Continuation
     private var playback: Task<Void, Never>?
@@ -710,10 +713,10 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
 
     init() {
         (events, eventSink) = AsyncThrowingStream.makeStream()
-        (audioLevels, levelSink) = AsyncStream.makeStream()
+        (levels, levelSink) = AsyncStream.makeStream()
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         let eventSink = eventSink
         let levelSink = levelSink
         playback = Task {
@@ -727,10 +730,10 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
                 eventSink.yield(event)
             }
         }
-        return VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
 
-    func rebuildAudioCapture() async throws {}
+    func rebuildCapture() async throws {}
 
     func stop() async {
         playback?.cancel()
@@ -749,26 +752,28 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
 }
 
 @MainActor
-private final class PreviewScriptedVoiceProvider: VoiceTranscriptionProvider {
-    let id = VoiceProviderID.appleClassicDictation
-    let engine: VoiceInputManager.TranscriptionEngine
+private final class PreviewScriptedVoiceProvider: DictationEngine {
+    nonisolated let id: DictationEngineID
+    nonisolated let capabilities = DictationEngineCapabilities(onDevice: true)
 
     init(engine: VoiceInputManager.TranscriptionEngine) {
-        self.engine = engine
+        self.id = engine.engineID
     }
 
-    func invalidateCache() {}
-    func cancelPreparation() {}
-    func prewarm(context: VoiceProviderContext) async throws {}
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
-        VoiceProviderPreparation(audioFormat: nil, modelPath: .warmCache)
+    func prewarm(_: DictationTakeRequest) async throws {}
+    func prepare(_: DictationTakeRequest) async throws -> DictationPreparation {
+        DictationPreparation()
     }
 
-    func makeSession(
-        context: VoiceProviderContext, preparation: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        PreviewScriptedVoiceSession()
+    nonisolated func makeSession(
+        _: DictationTakeRequest,
+        preparation _: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        MainActor.assumeIsolated { PreviewScriptedVoiceSession() }
     }
+
+    func unload() async {}
 }
 
 /// Permissions granted and no audio session: the script needs no microphone.

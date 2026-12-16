@@ -282,17 +282,18 @@ struct AppleOnDevicePreparationTests {
             preparations += 1
             return format
         })
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-GB"), source: "test")
-        let cold = try await provider.prepareSession(context: context)
-        #expect(cold.modelPath == .cold)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-GB"))
+        _ = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .cold)
         provider.cancelPreparation() // cancelling a completed take must retain readiness
-        let warm = try await provider.prepareSession(context: context)
-        #expect(warm.modelPath == .warmCache)
-        #expect(warm.audioFormat == format)
+        let warm = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .warmCache)
+        #expect(provider._testCachedFormat == format)
         #expect(warm.transcriptionLocale?.identifier(.bcp47) == "en-US")
         #expect(resolutions == 1 && preparations == 1)
-        provider.invalidateCache()
-        #expect(try await provider.prepareSession(context: context).modelPath == .cold)
+        await provider.unload()
+        _ = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .cold)
         #expect(resolutions == 2 && preparations == 2)
     }
 
@@ -304,11 +305,13 @@ struct AppleOnDevicePreparationTests {
             locales.append(locale.identifier(.bcp47))
             return nil
         })
-        let english = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let chinese = VoiceProviderContext(locale: Locale(identifier: "zh-CN"), source: "test")
-        try await provider.prewarm(context: english)
-        #expect(try await provider.prepareSession(context: english).modelPath == .warmCache)
-        #expect(try await provider.prepareSession(context: chinese).modelPath == .cold)
+        let english = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let chinese = DictationTakeRequest(locale: Locale(identifier: "zh-CN"))
+        try await provider.prewarm(english)
+        _ = try await provider.prepare(english)
+        #expect(provider.lastPreparedModelPath == .warmCache)
+        _ = try await provider.prepare(chinese)
+        #expect(provider.lastPreparedModelPath == .cold)
         #expect(locales == ["en-US", "zh-CN"])
     }
 
@@ -322,19 +325,49 @@ struct AppleOnDevicePreparationTests {
                 if calls == 1 { await oldGate.wait() } else { await newGate.wait() }
                 return nil // simulate a Speech operation that ignores cancellation
             })
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let old = Task { try await provider.prepareSession(context: context) }
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let old = Task { try await provider.prepare(request) }
         #expect(await waitForMainActorCondition { calls == 1 })
         provider.cancelPreparation()
-        let replacement = Task { try await provider.prepareSession(context: context) }
+        let replacement = Task { try await provider.prepare(request) }
         #expect(await waitForMainActorCondition { calls == 2 })
         await oldGate.open()
         await #expect(throws: CancellationError.self) { try await old.value }
         #expect(!provider._testModelReady)
         await newGate.open()
-        #expect(try await replacement.value.modelPath == .cold)
-        #expect(try await provider.prepareSession(context: context).modelPath == .warmCache)
+        _ = try await replacement.value
+        #expect(provider.lastPreparedModelPath == .cold)
+        _ = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .warmCache)
         #expect(calls == 2)
+    }
+
+    @Test func makeSessionGuardsCachedFormatByLocale() async throws {
+        let format = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false
+        ))
+        let provider = AppleOnDeviceVoiceProvider(
+            engine: .modernSpeech,
+            resolveLocale: { _, locale in locale },
+            prepareModel: { _, _ in format }
+        )
+        let english = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(english)
+
+        let matchingSession = try #require(
+            provider.makeSession(english, preparation: prep, clock: SystemDictationClock()) as? AppleOnDeviceVoiceSession
+        )
+        #expect(matchingSession._testPreferredAudioFormat == format)
+
+        let french = DictationTakeRequest(locale: Locale(identifier: "fr-FR"))
+        let mismatchedSession = try #require(
+            provider.makeSession(
+                french,
+                preparation: DictationPreparation(transcriptionLocale: Locale(identifier: "fr-FR")),
+                clock: SystemDictationClock()
+            ) as? AppleOnDeviceVoiceSession
+        )
+        #expect(mismatchedSession._testPreferredAudioFormat == nil)
     }
 }
 

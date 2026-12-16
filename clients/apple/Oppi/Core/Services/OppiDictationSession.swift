@@ -33,9 +33,11 @@ enum DictationAudioInput: Sendable {
 /// `finalLimit`), the session reports `.engineLost` and Stop runs Apple's offline pass over
 /// that PCM instead of the server's final.
 @MainActor
-final class OppiDictationSession: VoiceTranscriptionSession {
+final class OppiDictationSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    private(set) var keptAudio: DictationKeptAudio?
 
     private let transport: any DictationTransport
     /// Resolves once the server sends `dictation_ready`. Audio is buffered until then.
@@ -62,15 +64,16 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     nonisolated static let pcmBufferLimit = 32
     private let locale: Locale
     private let contextualStrings: [String]
+    private let keepAudio: Bool
     private let finalLimit: @Sendable (_ audioSeconds: Double) -> Duration
-    private let appleOfflineFallback: AppleOfflineFallback
+    private let offlineFallback: any DictationOfflineFallback
     /// The take's PCM, for Apple's offline pass when the server is lost.
     private let keptPCM = DictationKeptPCM()
     /// The take started: a server failure from here on ends it like Stop instead of failing it.
     private var recording = false
     /// Why the server can no longer finish this take.
     private var backendLost: Error?
-    private(set) var finalPassReport = VoiceSessionFinalPass()
+    private(set) var finalPassReport = DictationFinalPassReport()
     /// Actual route/formats observed after this engine started, not a requested preference.
     private var captureMetadata: [String: String]?
     private var stopped = false
@@ -95,8 +98,9 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         onCleanup: (() -> Void)? = nil,
         locale: Locale = .current,
         contextualStrings: [String] = [],
+        keepAudio: Bool = false,
         finalLimit: @escaping @Sendable (_ audioSeconds: Double) -> Duration = OppiDictationSession.finalLimit(audioSeconds:),
-        appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
+        offlineFallback: any DictationOfflineFallback = AppleOfflineSpeechTranscriber.live,
         audioSourceFactory: @escaping DictationAudioSourceFactory = OppiDictationAudioSession.sourceFactory(voiceEngine: .server)
     ) {
         self.transport = transport
@@ -105,8 +109,9 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         self.onCleanup = onCleanup
         self.locale = locale
         self.contextualStrings = contextualStrings
+        self.keepAudio = keepAudio
         self.finalLimit = finalLimit
-        self.appleOfflineFallback = appleOfflineFallback
+        self.offlineFallback = offlineFallback
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: DictationEvent.self)
         self.events = events
@@ -114,7 +119,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
 
         let audioSource = audioSourceFactory()
         self.audioSource = audioSource
-        self.audioLevels = audioSource.levels
+        self.levels = audioSource.levels
 
         // Capture/converter failures can originate on the audio thread. Events
         // remain the first terminal publisher; wake Stop's receive-side wait too.
@@ -124,7 +129,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         }
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         let analyzerStart = ContinuousClock.now
 
         // Start listening for server messages
@@ -151,7 +156,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         startAudioDrainTask()
         recording = true
 
-        return VoiceSessionStartTimings(
+        return DictationStartTimings(
             analyzerStartMs: analyzerStartMs,
             audioStartMs: captureTimings.audioStartMs,
             routeSettleMs: captureTimings.routeSettleMs,
@@ -161,7 +166,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         )
     }
 
-    func rebuildAudioCapture() async throws {
+    func rebuildCapture() async throws {
         guard !stopped, audioContinuation != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
@@ -183,6 +188,9 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         defer { cleanup() }
 
         await audioSource.stop(flush: terminalError == nil)
+        if keepAudio, keptPCM.sampleCount > 0 {
+            keptAudio = keptPCM.snapshotKeptAudio()
+        }
         if backendLost == nil, terminalError == nil {
             // A socket that died without closing could hold any of these waits forever:
             // readiness, the backlog drain, dictation_stop and the final share one limit.
@@ -197,7 +205,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
             }
         }
         guard terminalError == nil else {
-            finalPassReport = VoiceSessionFinalPass(result: .failed, fallback: .liveText)
+            finalPassReport = DictationFinalPassReport(result: .failed, fallback: .liveText)
             return
         }
         if backendLost != nil {
@@ -243,16 +251,18 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// The server cannot finish the take: Apple's offline pass runs over the kept PCM. Its
     /// text replaces the live text; when it fails or hears nothing, the live text stays.
     private func finishFromKeptPCM() async {
-        let samples = keptPCM.takeSamples()
+        let kept = keptPCM.takeKeptAudio()
         var text = ""
-        if !samples.isEmpty {
-            let fallback = appleOfflineFallback
+        if kept.sampleCount > 0 {
+            let fallback = offlineFallback
             let locale = locale
-            let hints = contextualStrings
+            let vocabulary = DictationVocabulary(phrases: contextualStrings)
             do {
                 text = try await DictationBoundedWait.waitAtMost(
-                    AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count)
-                ) { try await fallback(samples, locale, hints) } ?? ""
+                    AppleOfflineSpeechTranscriber.timeLimit(for: kept)
+                ) {
+                    try await fallback.transcribeWithVocabulary(kept, locale: locale, vocabulary: vocabulary)
+                } ?? ""
             } catch {
                 logger.error("Offline pass over the kept audio failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -270,6 +280,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         stopped = true
 
         await audioSource.stop(flush: false)
+        keptAudio = nil
         keptPCM.removeAll()
         audioContinuation?.finish()
         audioContinuation = nil
@@ -772,16 +783,34 @@ final class DictationKeptPCM: Sendable {
         }
     }
 
-    /// Empties the buffer and returns the kept audio as Float32 for the offline pass.
-    func takeSamples() -> [Float] {
+    /// Empties the buffer and returns the kept audio as signed 16-bit little-endian PCM.
+    func takeKeptAudio() -> DictationKeptAudio {
         var taken = Storage()
         storage.withLock { swap(&taken, &$0) }
-        var samples: [Float] = []
-        samples.reserveCapacity(taken.count)
-        for chunk in taken.chunks {
-            samples.append(contentsOf: chunk.lazy.map { Float($0) / Float(Int16.max) })
+        return Self.pack(taken)
+    }
+
+    /// Snapshots the kept audio without clearing it.
+    func snapshotKeptAudio() -> DictationKeptAudio {
+        let copy = storage.withLock { $0 }
+        return Self.pack(copy)
+    }
+
+    private static func pack(_ taken: Storage) -> DictationKeptAudio {
+        guard !taken.chunks.isEmpty else { return DictationKeptAudio(pcm16: Data(), sampleRate: 16_000) }
+        var data = Data(count: taken.count * 2)
+        data.withUnsafeMutableBytes { raw in
+            guard let dst = raw.bindMemory(to: Int16.self).baseAddress else { return }
+            var offset = 0
+            for chunk in taken.chunks {
+                chunk.withUnsafeBufferPointer { src in
+                    guard let base = src.baseAddress else { return }
+                    dst.advanced(by: offset).update(from: base, count: src.count)
+                }
+                offset += chunk.count
+            }
         }
-        return samples
+        return DictationKeptAudio(pcm16: data, sampleRate: 16_000)
     }
 
     func removeAll() {

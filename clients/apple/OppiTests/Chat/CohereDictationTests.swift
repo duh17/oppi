@@ -2103,7 +2103,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("Apple fallback should not run on successful Cohere transcribe")
                 return ""
             },
@@ -2112,13 +2112,13 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        try await provider.prewarm(context: context)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        try await provider.prewarm(request)
         #expect(provider.isEngineLoaded)
 
-        let prep = try await provider.prepareSession(context: context)
-        #expect(prep.modelPath == .warmCache)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let prep = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .warmCache)
+        let session = try provider.makeSession(request, preparation: prep, clock: SystemDictationClock())
         _ = try await session.start()
 
         let collectTask = Task<[DictationEvent], Error> {
@@ -2144,6 +2144,18 @@ struct CohereSessionTests {
         #expect(calls.first?.samples == expectedSamples)
         #expect(calls.first?.language == nil)
         #expect(calls.first?.mode == "clean")
+        #expect(session.keptAudio == nil)
+
+        let keepRequest = DictationTakeRequest(locale: Locale(identifier: "en-US"), keepAudio: true)
+        let keepPrep = try await provider.prepare(keepRequest)
+        let keepSession = try provider.makeSession(keepRequest, preparation: keepPrep, clock: SystemDictationClock())
+        _ = try await keepSession.start()
+        let keepDrain = Task { for try await _ in keepSession.events {} }
+        await keepSession.stop()
+        try await keepDrain.value
+        let kept = try #require(keepSession.keptAudio)
+        #expect(kept.sampleRate == 16_000)
+        #expect(kept.pcm16 == DictationKeptAudio.fromFloat32(expectedSamples).pcm16)
     }
 
     @Test("A mid-take capture rebuild keeps the old engine's converter tail ahead of the new engine's audio")
@@ -2163,7 +2175,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("Apple fallback should not run")
                 return ""
             },
@@ -2171,14 +2183,14 @@ struct CohereSessionTests {
                 FakeCohereCapture(samplesToDeliver: [0.1, 0.2], tail: [0.3], rebuildSamples: [0.4])
             }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        try await provider.prewarm(context: context)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        try await provider.prewarm(request)
         let session = try provider.makeSession(
-            context: context, preparation: try await provider.prepareSession(context: context)
+            request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
         )
         _ = try await session.start()
         // A route change mid-take: the ready haptic has played, so every sample heard since stays.
-        try await session.rebuildAudioCapture()
+        try await session.rebuildCapture()
         let drain = Task { for try await _ in session.events {} }
         await session.stop()
         try await drain.value
@@ -2205,7 +2217,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("No take ran, so nothing may transcribe")
                 return ""
             },
@@ -2263,7 +2275,7 @@ struct CohereSessionTests {
         let store = try makeReadyStore(dir: dir)
         let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("simulated GPU failure")))
         let expectedSamples: [Float] = [0.25, 0.5, -0.5]
-        let fallbackSamples = Mutex<[Float]>([])
+        let fallbackAudio = Mutex<DictationKeptAudio?>(nil)
         let fallbackHints = Mutex<[String]>([])
 
         let provider = CohereVoiceProvider(
@@ -2277,9 +2289,9 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { samples, _, hints in
-                fallbackSamples.withLock { $0 = samples }
-                fallbackHints.withLock { $0 = hints }
+            offlineFallback: ClosureOfflineFallback { kept, _, vocabulary in
+                fallbackAudio.withLock { $0 = kept }
+                fallbackHints.withLock { $0 = vocabulary.phrases }
                 return "saved by apple fallback"
             },
             audioSourceFactory: {
@@ -2288,12 +2300,14 @@ struct CohereSessionTests {
         )
 
         // The take started without the dictionary; it arrived during the take.
-        let lateHints = DictationLateHints()
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"), source: "test", lateContextualStrings: lateHints
+        let (lateStream, lateContinuation) = AsyncStream.makeStream(of: DictationVocabulary.self)
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"), lateVocabulary: lateStream
         )
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
 
         let collectTask = Task<[DictationEvent], Error> {
@@ -2302,10 +2316,12 @@ struct CohereSessionTests {
             return collected
         }
 
-        lateHints.deliver(["Yuwp", "kypu"])
+        lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kypu"]))
+        lateContinuation.finish()
         await session.stop()
         let events = try await collectTask.value
-        #expect(fallbackSamples.withLock { $0 } == expectedSamples)
+        #expect(fallbackAudio.withLock { $0 }?.pcm16 == DictationKeptAudio.fromFloat32(expectedSamples).pcm16)
+        #expect(fallbackAudio.withLock { $0 }?.sampleRate == 16_000)
         #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kypu"])
         if case .replaceFinalTranscript(let text, let snap, _, _) = events.first {
             #expect(text == "saved by apple fallback")
@@ -2315,8 +2331,57 @@ struct CohereSessionTests {
         }
         // Failed while active: no retry, Apple's pass straight away.
         #expect(await fakeEngine.recordedCalls.count == 1)
-        #expect(session.liveMetrics?.finalPass == .batchError)
-        #expect(session.liveMetrics?.batchRetried == false)
+        #expect(session.cohereMetrics?.finalPass == .batchError)
+        #expect(session.cohereMetrics?.batchRetried == false)
+    }
+
+    @Test("Late vocabulary arriving during stop before Apple fallback still reaches SpeechAnalyzer")
+    func lateVocabularyArrivingDuringStopReachesAppleOfflineFallback() async throws {
+        let dir = try makeTempDir(prefix: "cohere-late-stop")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let (lateStream, lateContinuation) = AsyncStream.makeStream(of: DictationVocabulary.self)
+        let fakeEngine = FakeCohereEngine(batchHandler: { _ in
+            // Dictionary refresh lands while the Cohere batch pass is running, just before it fails.
+            lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kypu"]))
+            lateContinuation.finish()
+            throw CohereError.metalCommandFailed("simulated GPU failure")
+        })
+        let fallbackHints = Mutex<[String]>([])
+
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            offlineFallback: ClosureOfflineFallback { _, _, vocabulary in
+                fallbackHints.withLock { $0 = vocabulary.phrases }
+                return "fallback with late hints"
+            },
+            audioSourceFactory: {
+                FakeCohereCapture(samplesToDeliver: [0.25, 0.5, -0.5])
+            }
+        )
+
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"),
+            vocabulary: DictationVocabulary(phrases: ["Stale"]),
+            lateVocabulary: lateStream
+        )
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
+        _ = try await session.start()
+        await session.stop()
+
+        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kypu"])
     }
 
     /// A provider whose live engine says `"heat check"` every step, recording each window call.
@@ -2354,8 +2419,8 @@ struct CohereSessionTests {
             thermalState: thermal,
             isAppActive: isAppActive,
             waitUntilAppActive: waitUntilAppActive,
-            appleOfflineFallback: { samples, _, _ in
-                apple(samples)
+            offlineFallback: ClosureOfflineFallback { kept, _, _ in
+                apple(kept.float32Samples())
                 return "apple final pass"
             },
             stopLimits: stopLimits,
@@ -2393,9 +2458,11 @@ struct CohereSessionTests {
             apple: { samples in appleSamples.withLock { $0 = samples } }
         ) { activeCapture = $0 }
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -2449,11 +2516,12 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the batch pass text at stop")
         }
-        let metrics = try #require(session.liveMetrics)
-        #expect(metrics.finalPass == TelemetryTag.LiveFinalPass.thermal)
-        #expect(metrics.thermalFallback == true)
+        let metrics = try #require(session.metrics)
+        let cohere = try #require(session.cohereMetrics)
+        #expect(cohere.finalPass == TelemetryTag.LiveFinalPass.thermal)
+        #expect(cohere.thermalFallback == true)
         #expect(metrics.thermalStateMax == 2)
-        #expect(metrics.thermalState == 1)
+        #expect(cohere.thermalState == 1)
     }
 
     @Test("Live text drops clean mode's unfinished-clause ellipsis, committed or not; the batch pass keeps its own")
@@ -2474,8 +2542,12 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -2534,8 +2606,12 @@ struct CohereSessionTests {
             capture: { activeCapture = $0 },
             voiceActivityFactory: { AudibleFrameVoiceActivity() }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -2605,8 +2681,12 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -2653,9 +2733,11 @@ struct CohereSessionTests {
             apple: { samples in appleSamples.withLock { $0 = samples } }
         ) { activeCapture = $0 }
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let collectTask = Task<[DictationEvent], Error> {
             var collected: [DictationEvent] = []
@@ -2679,9 +2761,10 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected Apple's final pass at stop")
         }
-        let metrics = try #require(session.liveMetrics)
-        #expect(metrics.finalPass == TelemetryTag.LiveFinalPass.thermalCritical)
-        #expect(metrics.thermalFallback == true)
+        let metrics = try #require(session.metrics)
+        let cohere = try #require(session.cohereMetrics)
+        #expect(cohere.finalPass == TelemetryTag.LiveFinalPass.thermalCritical)
+        #expect(cohere.thermalFallback == true)
         #expect(metrics.thermalStateMax == 3)
     }
 
@@ -2708,8 +2791,8 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { samples, _, _ in
-                appleSamples.withLock { $0 = samples }
+            offlineFallback: ClosureOfflineFallback { kept, _, _ in
+                appleSamples.withLock { $0 = kept.float32Samples() }
                 return "apple final pass"
             },
             audioSourceFactory: {
@@ -2719,12 +2802,14 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
         // Memory pressure unloads the model, and the reload at take start misses the 1.5x gate.
         provider.handleMemoryWarning()
         available.withLock { $0 = threshold - 1 }
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let collectTask = Task<[DictationEvent], Error> {
             var collected: [DictationEvent] = []
@@ -2747,7 +2832,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected Apple's final pass at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .memory)
+        #expect(session.cohereMetrics?.finalPass == .memory)
     }
 
     @Test("A model load cut short by memory pressure finishes the take through Apple with all its audio when the reload misses the gate")
@@ -2774,8 +2859,8 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { samples, _, _ in
-                appleSamples.withLock { $0 = samples }
+            offlineFallback: ClosureOfflineFallback { kept, _, _ in
+                appleSamples.withLock { $0 = kept.float32Samples() }
                 return "apple final pass"
             },
             audioSourceFactory: {
@@ -2805,7 +2890,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected Apple's final pass at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .memory)
+        #expect(session.cohereMetrics?.finalPass == .memory)
     }
 
     @Test("A take that joined a prewarm load does not keep the engine when memory pressure unloads it mid-load")
@@ -2839,7 +2924,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("Apple's pass should not run when the reload fits")
                 return ""
             },
@@ -2849,13 +2934,15 @@ struct CohereSessionTests {
                 return cap
             }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prewarm = Task { try await provider.prewarm(context: context) }
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prewarm = Task { try await provider.prewarm(request) }
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.started })
 
-        let prep = try await provider.prepareSession(context: context)
-        #expect(prep.modelPath == .joinPrewarm)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let prep = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .joinPrewarm)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let events = Task<[DictationEvent], Error> {
             var collected: [DictationEvent] = []
@@ -2882,7 +2969,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the reloaded batch pass text at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .stop)
+        #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
     @Test("Cancelling a take while the model loads returns at once, and no live pipeline starts after it")
@@ -2906,7 +2993,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("A cancelled take has no final pass")
                 return ""
             },
@@ -2987,7 +3074,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("The Cohere final pass should run")
                 return ""
             },
@@ -2999,7 +3086,7 @@ struct CohereSessionTests {
             }
         )
         if !coldLoad {
-            try await provider.prewarm(context: VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test"))
+            try await provider.prewarm(DictationTakeRequest(locale: Locale(identifier: "en-US")))
         }
 
         let (session, events) = try await startTake(provider)
@@ -3025,10 +3112,12 @@ struct CohereSessionTests {
     /// Starts a provider take and collects its events until the session finishes.
     private func startTake(
         _ provider: CohereVoiceProvider
-    ) async throws -> (session: any VoiceTranscriptionSession, events: Task<[DictationEvent], Error>) {
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+    ) async throws -> (session: CohereSession, events: Task<[DictationEvent], Error>) {
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let events = Task<[DictationEvent], Error> {
             var collected: [DictationEvent] = []
@@ -3091,7 +3180,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the reloaded batch pass text at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .stop)
+        #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
     @Test("A memory warning mid-take still reports step p50/p99 and decode_count in app.dictation_end")
@@ -3237,8 +3326,9 @@ struct CohereSessionTests {
         await session.stop()
         _ = try await events.value
 
-        let metrics = try #require(session.liveMetrics)
-        #expect(metrics.stepsCoalesced == 0)
+        let metrics = try #require(session.metrics)
+        let cohere = try #require(session.cohereMetrics)
+        #expect(cohere.stepsCoalesced == 0)
         #expect((metrics.decodeCount ?? 0) >= 1)
         #expect(await engine.recordedWindowCalls.allSatisfy { $0.sampleCount <= 32_000 })
     }
@@ -3276,7 +3366,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the batch pass text at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .stop)
+        #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
     @Test("A batch pass refused while the app is inactive runs Cohere again once active, before Apple")
@@ -3318,8 +3408,8 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the retried batch pass text at stop")
         }
-        #expect(session.liveMetrics?.finalPass == .stop)
-        #expect(session.liveMetrics?.batchRetried == true)
+        #expect(session.cohereMetrics?.finalPass == .stop)
+        #expect(session.cohereMetrics?.batchRetried == true)
     }
 
     @Test("A retried batch pass that fails again goes to Apple, once")
@@ -3354,8 +3444,8 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected Apple's final pass after the failed retry")
         }
-        #expect(session.liveMetrics?.finalPass == .batchError)
-        #expect(session.liveMetrics?.batchRetried == true)
+        #expect(session.cohereMetrics?.finalPass == .batchError)
+        #expect(session.cohereMetrics?.batchRetried == true)
     }
 
     @Test("A final pass that drops a run of committed live words reports the run's length, numbers only")
@@ -3369,9 +3459,11 @@ struct CohereSessionTests {
         var activeCapture: FakeCohereCapture?
         let provider = makeLiveProvider(store: store, load: { engine }, apple: { _ in }) { activeCapture = $0 }
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -3392,10 +3484,10 @@ struct CohereSessionTests {
         await session.stop()
         try await collectTask.value
 
-        let retention = try #require(session.liveMetrics?.liveRetention)
+        let retention = try #require(session.metrics?.liveRetention)
         #expect(retention.committedWords == 4)
         #expect(retention.missingRunMax == 3)
-        #expect(session.liveMetrics?.finalPass == .stop)
+        #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
     @Test("A take that switches from English to Chinese gets its final pass per language stretch")
@@ -3431,8 +3523,12 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -3456,8 +3552,8 @@ struct CohereSessionTests {
         #expect(calls[0].samples.count + calls[1].samples.count == 60 * 2_560)
         #expect(calls[1].samples.count == calls[2].samples.count)
         // No CJK preferred language: Han scores [zh, ja], and zh wins despite ja's higher score because ja wrote no kana.
-        #expect(session.liveMetrics?.finalSplit?.languages == ["auto", "zh"])
-        #expect(session.liveMetrics?.finalSplit?.scoredCount == 1)
+        #expect(session.cohereMetrics?.finalSplit?.languages == ["auto", "zh"])
+        #expect(session.cohereMetrics?.finalSplit?.scoredCount == 1)
     }
 
     @Test("A mixed take whose segmented final pass times out still reports its planned stretches")
@@ -3500,8 +3596,12 @@ struct CohereSessionTests {
             stopLimits: CohereSession.StopLimits(minimumPass: .milliseconds(200)),
             capture: { activeCapture = $0 }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -3530,7 +3630,7 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected Apple fallback to settle the take")
         }
-        #expect(session.liveMetrics?.finalSplit == VoiceSessionLiveMetrics.FinalSplit(
+        #expect(session.cohereMetrics?.finalSplit == CohereTakeMetrics.FinalSplit(
             languages: ["auto", CohereLanguageSplit.pendingLanguage],
             scoredCount: 0
         ))
@@ -3568,8 +3668,12 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 }
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
         _ = try await session.start()
         let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
@@ -3599,7 +3703,7 @@ struct CohereSessionTests {
         #expect(calls.count == 1)
         #expect(calls.first?.language == nil)
         #expect(calls.first?.samples.count == 64 * 2_560)
-        #expect(session.liveMetrics?.finalSplit == nil)
+        #expect(session.cohereMetrics?.finalSplit == nil)
     }
 
     @Test("A take's memory peak is the process's lifetime peak at stop when the take raised it")
@@ -3652,15 +3756,17 @@ struct CohereSessionTests {
                 didStartWaiting = true
                 await withCheckedContinuation { activeContinuation = $0 }
             },
-            appleOfflineFallback: { _, _, _ in "" },
+            offlineFallback: ClosureOfflineFallback { _, _, _ in "" },
             audioSourceFactory: {
                 FakeCohereCapture(samplesToDeliver: [0.5, 0.5])
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
 
         let collectTask = Task<[DictationEvent], Error> {
@@ -3699,19 +3805,19 @@ struct CohereSessionTests {
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
             idleUnloadTimeout: .milliseconds(80)
         )
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
 
-        try await provider.prewarm(context: context)
+        try await provider.prewarm(request)
         #expect(provider.isEngineLoaded)
         provider.handleMemoryWarning()
         #expect(!provider.isEngineLoaded)
 
-        try await provider.prewarm(context: context)
+        try await provider.prewarm(request)
         #expect(provider.isEngineLoaded)
         provider.handleDidEnterBackground()
         #expect(!provider.isEngineLoaded)
 
-        try await provider.prewarm(context: context)
+        try await provider.prewarm(request)
         #expect(provider.isEngineLoaded)
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) { !provider.isEngineLoaded })
     }
@@ -3734,13 +3840,13 @@ struct CohereSessionTests {
         )
 
         let events = Mutex<[TelemetryEventPayload]>([])
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
 
         await Telemetry.$_observerForTesting.withValue({ payload in
             events.withLock { $0.append(payload) }
         }) {
             do {
-                try await provider.prewarm(context: context)
+                try await provider.prewarm(request)
                 Issue.record("Expected CohereEngineError.insufficientMemory")
             } catch let error as CohereEngineError {
                 if case .insufficientMemory(let avail, let req) = error {
@@ -3784,7 +3890,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("Apple fallback should not run on healthy live + batch take")
                 return ""
             },
@@ -3795,9 +3901,11 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
 
         let recordedEvents = Mutex<[DictationEvent]>([])
@@ -3853,12 +3961,13 @@ struct CohereSessionTests {
         #expect(batchCalls.first?.mode == "clean")
         #expect(batchCalls.first?.samples.count == 2_560 * 4)
 
-        let metrics = try #require(session.liveMetrics)
+        let metrics = try #require(session.metrics)
+        let cohere = try #require(session.cohereMetrics)
         #expect(metrics.stepP50Ms != nil)
         #expect(metrics.stepP99Ms != nil)
-        #expect(metrics.stepsCoalesced != nil)
+        #expect(cohere.stepsCoalesced != nil)
         #expect(metrics.firstCommittedMs != nil)
-        #expect(metrics.thermalState == 0)
+        #expect(cohere.thermalState == 0)
     }
 
     @Test("Mid-take Cohere live error keeps live text on screen and routes kept PCM to Apple offline fallback at stop")
@@ -3889,8 +3998,8 @@ struct CohereSessionTests {
             thermalState: { thermal.withLock { $0 } },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { samples, _, _ in
-                fallbackSamples.withLock { $0 = samples }
+            offlineFallback: ClosureOfflineFallback { kept, _, _ in
+                fallbackSamples.withLock { $0 = kept.float32Samples() }
                 return "keep this live text plus ending"
             },
             audioSourceFactory: {
@@ -3900,9 +4009,11 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
 
         let recordedEvents = Mutex<[DictationEvent]>([])
@@ -3953,8 +4064,8 @@ struct CohereSessionTests {
         #expect(streamError.withLock { $0 } == nil)
         #expect(await fakeEngine.recordedCalls.isEmpty, "Should skip Cohere batch pass after mid-take live error")
         #expect(fallbackSamples.withLock { $0.count } == 2_560 * 6, "Apple fallback must receive all kept PCM samples")
-        #expect(session.liveMetrics?.finalPass == .engineError)
-        #expect(session.liveMetrics?.thermalFallback == true)
+        #expect(session.cohereMetrics?.finalPass == .engineError)
+        #expect(session.cohereMetrics?.thermalFallback == true)
         if case .replaceFinalTranscript(let text, let snap, _, _) = recordedEvents.withLock({ $0.last }) {
             #expect(text == "keep this live text plus ending")
             #expect(snap)
@@ -3988,7 +4099,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in "" },
+            offlineFallback: ClosureOfflineFallback { _, _, _ in "" },
             audioSourceFactory: {
                 let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
@@ -3996,9 +4107,11 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
         _ = try await session.start()
 
         let recordedEvents = Mutex<[DictationEvent]>([])
@@ -4064,7 +4177,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in "" },
+            offlineFallback: ClosureOfflineFallback { _, _, _ in "" },
             audioSourceFactory: {
                 let cap = FakeCohereCapture(samplesToDeliver: [])
                 activeCapture = cap
@@ -4177,7 +4290,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 Issue.record("Apple's pass should not run when the model loads")
                 return ""
             },
@@ -4273,7 +4386,7 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 throw VoiceInputError.localeNotSupported("en-US")
             },
             audioSourceFactory: {
@@ -4410,7 +4523,7 @@ extension CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: isAppActive,
             waitUntilAppActive: waitUntilAppActive,
-            appleOfflineFallback: { _, _, _ in
+            offlineFallback: ClosureOfflineFallback { _, _, _ in
                 applePasses.count()
                 guard let apple else { throw TestVoiceError("Speech assets missing") }
                 return apple
@@ -4635,13 +4748,13 @@ extension CohereSessionTests {
             preferredLanguages: ["fr-FR", "zh-Hans-CN"]
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: keyboardID), source: "test")
-        try await provider.prewarm(context: context)
+        let request = DictationTakeRequest(locale: Locale(identifier: keyboardID))
+        try await provider.prewarm(request)
         #expect(provider.isEngineLoaded)
 
-        let prep = try await provider.prepareSession(context: context)
+        let prep = try await provider.prepare(request)
         #expect(prep.transcriptionLocale == nil)
-        let session = try provider.makeSession(context: context, preparation: prep)
+        let session = try provider.makeSession(request, preparation: prep, clock: SystemDictationClock())
         _ = try await session.start()
         let collectTask = Task<Void, Error> {
             for try await _ in session.events {}
@@ -4760,7 +4873,7 @@ extension CohereSessionTests {
             try await manager.startRecording(keyboardLanguage: keyboardID, source: "composer_mic")
             #expect(manager.activeEngine == .classicDictation)
             #expect(manager.activeLanguageLabel == expectedBadge)
-            #expect(appleProvider.lastContext?.locale.identifier(.bcp47) == keyboardID)
+            #expect(appleProvider.lastRequest?.locale.identifier(.bcp47) == keyboardID)
             appleSession.yieldEvent(.partialTranscript("test"))
             #expect(await waitForMainActorCondition(timeout: .seconds(2)) { !manager.currentTranscript.isEmpty })
             _ = await manager.stopRecording()

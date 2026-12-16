@@ -94,7 +94,7 @@ struct VoiceLocaleStabilityTests {
                 "Language label should reflect Chinese from startRecording call")
 
         // Verify the provider received Chinese locale
-        let providerLocale = classicProvider.lastContext?.locale
+        let providerLocale = classicProvider.lastRequest?.locale
         #expect(providerLocale?.language.languageCode?.identifier == "zh",
                 "Provider must use the locale captured at startRecording time")
 
@@ -123,13 +123,13 @@ struct VoiceLocaleStabilityTests {
         // Session 1: Chinese
         try await manager.startRecording(keyboardLanguage: "zh-Hans", source: "test")
         #expect(manager.activeLanguageLabel == "中")
-        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "zh")
+        #expect(classicProvider.lastRequest?.locale.language.languageCode?.identifier == "zh")
         await manager.stopRecording()
 
         // Session 2: English
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         #expect(manager.activeLanguageLabel == "EN")
-        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(classicProvider.lastRequest?.locale.language.languageCode?.identifier == "en")
         await manager.stopRecording()
     }
 
@@ -158,7 +158,7 @@ struct VoiceLocaleStabilityTests {
 
         #expect(manager.activeLanguageLabel == "中",
                 "Should fall back to stored Chinese from AppPreferences.Keyboard")
-        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "zh")
+        #expect(classicProvider.lastRequest?.locale.language.languageCode?.identifier == "zh")
         await manager.stopRecording()
     }
 
@@ -295,7 +295,7 @@ struct VoiceLocaleStabilityTests {
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         classicProvider.prepareSessionHandler = { _ in
             await gate.wait()
-            return VoiceProviderPreparation(audioFormat: nil, modelPath: .cold)
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in MockVoiceSession() }
 
@@ -396,7 +396,7 @@ struct VoiceLocaleStabilityTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         try await manager.startRecording(keyboardLanguage: resolved, source: "test")
-        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(classicProvider.lastRequest?.locale.language.languageCode?.identifier == "en")
         #expect(manager.activeLanguageLabel == "EN")
         await manager.stopRecording()
     }
@@ -453,7 +453,7 @@ struct VoiceLocaleStabilityTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         try await manager.startRecording(keyboardLanguage: resolved, source: "test")
-        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(classicProvider.lastRequest?.locale.language.languageCode?.identifier == "en")
         #expect(manager.activeLanguageLabel == "EN")
         await manager.stopRecording()
     }
@@ -545,7 +545,7 @@ struct VoiceLocaleStabilityTests {
         screen.composer.setKeyboardLanguage("zh-Hans")
 
         await screen.composer.bar.startVoice(owner: .inlineComposer)
-        #expect(provider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(provider.lastRequest?.locale.language.languageCode?.identifier == "en")
         #expect(manager.activeLanguageLabel == "EN")
         #expect(AppPreferences.Keyboard.lastLanguage == liveLanguage)
         #expect(screen.composer.content.keyboardLanguage == liveLanguage)

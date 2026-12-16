@@ -171,40 +171,42 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
         resultUpdates: Int,
         previewFinalDeltaRatio: Double,
         inputLevelPeakRatio: Double,
-        liveMetrics: VoiceSessionLiveMetrics? = nil
+        engineMetrics: DictationEngineMetrics? = nil,
+        cohereMetrics: CohereTakeMetrics? = nil
     ) -> AppDictationEnd {
-        AppDictationEnd(
+        let includePausePass = engineMetrics != nil && (cohereMetrics?.hasLiveSnapshot ?? true)
+        return AppDictationEnd(
             finalizeMs: Double(max(0, finalizeMs)),
             sessionMs: Double(max(0, sessionMs)),
             audioDurationMs: Double(max(0, audioDurationMs)),
             resultUpdates: max(0, resultUpdates),
             previewFinalDeltaRatio: previewFinalDeltaRatio,
             inputLevelPeakRatio: inputLevelPeakRatio,
-            stepP50Ms: liveMetrics?.stepP50Ms,
-            stepP95Ms: liveMetrics?.stepP95Ms,
-            stepP99Ms: liveMetrics?.stepP99Ms,
-            stepMaxMs: liveMetrics?.stepMaxMs,
-            stepsCoalesced: liveMetrics?.stepsCoalesced,
-            firstCommittedMs: liveMetrics?.firstCommittedMs,
-            thermalState: liveMetrics?.thermalState,
-            decodeCount: liveMetrics?.decodeCount,
-            thermalStateMax: liveMetrics?.thermalStateMax,
-            thermalFallback: liveMetrics?.thermalFallback,
-            memoryPeakMb: liveMetrics?.memoryPeakMb,
-            liveCatchupMs: liveMetrics?.liveCatchupMs,
-            liveCommittedWords: liveMetrics?.liveRetention?.committedWords,
-            liveMissingRunMax: liveMetrics?.liveRetention?.missingRunMax,
-            batchRetried: liveMetrics?.batchRetried,
-            liveRetractedWords: liveMetrics?.liveRetractedWords,
-            speechRatio: liveMetrics?.speechRatio,
-            liveVetoedSteps: liveMetrics?.liveVetoedSteps,
-            pausePassCount: liveMetrics?.pausePassCount,
-            pausePassFailures: liveMetrics?.pausePassFailures,
-            pausePassP50Ms: liveMetrics?.pausePassP50Ms,
-            pausePassP95Ms: liveMetrics?.pausePassP95Ms,
-            pausePassMaxMs: liveMetrics?.pausePassMaxMs,
-            finalSegments: liveMetrics?.finalSplit?.languages.count,
-            finalSegmentsScored: liveMetrics?.finalSplit?.scoredCount,
+            stepP50Ms: engineMetrics?.stepP50Ms,
+            stepP95Ms: engineMetrics?.stepP95Ms,
+            stepP99Ms: engineMetrics?.stepP99Ms,
+            stepMaxMs: engineMetrics?.stepMaxMs,
+            stepsCoalesced: cohereMetrics?.stepsCoalesced,
+            firstCommittedMs: engineMetrics?.firstCommittedMs,
+            thermalState: cohereMetrics?.thermalState,
+            decodeCount: engineMetrics?.decodeCount,
+            thermalStateMax: engineMetrics?.thermalStateMax,
+            thermalFallback: cohereMetrics?.thermalFallback,
+            memoryPeakMb: engineMetrics?.memoryPeakMb,
+            liveCatchupMs: cohereMetrics?.liveCatchupMs,
+            liveCommittedWords: engineMetrics?.liveRetention?.committedWords,
+            liveMissingRunMax: engineMetrics?.liveRetention?.missingRunMax,
+            batchRetried: cohereMetrics?.batchRetried,
+            liveRetractedWords: cohereMetrics?.liveRetractedWords,
+            speechRatio: cohereMetrics?.speechRatio,
+            liveVetoedSteps: cohereMetrics?.liveVetoedSteps,
+            pausePassCount: includePausePass ? engineMetrics?.pausePassCount : nil,
+            pausePassFailures: includePausePass ? engineMetrics?.pausePassFailures : nil,
+            pausePassP50Ms: engineMetrics?.pausePassP50Ms,
+            pausePassP95Ms: engineMetrics?.pausePassP95Ms,
+            pausePassMaxMs: engineMetrics?.pausePassMaxMs,
+            finalSegments: cohereMetrics?.finalSplit?.languages.count,
+            finalSegmentsScored: cohereMetrics?.finalSplit?.scoredCount,
             voiceEngine: voiceEngine,
             locale: locale,
             trigger: trigger,
@@ -218,8 +220,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
-            liveFinalPass: liveMetrics?.finalPass,
-            finalSegmentLanguages: liveMetrics?.finalSplit?.languages.prefix(8).joined(separator: "-")
+            liveFinalPass: cohereMetrics?.finalPass,
+            finalSegmentLanguages: cohereMetrics?.finalSplit?.languages.prefix(8).joined(separator: "-")
         )
     }
 
@@ -270,7 +272,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
     }
 
     func finalPassEvent(
-        _ pass: VoiceSessionFinalPass,
+        _ pass: DictationFinalPassReport,
         durationMs: Int,
         stopPath: TelemetryTag.StopPath
     ) -> AppDictationFinalPass {
@@ -289,8 +291,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
-            result: pass.result,
-            fallback: pass.fallback,
+            result: AppDictationFinalPass.Result(pass.result),
+            fallback: TelemetryTag.Fallback(pass.fallback),
             stopPath: stopPath
         )
     }
@@ -350,6 +352,26 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil
         )
+    }
+}
+
+extension AppDictationFinalPass.Result {
+    init(_ result: DictationFinalPassReport.Result) {
+        switch result {
+        case .finished: self = .finished
+        case .timedOut: self = .timedOut
+        case .failed: self = .failed
+        }
+    }
+}
+
+extension TelemetryTag.Fallback {
+    init(_ fallback: DictationFinalPassReport.Fallback) {
+        switch fallback {
+        case .none: self = .none
+        case .liveText: self = .liveText
+        case .appleOffline: self = .appleOffline
+        }
     }
 }
 

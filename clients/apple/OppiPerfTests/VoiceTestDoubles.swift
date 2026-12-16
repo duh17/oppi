@@ -37,28 +37,31 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
 }
 
 @MainActor
-final class MockVoiceProvider: VoiceTranscriptionProvider {
-    let id: VoiceProviderID
+final class MockVoiceProvider: DictationEngine, VoiceEnginePreparationControl {
+    nonisolated let id: DictationEngineID
+    nonisolated let capabilities: DictationEngineCapabilities
     let engine: VoiceInputManager.TranscriptionEngine
 
+    var lastPreparedModelPath: TelemetryTag.ModelPath = .cold
     var invalidateCacheCallCount = 0
     var cancelPreparationCallCount = 0
     var prewarmCallCount = 0
     var prepareSessionCallCount = 0
     var makeSessionCallCount = 0
-    var lastContext: VoiceProviderContext?
-    var lastPreparation: VoiceProviderPreparation?
+    var lastRequest: DictationTakeRequest?
+    var lastPreparation: DictationPreparation?
 
-    var prewarmHandler: (@MainActor (VoiceProviderContext) async throws -> Void)?
-    var prepareSessionHandler: (@MainActor (VoiceProviderContext) async throws -> VoiceProviderPreparation)?
-    var makeSessionHandler: (@MainActor (VoiceProviderContext, VoiceProviderPreparation) throws -> any VoiceTranscriptionSession)?
+    var prewarmHandler: (@MainActor (DictationTakeRequest) async throws -> Void)?
+    var prepareSessionHandler: (@MainActor (DictationTakeRequest) async throws -> DictationPreparation)?
+    var makeSessionHandler: (@MainActor (DictationTakeRequest, DictationPreparation) throws -> any DictationEngineSession)?
 
     init(
-        id: VoiceProviderID,
+        id: DictationEngineID,
         engine: VoiceInputManager.TranscriptionEngine
     ) {
         self.id = id
         self.engine = engine
+        self.capabilities = DictationEngineCapabilities(onDevice: engine != .serverDictation)
     }
 
     func invalidateCache() {
@@ -69,54 +72,62 @@ final class MockVoiceProvider: VoiceTranscriptionProvider {
         cancelPreparationCallCount += 1
     }
 
-    func prewarm(context: VoiceProviderContext) async throws {
+    func unload() async {
+        invalidateCache()
+    }
+
+    func prewarm(_ request: DictationTakeRequest) async throws {
         prewarmCallCount += 1
-        lastContext = context
+        lastRequest = request
         if let prewarmHandler {
-            try await prewarmHandler(context)
+            try await prewarmHandler(request)
         }
     }
 
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+    func prepare(_ request: DictationTakeRequest) async throws -> DictationPreparation {
         prepareSessionCallCount += 1
-        lastContext = context
+        lastRequest = request
         if let prepareSessionHandler {
-            let preparation = try await prepareSessionHandler(context)
+            let preparation = try await prepareSessionHandler(request)
             lastPreparation = preparation
             return preparation
         }
 
-        let preparation = VoiceProviderPreparation(
-            audioFormat: nil,
-            modelPath: .cold
-        )
+        let preparation = DictationPreparation()
         lastPreparation = preparation
         return preparation
     }
 
-    func makeSession(
-        context: VoiceProviderContext,
-        preparation: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        makeSessionCallCount += 1
-        lastContext = context
-        lastPreparation = preparation
-        if let makeSessionHandler {
-            return try makeSessionHandler(context, preparation)
-        }
-        return MockVoiceSession()
+    nonisolated func makeSession(
+        _ request: DictationTakeRequest,
+        preparation: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        struct SessionBox: @unchecked Sendable { let session: any DictationEngineSession }
+        return try MainActor.assumeIsolated {
+            makeSessionCallCount += 1
+            lastRequest = request
+            lastPreparation = preparation
+            if let makeSessionHandler {
+                return SessionBox(session: try makeSessionHandler(request, preparation))
+            }
+            return SessionBox(session: MockVoiceSession())
+        }.session
     }
 }
 
 @MainActor
-final class MockVoiceSession: VoiceTranscriptionSession {
+final class MockVoiceSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics?
+    var finalPassReport = DictationFinalPassReport()
+    var keptAudio: DictationKeptAudio?
 
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation
 
-    var startTimings = VoiceSessionStartTimings(analyzerStartMs: 11, audioStartMs: 22)
+    var startTimings = DictationStartTimings(analyzerStartMs: 11, audioStartMs: 22)
     var startError: Error?
     var startCallCount = 0
     var stopCallCount = 0
@@ -130,11 +141,11 @@ final class MockVoiceSession: VoiceTranscriptionSession {
         eventContinuation = eventPair.continuation
 
         let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
-        audioLevels = audioPair.stream
+        levels = audioPair.stream
         audioLevelContinuation = audioPair.continuation
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         startCallCount += 1
         if let startError {
             throw startError
@@ -142,7 +153,7 @@ final class MockVoiceSession: VoiceTranscriptionSession {
         return startTimings
     }
 
-    func rebuildAudioCapture() async throws {
+    func rebuildCapture() async throws {
         rebuildAudioCaptureCallCount += 1
         if let rebuildAudioCaptureError {
             throw rebuildAudioCaptureError

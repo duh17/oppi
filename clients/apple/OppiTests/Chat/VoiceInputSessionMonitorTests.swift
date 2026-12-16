@@ -341,7 +341,7 @@ struct VoiceInputSessionMonitorTests {
 @MainActor
 private func bindMonitor(
     _ monitor: VoiceInputSessionMonitor,
-    session: any VoiceTranscriptionSession,
+    session: any DictationEngineSession,
     onAudioLevel: @escaping @MainActor (DictationLevelFrame) -> Void = { _ in },
     onEvent: @escaping @MainActor (DictationEvent) -> Void = { _ in },
     onError: @escaping @MainActor (Error) -> Void = { error in
@@ -391,9 +391,12 @@ private actor TestCounter {
     var count: Int { value }
 }
 
-private final class TestVoiceSession: VoiceTranscriptionSession {
+private final class TestVoiceSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
+    var keptAudio: DictationKeptAudio? { nil }
 
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioContinuation: AsyncStream<DictationLevelFrame>.Continuation
@@ -406,15 +409,15 @@ private final class TestVoiceSession: VoiceTranscriptionSession {
         eventContinuation = eventPair.continuation
 
         let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
-        audioLevels = audioPair.stream
+        levels = audioPair.stream
         audioContinuation = audioPair.continuation
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         .init(analyzerStartMs: 0, audioStartMs: 0)
     }
 
-    func rebuildAudioCapture() async throws {}
+    func rebuildCapture() async throws {}
 
     func stop() async {
         await stopCounter.increment()

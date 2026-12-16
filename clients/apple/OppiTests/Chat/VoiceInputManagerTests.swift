@@ -326,12 +326,13 @@ struct VoiceInputManagerTests {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
-        session.startTimings = VoiceSessionStartTimings(
-            analyzerStartMs: 11, audioStartMs: 42,
-            routeSettleMs: measured ? 12 : nil,
-            retryMs: measured ? 8 : nil,
-            engineStartMs: measured ? 7 : nil,
-            firstAudioWaitMs: measured ? 15 : nil
+        session.startTimings = DictationStartTimings(
+            analyzerStartMs: 11,
+            audioStartMs: 42,
+            routeSettleMs: measured ? 12 : 0,
+            retryMs: measured ? 8 : 0,
+            engineStartMs: measured ? 7 : 0,
+            firstAudioWaitMs: measured ? 15 : 0
         )
         // The mock reports fixed phase values; the sleep makes the real total
         // longer than the audio start it contains.
@@ -2657,7 +2658,7 @@ struct VoiceInputManagerTests {
 
         classicProvider.prepareSessionHandler = { _ in
             await gate.wait()
-            return VoiceProviderPreparation(audioFormat: nil, modelPath: .cold)
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in session }
 
@@ -3028,7 +3029,7 @@ struct VoiceInputManagerTests {
         #expect(serverSetup.tags?["locale"] == "auto")
         #expect(serverFirst.tags?["locale"] == "auto")
         #expect(serverEnd.tags?["locale"] == "auto")
-        #expect(serverProvider.lastContext?.locale.identifier(.bcp47) == "zh-Hans")
+        #expect(serverProvider.lastRequest?.locale.identifier(.bcp47) == "zh-Hans")
 
         // 2. Apple on-device take under a Japanese keyboard -> provider & telemetry keep keyboard locale.
         let appleCapture = TelemetryCapture()
@@ -3047,7 +3048,7 @@ struct VoiceInputManagerTests {
         #expect(appleSetup.tags?["locale"] == "ja-JP")
         #expect(appleFirst.tags?["locale"] == "ja-JP")
         #expect(appleEnd.tags?["locale"] == "ja-JP")
-        #expect(appleProvider.lastContext?.locale.identifier(.bcp47) == "ja-JP")
+        #expect(appleProvider.lastRequest?.locale.identifier(.bcp47) == "ja-JP")
     }
 
     /// server dictation advertised but remote setup fails — remote mode should surface the
@@ -3464,10 +3465,7 @@ struct VoiceInputManagerTests {
             } else {
                 await gateB.wait()
             }
-            return VoiceProviderPreparation(
-                audioFormat: nil,
-                modelPath: .cold
-            )
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in sessionB }
 
@@ -3509,7 +3507,7 @@ struct VoiceInputManagerTests {
         #expect(manager.currentCaptureTakeIdentity() == identityB)
         #expect(manager._testOperationInFlight)
         #expect(sessionB.cancelCallCount == 0)
-        #expect(classicProvider.lastContext?.source == "take-b")
+        #expect(manager.activeRecordingSource == "take-b")
 
         await gateB.open()
         try await startB.value
@@ -3540,10 +3538,7 @@ struct VoiceInputManagerTests {
             if classicProvider.prepareSessionCallCount > 1 {
                 await gateB.wait()
             }
-            return VoiceProviderPreparation(
-                audioFormat: nil,
-                modelPath: .cold
-            )
+            return DictationPreparation()
         }
         classicProvider.makeSessionHandler = { _, _ in
             classicProvider.makeSessionCallCount == 1 ? sessionA : sessionB
@@ -3591,7 +3586,7 @@ struct VoiceInputManagerTests {
         #expect(manager.currentCaptureTakeIdentity() == identityB)
         #expect(manager._testOperationInFlight)
         #expect(sessionB.cancelCallCount == 0)
-        #expect(classicProvider.lastContext?.source == "take-b")
+        #expect(manager.activeRecordingSource == "take-b")
 
         await gateB.open()
         try await startB.value
@@ -3823,27 +3818,36 @@ struct VoiceInputManagerTests {
 
 /// Real Apple preparation policy with only the hardware session replaced.
 @MainActor
-private final class CachedAppleTestProvider: VoiceTranscriptionProvider {
+private final class CachedAppleTestProvider: DictationEngine, VoiceEnginePreparationControl {
     let apple: AppleOnDeviceVoiceProvider
-    var id: VoiceProviderID { apple.id }
-    var engine: VoiceInputManager.TranscriptionEngine { apple.engine }
+    nonisolated var id: DictationEngineID { apple.id }
+    nonisolated var capabilities: DictationEngineCapabilities { apple.capabilities }
+    var lastPreparedModelPath: TelemetryTag.ModelPath { apple.lastPreparedModelPath }
     init(apple: AppleOnDeviceVoiceProvider) { self.apple = apple }
     func invalidateCache() { apple.invalidateCache() }
     func cancelPreparation() { apple.cancelPreparation() }
-    func prewarm(context: VoiceProviderContext) async throws { try await apple.prewarm(context: context) }
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
-        try await apple.prepareSession(context: context)
+    func unload() async { await apple.unload() }
+    func prewarm(_ request: DictationTakeRequest) async throws { try await apple.prewarm(request) }
+    func prepare(_ request: DictationTakeRequest) async throws -> DictationPreparation {
+        try await apple.prepare(request)
     }
-    func makeSession(context: VoiceProviderContext, preparation: VoiceProviderPreparation) throws -> any VoiceTranscriptionSession {
-        MockVoiceSession()
+    nonisolated func makeSession(
+        _: DictationTakeRequest,
+        preparation _: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        MainActor.assumeIsolated { MockVoiceSession() }
     }
 }
 
 /// Real queue/event boundary and manager route orchestration, without microphone/ASR hardware.
 @MainActor
-private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
+private final class BufferedAnalyzerTestSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
+    var keptAudio: DictationKeptAudio? { nil }
     let inputs: AnalyzerInputBuffer
     let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     let levelContinuation: AsyncStream<DictationLevelFrame>.Continuation
@@ -3853,7 +3857,7 @@ private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
         events = eventPair.stream
         eventContinuation = eventPair.continuation
         inputs = AnalyzerInputBuffer(events: eventPair.continuation)
-        (audioLevels, levelContinuation) = AsyncStream<DictationLevelFrame>.makeStream()
+        (levels, levelContinuation) = AsyncStream<DictationLevelFrame>.makeStream()
     }
     func enqueueBuffers(_ count: Int) throws {
         let format = try #require(AVAudioFormat(
@@ -3863,10 +3867,10 @@ private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
         pcm.frameLength = 1_024
         for _ in 0..<count where inputs.enqueue(AnalyzerInput(buffer: pcm)) { levelContinuation.yield(.zero) }
     }
-    func start() async throws -> VoiceSessionStartTimings {
-        VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+    func start() async throws -> DictationStartTimings {
+        DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
-    func rebuildAudioCapture() async throws { rebuilds += 1; levelContinuation.yield(.zero) }
+    func rebuildCapture() async throws { rebuilds += 1; levelContinuation.yield(.zero) }
     func stop() async { inputs.finish(); eventContinuation.finish(); levelContinuation.finish() }
     func cancel() async { inputs.finish(discard: true); eventContinuation.finish(); levelContinuation.finish() }
 }

@@ -5,7 +5,7 @@ import DictationCore
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "DictationProvider")
 
-/// Per-take dictation message router. Created during `prepareSession`, then handed off
+/// Per-take dictation message router. Created during `prepare`, then handed off
 /// to `OppiDictationSession` in `makeSession` so provider-level cache invalidation never
 /// tears down a live take's transport routing.
 @MainActor
@@ -144,14 +144,25 @@ private final class DictationMessageRoute {
 ///
 /// Dictation uses the server-level `/dictation/stream` WebSocket directly.
 @MainActor
-final class OppiDictationProvider: VoiceTranscriptionProvider {
-    nonisolated let id: VoiceProviderID = .oppiServer
-    nonisolated let engine: VoiceInputManager.TranscriptionEngine = .serverDictation
+final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationControl, VoiceEngineServerContextBinding {
+    nonisolated let id: DictationEngineID = .oppiServer
+    nonisolated let capabilities = DictationEngineCapabilities(
+        onDevice: false,
+        pausePass: false,
+        finalPass: true,
+        wordTiming: false,
+        vocabulary: true,
+        lateVocabulary: false
+    )
+    var lastPreparedModelPath: TelemetryTag.ModelPath { .dictationAudioWs }
 
     private struct PreparedTake {
         let route: DictationMessageRoute
         let readinessTask: Task<DictationProviderInfo?, Error>
     }
+
+    private var serverCredentials: ServerCredentials?
+    private weak var serverConnection: ServerConnection?
 
     /// Prepared but not yet handed off to an `OppiDictationSession`.
     /// Cleared in `makeSession`; once handed off, the session owns the route.
@@ -162,14 +173,25 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
     var _readyTimeoutForTesting: Duration?
 #endif
 
+    func bindServerContext(credentials: ServerCredentials?, connection: ServerConnection?) {
+        serverCredentials = credentials
+        serverConnection = connection
+    }
+
     func invalidateCache() {
         // Only clear an un-handed-off preparation. Already handed-off live
         // sessions own their own route and must not be torn down here.
         clearPreparedTake()
+        serverCredentials = nil
+        serverConnection = nil
     }
 
     func cancelPreparation() {
         clearPreparedTake()
+    }
+
+    func unload() async {
+        invalidateCache()
     }
 
     private func clearPreparedTake() {
@@ -179,15 +201,15 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
         prepared.route.stop(closeTransport: true)
     }
 
-    func prewarm(context _: VoiceProviderContext) async throws {
+    func prewarm(_: DictationTakeRequest) async throws {
         // No warm connection: dictation opens its ASR stream on demand.
     }
 
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
-        guard context.serverCredentials != nil else {
+    func prepare(_ request: DictationTakeRequest) async throws -> DictationPreparation {
+        guard serverCredentials != nil else {
             throw VoiceInputError.serverNotConnected
         }
-        guard let connection = context.serverConnection else {
+        guard let connection = serverConnection else {
             throw VoiceInputError.serverNotConnected
         }
 
@@ -225,10 +247,11 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
 #else
         let readyTimeout: Duration = .seconds(10)
 #endif
+        let phrases = request.vocabulary.phrases
         let readinessTask: Task<DictationProviderInfo?, Error> = Task {
             try await transport.sendDictation(
                 .dictationStart(
-                    contextualStrings: DictationContextualStrings.prepared(context.contextualStrings)
+                    contextualStrings: DictationContextualStrings.prepared(phrases)
                 )
             )
 
@@ -242,47 +265,40 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
         }
         self.preparedTake = PreparedTake(route: route, readinessTask: readinessTask)
 
-        return VoiceProviderPreparation(
-            audioFormat: nil,
-            modelPath: .dictationAudioWs,
-            provider: Self.providerTelemetry()
+        return DictationPreparation(
+            transcriptionLocale: nil,
+            info: DictationEngineInfo(
+                backend: TelemetryName.fallback,
+                model: TelemetryName.fallback
+            )
         )
     }
 
-    // MARK: - Telemetry
-
-    /// The backend is resolved once the server reports readiness, so setup
-    /// reports `unknown` and `.backendResolved` fills in the real values later.
-    private static func providerTelemetry() -> VoiceProviderTelemetry {
-        VoiceProviderTelemetry(
-            sttProvider: "oppi_server_dictation",
-            sttProviderKind: .localServer,
-            sttBackend: TelemetryName.fallback,
-            sttModel: TelemetryName.fallback
-        )
-    }
-
-    func makeSession(
-        context: VoiceProviderContext,
-        preparation _: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        guard context.serverConnection != nil else {
-            throw VoiceInputError.serverNotConnected
+    nonisolated func makeSession(
+        _ request: DictationTakeRequest,
+        preparation _: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        try MainActor.assumeIsolated { () throws -> OppiDictationSession in
+            guard serverConnection != nil else {
+                throw VoiceInputError.serverNotConnected
+            }
+            guard let prepared = preparedTake else {
+                throw VoiceInputError.internalError("Dictation take not prepared")
+            }
+            // Clear per-recording state — session now owns the route and readiness task.
+            preparedTake = nil
+            let route = prepared.route
+            return OppiDictationSession(
+                transport: route.transport,
+                readinessTask: prepared.readinessTask,
+                messages: route.recordingMessages,
+                onCleanup: { route.stop(closeTransport: false) },
+                locale: request.locale,
+                contextualStrings: request.vocabulary.phrases,
+                keepAudio: request.keepAudio
+            )
         }
-        guard let prepared = preparedTake else {
-            throw VoiceInputError.internalError("Dictation take not prepared")
-        }
-        // Clear per-recording state — session now owns the route and readiness task.
-        preparedTake = nil
-        let route = prepared.route
-        return OppiDictationSession(
-            transport: route.transport,
-            readinessTask: prepared.readinessTask,
-            messages: route.recordingMessages,
-            onCleanup: { route.stop(closeTransport: false) },
-            locale: context.locale,
-            contextualStrings: context.contextualStrings
-        )
     }
 
 }

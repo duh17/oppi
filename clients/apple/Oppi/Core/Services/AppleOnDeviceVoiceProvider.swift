@@ -11,9 +11,18 @@ private let appleVoiceProviderLogger = Logger(
 )
 
 @MainActor
-final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
-    nonisolated let id: VoiceProviderID
+final class AppleOnDeviceVoiceProvider: DictationEngine, VoiceEnginePreparationControl {
+    nonisolated let id: DictationEngineID
+    nonisolated let capabilities = DictationEngineCapabilities(
+        onDevice: true,
+        pausePass: false,
+        finalPass: false,
+        wordTiming: false,
+        vocabulary: true,
+        lateVocabulary: false
+    )
     nonisolated let engine: VoiceInputManager.TranscriptionEngine
+    private(set) var lastPreparedModelPath: TelemetryTag.ModelPath = .cold
 
     private var cachedModelKey: String?
     private var modelReady = false
@@ -66,23 +75,26 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         prewarmModelKey = nil
     }
 
-    func prewarm(context: VoiceProviderContext) async throws {
-        DictationMicWatch.shared.begin(.prewarm)
-        defer { DictationMicWatch.shared.end(.prewarm) }
-        _ = try await prepareSession(context: context)
+    func unload() async {
+        invalidateCache()
     }
 
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+    func prewarm(_ request: DictationTakeRequest) async throws {
+        DictationMicWatch.shared.begin(.prewarm)
+        defer { DictationMicWatch.shared.end(.prewarm) }
+        _ = try await prepare(request)
+    }
+
+    func prepare(_ request: DictationTakeRequest) async throws -> DictationPreparation {
         // Lookup by requested locale before any Speech/XPC call. Successful
         // preparation includes the resolved locale as well as model/format.
-        let key = Self.modelKey(engine: engine, localeID: context.locale.identifier(.bcp47))
+        let key = Self.modelKey(engine: engine, localeID: request.locale.identifier(.bcp47))
         if modelReady, cachedModelKey == nil || cachedModelKey == key {
-            let locale = cachedLocale ?? context.locale
-            return VoiceProviderPreparation(
-                audioFormat: cachedFormat,
+            let locale = cachedLocale ?? request.locale
+            lastPreparedModelPath = .warmCache
+            return DictationPreparation(
                 transcriptionLocale: locale,
-                modelPath: .warmCache,
-                provider: Self.providerTelemetry(for: engine)
+                info: Self.engineInfo(for: engine)
             )
         }
         if prewarmTask != nil, prewarmModelKey != key { cancelPreparation() }
@@ -91,7 +103,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
             preparationGeneration += 1
             prewarmModelKey = key
             prewarmTask = Task {
-                let locale = try await resolveLocale(engine, context.locale)
+                let locale = try await resolveLocale(engine, request.locale)
                 try Task.checkCancellation()
                 return ReadyModel(format: try await prepareModel(engine, locale), locale: locale)
             }
@@ -110,11 +122,10 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
             modelReady = true
             prewarmTask = nil
             prewarmModelKey = nil
-            return VoiceProviderPreparation(
-                audioFormat: ready.format,
+            lastPreparedModelPath = path
+            return DictationPreparation(
                 transcriptionLocale: ready.locale,
-                modelPath: path,
-                provider: Self.providerTelemetry(for: engine)
+                info: Self.engineInfo(for: engine)
             )
         } catch {
             if preparationGeneration == generation {
@@ -125,19 +136,24 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         }
     }
 
-    func makeSession(
-        context: VoiceProviderContext,
-        preparation: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        return AppleOnDeviceVoiceSession(
-            transcriber: Self.makeTranscriber(
-                engine: engine,
-                locale: preparation.transcriptionLocale ?? context.locale
-            ),
-            preferredAudioFormat: preparation.audioFormat,
-            contextualStrings: context.contextualStrings,
-            audioSourceFactory: OppiDictationAudioSession.sourceFactory(voiceEngine: engine.telemetryEngine)
-        )
+    nonisolated func makeSession(
+        _ request: DictationTakeRequest,
+        preparation: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        MainActor.assumeIsolated { () -> AppleOnDeviceVoiceSession in
+            let key = Self.modelKey(engine: engine, localeID: request.locale.identifier(.bcp47))
+            let preferredFormat = (cachedModelKey == nil || cachedModelKey == key) ? cachedFormat : nil
+            return AppleOnDeviceVoiceSession(
+                transcriber: Self.makeTranscriber(
+                    engine: engine,
+                    locale: preparation.transcriptionLocale ?? request.locale
+                ),
+                preferredAudioFormat: preferredFormat,
+                contextualStrings: request.vocabulary.phrases,
+                audioSourceFactory: OppiDictationAudioSession.sourceFactory(voiceEngine: engine.telemetryEngine)
+            )
+        }
     }
 
     static func isAvailable(
@@ -162,26 +178,16 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         "\(engine.rawValue)::\(localeID)"
     }
 
-    private static func providerTelemetry(
+    private static func engineInfo(
         for engine: VoiceInputManager.TranscriptionEngine
-    ) -> VoiceProviderTelemetry {
+    ) -> DictationEngineInfo? {
         switch engine {
         case .modernSpeech:
-            return VoiceProviderTelemetry(
-                sttProvider: "apple_modern_speech",
-                sttProviderKind: .onDevice,
-                sttBackend: "apple_speech",
-                sttModel: "SpeechTranscriber"
-            )
+            DictationEngineInfo(backend: "apple_speech", model: "SpeechTranscriber")
         case .classicDictation:
-            return VoiceProviderTelemetry(
-                sttProvider: "apple_classic_dictation",
-                sttProviderKind: .onDevice,
-                sttBackend: "apple_dictation",
-                sttModel: "DictationTranscriber"
-            )
+            DictationEngineInfo(backend: "apple_dictation", model: "DictationTranscriber")
         case .serverDictation, .cohere:
-            return VoiceProviderTelemetry()
+            nil
         }
     }
 
@@ -281,6 +287,10 @@ extension AppleOnDeviceVoiceProvider {
         modelReady
     }
 
+    var _testCachedFormat: AVAudioFormat? {
+        cachedFormat
+    }
+
     func _testSetModelReady() {
         modelReady = true
         cachedModelKey = nil
@@ -336,9 +346,11 @@ enum TranscriberModule {
 }
 
 @MainActor
-final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
+final class AppleOnDeviceVoiceSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    var keptAudio: DictationKeptAudio? { nil }
 
     private let transcriber: TranscriberModule
     private let preferredAudioFormat: AVAudioFormat?
@@ -355,7 +367,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     private var analyzerCancellation: Task<Void, Never>?
     /// How long Stop waits for the analyzer to finalize and hand over its last results.
     private let analyzerFinishLimit: Duration
-    private(set) var finalPassReport = VoiceSessionFinalPass()
+    private(set) var finalPassReport = DictationFinalPassReport()
 
     init(
         transcriber: TranscriberModule,
@@ -388,10 +400,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
 
         let audioSource = audioSourceFactory()
         self.audioSource = audioSource
-        self.audioLevels = audioSource.levels
+        self.levels = audioSource.levels
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         let analyzerStart = ContinuousClock.now
         let newAnalyzer = SpeechAnalyzer(
             modules: [transcriber.speechModule],
@@ -436,13 +448,13 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         }
         let audioStartMs = audioStart.elapsedMs()
 
-        return VoiceSessionStartTimings(
+        return DictationStartTimings(
             analyzerStartMs: analyzerStartMs,
             audioStartMs: audioStartMs
         )
     }
 
-    func rebuildAudioCapture() async throws {
+    func rebuildCapture() async throws {
         guard !stopped, analyzer != nil, inputBuilder != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
@@ -490,7 +502,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             await analyzerCancellation?.value
         } else {
             appleVoiceProviderLogger.error("SpeechAnalyzer did not finish in time; keeping the text it gave")
-            finalPassReport = VoiceSessionFinalPass(result: .timedOut, fallback: .liveText)
+            finalPassReport = DictationFinalPassReport(result: .timedOut, fallback: .liveText)
             // Release the stalled analyzer without waiting on it: Stop is already late.
             let stalled = analyzer
             Task { await stalled?.cancelAndFinishNow() }
@@ -507,7 +519,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             // before the manager consumes its error. Stop now owns the drain and
             // must not await ordinary finalization of that already-failed input.
             if analyzerInputFailed {
-                finalPassReport = VoiceSessionFinalPass(result: .failed, fallback: .liveText)
+                finalPassReport = DictationFinalPassReport(result: .failed, fallback: .liveText)
                 await cancelAnalyzer()
             } else {
                 try await finalizeAnalyzer()
@@ -516,7 +528,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             // A deadline that already won cancelled this work; its timed-out report stands.
             guard !Task.isCancelled else { return }
             appleVoiceProviderLogger.error("Error finalizing on-device session: \(error.localizedDescription)")
-            finalPassReport = VoiceSessionFinalPass(result: .failed, fallback: .liveText)
+            finalPassReport = DictationFinalPassReport(result: .failed, fallback: .liveText)
         }
 
         // A failure during finalization may have started cancellation. Keep
@@ -623,6 +635,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     }
 
 #if DEBUG
+    var _testPreferredAudioFormat: AVAudioFormat? { preferredAudioFormat }
     // Replace only Speech's terminal operations; tests retain the real queue,
     // failure callback, Stop/cancel ownership and manager event consumer.
     var _testFinalizeAnalyzer: (@MainActor () async throws -> Void)?

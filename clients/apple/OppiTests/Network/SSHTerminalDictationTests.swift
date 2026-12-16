@@ -1387,7 +1387,7 @@ struct SSHTerminalDictationTests {
             await rig.dictation.toggle(connection: nil, responder: terminalField)
 
             #expect(rig.dictation.presentation.isRecording)
-            #expect(rig.provider.lastContext?.locale.language.languageCode?.identifier == "en")
+            #expect(rig.provider.lastRequest?.locale.language.languageCode?.identifier == "en")
             #expect(rig.manager.activeLanguageLabel == "EN")
             #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
             await rig.dictation.toggle(connection: nil, responder: terminalField)
@@ -1440,7 +1440,7 @@ struct SSHTerminalDictationTests {
             await rig.dictation.toggle(connection: nil, responder: unfocusedTerminal)
 
             #expect(rig.dictation.presentation.isRecording)
-            #expect(rig.provider.lastContext?.locale.language.languageCode?.identifier == "en")
+            #expect(rig.provider.lastRequest?.locale.language.languageCode?.identifier == "en")
             #expect(rig.manager.activeLanguageLabel == "EN")
             #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
             await rig.dictation.toggle(connection: nil, responder: unfocusedTerminal)

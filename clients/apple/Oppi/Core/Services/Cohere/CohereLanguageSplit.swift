@@ -16,7 +16,7 @@ final class CohereLanguageSplit {
     private var timedWords: [CohereTimedWord] = []
     private var skippedAudio = false
     /// The stretches' metadata, when the final pass split the take (never the transcript text).
-    private(set) var result: VoiceSessionLiveMetrics.FinalSplit?
+    private(set) var result: CohereTakeMetrics.FinalSplit?
 
     init(preferredLanguages: [String]) {
         self.candidates = CohereStretchPlanner.candidates(session: nil, preferred: preferredLanguages)
@@ -50,7 +50,7 @@ final class CohereLanguageSplit {
         else {
             return try await engine.transcribe(samples: samples, language: nil, mode: mode)
         }
-        self.result = VoiceSessionLiveMetrics.FinalSplit(
+        self.result = CohereTakeMetrics.FinalSplit(
             languages: stretches.map(Self.plannedLanguage(for:)),
             scoredCount: 0
         )
@@ -63,7 +63,7 @@ final class CohereLanguageSplit {
                 self.recordDecoded(decoded, at: index)
             }
         )
-        self.result = VoiceSessionLiveMetrics.FinalSplit(
+        self.result = CohereTakeMetrics.FinalSplit(
             languages: result.languages,
             scoredCount: result.scoredCount
         )
@@ -74,7 +74,7 @@ final class CohereLanguageSplit {
         guard !Task.isCancelled, var languages = result?.languages, languages.indices.contains(index) else { return }
         languages[index] = decoded.language ?? "auto"
         let scoredCount = (result?.scoredCount ?? 0) + (decoded.scored ? 1 : 0)
-        result = VoiceSessionLiveMetrics.FinalSplit(languages: languages, scoredCount: scoredCount)
+        result = CohereTakeMetrics.FinalSplit(languages: languages, scoredCount: scoredCount)
     }
 
     private static func plannedLanguage(for stretch: CohereStretch) -> String {

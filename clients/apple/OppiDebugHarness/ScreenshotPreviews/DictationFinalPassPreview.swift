@@ -80,7 +80,7 @@ final class DictationFinalPassPreviewController: UIViewController {
         self.stage = Stage(rawValue: rawStage) ?? .landing
         if stage == .cohereTake {
             let session = ScriptedTakeSession()
-            let provider = ScriptedTakeProvider(session: session, id: .cohere, engine: .cohere)
+            let provider = ScriptedTakeProvider(session: session, id: .cohere)
             let gates = CohereRoutingGates(
                 isPlatformEnabled: { true },
                 isDeviceSupported: { true },
@@ -457,9 +457,12 @@ private final class HeldFrameClock: @unchecked Sendable {
 
 /// The take's words: whatever the preview yields, then the final text at Stop.
 @MainActor
-private final class ScriptedTakeSession: VoiceTranscriptionSession {
+private final class ScriptedTakeSession: DictationEngineSession {
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
+    let levels: AsyncStream<DictationLevelFrame>
+    var metrics: DictationEngineMetrics? { nil }
+    var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
+    var keptAudio: DictationKeptAudio? { nil }
     var finalText = ""
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation
@@ -470,7 +473,7 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
         events = eventPair.stream
         eventContinuation = eventPair.continuation
         let audioPair = AsyncStream.makeStream(of: DictationLevelFrame.self)
-        audioLevels = audioPair.stream
+        levels = audioPair.stream
         audioLevelContinuation = audioPair.continuation
     }
 
@@ -478,7 +481,7 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
         eventContinuation.yield(event)
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         // The real manager's capture-health watch ends a take that hears no buffers. A
         // silent scripted take still reports levels so a multi-second replay stays live.
         levelTask = Task { @MainActor [weak self] in
@@ -488,10 +491,10 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
                 self.audioLevelContinuation.yield(.zero)
             }
         }
-        return VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
 
-    func rebuildAudioCapture() async throws {}
+    func rebuildCapture() async throws {}
 
     func stop() async {
         levelTask?.cancel()
@@ -510,35 +513,34 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
 }
 
 @MainActor
-private final class ScriptedTakeProvider: VoiceTranscriptionProvider {
-    let id: VoiceProviderID
-    let engine: VoiceInputManager.TranscriptionEngine
+private final class ScriptedTakeProvider: DictationEngine {
+    nonisolated let id: DictationEngineID
+    nonisolated let capabilities = DictationEngineCapabilities(onDevice: true)
     private let session: ScriptedTakeSession
 
     init(
         session: ScriptedTakeSession,
-        id: VoiceProviderID = .appleClassicDictation,
-        engine: VoiceInputManager.TranscriptionEngine = .classicDictation
+        id: DictationEngineID = .appleClassicDictation
     ) {
         self.session = session
         self.id = id
-        self.engine = engine
     }
 
-    func invalidateCache() {}
-    func cancelPreparation() {}
-    func prewarm(context _: VoiceProviderContext) async throws {}
+    func prewarm(_: DictationTakeRequest) async throws {}
 
-    func prepareSession(context _: VoiceProviderContext) async throws -> VoiceProviderPreparation {
-        VoiceProviderPreparation(audioFormat: nil, modelPath: .cold)
+    func prepare(_: DictationTakeRequest) async throws -> DictationPreparation {
+        DictationPreparation()
     }
 
-    func makeSession(
-        context _: VoiceProviderContext,
-        preparation _: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        session
+    nonisolated func makeSession(
+        _: DictationTakeRequest,
+        preparation _: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        MainActor.assumeIsolated { session }
     }
+
+    func unload() async {}
 }
 
 /// No microphone or audio session: the scripted take hears nothing.

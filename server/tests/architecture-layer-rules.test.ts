@@ -1159,7 +1159,7 @@ describe("Architecture boundary CLI and iOS ownership rules", () => {
     const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-speech-context-"));
     const file = "clients/apple/Oppi/Core/Services/AppleOnDeviceVoiceProvider.swift";
     const session = (body: string) =>
-      `final class Session {\n  func start() async throws -> VoiceSessionStartTimings {\n${body}\n  }\n  func stop() async {}\n}\n`;
+      `final class Session {\n  func start() async throws -> DictationStartTimings {\n${body}\n  }\n  func stop() async {}\n}\n`;
     try {
       write(
         join(repoRoot, file),

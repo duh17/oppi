@@ -45,23 +45,26 @@ private func installTestDictationTransport(
 /// Substitute only the microphone startup; Stop, events, PCM drain and cleanup
 /// are the real OppiDictationSession, including an indefinitely open receive side.
 @MainActor
-final class TestPCMDictationSession: VoiceTranscriptionSession {
+final class TestPCMDictationSession: DictationEngineSession {
     let session: OppiDictationSession
     var events: AsyncThrowingStream<DictationEvent, Error> { session.events }
-    var audioLevels: AsyncStream<DictationLevelFrame> { session.audioLevels }
+    var levels: AsyncStream<DictationLevelFrame> { session.levels }
+    var metrics: DictationEngineMetrics? { session.metrics }
+    var finalPassReport: DictationFinalPassReport { session.finalPassReport }
+    var keptAudio: DictationKeptAudio? { session.keptAudio }
 
     init(_ session: OppiDictationSession) { self.session = session }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         session._installPCMInputForTesting()
         session._startMessageListenerForTesting()
         session._startAudioDrainTaskForTesting()
-        return VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
 
     func stop() async { await session.stop() }
     func cancel() async { await session.cancel() }
-    func rebuildAudioCapture() async throws { try await session.rebuildAudioCapture() }
+    func rebuildCapture() async throws { try await session.rebuildCapture() }
 }
 
 // MARK: - Dictation ServerMessage Decoding
@@ -368,57 +371,50 @@ struct DictationEventMappingTests {
 @MainActor
 struct OppiDictationProviderTests {
 
-    @Test func providerIdAndEngine() {
+    @Test func providerIdAndCapabilities() {
         let provider = OppiDictationProvider()
         #expect(provider.id == .oppiServer)
-        #expect(provider.engine == .serverDictation)
+        #expect(!provider.capabilities.onDevice)
+        #expect(provider.capabilities.finalPass)
+        #expect(provider.capabilities.vocabulary)
     }
 
     @Test func prepareSessionThrowsWithoutCredentials() async {
         let provider = OppiDictationProvider()
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: nil
-        )
+        provider.bindServerContext(credentials: nil, connection: nil)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
 
         await #expect(throws: VoiceInputError.self) {
-            try await provider.prepareSession(context: context)
+            try await provider.prepare(request)
         }
     }
 
     @Test func prepareSessionThrowsWithoutConnection() async {
         let provider = OppiDictationProvider()
         // Has credentials but no connection
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: ServerCredentials(
+        provider.bindServerContext(
+            credentials: ServerCredentials(
                 host: "localhost", port: 7749,
                 token: "test-token",
                 name: "test-server",
                 scheme: .http
-            )
+            ),
+            connection: nil
         )
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
 
         await #expect(throws: VoiceInputError.self) {
-            try await provider.prepareSession(context: context)
+            try await provider.prepare(request)
         }
     }
 
     @Test func makeSessionThrowsWithoutPrepare() {
         let provider = OppiDictationProvider()
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test"
-        )
-        let preparation = VoiceProviderPreparation(
-            audioFormat: nil,
-            modelPath: .cold
-        )
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let preparation = DictationPreparation()
 
         #expect(throws: VoiceInputError.self) {
-            try provider.makeSession(context: context, preparation: preparation)
+            try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         }
     }
 
@@ -556,28 +552,25 @@ struct OppiDictationProviderLifecycleTests {
         )
     }
 
-    private static func makeContextWithConnection() async -> (VoiceProviderContext, ServerConnection) {
+    private static func makeBoundProvider() async -> (OppiDictationProvider, DictationTakeRequest, ServerConnection) {
         let connection = ServerConnection()
         let credentials = makeCredentials()
         _ = await configureTestConnection(connection, credentials: credentials)
         connection.setSplitStreamCapabilitiesForTesting(dictationStream: true)
         connection.focusedSessionStore.focus(sessionId: "s1")
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: credentials,
-            serverConnection: connection
-        )
-        return (context, connection)
+        let provider = OppiDictationProvider()
+        provider.bindServerContext(credentials: credentials, connection: connection)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        return (provider, request, connection)
     }
 
     // MARK: - prewarm
 
     @Test func prewarmIsNoOp() async throws {
         let provider = OppiDictationProvider()
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
         // Should complete without throwing — it's a no-op for server dictation
-        try await provider.prewarm(context: context)
+        try await provider.prewarm(request)
     }
 
     // MARK: - invalidateCache
@@ -610,24 +603,20 @@ struct OppiDictationProviderLifecycleTests {
         // No crash, no assertion failure — idempotent cleanup
     }
 
-    // MARK: - prepareSession + makeSession happy path
+    // MARK: - prepare + makeSession happy path
 
     @Test func prepareSessionUsesServerBoundStreamWithoutCapabilityPreflight() async throws {
         let connection = ServerConnection()
         let credentials = Self.makeCredentials()
         _ = await configureTestConnection(connection, credentials: credentials)
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: credentials,
-            serverConnection: connection
-        )
         let provider = OppiDictationProvider()
+        provider.bindServerContext(credentials: credentials, connection: connection)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
 
         _ = installTestDictationTransport(on: provider)
-        let preparation = try await provider.prepareSession(context: context)
+        _ = try await provider.prepare(request)
 
-        #expect(preparation.modelPath == .dictationAudioWs)
+        #expect(provider.lastPreparedModelPath == .dictationAudioWs)
         provider.invalidateCache()
     }
 
@@ -635,16 +624,14 @@ struct OppiDictationProviderLifecycleTests {
         let connection = ServerConnection()
         let credentials = Self.makeCredentials()
         _ = await configureTestConnection(connection, credentials: credentials)
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: credentials,
-            serverConnection: connection,
-            contextualStrings: []
-        )
         let provider = OppiDictationProvider()
+        provider.bindServerContext(credentials: credentials, connection: connection)
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"),
+            vocabulary: DictationVocabulary(phrases: [])
+        )
         let transport = installTestDictationTransport(on: provider)
-        _ = try await provider.prepareSession(context: context)
+        _ = try await provider.prepare(request)
 
         #expect(await waitForMainActorCondition {
             transport.sentMessages.contains { message in
@@ -661,16 +648,14 @@ struct OppiDictationProviderLifecycleTests {
         let connection = ServerConnection()
         let credentials = Self.makeCredentials()
         _ = await configureTestConnection(connection, credentials: credentials)
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: credentials,
-            serverConnection: connection,
-            contextualStrings: ["  Foo Bar  ", "", "Yuwp"]
-        )
         let provider = OppiDictationProvider()
+        provider.bindServerContext(credentials: credentials, connection: connection)
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"),
+            vocabulary: DictationVocabulary(phrases: ["  Foo Bar  ", "", "Yuwp"])
+        )
         let transport = installTestDictationTransport(on: provider)
-        _ = try await provider.prepareSession(context: context)
+        _ = try await provider.prepare(request)
 
         #expect(await waitForMainActorCondition {
             transport.sentMessages.contains { message in
@@ -684,35 +669,35 @@ struct OppiDictationProviderLifecycleTests {
     }
 
     @Test func prepareSessionReturnsPreparationWithCorrectPathTag() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
 
-        let preparation = try await provider.prepareSession(context: context)
-        #expect(preparation.modelPath == .dictationAudioWs)
-        #expect(preparation.audioFormat == nil)
-        #expect(preparation.provider.sttProvider == "oppi_server_dictation")
-        #expect(preparation.provider.sttProviderKind == .localServer)
+        let preparation = try await provider.prepare(request)
+        #expect(provider.lastPreparedModelPath == .dictationAudioWs)
+        #expect(provider.id == .oppiServer)
+        #expect(!provider.capabilities.onDevice)
+        #expect(preparation.transcriptionLocale == nil)
 
         // Cleanup
         provider.invalidateCache()
     }
 
     @Test func makeSessionSucceedsAfterPrepare() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
 
-        let preparation = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: preparation)
+        let preparation = try await provider.prepare(request)
+        let session = try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         #expect(session is OppiDictationSession)
 
         // After makeSession, internal state should be transferred
         // A second makeSession should fail (readiness task consumed)
         #expect(throws: VoiceInputError.self) {
-            try provider.makeSession(context: context, preparation: preparation)
+            try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         }
 
         // Cleanup
@@ -720,19 +705,19 @@ struct OppiDictationProviderLifecycleTests {
     }
 
     @Test func cancelledTakeCanBeRepreparedWithFreshTransport() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         let firstTransport = installTestDictationTransport(on: provider)
-        let firstPreparation = try await provider.prepareSession(context: context)
-        let first = try provider.makeSession(context: context, preparation: firstPreparation)
+        let firstPreparation = try await provider.prepare(request)
+        let first = try provider.makeSession(request, preparation: firstPreparation, clock: SystemDictationClock())
         #expect(await waitForMainActorCondition { !firstTransport.sentMessages.isEmpty })
         await first.cancel()
         provider.cancelPreparation()
         #expect(firstTransport.closeCount == 1)
 
         let secondTransport = installTestDictationTransport(on: provider)
-        let secondPreparation = try await provider.prepareSession(context: context)
-        let second = try provider.makeSession(context: context, preparation: secondPreparation)
+        let secondPreparation = try await provider.prepare(request)
+        let second = try provider.makeSession(request, preparation: secondPreparation, clock: SystemDictationClock())
         #expect(await waitForMainActorCondition { !secondTransport.sentMessages.isEmpty })
         #expect(secondTransport.closeCount == 0)
         #expect(firstTransport.closeCount == 1)
@@ -743,13 +728,13 @@ struct OppiDictationProviderLifecycleTests {
 
     @Test(arguments: [false, true])
     func upstreamEndFinishesRecordingAndReadiness(beforeReady: Bool) async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         let incoming = AsyncStream<ServerMessage>.makeStream()
         let transport = installTestDictationTransport(on: provider, messages: incoming.stream)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
         let session = try #require(
-            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+            provider.makeSession(request, preparation: preparation, clock: SystemDictationClock()) as? OppiDictationSession
         )
         session._installPCMInputForTesting()
         session._startMessageListenerForTesting()
@@ -774,21 +759,17 @@ struct OppiDictationProviderLifecycleTests {
     }
 
     @Test func makeSessionThrowsWhenConnectionMissing() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
 
-        // Create context without connection
-        let noConnectionContext = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"),
-            source: "test",
-            serverCredentials: Self.makeCredentials()
-        )
+        // Drop connection before makeSession
+        provider.bindServerContext(credentials: Self.makeCredentials(), connection: nil)
 
         #expect(throws: VoiceInputError.self) {
-            try provider.makeSession(context: noConnectionContext, preparation: preparation)
+            try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         }
 
         // Cleanup
@@ -798,24 +779,24 @@ struct OppiDictationProviderLifecycleTests {
     // MARK: - invalidateCache after prepare
 
     @Test func invalidateCacheClearsActiveState() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
 
         // Invalidate clears readiness task and recording state
-        provider.invalidateCache()
+        await provider.unload()
 
         // makeSession should now fail because state was cleared
         #expect(throws: VoiceInputError.self) {
-            try provider.makeSession(context: context, preparation: preparation)
+            try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         }
     }
 
     @Test func invalidateCacheLeavesHandedOffLiveSessionRoutingIntact() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         let incoming = AsyncStream<ServerMessage>.makeStream()
         let transport = TestDictationTransport()
         transport.onSendDictation = { message in
@@ -832,9 +813,9 @@ struct OppiDictationProviderLifecycleTests {
         }
         _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
 
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
         let session = try #require(
-            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+            provider.makeSession(request, preparation: preparation, clock: SystemDictationClock()) as? OppiDictationSession
         )
         session._installPCMInputForTesting()
         session._startMessageListenerForTesting()
@@ -879,38 +860,38 @@ struct OppiDictationProviderLifecycleTests {
     // MARK: - cancelPreparation after prepare
 
     @Test func cancelPreparationClearsActiveState() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
 
         provider.cancelPreparation()
 
         #expect(throws: VoiceInputError.self) {
-            try provider.makeSession(context: context, preparation: preparation)
+            try provider.makeSession(request, preparation: preparation, clock: SystemDictationClock())
         }
     }
 
     // MARK: - metricTags
 
     @Test func backendIsUnknownUntilTheServerReportsReadiness() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
 
         _ = installTestDictationTransport(on: provider)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
 
         // At setup time, stt_backend and model are unknown
-        #expect(preparation.provider.sttBackend == "unknown")
-        #expect(preparation.provider.sttModel == "unknown")
+        #expect(preparation.info?.backend == "unknown")
+        #expect(preparation.info?.model == "unknown")
 
         provider.invalidateCache()
     }
 
     @Test func dictationReadyBeforeWaitForReadyResolvesImmediately() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         provider._readyTimeoutForTesting = .seconds(30)
         let incoming = AsyncStream<ServerMessage>.makeStream()
         let transport = TestDictationTransport()
@@ -924,9 +905,9 @@ struct OppiDictationProviderLifecycleTests {
             }
         }
         _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
         let session = try #require(
-            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+            provider.makeSession(request, preparation: preparation, clock: SystemDictationClock()) as? OppiDictationSession
         )
         session._installPCMInputForTesting()
         session._startMessageListenerForTesting()
@@ -958,8 +939,8 @@ struct OppiDictationProviderLifecycleTests {
     }
 
     @Test func fatalErrorBeforeWaitForReadyFailsImmediately() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         provider._readyTimeoutForTesting = .seconds(30)
         let incoming = AsyncStream<ServerMessage>.makeStream()
         let transport = TestDictationTransport()
@@ -972,9 +953,9 @@ struct OppiDictationProviderLifecycleTests {
             }
         }
         _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
         let session = try #require(
-            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+            provider.makeSession(request, preparation: preparation, clock: SystemDictationClock()) as? OppiDictationSession
         )
         session._installPCMInputForTesting()
         session._startAudioDrainTaskForTesting()
@@ -995,14 +976,14 @@ struct OppiDictationProviderLifecycleTests {
     }
 
     @Test func cancellingReadinessTaskUnblocksWaitForReadyWithoutTimeout() async throws {
-        let (context, _) = await Self.makeContextWithConnection()
-        let provider = OppiDictationProvider()
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
         provider._readyTimeoutForTesting = .seconds(30)
         let incoming = AsyncStream<ServerMessage>.makeStream()
         let transport = installTestDictationTransport(on: provider, messages: incoming.stream)
-        let preparation = try await provider.prepareSession(context: context)
+        let preparation = try await provider.prepare(request)
         let session = try #require(
-            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+            provider.makeSession(request, preparation: preparation, clock: SystemDictationClock()) as? OppiDictationSession
         )
         session._installPCMInputForTesting()
         session._startAudioDrainTaskForTesting()
@@ -1016,6 +997,40 @@ struct OppiDictationProviderLifecycleTests {
         await session.cancel()
         #expect(started.elapsedMs() < 1_000)
         provider.cancelPreparation()
+    }
+
+    @Test func providerDoesNotStronglyRetainServerConnection() async throws {
+        let provider = OppiDictationProvider()
+        weak var weakConnection: ServerConnection?
+        do {
+            let connection = ServerConnection()
+            let credentials = Self.makeCredentials()
+            _ = await configureTestConnection(connection, credentials: credentials)
+            provider.bindServerContext(credentials: credentials, connection: connection)
+            weakConnection = connection
+        }
+        #expect(weakConnection == nil)
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        await #expect(throws: VoiceInputError.self) {
+            _ = try await provider.prepare(request)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func clearingCacheDropsBoundServerContext(viaUnload: Bool) async throws {
+        let (provider, request, connection) = await Self.makeBoundProvider()
+        defer { _ = connection }
+        _ = installTestDictationTransport(on: provider)
+
+        if viaUnload {
+            await provider.unload()
+        } else {
+            provider.invalidateCache()
+        }
+
+        await #expect(throws: VoiceInputError.self) {
+            _ = try await provider.prepare(request)
+        }
     }
 }
 
@@ -1470,7 +1485,7 @@ final class AudioSecondsLog: Sendable {
 }
 
 /// What Apple's offline pass was given, and what it answers.
-final class TestOfflinePass: Sendable {
+final class TestOfflinePass: DictationVocabularyOfflineFallback {
     private let calls = Mutex<[Int]>([])
     private let answer: Result<String, TestVoiceError>
 
@@ -1480,11 +1495,17 @@ final class TestOfflinePass: Sendable {
 
     var sampleCounts: [Int] { calls.withLock { $0 } }
 
-    var fallback: AppleOfflineFallback {
-        { [self] samples, _, _ in
-            calls.withLock { $0.append(samples.count) }
-            return try answer.get()
-        }
+    func transcribe(_ kept: DictationKeptAudio, locale: Locale) async throws -> String {
+        try await transcribe(kept, locale: locale, vocabulary: DictationVocabulary())
+    }
+
+    func transcribe(
+        _ kept: DictationKeptAudio,
+        locale _: Locale,
+        vocabulary _: DictationVocabulary
+    ) async throws -> String {
+        calls.withLock { $0.append(kept.sampleCount) }
+        return try answer.get()
     }
 }
 
@@ -1508,7 +1529,7 @@ struct ServerTakeLostTests {
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             finalLimit: finalLimit,
-            appleOfflineFallback: offline.fallback,
+            offlineFallback: offline,
             audioSourceFactory: {
                 let mic = ServerTestMicrophone(initialSeconds: 0.5)
                 microphone = mic
@@ -1638,7 +1659,7 @@ struct ServerTakeLostTests {
         #expect(await waitForMainActorCondition { log.finished })
         #expect(log.events.last == .replaceFinalTranscript("server final", snap: true, committedText: nil, activeText: nil))
         #expect(offline.sampleCounts.isEmpty, "The late final is used, not the kept audio")
-        #expect(take.session.finalPassReport == VoiceSessionFinalPass())
+        #expect(take.session.finalPassReport == DictationFinalPassReport())
     }
 
     /// A live server answers the Stop that ends the take: its final is the take's text and
@@ -1655,6 +1676,30 @@ struct ServerTakeLostTests {
         #expect(log.error == nil)
         #expect(log.events.last == .replaceFinalTranscript("server final", snap: true, committedText: nil, activeText: nil))
         #expect(offline.sampleCounts.isEmpty)
+        #expect(take.session.keptAudio == nil, "keptAudio stays nil when keepAudio is false")
+    }
+
+    @Test func keepAudioExposesKeptPCMAfterStop() async throws {
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let transport = TestDictationTransport()
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        let session = OppiDictationSession(
+            transport: transport, readinessTask: Task { nil }, messages: messages.stream,
+            keepAudio: true,
+            offlineFallback: offline,
+            audioSourceFactory: { ServerTestMicrophone(initialSeconds: 0.5) }
+        )
+        transport.onSendDictation = { message in
+            if case .dictationStop = message { messages.continuation.yield(.dictationFinal(text: "server final")) }
+        }
+        _ = try await session.start()
+        #expect(await waitForMainActorCondition { !transport.sentAudio.isEmpty })
+        let log = collect(session.events)
+        await session.stop()
+        #expect(await waitForMainActorCondition { log.finished })
+        let kept = try #require(session.keptAudio)
+        #expect(kept.sampleRate == 16_000)
+        #expect(kept.sampleCount == 8_000)
     }
 }
 
@@ -1748,7 +1793,7 @@ struct ServerTakeLostManagerTests {
         let messages = AsyncStream<ServerMessage>.makeStream()
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
-            appleOfflineFallback: offline.fallback,
+            offlineFallback: offline,
             audioSourceFactory: {
                 // The headset is gone and no microphone comes back.
                 let mic = ServerTestMicrophone(initialSeconds: 0.5)
@@ -1793,7 +1838,7 @@ struct ServerTakeLostManagerTests {
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
             finalLimit: { _ in .milliseconds(100) },
-            appleOfflineFallback: offline.fallback,
+            offlineFallback: offline,
             audioSourceFactory: {
                 ServerTestMicrophone(initialSeconds: 0.5)
             }
@@ -1826,7 +1871,7 @@ struct ServerTakeLostManagerTests {
         let messages = AsyncStream<ServerMessage>.makeStream()
         let session = OppiDictationSession(
             transport: transport, readinessTask: Task { nil }, messages: messages.stream,
-            appleOfflineFallback: offline.fallback,
+            offlineFallback: offline,
             audioSourceFactory: {
                 ServerTestMicrophone(initialSeconds: 0.5)
             }
@@ -1847,7 +1892,7 @@ struct ServerTakeLostManagerTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept == "offline final words" })
         #expect(manager.state == .idle)
         #expect(manager.currentComposerCaptureFailure?.message == VoiceInputManager.sessionLostMessage)
-        #expect(session.finalPassReport == VoiceSessionFinalPass(result: .failed, fallback: .appleOffline))
+        #expect(session.finalPassReport == DictationFinalPassReport(result: .failed, fallback: .appleOffline))
         #expect(offline.sampleCounts.count == 1 && offline.sampleCounts[0] > 0)
     }
 }

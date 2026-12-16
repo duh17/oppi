@@ -146,13 +146,62 @@ final class CohereTakeSink: DictationPCMSink {
     func flushFailed(_: Error) {}
 }
 
-/// Offline Apple Speech pass over a take's kept 16 kHz mono Float32 PCM samples, used when the
-/// take's own engine (Cohere, or the server) cannot finish it.
-typealias AppleOfflineFallback = @Sendable (
-    _ samples: [Float],
-    _ locale: Locale,
-    _ contextualStrings: [String]
-) async throws -> String
+/// Oppi refinement of `DictationOfflineFallback` that also forwards per-take vocabulary
+/// phrases to Apple's offline `SpeechAnalyzer` until YuwpKit adds a `vocabulary` parameter
+/// to `DictationOfflineFallback.transcribe`. Any plain `DictationOfflineFallback` still works.
+protocol DictationVocabularyOfflineFallback: DictationOfflineFallback {
+    func transcribe(
+        _ kept: DictationKeptAudio,
+        locale: Locale,
+        vocabulary: DictationVocabulary
+    ) async throws -> String
+}
+
+extension DictationOfflineFallback {
+    func transcribeWithVocabulary(
+        _ kept: DictationKeptAudio,
+        locale: Locale,
+        vocabulary: DictationVocabulary
+    ) async throws -> String {
+        if let vocabFallback = self as? any DictationVocabularyOfflineFallback {
+            return try await vocabFallback.transcribe(kept, locale: locale, vocabulary: vocabulary)
+        }
+        return try await transcribe(kept, locale: locale)
+    }
+}
+
+extension DictationKeptAudio {
+    var sampleCount: Int { pcm16.count / 2 }
+
+    /// Encodes mono Float32 samples in [-1, 1] into signed 16-bit little-endian PCM.
+    static func fromFloat32(_ samples: [Float], sampleRate: Int = 16_000) -> Self {
+        guard !samples.isEmpty else { return Self(pcm16: Data(), sampleRate: sampleRate) }
+        var data = Data(count: samples.count * 2)
+        data.withUnsafeMutableBytes { raw in
+            guard let dst = raw.bindMemory(to: Int16.self).baseAddress else { return }
+            for i in samples.indices {
+                let clamped = max(-1.0, min(1.0, samples[i]))
+                dst[i] = Int16(clamped * Float(Int16.max)).littleEndian
+            }
+        }
+        return Self(pcm16: data, sampleRate: sampleRate)
+    }
+
+    /// Decodes signed 16-bit little-endian PCM into mono Float32 samples in [-1, 1].
+    func float32Samples() -> [Float] {
+        let count = sampleCount
+        guard count > 0 else { return [] }
+        var samples = [Float](repeating: 0, count: count)
+        pcm16.withUnsafeBytes { raw in
+            let src = raw.bindMemory(to: Int16.self)
+            let scale = 1.0 / Float(Int16.max)
+            for i in 0 ..< count {
+                samples[i] = Float(Int16(littleEndian: src[i])) * scale
+            }
+        }
+        return samples
+    }
+}
 
 /// On-device Cohere dictation provider with model residency management.
 ///
@@ -160,9 +209,17 @@ typealias AppleOfflineFallback = @Sendable (
 /// not wait for the load), enforces the 1.5x peak memory headroom gate, and unloads
 /// weights on memory warning, app background, model deletion, or 2 minutes of idle time.
 @MainActor
-final class CohereVoiceProvider: VoiceTranscriptionProvider {
-    nonisolated let id: VoiceProviderID = .cohere
-    nonisolated let engine: VoiceInputManager.TranscriptionEngine = .cohere
+final class CohereVoiceProvider: DictationEngine, VoiceEnginePreparationControl {
+    nonisolated let id: DictationEngineID = .cohere
+    nonisolated let capabilities = DictationEngineCapabilities(
+        onDevice: true,
+        pausePass: true,
+        finalPass: true,
+        wordTiming: true,
+        vocabulary: true,
+        lateVocabulary: true
+    )
+    private(set) var lastPreparedModelPath: TelemetryTag.ModelPath = .cold
 
     static let defaultIdleUnloadTimeout: Duration = .seconds(120)
 
@@ -175,12 +232,13 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
-    private let appleOfflineFallback: AppleOfflineFallback
+    private let offlineFallback: any DictationOfflineFallback
     private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
     private let audioSourceFactory: DictationAudioSourceFactory
-    /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
-    private let preferredLanguages: @Sendable () -> [String]
+    /// Optional override for the device's preferred languages (tests). When nil, each take uses
+    /// `DictationTakeRequest.preferredLanguages` (falling back to `Locale.preferredLanguages`).
+    private let preferredLanguagesOverride: (@Sendable () -> [String])?
     /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
     /// unavailable model). The app's shared provider streams the bundled Silero VAD.
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
@@ -202,14 +260,14 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
         isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         waitUntilAppActive: @escaping @MainActor () async -> Void = { await CohereAppActivityWaiter.waitUntilActive() },
-        appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
+        offlineFallback: any DictationOfflineFallback = AppleOfflineSpeechTranscriber.live,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
         audioSourceFactory: @escaping DictationAudioSourceFactory = OppiDictationAudioSession.sourceFactory(
             voiceEngine: .cohere,
             openerFallback: .readyAtMic
         ),
-        preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
+        preferredLanguages: (@Sendable () -> [String])? = nil,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) {
         self.modelStore = modelStore
@@ -219,11 +277,11 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.thermalState = thermalState
         self.isAppActive = isAppActive
         self.waitUntilAppActive = waitUntilAppActive
-        self.appleOfflineFallback = appleOfflineFallback
+        self.offlineFallback = offlineFallback
         self.stopLimits = stopLimits
         self.idleUnloadTimeout = idleUnloadTimeout
         self.audioSourceFactory = audioSourceFactory
-        self.preferredLanguages = preferredLanguages
+        self.preferredLanguagesOverride = preferredLanguages
         self.voiceActivityFactory = voiceActivityFactory
 
         modelStore.onWillDeleteModel = { [weak self] in
@@ -235,7 +293,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         loadedEngine != nil
     }
 
-    // MARK: - VoiceTranscriptionProvider
+    // MARK: - DictationEngine
 
     func invalidateCache() {
         unloadEngine(reason: "cache_invalidated")
@@ -247,7 +305,11 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         loadTask = nil
     }
 
-    func prewarm(context _: VoiceProviderContext) async throws {
+    func unload() async {
+        unloadEngine(reason: "cache_invalidated")
+    }
+
+    func prewarm(_: DictationTakeRequest) async throws {
         DictationMicWatch.shared.begin(.prewarm)
         defer { DictationMicWatch.shared.end(.prewarm) }
         let modelDir = try readyModelDirectory()
@@ -257,7 +319,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
     /// Returns without loading: the take starts its mic at once, and its live pipeline loads
     /// (or joins the load of) the model while the take buffer keeps the audio.
-    func prepareSession(context _: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+    func prepare(_: DictationTakeRequest) async throws -> DictationPreparation {
         let modelDir = try readyModelDirectory()
         let path: TelemetryTag.ModelPath = if loadedEngine != nil, loadedModelDirectory == modelDir {
             .warmCache
@@ -266,11 +328,10 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         } else {
             .cold
         }
-        return VoiceProviderPreparation(
-            audioFormat: Self.targetAudioFormat,
+        lastPreparedModelPath = path
+        return DictationPreparation(
             transcriptionLocale: nil,
-            modelPath: path,
-            provider: Self.providerTelemetry(spec: modelStore.spec)
+            info: DictationEngineInfo(backend: "cohere_metal", model: modelStore.spec.id)
         )
     }
 
@@ -281,42 +342,54 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         return modelDir
     }
 
-    func makeSession(
-        context: VoiceProviderContext,
-        preparation _: VoiceProviderPreparation
-    ) throws -> any VoiceTranscriptionSession {
-        activeSessionCount += 1
-        idleUnloadTask?.cancel()
-        idleUnloadTask = nil
-        // The weights drop from GPU memory after a few idle seconds: bring them back while the
-        // mic starts, so the first live step does not wait for them.
-        loadedEngine?.refreshResidency()
+    nonisolated func makeSession(
+        _ request: DictationTakeRequest,
+        preparation _: DictationPreparation,
+        clock _: any DictationClock
+    ) throws -> any DictationEngineSession {
+        MainActor.assumeIsolated { () -> CohereSession in
+            activeSessionCount += 1
+            idleUnloadTask?.cancel()
+            idleUnloadTask = nil
+            // The weights drop from GPU memory after a few idle seconds: bring them back while the
+            // mic starts, so the first live step does not wait for them.
+            loadedEngine?.refreshResidency()
 
-        // Cohere auto-detects the spoken language (`language: nil`), ignoring keyboard
-        // and device locale; `context.locale` is kept only for the Apple offline fallback.
-        let session = CohereSession(
-            locale: context.locale,
-            languageSplit: CohereLanguageSplit(preferredLanguages: preferredLanguages()),
-            contextualStrings: context.contextualStrings,
-            lateContextualStrings: context.lateContextualStrings,
-            liveConfig: liveConfig,
-            engineProvider: { [weak self] in
-                guard let self else { throw CohereEngineError.modelNotReady }
-                return try await self.resolveEngineForTranscription()
-            },
-            thermalState: thermalState,
-            isAppActive: isAppActive,
-            waitUntilAppActive: waitUntilAppActive,
-            appleOfflineFallback: appleOfflineFallback,
-            stopLimits: stopLimits,
-            audioSourceFactory: audioSourceFactory,
-            voiceActivityFactory: voiceActivityFactory,
-            onSessionEnded: { [weak self] in
-                self?.sessionDidEnd()
+            let preferred: [String] = if let preferredLanguagesOverride {
+                preferredLanguagesOverride()
+            } else if !request.preferredLanguages.isEmpty {
+                request.preferredLanguages.map(\.minimalIdentifier)
+            } else {
+                Locale.preferredLanguages
             }
-        )
-        liveTakes.add(session)
-        return session
+
+            // Cohere auto-detects the spoken language (`language: nil`), ignoring keyboard
+            // and device locale; `request.locale` is kept only for the Apple offline fallback.
+            let session = CohereSession(
+                locale: request.locale,
+                languageSplit: CohereLanguageSplit(preferredLanguages: preferred),
+                vocabulary: request.vocabulary,
+                lateVocabulary: request.lateVocabulary,
+                keepAudio: request.keepAudio,
+                liveConfig: liveConfig,
+                engineProvider: { [weak self] in
+                    guard let self else { throw CohereEngineError.modelNotReady }
+                    return try await self.resolveEngineForTranscription()
+                },
+                thermalState: thermalState,
+                isAppActive: isAppActive,
+                waitUntilAppActive: waitUntilAppActive,
+                offlineFallback: offlineFallback,
+                stopLimits: stopLimits,
+                audioSourceFactory: audioSourceFactory,
+                voiceActivityFactory: voiceActivityFactory,
+                onSessionEnded: { [weak self] in
+                    self?.sessionDidEnd()
+                }
+            )
+            liveTakes.add(session)
+            return session
+        }
     }
 
     // MARK: - Residency Management
@@ -479,24 +552,6 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             self.unloadEngine(reason: "idle_timeout")
         }
     }
-
-    private static var targetAudioFormat: AVAudioFormat? {
-        AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-        )
-    }
-
-    private static func providerTelemetry(spec: CohereModelSpec) -> VoiceProviderTelemetry {
-        VoiceProviderTelemetry(
-            sttProvider: "cohere_on_device",
-            sttProviderKind: .onDevice,
-            sttBackend: "cohere_metal",
-            sttModel: spec.id
-        )
-    }
 }
 
 // MARK: - CohereSession
@@ -583,26 +638,29 @@ final class CohereTakeHealth: Sendable {
 /// never lost. A batch pass that fails while the app is inactive runs again once the app is
 /// active, before Apple's pass.
 @MainActor
-final class CohereSession: VoiceTranscriptionSession {
+final class CohereSession: DictationEngineSession {
     /// Shared transcript mode for both live steps and the stop-time final pass.
     static let transcriptMode = "clean"
 
     let events: AsyncThrowingStream<DictationEvent, Error>
-    let audioLevels: AsyncStream<DictationLevelFrame>
-    private(set) var liveMetrics: VoiceSessionLiveMetrics?
+    let levels: AsyncStream<DictationLevelFrame>
+    private(set) var metrics: DictationEngineMetrics?
+    private(set) var cohereMetrics: CohereTakeMetrics?
+    private(set) var keptAudio: DictationKeptAudio?
 
     private let locale: Locale
     private let languageSplit: CohereLanguageSplit
-    private let contextualStrings: [String]
-    /// Dictionary phrases the take did not wait for: the device's cached selection, replaced
-    /// by a fetch that finishes before stop. The Apple fallback takes them as hints.
-    private let lateContextualStrings: DictationLateHints?
+    /// Current dictionary phrases for the Apple offline fallback: starts with `request.vocabulary`
+    /// and is replaced if `request.lateVocabulary` delivers a fresher selection before stop.
+    private var currentVocabulary: DictationVocabulary
+    private var lateVocabularyTask: Task<Void, Never>?
+    private let keepAudio: Bool
     private let liveConfig: CohereLiveConfig
     private let engineProvider: @MainActor () async throws -> any CohereTranscribing
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
-    private let appleOfflineFallback: AppleOfflineFallback
+    private let offlineFallback: any DictationOfflineFallback
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
     private let onSessionEnded: @MainActor () -> Void
 
@@ -651,7 +709,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private var stopped = false
     private var endedNotified = false
 
-    private(set) var finalPassReport = VoiceSessionFinalPass()
+    private(set) var finalPassReport = DictationFinalPassReport()
 
     /// How long Stop waits on what a dead engine or a suspended app could hold forever.
     struct StopLimits {
@@ -666,14 +724,15 @@ final class CohereSession: VoiceTranscriptionSession {
     init(
         locale: Locale,
         languageSplit: CohereLanguageSplit,
-        contextualStrings: [String],
-        lateContextualStrings: DictationLateHints? = nil,
+        vocabulary: DictationVocabulary = DictationVocabulary(),
+        lateVocabulary: AsyncStream<DictationVocabulary>? = nil,
+        keepAudio: Bool = false,
         liveConfig: CohereLiveConfig = CohereLiveConfig(),
         engineProvider: @escaping @MainActor () async throws -> any CohereTranscribing,
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState,
         isAppActive: @escaping @MainActor () -> Bool,
         waitUntilAppActive: @escaping @MainActor () async -> Void,
-        appleOfflineFallback: @escaping AppleOfflineFallback,
+        offlineFallback: any DictationOfflineFallback,
         stopLimits: StopLimits,
         audioSourceFactory: @escaping DictationAudioSourceFactory,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
@@ -681,14 +740,14 @@ final class CohereSession: VoiceTranscriptionSession {
     ) {
         self.locale = locale
         self.languageSplit = languageSplit
-        self.contextualStrings = contextualStrings
-        self.lateContextualStrings = lateContextualStrings
+        self.currentVocabulary = vocabulary
+        self.keepAudio = keepAudio
         self.liveConfig = liveConfig
         self.engineProvider = engineProvider
         self.thermalState = thermalState
         self.isAppActive = isAppActive
         self.waitUntilAppActive = waitUntilAppActive
-        self.appleOfflineFallback = appleOfflineFallback
+        self.offlineFallback = offlineFallback
         self.stopLimits = stopLimits
         self.voiceActivityFactory = voiceActivityFactory
         self.onSessionEnded = onSessionEnded
@@ -699,10 +758,19 @@ final class CohereSession: VoiceTranscriptionSession {
 
         let audioSource = audioSourceFactory()
         self.audioSource = audioSource
-        self.audioLevels = audioSource.levels
+        self.levels = audioSource.levels
+
+        if let lateVocabulary {
+            lateVocabularyTask = Task { @MainActor [weak self] in
+                for await updated in lateVocabulary {
+                    guard let self else { break }
+                    self.currentVocabulary = updated
+                }
+            }
+        }
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         takeHealth.start(thermal: thermalState())
         livePipelineStartTask = Task { [weak self] in
             await self?.startLivePipeline()
@@ -716,7 +784,7 @@ final class CohereSession: VoiceTranscriptionSession {
             if let liveSession {
                 await liveSession.markRecordingStarted(at: recordingStarted, readySample: readySample)
             }
-            return VoiceSessionStartTimings(
+            return DictationStartTimings(
                 analyzerStartMs: 0,
                 audioStartMs: captureTimings.audioStartMs,
                 routeSettleMs: captureTimings.routeSettleMs,
@@ -732,7 +800,7 @@ final class CohereSession: VoiceTranscriptionSession {
         }
     }
 
-    func rebuildAudioCapture() async throws {
+    func rebuildCapture() async throws {
         guard !stopped else {
             throw VoiceInputError.audioCaptureUnavailable
         }
@@ -764,6 +832,9 @@ final class CohereSession: VoiceTranscriptionSession {
 
         let samples = sampleBuffer.snapshot()
         sampleBuffer.removeAll()
+        if keepAudio, !samples.isEmpty {
+            keptAudio = DictationKeptAudio.fromFloat32(samples, sampleRate: CohereAudioFrontEnd.sampleRate)
+        }
 
         var finalPass: TelemetryTag.LiveFinalPass?
         var batchRetried: Bool?
@@ -774,31 +845,34 @@ final class CohereSession: VoiceTranscriptionSession {
             } else {
                 nil
             }
-            liveMetrics = VoiceSessionLiveMetrics(
+            metrics = DictationEngineMetrics(
                 stepP50Ms: liveSnapshot?.stepP50Ms,
                 stepP95Ms: liveSnapshot?.stepP95Ms,
                 stepP99Ms: liveSnapshot?.stepP99Ms,
                 stepMaxMs: liveSnapshot?.stepMaxMs,
-                stepsCoalesced: liveSnapshot?.stepsCoalesced,
                 firstCommittedMs: liveSnapshot?.firstCommittedWallMs,
-                thermalState: DeviceResourceSampler.thermalStateValue(currentThermal),
                 decodeCount: liveSnapshot?.decodeCount,
-                thermalStateMax: takeHealth.thermalMax,
-                thermalFallback: liveEnd == .thermal || currentThermal == .critical,
                 memoryPeakMb: takeHealth.memoryPeakMB.map(Double.init),
+                thermalStateMax: takeHealth.thermalMax,
+                pausePassCount: liveSnapshot?.pausePassCount ?? 0,
+                pausePassFailures: liveSnapshot?.pausePassFailures ?? 0,
+                pausePassP50Ms: liveSnapshot?.pausePassP50Ms,
+                pausePassP95Ms: liveSnapshot?.pausePassP95Ms,
+                pausePassMaxMs: liveSnapshot?.pausePassMaxMs,
+                liveRetention: liveRetention
+            )
+            cohereMetrics = CohereTakeMetrics(
+                stepsCoalesced: liveSnapshot?.stepsCoalesced,
+                thermalState: DeviceResourceSampler.thermalStateValue(currentThermal),
+                thermalFallback: liveEnd == .thermal || currentThermal == .critical,
                 liveCatchupMs: liveCatchupMs,
                 finalPass: finalPass,
-                liveRetention: liveRetention,
                 batchRetried: batchRetried,
                 liveRetractedWords: liveSnapshot?.retractedWords,
                 speechRatio: liveSnapshot?.speechRatio,
                 liveVetoedSteps: liveSnapshot?.vetoedSteps,
-                pausePassCount: liveSnapshot?.pausePassCount,
-                pausePassFailures: liveSnapshot?.pausePassFailures,
-                pausePassP50Ms: liveSnapshot?.pausePassP50Ms,
-                pausePassP95Ms: liveSnapshot?.pausePassP95Ms,
-                pausePassMaxMs: liveSnapshot?.pausePassMaxMs,
-                finalSplit: languageSplit.result
+                finalSplit: languageSplit.result,
+                hasLiveSnapshot: liveSnapshot != nil
             )
             if let liveSnapshot {
                 let times = liveSnapshot.pausePassDurationsMs
@@ -944,6 +1018,9 @@ final class CohereSession: VoiceTranscriptionSession {
     func cancel() async {
         guard !stopped else { return }
         stopped = true
+        lateVocabularyTask?.cancel()
+        lateVocabularyTask = nil
+        keptAudio = nil
         await audioSource.stop(flush: false)
         // A cancel returns at once even while the model loads: the pipeline checks `stopped`
         // once the engine is ready and starts nothing.
@@ -1167,12 +1244,22 @@ final class CohereSession: VoiceTranscriptionSession {
     /// Apple's offline pass over the kept PCM; the live text stays when it hears nothing or
     /// does not finish within the take's limit.
     private func transcribeWithAppleFallback(samples: [Float]) async {
-        let fallback = appleOfflineFallback
+        // Drain any already-buffered/finished late vocabulary updates without waiting on an
+        // in-flight fetch. AsyncStream yields buffered elements before ending on cancellation.
+        if let task = lateVocabularyTask {
+            lateVocabularyTask = nil
+            task.cancel()
+            await task.value
+        }
+        let fallback = offlineFallback
         let locale = locale
-        let hints = dictionaryPhrases
-        let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
+        let vocabulary = currentVocabulary
+        let kept = DictationKeptAudio.fromFloat32(samples, sampleRate: CohereAudioFrontEnd.sampleRate)
+        let limit = AppleOfflineSpeechTranscriber.timeLimit(for: kept, minimum: stopLimits.minimumPass)
         do {
-            let text = try await DictationBoundedWait.waitAtMost(limit) { try await fallback(samples, locale, hints) }
+            let text = try await DictationBoundedWait.waitAtMost(limit) {
+                try await fallback.transcribeWithVocabulary(kept, locale: locale, vocabulary: vocabulary)
+            }
             if text == nil {
                 cohereVoiceLogger.error("Apple offline fallback did not finish in time; keeping the live text")
             }
@@ -1186,11 +1273,6 @@ final class CohereSession: VoiceTranscriptionSession {
             finalPassReport.fallback = .liveText
             eventContinuation.finish(throwing: error)
         }
-    }
-
-    /// The take's dictionary phrases as of now.
-    private var dictionaryPhrases: [String] {
-        contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
     }
 
     @discardableResult
@@ -1212,6 +1294,8 @@ final class CohereSession: VoiceTranscriptionSession {
     }
 
     private func finishAndNotifyEnded() {
+        lateVocabularyTask?.cancel()
+        lateVocabularyTask = nil
         if !endedNotified {
             endedNotified = true
             onSessionEnded()
@@ -1272,14 +1356,12 @@ enum CohereAppActivityWaiter {
 
 // MARK: - Apple Offline SpeechAnalyzer Fallback
 
-/// Runs Apple's on-device `SpeechAnalyzer` offline over kept 16 kHz mono Float32 PCM
-/// samples so a Cohere error or thermal fallback never loses the user's take.
-enum AppleOfflineSpeechTranscriber {
+/// Runs Apple's on-device `SpeechAnalyzer` offline over a take's `DictationKeptAudio`
+/// so a Cohere or server error / thermal fallback never loses the user's take.
+struct AppleOfflineSpeechTranscriber: DictationVocabularyOfflineFallback {
     private static let chunkSamples = 16_000 // 1 second chunks
 
-    static let fallback: AppleOfflineFallback = { samples, locale, hints in
-        try await transcribe(samples: samples, locale: locale, contextualStrings: hints)
-    }
+    static let live = Self()
 
     /// The least time an offline or batch pass gets before Stop keeps the live text.
     static let minimumPassLimit: Duration = .seconds(30)
@@ -1290,29 +1372,38 @@ enum AppleOfflineSpeechTranscriber {
         max(minimum, .milliseconds(sampleCount / 16))
     }
 
-    static func transcribe(
-        samples: [Float],
+    static func timeLimit(for kept: DictationKeptAudio, minimum: Duration = minimumPassLimit) -> Duration {
+        max(minimum, kept.duration)
+    }
+
+    func transcribe(_ kept: DictationKeptAudio, locale: Locale) async throws -> String {
+        try await transcribe(kept, locale: locale, vocabulary: DictationVocabulary())
+    }
+
+    func transcribe(
+        _ kept: DictationKeptAudio,
         locale: Locale,
-        contextualStrings: [String]
+        vocabulary: DictationVocabulary
     ) async throws -> String {
+        let samples = kept.float32Samples()
         guard !samples.isEmpty else { return "" }
         guard let sourceFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
+            sampleRate: Double(kept.sampleRate),
             channels: 1,
             interleaved: false
         ) else {
-            throw VoiceInputError.internalError("Cannot create 16kHz PCM format for Apple fallback")
+            throw VoiceInputError.internalError("Cannot create PCM format for Apple fallback")
         }
 
-        let module = try await makeTranscriberModule(for: locale)
+        let module = try await Self.makeTranscriberModule(for: locale)
         let analyzer = SpeechAnalyzer(
             modules: [module.speechModule],
             options: AppleOnDeviceSpeechSettings.analyzerOptions
         )
-        if !contextualStrings.isEmpty {
+        if !vocabulary.phrases.isEmpty {
             try? await analyzer.setContext(
-                OnDeviceDictationAnalysisContext.make(phrases: contextualStrings)
+                OnDeviceDictationAnalysisContext.make(phrases: vocabulary.phrases)
             )
         }
 
@@ -1346,7 +1437,7 @@ enum AppleOfflineSpeechTranscriber {
 
         var offset = 0
         while offset < samples.count {
-            let count = min(chunkSamples, samples.count - offset)
+            let count = min(Self.chunkSamples, samples.count - offset)
             guard let pcm = AVAudioPCMBuffer(
                 pcmFormat: sourceFormat,
                 frameCapacity: AVAudioFrameCount(count)

@@ -228,7 +228,7 @@ const FILE_LINE_BUDGET_SOURCES = {
 // must come before start(inputSequence:) in the on-device session's start().
 const IOS_SPEECH_CONTEXT_ORDER = {
   file: "clients/apple/Oppi/Core/Services/AppleOnDeviceVoiceProvider.swift",
-  sliceStart: "func start() async throws -> VoiceSessionStartTimings {",
+  sliceStart: "func start() async throws -> DictationStartTimings {",
   sliceEnd: "func stop() async {",
 };
 

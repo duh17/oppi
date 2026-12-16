@@ -132,6 +132,15 @@ final class VoiceInputManager {
             }
         }
 
+        var engineID: DictationEngineID {
+            switch self {
+            case .modernSpeech: .appleModernSpeech
+            case .classicDictation: .appleClassicDictation
+            case .serverDictation: .oppiServer
+            case .cohere: .cohere
+            }
+        }
+
         /// Cohere commits in ~2 s bursts, so only the still-changing tail would move the
         /// draft box's edge on every commit. Its whole inserted text paints as one calm
         /// draft until Stop's final pass; Apple keeps its volatile-tail draft box.
@@ -412,11 +421,12 @@ final class VoiceInputManager {
 
     // MARK: - Private
 
-    /// Shared helpers for pluggable provider routing + active session lifecycle.
+    /// Shared helpers for pluggable engine routing + active session lifecycle.
     private let providerRegistry: VoiceProviderRegistry
     private let routeResolver: VoiceInputRouteResolver
     private let sessionMonitor: VoiceInputSessionMonitor
     private let systemAccess: any VoiceInputSystemAccessing
+    private let dictationClock: any DictationClock
     private weak var playbackCoordinator: (any VoicePlaybackCaptureCoordinating)?
     private weak var interruptedPlaybackCoordinator: (any VoicePlaybackCaptureCoordinating)?
     private var playbackCaptureInterruptionActive = false
@@ -521,6 +531,7 @@ final class VoiceInputManager {
         routeResolver: VoiceInputRouteResolver = VoiceInputRouteResolver(),
         sessionMonitor: VoiceInputSessionMonitor = VoiceInputSessionMonitor(),
         systemAccess: any VoiceInputSystemAccessing = VoiceInputSystemAccess.live,
+        dictationClock: any DictationClock = SystemDictationClock(),
         screenAwakeController: ScreenAwakeController? = nil,
         systemEvents: NotificationCenter? = nil,
         noticeEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment(),
@@ -531,6 +542,7 @@ final class VoiceInputManager {
         self.routeResolver = routeResolver
         self.sessionMonitor = sessionMonitor
         self.systemAccess = systemAccess
+        self.dictationClock = dictationClock
         self.screenAwakeController = screenAwakeController
         self.systemEvents = systemEvents
         self.noticeEnvironment = noticeEnvironment
@@ -568,7 +580,7 @@ final class VoiceInputManager {
         if changed {
             // Server readiness is credential-bound; Apple model/format readiness
             // is not. Composer reactivation must not erase on-device prewarming.
-            providerRegistry.provider(for: .serverDictation)?.invalidateCache()
+            invalidateEngineCache(for: .serverDictation)
         }
         let host = credentials?.host ?? "none"
         logger.info("Server credentials: \(credentials != nil ? "set" : "cleared") host=\(host)")
@@ -581,7 +593,11 @@ final class VoiceInputManager {
     /// Update the server connection reference for the dictation provider.
     /// Called by ChatViewController alongside setServerCredentials.
     func setServerConnection(_ connection: ServerConnection?) {
+        let cleared = serverConnection != nil && connection == nil
         serverConnection = connection
+        if cleared {
+            invalidateEngineCache(for: .serverDictation)
+        }
     }
 
     /// Set the engine selection directly.
@@ -589,7 +605,7 @@ final class VoiceInputManager {
         guard engineSelection != selection else { return }
         engineSelection = selection
         activeEngine = nil
-        providerRegistry.provider(for: .serverDictation)?.invalidateCache()
+        invalidateEngineCache(for: .serverDictation)
         logger.info("Engine: \(selection.logName)")
     }
 
@@ -751,11 +767,41 @@ final class VoiceInputManager {
 
     private func provider(
         for engine: TranscriptionEngine
-    ) throws -> any VoiceTranscriptionProvider {
+    ) throws -> any DictationEngine {
         guard let provider = providerRegistry.provider(for: engine) else {
             throw VoiceInputError.internalError("No voice provider registered for \(engine.rawValue)")
         }
         return provider
+    }
+
+    private func invalidateEngineCache(for engine: TranscriptionEngine) {
+        guard let target = providerRegistry.provider(for: engine) else { return }
+        if let control = target as? any VoiceEnginePreparationControl {
+            control.invalidateCache()
+        } else {
+            Task { await target.unload() }
+        }
+    }
+
+    private func cancelEnginePreparation(for engine: TranscriptionEngine) {
+        guard let target = providerRegistry.provider(for: engine) else { return }
+        (target as? any VoiceEnginePreparationControl)?.cancelPreparation()
+    }
+
+    private static func preferredLocaleLanguages() -> [Locale.Language] {
+        Locale.preferredLanguages.map(Locale.Language.init(identifier:))
+    }
+
+    private static func providerTelemetry(
+        engine: any DictationEngine,
+        preparation: DictationPreparation
+    ) -> VoiceProviderTelemetry {
+        VoiceProviderTelemetry(
+            sttProvider: engine.id.rawValue,
+            sttProviderKind: engine.capabilities.onDevice ? .onDevice : .localServer,
+            sttBackend: preparation.info?.backend,
+            sttModel: preparation.info?.model
+        )
     }
 
     // MARK: - Pre-warm
@@ -781,12 +827,15 @@ final class VoiceInputManager {
         guard state == .idle else { return }
 
         do {
-            try await provider(for: engine).prewarm(
-                context: VoiceProviderContext(
+            let engineInstance = try provider(for: engine)
+            (engineInstance as? any VoiceEngineServerContextBinding)?.bindServerContext(
+                credentials: serverCredentials,
+                connection: serverConnection
+            )
+            try await engineInstance.prewarm(
+                DictationTakeRequest(
                     locale: locale,
-                    source: source,
-                    serverCredentials: serverCredentials,
-                    serverConnection: serverConnection
+                    preferredLanguages: Self.preferredLocaleLanguages()
                 )
             )
 
@@ -927,8 +976,8 @@ final class VoiceInputManager {
         // and a fetch that finishes before stop replaces it. Apple on-device dictation consumes
         // phrases without server-send consent, bounded by `dictionaryFetchTimeout`, else the
         // device's copy.
-        let lateHints = engine == .cohere
-            ? lateDictionaryHints(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
+        let lateVocabularyRelay = engine == .cohere
+            ? makeLateVocabularyRelay(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
             : nil
         let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil || engine == .cohere {
             false
@@ -953,8 +1002,8 @@ final class VoiceInputManager {
             frozenTake = await fetchTask.value
             if activeStartRequestID == requestID { dictionaryFetchTask = nil }
         } else {
-            // Without a server to ask, Apple on-device dictation uses the device's copy.
-            let cached = engine == .serverDictation || engine == .cohere
+            // Without a server read, on-device takes (Apple and Cohere) use the device's copy.
+            let cached = engine == .serverDictation
                 ? nil
                 : frozenServerId.flatMap { dictionaryCache.selection(serverId: $0, workspaceId: frozenWorkspaceId) }
             frozenTake = AuthorizedTakeSnapshot(
@@ -1032,16 +1081,17 @@ final class VoiceInputManager {
         )
         activeTake = take
 
-        let context = VoiceProviderContext(
+        let takeRequest = DictationTakeRequest(
             locale: locale,
-            source: source,
-            serverCredentials: frozenTake.credentials,
-            serverConnection: frozenTake.connection,
-            contextualStrings: Self.contextualStringsForTake(
-                selected: frozenTake.selected, engine: engine,
-                sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
+            preferredLanguages: Self.preferredLocaleLanguages(),
+            vocabulary: DictationVocabulary(
+                phrases: Self.contextualStringsForTake(
+                    selected: frozenTake.selected, engine: engine,
+                    sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
+                )
             ),
-            lateContextualStrings: lateHints
+            finalPass: .wholeTake,
+            keepAudio: false
         )
         var modelPath = TelemetryTag.ModelPath.warmCache
 
@@ -1054,8 +1104,12 @@ final class VoiceInputManager {
                 requestID: requestID,
                 startTime: startTime,
                 locale: locale,
+                routeEngine: engine,
                 provider: provider,
-                context: context,
+                serverCredentials: frozenTake.credentials,
+                serverConnection: frozenTake.connection,
+                request: takeRequest,
+                lateVocabularyRelay: lateVocabularyRelay,
                 modelPath: &modelPath
             )
 
@@ -1180,7 +1234,7 @@ final class VoiceInputManager {
         if let failure = captureFailure, failure.take == stoppingTake {
             let heard = recognizedTranscriptText
             recordFinalPass(
-                VoiceSessionFinalPass(result: .failed, fallback: .liveText),
+                DictationFinalPassReport(result: .failed, fallback: .liveText),
                 durationMs: finalizeStart.elapsedMs(), stopPath: stopPath
             )
             teardownSession()
@@ -1198,7 +1252,8 @@ final class VoiceInputManager {
             audioDurationMs: audioDurationMs,
             previewTranscript: recognizedPreview,
             finalTranscript: liveTranscript,
-            liveMetrics: sessionMonitor.lastLiveMetrics
+            engineMetrics: sessionMonitor.lastMetrics,
+            cohereMetrics: sessionMonitor.lastCohereMetrics
         )
 
         let result = liveTranscript
@@ -1247,7 +1302,7 @@ final class VoiceInputManager {
         logger.info("Cancelling recording")
 
         if state == .preparingModel, let activeEngine {
-            try? provider(for: activeEngine).cancelPreparation()
+            cancelEnginePreparation(for: activeEngine)
         }
 
         // Retire first, but do not release admission until the shared hardware
@@ -1334,7 +1389,7 @@ final class VoiceInputManager {
         }
     }
 
-    private func recordFinalPass(_ pass: VoiceSessionFinalPass, durationMs: Int, stopPath: TelemetryTag.StopPath) {
+    private func recordFinalPass(_ pass: DictationFinalPassReport, durationMs: Int, stopPath: TelemetryTag.StopPath) {
         guard let take = activeTake else { return }
         Telemetry.record(take.finalPassEvent(pass, durationMs: durationMs, stopPath: stopPath), sessionId: activeSessionId)
     }
@@ -1413,24 +1468,43 @@ final class VoiceInputManager {
         requestID: Int,
         startTime: ContinuousClock.Instant,
         locale: Locale,
-        provider: any VoiceTranscriptionProvider,
-        context: VoiceProviderContext,
+        routeEngine: TranscriptionEngine,
+        provider: any DictationEngine,
+        serverCredentials: ServerCredentials?,
+        serverConnection: ServerConnection?,
+        request: DictationTakeRequest,
+        lateVocabularyRelay: LateVocabularyRelay? = nil,
         modelPath: inout TelemetryTag.ModelPath
     ) async throws -> StartupTimings {
         var timings = StartupTimings()
 
+        func requestForAttempt() -> DictationTakeRequest {
+            var attemptRequest = request
+            if let lateVocabularyRelay {
+                attemptRequest.lateVocabulary = lateVocabularyRelay.makeStream()
+            }
+            return attemptRequest
+        }
+
+        (provider as? any VoiceEngineServerContextBinding)?.bindServerContext(
+            credentials: serverCredentials,
+            connection: serverConnection
+        )
+
         let modelPhaseStart = ContinuousClock.now
-        var preparation = try await provider.prepareSession(context: context)
+        var preparation = try await provider.prepare(request)
         try ensureStartRequestActive(requestID)
 
-        modelPath = preparation.modelPath
-        timings.modelPath = preparation.modelPath
-        timings.provider = preparation.provider
+        let preparedPath = (provider as? any VoiceEnginePreparationControl)?.lastPreparedModelPath
+            ?? (provider.capabilities.onDevice ? .warmCache : .dictationAudioWs)
+        modelPath = preparedPath
+        timings.modelPath = preparedPath
+        timings.provider = Self.providerTelemetry(engine: provider, preparation: preparation)
         timings.phases.modelReadyMs = modelPhaseStart.elapsedMs()
 
         let transcriberStart = ContinuousClock.now
-        var session = try provider.makeSession(context: context, preparation: preparation)
-        activeLanguageLabel = Self.activeLanguageLabel(for: provider.engine, keyboardLocale: locale)
+        var session = try provider.makeSession(requestForAttempt(), preparation: preparation, clock: dictationClock)
+        activeLanguageLabel = Self.activeLanguageLabel(for: routeEngine, keyboardLocale: locale)
         timings.phases.transcriberCreateMs = transcriberStart.elapsedMs()
 
         try ensureStartRequestActive(requestID)
@@ -1439,7 +1513,7 @@ final class VoiceInputManager {
         let audioSessionStart = ContinuousClock.now
         try setupAudioSession()
         timings.phases.audioSessionMs = audioSessionStart.elapsedMs()
-        let sessionTimings: VoiceSessionStartTimings
+        let sessionTimings: DictationStartTimings
         do {
             sessionTimings = try await session.start()
         } catch {
@@ -1456,10 +1530,10 @@ final class VoiceInputManager {
             case VoiceInputError.audioCaptureUnavailable: true
             default: failure.domain == "com.apple.coreaudio.avfaudio"
             }
-            guard provider.engine != .serverDictation || isCaptureFailure else { throw error }
+            guard routeEngine != .serverDictation || isCaptureFailure else { throw error }
             ClientLog.error("VoiceInput", "Capture start failed; retrying built-in microphone", metadata: [
                 "phase": "capture_start",
-                "engine": provider.engine.logName,
+                "engine": routeEngine.logName,
                 "errorDomain": failure.domain,
                 "errorCode": String(failure.code),
             ])
@@ -1475,18 +1549,24 @@ final class VoiceInputManager {
             try await Task.sleep(for: .milliseconds(250))
             try ensureStartRequestActive(requestID)
 
-            if provider.engine == .serverDictation {
+            if routeEngine == .serverDictation {
                 // makeSession consumes the readiness task and recording stream.
                 // Cancellation invalidated both; a fresh engine needs a fresh take.
-                provider.cancelPreparation()
-                preparation = try await provider.prepareSession(context: context)
+                (provider as? any VoiceEnginePreparationControl)?.cancelPreparation()
+                (provider as? any VoiceEngineServerContextBinding)?.bindServerContext(
+                    credentials: serverCredentials,
+                    connection: serverConnection
+                )
+                preparation = try await provider.prepare(request)
                 try ensureStartRequestActive(requestID)
-                modelPath = preparation.modelPath
-                timings.modelPath = preparation.modelPath
-                timings.provider = preparation.provider
+                let retryPath = (provider as? any VoiceEnginePreparationControl)?.lastPreparedModelPath
+                    ?? .dictationAudioWs
+                modelPath = retryPath
+                timings.modelPath = retryPath
+                timings.provider = Self.providerTelemetry(engine: provider, preparation: preparation)
             }
             timings.route.builtInFallback = true
-            session = try provider.makeSession(context: context, preparation: preparation)
+            session = try provider.makeSession(requestForAttempt(), preparation: preparation, clock: dictationClock)
             bindSessionMonitor(session)
             do {
                 sessionTimings = try await session.start()
@@ -1505,10 +1585,19 @@ final class VoiceInputManager {
 
         timings.phases.analyzerStartMs = sessionTimings.analyzerStartMs
         timings.phases.audioStartMs = sessionTimings.audioStartMs
-        timings.phases.routeSettleMs = sessionTimings.routeSettleMs
-        timings.phases.retryMs = sessionTimings.retryMs
-        timings.phases.engineStartMs = sessionTimings.engineStartMs
-        timings.phases.firstAudioWaitMs = sessionTimings.firstAudioWaitMs
+        // YuwpKit 0.4.0's DictationStartTimings carries non-optional Int split fields (default 0).
+        // Apple on-device sessions do not report the split, and any other session reporting
+        // audioStartMs > 0 with all-zero split fields did not measure it.
+        let splitSum = sessionTimings.routeSettleMs
+            + sessionTimings.retryMs
+            + sessionTimings.engineStartMs
+            + sessionTimings.firstAudioWaitMs
+        if !(session is AppleOnDeviceVoiceSession), splitSum > 0 || sessionTimings.audioStartMs == 0 {
+            timings.phases.routeSettleMs = sessionTimings.routeSettleMs
+            timings.phases.retryMs = sessionTimings.retryMs
+            timings.phases.engineStartMs = sessionTimings.engineStartMs
+            timings.phases.firstAudioWaitMs = sessionTimings.firstAudioWaitMs
+        }
         timings.phases.totalMs = startTime.elapsedMs()
         recordingStart = ContinuousClock.now
         lastCaptureAudioAt = recordingStart
@@ -1519,7 +1608,7 @@ final class VoiceInputManager {
         return timings
     }
 
-    private func bindSessionMonitor(_ session: any VoiceTranscriptionSession) {
+    private func bindSessionMonitor(_ session: any DictationEngineSession) {
         let requestID = activeStartRequestID
         sessionMonitor.bind(
             session: session,
@@ -1796,7 +1885,7 @@ final class VoiceInputManager {
             kept: keep != nil ? heard : ""
         )
         if let activeEngine {
-            try? provider(for: activeEngine).cancelPreparation()
+            cancelEnginePreparation(for: activeEngine)
         }
         if let take = activeTake {
             Telemetry.record(take.captureErrorEvent(errorKind: errorKind), sessionId: activeSessionId)
@@ -2006,7 +2095,7 @@ final class VoiceInputManager {
                 pendingStartupSessionError = (requestID: requestID, error: error)
             }
             if let activeEngine {
-                try? provider(for: activeEngine).cancelPreparation()
+                cancelEnginePreparation(for: activeEngine)
             }
             return
         }
@@ -2186,7 +2275,8 @@ final class VoiceInputManager {
         audioDurationMs: Int,
         previewTranscript: String,
         finalTranscript: String,
-        liveMetrics: VoiceSessionLiveMetrics? = nil
+        engineMetrics: DictationEngineMetrics? = nil,
+        cohereMetrics: CohereTakeMetrics? = nil
     ) {
         guard let take = activeTake else { return }
         Telemetry.record(
@@ -2197,7 +2287,8 @@ final class VoiceInputManager {
                 resultUpdates: resultUpdateCount,
                 previewFinalDeltaRatio: Self.previewFinalDelta(preview: previewTranscript, final: finalTranscript),
                 inputLevelPeakRatio: Double(inputLevelPeak),
-                liveMetrics: liveMetrics
+                engineMetrics: engineMetrics,
+                cohereMetrics: cohereMetrics
             ),
             sessionId: activeSessionId
         )
@@ -2309,7 +2400,7 @@ extension VoiceInputManager {
             if newValue {
                 (providerRegistry.provider(for: .classicDictation) as? AppleOnDeviceVoiceProvider)?._testSetModelReady()
             } else {
-                providerRegistry.provider(for: .classicDictation)?.invalidateCache()
+                invalidateEngineCache(for: .classicDictation)
             }
         }
     }

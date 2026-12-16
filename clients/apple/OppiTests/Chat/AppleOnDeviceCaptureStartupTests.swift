@@ -402,7 +402,7 @@ struct AppleOnDeviceCaptureStartupTests {
         // Prove the session refuses rebuild after cancel rather than staying live.
         await session.cancel()
         await #expect(throws: VoiceInputError.self) {
-            try await session.rebuildAudioCapture()
+            try await session.rebuildCapture()
         }
         #expect(first.stops == [false])
     }
@@ -548,10 +548,13 @@ struct AppleOnDeviceCaptureStartupTests {
 /// Delays only the real session's error delivery, never its queue callback or
 /// Stop/cancel logic. Hardware startup is the sole lifecycle replacement.
 @MainActor
-private final class DelayedAppleSessionEvents: VoiceTranscriptionSession {
+private final class DelayedAppleSessionEvents: DictationEngineSession {
     let session: AppleOnDeviceVoiceSession
     let events: AsyncThrowingStream<DictationEvent, Error>
-    var audioLevels: AsyncStream<DictationLevelFrame> { session.audioLevels }
+    var levels: AsyncStream<DictationLevelFrame> { session.levels }
+    var metrics: DictationEngineMetrics? { session.metrics }
+    var finalPassReport: DictationFinalPassReport { session.finalPassReport }
+    var keptAudio: DictationKeptAudio? { session.keptAudio }
     let deliverError = AsyncGate()
     private(set) var cancelCalls = 0
 
@@ -570,15 +573,15 @@ private final class DelayedAppleSessionEvents: VoiceTranscriptionSession {
         }
     }
 
-    func start() async throws -> VoiceSessionStartTimings {
+    func start() async throws -> DictationStartTimings {
         let capture = FakeCaptureEngine()
         try await session.startAudioCapture(makeCapture: { capture }, sleep: { _ in
             capture.continuation.yield(.zero)
             await Task.yield()
         })
-        return VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+        return DictationStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
-    func rebuildAudioCapture() async throws { try await session.rebuildAudioCapture() }
+    func rebuildCapture() async throws { try await session.rebuildCapture() }
     func stop() async { await session.stop() }
     func cancel() async { cancelCalls += 1; await session.cancel() }
 }

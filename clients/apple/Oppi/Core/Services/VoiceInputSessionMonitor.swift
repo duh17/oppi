@@ -3,18 +3,19 @@ import DictationCore
 
 @MainActor
 final class VoiceInputSessionMonitor {
-    private var activeSession: (any VoiceTranscriptionSession)?
+    private var activeSession: (any DictationEngineSession)?
     private var resultsTask: Task<Void, Never>?
     private var audioLevelTask: Task<Void, Never>?
-    private(set) var lastLiveMetrics: VoiceSessionLiveMetrics?
+    private(set) var lastMetrics: DictationEngineMetrics?
+    private(set) var lastCohereMetrics: CohereTakeMetrics?
     /// How the last stopped session's Stop gave its take the text.
-    private(set) var lastFinalPass = VoiceSessionFinalPass()
+    private(set) var lastFinalPass = DictationFinalPassReport()
     // Session.cancel() may return immediately on its second call even while the
     // first is draining hardware. Every retiring caller must await that drain.
     private var cancellations: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     func bind(
-        session: any VoiceTranscriptionSession,
+        session: any DictationEngineSession,
         recordingStartTime: ContinuousClock.Instant,
         onAudioLevel: @escaping @MainActor (DictationLevelFrame) -> Void,
         onEvent: @escaping @MainActor (DictationEvent) -> Void,
@@ -22,12 +23,13 @@ final class VoiceInputSessionMonitor {
         onError: @escaping @MainActor (Error) -> Void
     ) {
         activeSession = session
-        lastLiveMetrics = nil
-        lastFinalPass = VoiceSessionFinalPass()
+        lastMetrics = nil
+        lastCohereMetrics = nil
+        lastFinalPass = DictationFinalPassReport()
 
         audioLevelTask?.cancel()
         audioLevelTask = Task {
-            for await level in session.audioLevels {
+            for await level in session.levels {
                 guard !Task.isCancelled else { break }
                 onAudioLevel(level)
             }
@@ -61,7 +63,7 @@ final class VoiceInputSessionMonitor {
         guard let session = activeSession else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        try await session.rebuildAudioCapture()
+        try await session.rebuildCapture()
     }
 
     func stop() async {
@@ -72,7 +74,8 @@ final class VoiceInputSessionMonitor {
 
         await retiringSession.stop()
         await retiringResultsTask?.value
-        lastLiveMetrics = retiringSession.liveMetrics
+        lastMetrics = retiringSession.metrics
+        lastCohereMetrics = (retiringSession as? CohereSession)?.cohereMetrics
         lastFinalPass = retiringSession.finalPassReport
         retiringAudioLevelTask?.cancel()
         clearIfCurrent(session: retiringSession)
@@ -94,7 +97,7 @@ final class VoiceInputSessionMonitor {
     /// Drop only the bind we captured. A newer `bind()` during `stop()`/`cancel()`
     /// always assigns `activeSession` first, so identity is the generation check
     /// for the session and both forwarding tasks.
-    private func clearIfCurrent(session: (any VoiceTranscriptionSession)?) {
+    private func clearIfCurrent(session: (any DictationEngineSession)?) {
         guard activeSession === session else { return }
         activeSession = nil
         resultsTask = nil
@@ -104,7 +107,8 @@ final class VoiceInputSessionMonitor {
     func teardown() {
         let session = activeSession
         activeSession = nil
-        lastLiveMetrics = nil
+        lastMetrics = nil
+        lastCohereMetrics = nil
         resultsTask?.cancel()
         resultsTask = nil
         audioLevelTask?.cancel()
@@ -113,7 +117,7 @@ final class VoiceInputSessionMonitor {
         _ = cancellationTask(for: session)
     }
 
-    private func cancellationTask(for session: any VoiceTranscriptionSession) -> Task<Void, Never> {
+    private func cancellationTask(for session: any DictationEngineSession) -> Task<Void, Never> {
         let id = ObjectIdentifier(session)
         if let task = cancellations[id] { return task }
         let task = Task { @MainActor in
