@@ -18,7 +18,7 @@ import UIKit
 /// This view does not scroll. The timeline owns vertical pans. The reader
 /// wraps the cell in its own scroll view.
 @MainActor
-final class NotebookCellView: UIView, UITextViewDelegate {
+final class NotebookCellView: UIView {
     enum Mode {
         case inline
         case reader(ReaderSelection)
@@ -66,6 +66,24 @@ final class NotebookCellView: UIView, UITextViewDelegate {
     private var nextHighlightToken = 0
     private var fittedHeightByWidth: [Int: CGFloat] = [:]
     private var fittedWidthBucket: Int?
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { url in
+            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        },
+        offersLinkMenu: false,
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            guard let selection = self.readerSelection else { return nil }
+            let context = textView.accessibilityIdentifier == "tool.notebook.code" ? selection.code : selection.output
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: selection.router,
+                sourceContext: context
+            )
+        }
+    )
 
     /// Width the host lays this cell out at, when it knows before layout (a
     /// timeline row configured in a new cell). Formatted output's diagrams
@@ -706,7 +724,7 @@ final class NotebookCellView: UIView, UITextViewDelegate {
         // Inline text must not select: a double-tap belongs to the row and
         // opens the reader. The reader selects and comments.
         view.isSelectable = isReader
-        view.delegate = isReader ? self : nil
+        view.delegate = isReader ? textLinkDelegate : nil
         view.isScrollEnabled = false
         view.showsVerticalScrollIndicator = false
         view.showsHorizontalScrollIndicator = false
@@ -786,38 +804,6 @@ final class NotebookCellView: UIView, UITextViewDelegate {
         fadeMask.locations = [0, NSNumber(value: Double((bounds.height - fade) / bounds.height)), 1]
         CATransaction.commit()
         if layer.mask !== fadeMask { layer.mask = fadeMask }
-    }
-
-    // MARK: - UITextViewDelegate
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else { return defaultAction }
-        guard let request = MarkdownLinkInteractionSupport.contextFreeRequest(for: url) else { return defaultAction }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        guard let selection = readerSelection else { return nil }
-        let context = textView.accessibilityIdentifier == "tool.notebook.code" ? selection.code : selection.output
-        return ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: selection.router,
-            sourceContext: context
-        )
     }
 }
 

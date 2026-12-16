@@ -35,15 +35,15 @@ struct ThinkingRowContentViewTests {
             isDone: true, previewText: "See [details](\(urlString))"
         ))
         let textView = try #require(privateTextLabel(in: view))
-        #expect(textView.delegate === view)
-        #expect(view.responds(to: NSSelectorFromString("textView:primaryActionForTextItem:defaultAction:")))
-        #expect(view.responds(to: NSSelectorFromString("textView:menuConfigurationForTextItem:defaultMenu:")))
+        #expect(textView.delegate === view.textLinkDelegate)
+        #expect(view.textLinkDelegate.responds(to: NSSelectorFromString("textView:primaryActionForTextItem:defaultAction:")))
+        #expect(view.textLinkDelegate.responds(to: NSSelectorFromString("textView:menuConfigurationForTextItem:defaultMenu:")))
         let (root, recorder) = makeRecordingAppRoot()
         let window = makeAppRootWindow(root)
         defer { window.isHidden = true }
         window.addSubview(view)
         try expectContentWebLink(url, recorder: recorder) { defaultAction in
-            view.primaryAction(for: url, from: textView, defaultAction: defaultAction)
+            view.textLinkDelegate.primaryAction(for: url, from: textView, defaultAction: defaultAction)
         }
     }
 
@@ -55,7 +55,7 @@ struct ThinkingRowContentViewTests {
         ))
         let textView = try #require(privateTextLabel(in: view))
         let defaultAction = UIAction { _ in }
-        #expect(view.primaryAction(for: url, from: textView, defaultAction: defaultAction) === defaultAction)
+        #expect(view.textLinkDelegate.primaryAction(for: url, from: textView, defaultAction: defaultAction) === defaultAction)
     }
 
     @Test func streamingOverflowKeepsInnerScrollDisabledAndAutoFollowsTail() throws {
@@ -170,7 +170,7 @@ struct ThinkingRowContentViewTests {
 
         let label = try #require(privateTextLabel(in: view))
         let copyAction = UIAction(title: "Copy") { _ in }
-        let menu = try #require(view.textView(
+        let menu = try #require(view.textLinkDelegate.textView(
             label,
             editMenuForTextIn: NSRange(location: 0, length: 5),
             suggestedActions: [copyAction]
@@ -647,7 +647,7 @@ struct UserContentBrowserLinkRoutingTests {
             interactionContext: context
         ))
         let textView = try #require(timelineAllTextViews(in: view).first)
-        #expect(textView.delegate === view)
+        #expect(textView.delegate === view.textLinkDelegate)
         #expect(textView.isSelectable)
         let (root, recorder) = makeRecordingAppRoot()
         let window = makeAppRootWindow(root)
@@ -656,12 +656,12 @@ struct UserContentBrowserLinkRoutingTests {
         if url.scheme == "mailto" {
             let defaultAction = UIAction { _ in }
             #expect(
-                view.primaryAction(for: url, from: textView, defaultAction: defaultAction)
+                view.textLinkDelegate.primaryAction(for: url, from: textView, defaultAction: defaultAction)
                     === defaultAction
             )
         } else {
             try expectContentWebLink(url, recorder: recorder) {
-                view.primaryAction(for: url, from: textView, defaultAction: $0)
+                view.textLinkDelegate.primaryAction(for: url, from: textView, defaultAction: $0)
             }
         }
     }
@@ -741,7 +741,7 @@ struct UserContentBrowserLinkRoutingTests {
         defer { window.isHidden = true }
         window.addSubview(view)
         try expectContentWebLink(url, recorder: recorder) {
-            view.primaryAction(for: url, from: textView, defaultAction: $0)
+            view.textLinkDelegate.primaryAction(for: url, from: textView, defaultAction: $0)
         }
         #expect(hostCalled)
     }

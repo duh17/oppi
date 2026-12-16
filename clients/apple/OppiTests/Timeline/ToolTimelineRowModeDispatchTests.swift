@@ -1692,7 +1692,7 @@ struct ToolTextBrowserLinkRoutingTests {
         window.addSubview(view)
         var defaultUsed = false
         let defaultAction = UIAction { _ in defaultUsed = true }
-        let action = try #require(view.primaryAction(
+        let action = try #require(view.textLinkDelegate.primaryAction(
             for: url,
             from: textView,
             defaultAction: defaultAction

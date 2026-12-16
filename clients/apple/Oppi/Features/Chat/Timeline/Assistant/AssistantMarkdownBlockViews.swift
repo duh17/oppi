@@ -210,6 +210,23 @@ final class NativeTableBlockView: UIView {
     /// whose chip or bar offers it: a table that fits wears no control for it.
     private lazy var tableMenu = UIContextMenuInteraction(delegate: self)
 
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { [weak self] url in
+            guard let self else { return nil }
+            return MarkdownLinkInteractionSupport.classify(
+                url,
+                serverID: self.resourceReferenceServerID,
+                workspaceID: self.resourceReferenceWorkspaceID
+            )
+        },
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            let menu = self.selectionMenu(textView, range: range, suggestedActions: suggestedActions)
+            guard self.surface == .message else { return menu }
+            return UIMenu(children: (menu?.children ?? suggestedActions) + [self.viewFullScreenAction()])
+        }
+    )
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         accessibilityIdentifier = "markdown.table"
@@ -237,10 +254,10 @@ final class NativeTableBlockView: UIView {
         clipDivider.isHidden = true
         clipDivider.translatesAutoresizingMaskIntoConstraints = true
 
-        tableLabel.delegate = self
+        tableLabel.delegate = textLinkDelegate
         tableLabel.copyTextProvider = { TableSelectionText.text(in: $0, range: $1) }
         scrollView.delegate = self
-        gridView.cellTextViewDelegate = self
+        gridView.cellTextViewDelegate = textLinkDelegate
         gridView.onOpenLink = { [weak self] url, view in
             self?.openLink(url, from: view)
         }
@@ -934,7 +951,7 @@ final class NativeTableBlockView: UIView {
     /// Opens a link from a drawn cell (a VoiceOver activation): the same
     /// request a tap on the link in a text view makes.
     private func openLink(_ url: URL, from view: UIView) {
-        AppRootEnvironment.near(view)?.opener.follow(classifyLink(url) ?? .system(url))
+        AppRootEnvironment.near(view)?.opener.follow(textLinkDelegate.classifyLink(url) ?? .system(url))
     }
 
     private static func containsLink(_ cells: [[MarkdownInline]]) -> Bool {
@@ -1053,67 +1070,10 @@ final class NativeTableBlockView: UIView {
     }
 }
 
-extension NativeTableBlockView: UITextViewDelegate {
-    /// Classify a table-cell URL for tap/long-press behavior. Exposed for testing.
-    func classifyLink(_ url: URL) -> AppOpenRequest? {
-        MarkdownLinkInteractionSupport.classify(
-            url,
-            serverID: resourceReferenceServerID,
-            workspaceID: resourceReferenceWorkspaceID
-        )
-    }
-
-    /// Clip-mode and wrap-mode cells share this helper via the table delegate.
-    func primaryAction(for url: URL, from textView: UITextView, defaultAction: UIAction) -> UIAction? {
-        MarkdownLinkInteractionSupport.primaryAction(
-            for: classifyLink(url),
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else {
-            return defaultAction
-        }
-        return primaryAction(for: url, from: textView, defaultAction: defaultAction)
-    }
-
-    func textView(
-        _ textView: UITextView,
-        menuConfigurationFor textItem: UITextItem,
-        defaultMenu: UIMenu
-    ) -> UITextItem.MenuConfiguration? {
-        guard case let .link(url) = textItem.content else {
-            return UITextItem.MenuConfiguration(menu: defaultMenu)
-        }
-
-        return MarkdownLinkInteractionSupport.menuConfiguration(
-            for: classifyLink(url),
-            defaultMenu: defaultMenu,
-            textView: textView
-        ) { normalizedURL, sourceView in
-            FileSharePresenter.share(normalizedURL, sourceView: sourceView)
-        }
-    }
-
+private extension NativeTableBlockView {
     /// A selection in a cell offers View Full Screen after its own actions: where
     /// text selects, a long press selects instead of opening the table menu.
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        let menu = selectionMenu(textView, range: range, suggestedActions: suggestedActions)
-        guard surface == .message else { return menu }
-        return UIMenu(children: (menu?.children ?? suggestedActions) + [viewFullScreenAction()])
-    }
-
-    private func selectionMenu(
+    func selectionMenu(
         _ textView: UITextView,
         range: NSRange,
         suggestedActions: [UIMenuElement]
@@ -1144,7 +1104,7 @@ extension NativeTableBlockView: UITextViewDelegate {
         )
     }
 
-    private func fallbackSelectedText(in textView: UITextView, range: NSRange) -> String? {
+    func fallbackSelectedText(in textView: UITextView, range: NSRange) -> String? {
         guard range.location != NSNotFound else { return nil }
 
         let fullText = textView.attributedText?.string ?? textView.text ?? ""

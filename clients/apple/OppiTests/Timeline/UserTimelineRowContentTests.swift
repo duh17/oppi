@@ -1103,7 +1103,7 @@ struct UserTimelineRowContentTests {
         let textView = try #require(userMessageTextView(in: view))
         #expect(textView.isSelectable)
 
-        let menu = try #require(view.textView(
+        let menu = try #require(view.textLinkDelegate.textView(
             textView,
             editMenuForTextIn: NSRange(location: 0, length: 4),
             suggestedActions: [UIAction(title: "Copy") { _ in }]

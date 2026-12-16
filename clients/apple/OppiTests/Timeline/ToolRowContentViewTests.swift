@@ -741,7 +741,7 @@ struct ToolTimelineRowContentViewTests {
         _ = fittedTimelineSize(for: view, width: 370)
 
         let commandLabel = try #require(timelineAllTextViews(in: view).first { timelineRenderedText(of: $0) == "echo hi" })
-        let menu = try #require(view.textView(
+        let menu = try #require(view.textLinkDelegate.textView(
             commandLabel,
             editMenuForTextIn: NSRange(location: 0, length: 4),
             suggestedActions: [UIAction(title: "Copy") { _ in }]

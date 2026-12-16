@@ -240,8 +240,45 @@ final class AssistantMarkdownContentView: UIView {
     }()
 
     private let segmentSource = AssistantMarkdownSegmentSource()
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { [weak self] url in
+            guard let self else { return nil }
+            let identity = self.currentConfig?.resourceAccess.identity
+            return MarkdownLinkInteractionSupport.classify(
+                url,
+                serverID: identity?.serverID,
+                workspaceID: identity?.workspaceID,
+                sessionID: identity?.sessionID,
+                routesFileReferencesThroughSession: identity?.routesFileReferencesThroughSession ?? false,
+                workspaceRuntime: identity?.workspaceRuntime
+            )
+        },
+        shareWebLink: { normalizedURL, sourceView in
+            // This shares a URL from a text interaction menu, not file content.
+            guard let sourceView else { return }
+            let activityVC = UIActivityViewController(
+                activityItems: [normalizedURL],
+                applicationActivities: nil
+            )
+            activityVC.popoverPresentationController?.sourceView = sourceView
+            sourceView.window?.rootViewController?
+                .presentedViewController?.present(activityVC, animated: true)
+                ?? sourceView.window?.rootViewController?.present(activityVC, animated: true)
+        },
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            guard let config = self.currentConfig else { return nil }
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: config.reviewCommentSelectionRouter,
+                sourceContext: config.reviewCommentSourceContext
+            )
+        }
+    )
     private lazy var segmentApplier: AssistantMarkdownSegmentApplier = {
-        let applier = AssistantMarkdownSegmentApplier(stackView: stackView, textViewDelegate: self)
+        let applier = AssistantMarkdownSegmentApplier(stackView: stackView, textViewDelegate: textLinkDelegate)
         // Each measure and layout below fits the text blocks to its width
         // first, so only a block whose text changed is measured again.
         applier.sizesTextBlocks = true
@@ -263,7 +300,9 @@ final class AssistantMarkdownContentView: UIView {
     /// their session-aware handler; nil sends every classified tap to the app
     /// opener. Unclassified links keep UIKit's default action either way, and
     /// links the handler declines still reach the opener.
-    var linkOpenHandler: ((URL) -> Bool)?
+    var linkOpenHandler: ((URL) -> Bool)? {
+        didSet { textLinkDelegate.linkOpenHandler = linkOpenHandler }
+    }
     var preparedBlocks: [MarkdownBlock]?
     var imagePreparationContext: TimelineImagePreparationContext? {
         didSet { segmentApplier.imagePreparationContext = imagePreparationContext }
@@ -687,7 +726,7 @@ enum MarkdownLinkInteractionSupport {
     }
 }
 
-// MARK: - UITextViewDelegate (deep link routing)
+// MARK: - Link URL normalization
 
 extension AssistantMarkdownContentView: VegaLiteSelectionScope {}
 
@@ -706,92 +745,7 @@ extension AssistantMarkdownContentView: LiveDocumentHost {
     }
 }
 
-extension AssistantMarkdownContentView: UITextViewDelegate {
-    /// Classify a URL for tap/long-press behavior. Exposed for testing.
-    func classifyLink(_ url: URL) -> AppOpenRequest? {
-        let identity = currentConfig?.resourceAccess.identity
-        return MarkdownLinkInteractionSupport.classify(
-            url,
-            serverID: identity?.serverID,
-            workspaceID: identity?.workspaceID,
-            sessionID: identity?.sessionID,
-            routesFileReferencesThroughSession: identity?.routesFileReferencesThroughSession ?? false,
-            workspaceRuntime: identity?.workspaceRuntime
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        guard let config = currentConfig else { return nil }
-
-        return ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: config.reviewCommentSelectionRouter,
-            sourceContext: config.reviewCommentSourceContext
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else {
-            return defaultAction
-        }
-
-        return primaryAction(for: url, from: textView, defaultAction: defaultAction)
-    }
-
-    func primaryAction(for url: URL, from textView: UITextView, defaultAction: UIAction) -> UIAction? {
-        let request = classifyLink(url)
-        if let linkOpenHandler, let request {
-            // An extension surface's host opens its own links; anything it
-            // declines still goes to the app's opener.
-            return UIAction { _ in
-                guard !linkOpenHandler(url) else { return }
-                AppRootEnvironment.near(textView)?.opener.follow(request)
-            }
-        }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        menuConfigurationFor textItem: UITextItem,
-        defaultMenu: UIMenu
-    ) -> UITextItem.MenuConfiguration? {
-        guard case let .link(url) = textItem.content else {
-            return UITextItem.MenuConfiguration(menu: defaultMenu)
-        }
-
-        return MarkdownLinkInteractionSupport.menuConfiguration(
-            for: classifyLink(url),
-            defaultMenu: defaultMenu,
-            textView: textView
-        ) { normalizedURL, sourceView in
-            // This shares a URL from a text interaction menu, not file content.
-            guard let sourceView else { return }
-            let activityVC = UIActivityViewController(
-                activityItems: [normalizedURL],
-                applicationActivities: nil
-            )
-            activityVC.popoverPresentationController?.sourceView = sourceView
-            sourceView.window?.rootViewController?
-                .presentedViewController?.present(activityVC, animated: true)
-                ?? sourceView.window?.rootViewController?.present(activityVC, animated: true)
-        }
-    }
-
+extension AssistantMarkdownContentView {
     private static let trailingLinkDelimiters: Set<Character> = ["`", "'", "\"", "\u{2018}", "\u{201C}"]
     private static let trailingEncodedLinkDelimiters = ["%60", "%27", "%22"]
 

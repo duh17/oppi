@@ -1546,7 +1546,7 @@ struct ChatTimelineCoordinatorTests {
 
         let markdownView = try #require(timelineFirstView(ofType: AssistantMarkdownContentView.self, in: view))
         let textView = try #require(timelineFirstTextView(in: markdownView))
-        let menu = try #require(markdownView.textView(
+        let menu = try #require(markdownView.textLinkDelegate.textView(
             textView,
             editMenuForTextIn: NSRange(location: 0, length: 5),
             suggestedActions: [UIAction(title: "Copy") { _ in }]

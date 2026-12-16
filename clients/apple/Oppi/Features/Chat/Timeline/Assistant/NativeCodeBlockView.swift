@@ -26,6 +26,22 @@ final class NativeCodeBlockView: UIView {
 
     private var reviewCommentSelectionRouter: ReviewCommentSelectionRouter?
     private var reviewCommentSourceContext: ReviewCommentSourceContext?
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { url in
+            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        },
+        offersLinkMenu: false,
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: self.reviewCommentSelectionRouter,
+                sourceContext: self.reviewCommentSourceContext
+            )
+        }
+    )
 
     private let headerStack: UIStackView = {
         let sv = UIStackView()
@@ -217,7 +233,7 @@ final class NativeCodeBlockView: UIView {
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
         wrapButton.addTarget(self, action: #selector(wrapTapped), for: .touchUpInside)
         copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
-        codeLabel.delegate = self
+        codeLabel.delegate = textLinkDelegate
         codeScrollView.addGestureRecognizer(longPressCopyGesture)
 
         let widthConstraint = codeLabel.widthAnchor.constraint(equalToConstant: 0)
@@ -879,36 +895,3 @@ extension NativeCodeBlockView {
     }
 }
 #endif
-
-extension NativeCodeBlockView: UITextViewDelegate {
-    /// The architecture guard (`timeline-text-link-interception`,
-    /// `dev/architecture-client.md`) requires every timeline text view to answer a link tap
-    /// through Oppi rather than UIKit's default, even code, which draws no links of its own.
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else { return defaultAction }
-        guard let request = MarkdownLinkInteractionSupport.contextFreeRequest(for: url) else { return defaultAction }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: reviewCommentSelectionRouter,
-            sourceContext: reviewCommentSourceContext
-        )
-    }
-}

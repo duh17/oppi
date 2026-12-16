@@ -268,7 +268,7 @@ struct MarkdownTableGridTests {
 
         let hit = try #require(Self.touchedTextView(grid, at: Self.textCellPoint(layout, row: 3, column: 2)))
         #expect(hit.isSelectable)
-        #expect(hit.delegate === table)
+        #expect(hit.delegate === table.textLinkDelegate)
         #expect(hit.frame == layout.cellFrame(row: 3, column: 2))
         #expect(hit.attributedText.isEqual(to: layout.cells[3][2]))
         #expect(grid.activeCell?.row == 3 && grid.activeCell?.column == 2)

@@ -143,6 +143,28 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
     #endif
 
     private var currentConfiguration: ThinkingTimelineRowConfiguration
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { url in
+            MarkdownLinkInteractionSupport.classify(url, workspaceID: nil)
+        },
+        requestForTap: { url in
+            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        },
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: self.currentConfiguration.interactionContext?.reviewCommentSelectionContext?.dispatcher,
+                sourceContext: self.currentConfiguration.interactionContext?.sourceContext(
+                    surface: .thinking,
+                    sourceLabel: self.currentConfiguration.normalizedSourceLabel,
+                    timelineItemId: self.currentConfiguration.itemID
+                )
+            )
+        }
+    )
 
     // MARK: - TimelineRowInteractionProvider
 
@@ -252,7 +274,7 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         textLabel.isEditable = false
         textLabel.isScrollEnabled = false
         textLabel.isSelectable = false
-        textLabel.delegate = self
+        textLabel.delegate = textLinkDelegate
         textLabel.textContainerInset = .zero
         textLabel.textContainer.lineFragmentPadding = 0
         textLabel.textContainer.lineBreakMode = .byWordWrapping
@@ -870,65 +892,6 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         CATransaction.setDisableActions(true)
         fadeMask.frame = CGRect(x: 0, y: 0, width: w, height: h)
         CATransaction.commit()
-    }
-}
-
-extension ThinkingTimelineRowContentView: UITextViewDelegate {
-    func primaryAction(
-        for url: URL,
-        from textView: UITextView,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard let request = MarkdownLinkInteractionSupport.contextFreeRequest(for: url) else { return defaultAction }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else { return defaultAction }
-        return primaryAction(for: url, from: textView, defaultAction: defaultAction)
-    }
-
-    func textView(
-        _ textView: UITextView,
-        menuConfigurationFor textItem: UITextItem,
-        defaultMenu: UIMenu
-    ) -> UITextItem.MenuConfiguration? {
-        guard case let .link(url) = textItem.content else {
-            return UITextItem.MenuConfiguration(menu: defaultMenu)
-        }
-        return MarkdownLinkInteractionSupport.menuConfiguration(
-            for: MarkdownLinkInteractionSupport.classify(url, workspaceID: nil),
-            defaultMenu: defaultMenu,
-            textView: textView
-        ) { url, sourceView in
-            FileSharePresenter.share(url, sourceView: sourceView)
-        }
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: currentConfiguration.interactionContext?.reviewCommentSelectionContext?.dispatcher,
-            sourceContext: currentConfiguration.interactionContext?.sourceContext(
-                surface: .thinking,
-                sourceLabel: currentConfiguration.normalizedSourceLabel,
-                timelineItemId: currentConfiguration.itemID
-            )
-        )
     }
 }
 

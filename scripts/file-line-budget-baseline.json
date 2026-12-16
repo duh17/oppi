@@ -76,7 +76,7 @@
       "reason": "Per-kind expanded tool views plus caches and a parser; the fetcher closures move out with TR2."
     },
     "clients/apple/Oppi/Features/Chat/Timeline/Tool/ToolTimelineRowContent.swift": {
-      "budget": 2600,
+      "budget": 2597,
       "owner": "TR1-TR2 tool row owners",
       "reason": "Row chrome, viewport math, and expanded render dispatch; the expanded controller comes out first."
     },

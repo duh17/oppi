@@ -229,6 +229,28 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     private let iconLabel = UILabel()
     private let bodyStack = UIStackView()
     private let messageTextView = VerticalPanPassthroughTextView()
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { url in
+            MarkdownLinkInteractionSupport.classify(url, workspaceID: nil)
+        },
+        requestForTap: { url in
+            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        },
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: self.currentConfiguration.interactionContext?.reviewCommentSelectionContext?.dispatcher,
+                sourceContext: self.currentConfiguration.interactionContext?.sourceContext(
+                    surface: .userMessage,
+                    sourceLabel: PromptContextItem.chatMessageTitle(self.currentConfiguration.text),
+                    timelineItemId: self.currentConfiguration.itemID
+                )
+            )
+        }
+    )
     private var extraMarkdownTextViews: [VerticalPanPassthroughTextView] = []
     private var tableBlockViews: [NativeTableBlockView] = []
     private let imageStrip = UIScrollView()
@@ -464,7 +486,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         messageTextView.isEditable = false
         messageTextView.isScrollEnabled = false
         messageTextView.isSelectable = false
-        messageTextView.delegate = self
+        messageTextView.delegate = textLinkDelegate
         messageTextView.backgroundColor = .clear
         messageTextView.textContainerInset = .zero
         messageTextView.textContainer.lineFragmentPadding = 0
@@ -1115,7 +1137,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         textView.isEditable = false
         textView.isScrollEnabled = false
         textView.isSelectable = false
-        textView.delegate = self
+        textView.delegate = textLinkDelegate
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
@@ -1779,66 +1801,5 @@ private final class UserTimelineImageThumbnailView: UIView {
             view.topAnchor.constraint(equalTo: topAnchor),
             view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-    }
-}
-
-// MARK: - Context Menu
-
-extension UserTimelineRowContentView: UITextViewDelegate {
-    func primaryAction(
-        for url: URL,
-        from textView: UITextView,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard let request = MarkdownLinkInteractionSupport.contextFreeRequest(for: url) else { return defaultAction }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else { return defaultAction }
-        return primaryAction(for: url, from: textView, defaultAction: defaultAction)
-    }
-
-    func textView(
-        _ textView: UITextView,
-        menuConfigurationFor textItem: UITextItem,
-        defaultMenu: UIMenu
-    ) -> UITextItem.MenuConfiguration? {
-        guard case let .link(url) = textItem.content else {
-            return UITextItem.MenuConfiguration(menu: defaultMenu)
-        }
-        return MarkdownLinkInteractionSupport.menuConfiguration(
-            for: MarkdownLinkInteractionSupport.classify(url, workspaceID: nil),
-            defaultMenu: defaultMenu,
-            textView: textView
-        ) { url, sourceView in
-            FileSharePresenter.share(url, sourceView: sourceView)
-        }
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: currentConfiguration.interactionContext?.reviewCommentSelectionContext?.dispatcher,
-            sourceContext: currentConfiguration.interactionContext?.sourceContext(
-                surface: .userMessage,
-                sourceLabel: PromptContextItem.chatMessageTitle(currentConfiguration.text),
-                timelineItemId: currentConfiguration.itemID
-            )
-        )
     }
 }

@@ -1409,7 +1409,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "oppi://connect?v=3&invite=test-payload%60"))
 
-        let request = markdownView.classifyLink(url)
+        let request = markdownView.textLinkDelegate.classifyLink(url)
         guard case .invite(let routed)? = request else {
             Issue.record("Expected .invite, got \(String(describing: request))")
             return
@@ -1422,7 +1422,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "oppi://connect?v=3&invite=test-payload"))
 
-        let request = markdownView.classifyLink(url)
+        let request = markdownView.textLinkDelegate.classifyLink(url)
         guard case .invite(let routed)? = request else {
             Issue.record("Expected .invite, got \(String(describing: request))")
             return
@@ -1435,7 +1435,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "https://example.com/docs"))
 
-        let action = markdownView.classifyLink(url)
+        let action = markdownView.textLinkDelegate.classifyLink(url)
         guard case .webLink(let routed) = action else {
             Issue.record("Expected .webLink, got \(action)")
             return
@@ -1467,7 +1467,7 @@ struct AssistantTimelineRowContentViewTests {
             fileCandidatePath: "notes/sessions/oppi-jZhDRKeV.md"
         )
         let url = try #require(ResourceReferenceURL.make(reference))
-        let action = markdownView.classifyLink(url)
+        let action = markdownView.textLinkDelegate.classifyLink(url)
         #expect(action == .resourceReference(reference))
     }
 
@@ -1495,7 +1495,7 @@ struct AssistantTimelineRowContentViewTests {
 
         #expect(reference.workspaceID == nil)
         #expect(reference.fileCandidatePath == nil)
-        #expect(markdownView.classifyLink(url) == .resourceReference(reference))
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == .resourceReference(reference))
     }
 
     @MainActor
@@ -1522,7 +1522,7 @@ struct AssistantTimelineRowContentViewTests {
 
         #expect(reference.kind == .hostFile)
         #expect(reference.fileCandidatePath == "/tmp/oppi-debug.log")
-        #expect(markdownView.classifyLink(url) == .resourceReference(reference))
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == .resourceReference(reference))
     }
 
     @MainActor
@@ -1546,7 +1546,7 @@ struct AssistantTimelineRowContentViewTests {
             sourceSessionID: "session-source",
             fileCandidatePath: "notes/sessions/oppi-jZhDRKeV.md"
         )))
-        #expect(markdownView.classifyLink(url) == nil)
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == nil)
     }
 
     @MainActor
@@ -1572,7 +1572,7 @@ struct AssistantTimelineRowContentViewTests {
             fileCandidatePath: "RV97TbYj.md"
         )))
 
-        #expect(markdownView.classifyLink(url) == nil)
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == nil)
     }
 
     @MainActor
@@ -1580,7 +1580,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "oppi://session/RV97TbYj"))
 
-        #expect(markdownView.classifyLink(url) == .session(SessionOpen(
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == .session(SessionOpen(
             sessionId: "RV97TbYj",
             origin: .link
         )))
@@ -1607,7 +1607,7 @@ struct AssistantTimelineRowContentViewTests {
         window.addSubview(markdownView)
         let textView = try #require(timelineAllTextViews(in: markdownView).first)
 
-        let action = try #require(markdownView.primaryAction(
+        let action = try #require(markdownView.textLinkDelegate.primaryAction(
             for: url,
             from: textView,
             defaultAction: UIAction { _ in }
@@ -1637,7 +1637,7 @@ struct AssistantTimelineRowContentViewTests {
         ))
 
         let url = testUnwrap(URL(string: "file:///Users/example/workspace/oppi/server/src/server.ts"))
-        let action = markdownView.classifyLink(url)
+        let action = markdownView.textLinkDelegate.classifyLink(url)
         guard case .fileLink(let payload) = action else {
             Issue.record("Expected .fileLink, got \(action)")
             return
@@ -1652,7 +1652,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "file:///Users/example/workspace/oppi/server/src/server.ts"))
 
-        #expect(markdownView.classifyLink(url) == nil)
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == nil)
     }
 
     @MainActor
@@ -1660,7 +1660,7 @@ struct AssistantTimelineRowContentViewTests {
         let markdownView = makeMarkdownView()
         let url = testUnwrap(URL(string: "mailto:support@example.com"))
 
-        #expect(markdownView.classifyLink(url) == nil)
+        #expect(markdownView.textLinkDelegate.classifyLink(url) == nil)
     }
 
     @MainActor
@@ -1677,7 +1677,7 @@ struct AssistantTimelineRowContentViewTests {
 
         let textView = try #require(timelineFirstTextView(in: markdownView))
         let copyAction = UIAction(title: "Copy") { _ in }
-        let menu = try #require(markdownView.textView(
+        let menu = try #require(markdownView.textLinkDelegate.textView(
             textView,
             editMenuForTextIn: NSRange(location: 0, length: 5),
             suggestedActions: [copyAction]
@@ -1706,7 +1706,7 @@ struct AssistantTimelineRowContentViewTests {
                 reviewCommentSourceContext: .init(sessionId: "session-1", surface: .assistantProse)
             ))
             let textView = try #require(timelineFirstTextView(in: markdownView))
-            return try #require(markdownView.textView(
+            return try #require(markdownView.textLinkDelegate.textView(
                 textView,
                 editMenuForTextIn: NSRange(location: 0, length: 5),
                 suggestedActions: [UIAction(title: "Copy") { _ in }]
@@ -1788,7 +1788,7 @@ struct AssistantTimelineRowContentViewTests {
 
         let textView = try #require(timelineFirstTextView(in: markdownView))
         let copyAction = UIAction(title: "Copy") { _ in }
-        let menu = markdownView.textView(
+        let menu = markdownView.textLinkDelegate.textView(
             textView,
             editMenuForTextIn: NSRange(location: 0, length: 5),
             suggestedActions: [copyAction]
@@ -1827,8 +1827,8 @@ struct NativeTableMarkdownLinkRoutingTests {
             "A clamped column should enter wrap mode"
         )
         #expect(wrapCells.count == 1, "A wrap grid mounts a text view on the touched cell only")
-        #expect(clipCells.allSatisfy { $0.delegate === clipTable })
-        #expect(wrapCells.allSatisfy { $0.delegate === wrapTable })
+        #expect(clipCells.allSatisfy { $0.delegate === clipTable.textLinkDelegate })
+        #expect(wrapCells.allSatisfy { $0.delegate === wrapTable.textLinkDelegate })
     }
 
     @Test func httpsClipModeCellDeliversAWebLink() throws {
@@ -1916,7 +1916,7 @@ struct NativeTableMarkdownLinkRoutingTests {
         let textView = try #require(visibleTableTextViews(in: tableView).first)
         var defaultUsed = false
         let defaultAction = UIAction { _ in defaultUsed = true }
-        let action = try #require(tableView.primaryAction(
+        let action = try #require(tableView.textLinkDelegate.primaryAction(
             for: url,
             from: textView,
             defaultAction: defaultAction
@@ -2029,7 +2029,7 @@ private func expectTableRequest(
 
     var defaultUsed = false
     let defaultAction = UIAction { _ in defaultUsed = true }
-    let action = try #require(tableView.primaryAction(
+    let action = try #require(tableView.textLinkDelegate.primaryAction(
         for: url,
         from: textView,
         defaultAction: defaultAction

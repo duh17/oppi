@@ -351,6 +351,25 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         )
     }
 
+    private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
+        classifyLink: { url in
+            MarkdownLinkInteractionSupport.classify(url, workspaceID: nil)
+        },
+        requestForTap: { url in
+            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        },
+        editMenu: { [weak self] textView, range, suggestedActions in
+            guard let self else { return nil }
+            return ReviewCommentSelectionEditMenuSupport.buildMenu(
+                textView: textView,
+                range: range,
+                suggestedActions: suggestedActions,
+                router: self.reviewCommentSelectionRouter,
+                sourceContext: self.resolveReviewCommentSourceContext(for: textView)
+            )
+        }
+    )
+
     /// Width of the row body, which Markdown in the row fills: from the
     /// timeline's row width when given (bounds are zero in a new cell and
     /// stale during a resize), else from bounds.
@@ -1029,10 +1048,10 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         )
 
         // Bash views (commandLabel/outputLabel) are styled by BashToolRowView.
-        // Set UITextViewDelegate here for selected-text edit-menu integration.
-        bashToolRowView.commandLabel.delegate = self
-        bashToolRowView.outputLabel.delegate = self
-        expandedLabel.delegate = self
+        // The shared delegate carries selected-text edit-menu integration.
+        bashToolRowView.commandLabel.delegate = textLinkDelegate
+        bashToolRowView.outputLabel.delegate = textLinkDelegate
+        expandedLabel.delegate = textLinkDelegate
 
         ToolTimelineRowViewStyler.styleImagePreview(
             imagePreviewContainer: imagePreviewContainer,
@@ -2553,61 +2572,6 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         titleLeadingToToolConstraint?.isActive = true
     }
 
-}
-
-extension ToolTimelineRowContentView: UITextViewDelegate {
-    func primaryAction(
-        for url: URL,
-        from textView: UITextView,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard let request = MarkdownLinkInteractionSupport.contextFreeRequest(for: url) else { return defaultAction }
-        return MarkdownLinkInteractionSupport.primaryAction(
-            for: request,
-            from: textView,
-            defaultAction: defaultAction
-        )
-    }
-
-    func textView(
-        _ textView: UITextView,
-        primaryActionFor textItem: UITextItem,
-        defaultAction: UIAction
-    ) -> UIAction? {
-        guard case let .link(url) = textItem.content else { return defaultAction }
-        return primaryAction(for: url, from: textView, defaultAction: defaultAction)
-    }
-
-    func textView(
-        _ textView: UITextView,
-        menuConfigurationFor textItem: UITextItem,
-        defaultMenu: UIMenu
-    ) -> UITextItem.MenuConfiguration? {
-        guard case let .link(url) = textItem.content else {
-            return UITextItem.MenuConfiguration(menu: defaultMenu)
-        }
-        return MarkdownLinkInteractionSupport.menuConfiguration(
-            for: MarkdownLinkInteractionSupport.classify(url, workspaceID: nil),
-            defaultMenu: defaultMenu,
-            textView: textView
-        ) { url, sourceView in
-            FileSharePresenter.share(url, sourceView: sourceView)
-        }
-    }
-
-    func textView(
-        _ textView: UITextView,
-        editMenuForTextIn range: NSRange,
-        suggestedActions: [UIMenuElement]
-    ) -> UIMenu? {
-        ReviewCommentSelectionEditMenuSupport.buildMenu(
-            textView: textView,
-            range: range,
-            suggestedActions: suggestedActions,
-            router: reviewCommentSelectionRouter,
-            sourceContext: resolveReviewCommentSourceContext(for: textView)
-        )
-    }
 }
 
 extension ToolTimelineRowContentView: UIContextMenuInteractionDelegate {
