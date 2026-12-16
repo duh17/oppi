@@ -23,13 +23,30 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
 
     init(
         _ presentation: WorkspaceServerStatusPresentation,
+        availability: ConnectionAvailability,
         hasSyncFailure: Bool = false,
         isPreparing: Bool = false,
-        isFocusedStreamRecovering: Bool = false,
-        hasConnectionEvidence: Bool = false
+        isFocusedStreamRecovering: Bool = false
     ) {
+        // Connection availability first: a live catalog is not a connection.
+        switch availability {
+        case .unpaired:
+            self = .unpaired
+            return
+        case .reconnecting:
+            self = isPreparing && !hasSyncFailure ? .connecting : .recovering
+            return
+        case .waking:
+            self = .connecting
+            return
+        case .offline, .wireGuardUnavailable:
+            self = isPreparing ? (hasSyncFailure ? .recovering : .connecting) : .disconnected
+            return
+        case .connected:
+            break
+        }
         if isPreparing {
-            self = hasSyncFailure ? .recovering : (hasConnectionEvidence ? .connected : .connecting)
+            self = hasSyncFailure ? .recovering : .connected
             return
         }
         if hasSyncFailure {
@@ -41,7 +58,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .live, .stale:
             self = isFocusedStreamRecovering ? .recovering : .connected
         case .syncing:
-            self = hasConnectionEvidence ? .connected : .connecting
+            self = .connected
         case .offline:
             self = .disconnected
         }

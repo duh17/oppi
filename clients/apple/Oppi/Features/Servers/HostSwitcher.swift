@@ -287,23 +287,19 @@ enum HostSwitcherBadgeState {
                         hasCachedCatalog: false
                     )
                 ),
+                availability: .offline,
                 isPreparing: coordinator.preparingServerIds.contains(server.id)
             )
         }
-        // A pairing the server refused is not a transport state: no transfer
-        // reconnects it, so it outranks every freshness and recovery answer.
-        if connection.devicePairing == .rejected { return .unpaired }
         return ServerBadgeConnectionState(
             WorkspaceServerStatusPresentation.derive(
                 health: connection.serverHealth(forServer: server.id)
             ),
+            availability: connection.availability,
             hasSyncFailure: connection.workspaceStore.lastSyncFailed
                 || connection.sessionStore.lastSyncFailed,
             isPreparing: coordinator.preparingServerIds.contains(server.id),
-            isFocusedStreamRecovering: connection.isFocusedSessionStreamRecovering,
-            hasConnectionEvidence: connection.hasViableConfiguredTransport
-                || connection.workspaceStore.lastSuccessfulSyncAt != nil
-                || connection.sessionStore.lastSuccessfulSyncAt != nil
+            isFocusedStreamRecovering: connection.isFocusedSessionStreamRecovering
         )
     }
 }

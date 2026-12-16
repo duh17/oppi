@@ -6,9 +6,9 @@
       "reason": "The one open owner holds AppOpenRequest and its perform switch, so a consent link's case lands here; splitting AppOpener is its own change."
     },
     "clients/apple/Oppi/Core/Networking/ServerConnection.swift": {
-      "budget": 2300,
+      "budget": 1679,
       "owner": "SC1-SC3 ServerConnection state owners",
-      "reason": "Facade plus eight extension files that share its state; the owners are still landing."
+      "reason": "Facade plus nine extension files that share its state; connection-state, route-host, capability-refresh, and app-event transport lifecycle moved to ServerConnection+ConnectionState.swift."
     },
     "clients/apple/Oppi/Core/Services/AudioPlayerService.swift": {
       "budget": 1900,

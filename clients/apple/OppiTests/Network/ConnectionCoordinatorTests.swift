@@ -1765,6 +1765,45 @@ struct ConnectionCoordinatorTests {
         #expect(builtHosts == ["studio.tail1234.ts.net"])
     }
 
+    @Test func withdrawnTailnetRouteFailureClearsConnectedBadge() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:badge-tailnet", name: "Studio", host: "studio.tail1234.ts.net")
+        coordinator.serverStore.addOrUpdate(server)
+        let oldProxy = TunnelRoute.proxy(for: .tailnet)
+        let oldGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(oldProxy, generation: oldGeneration, for: .tailnet) }
+        TunnelRoute.publish(
+            TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"),
+            generation: 61,
+            for: .tailnet
+        )
+
+        let connection = coordinator.activatePairedServerShell(server)
+        connection.route.prepareTailnetProxy = { }
+        connection.route.rebuildRetrySleep = { _ in throw CancellationError() }
+        defer {
+            connection.route.endRebuildRetryForRemoval()
+            connection.disconnectStream()
+            connection.disconnectAppEventStream()
+        }
+        #expect(await coordinator.ensureConnectionReady(for: server) === connection)
+        connection.workspaceStore.markSyncSucceeded()
+        connection.sessionStore.markSyncSucceeded()
+        #expect(connection.apiClient != nil)
+        #expect(connection.availability == .connected)
+        #expect(connection.workspaceStore.freshnessState(forServer: server.id) == .live)
+        #expect(HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .connected)
+
+        TunnelRoute.publish(nil, generation: 62, for: .tailnet)
+        coordinator._serverInfoBootstrapForTesting = { _, _ in throw URLError(.timedOut) }
+        await coordinator.handleTailnetRouteChange()
+
+        #expect(connection.apiClient == nil)
+        #expect(connection.workspaceStore.freshnessState(forServer: server.id) == .live)
+        #expect(connection.availability == .reconnecting)
+        #expect(HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .recovering)
+    }
+
     @Test func tailnetRouteChangeKeepsLANAndCurrentGenerationConnections() async {
         let (coordinator, _) = makeCoordinator()
         let lan = makeServer(id: "sha256:lan-route-generation", name: "LAN", host: "lan.tail1234.ts.net")

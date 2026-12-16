@@ -1,8 +1,13 @@
-/// What a connection is doing while it has no API client: whether an attempt is
-/// on its way by itself, or whether nothing brings a client back without the
-/// person. The words a screen shows for it live with the screen's states
-/// (`LoadStateContent.swift`): this is the connection's fact, not its copy.
+/// The connection's one answer to "is this server connected?": `.connected`
+/// while a committed route has its API client, otherwise what the connection is
+/// doing without one: whether an attempt is on its way by itself, or whether
+/// nothing brings a client back without the person. The words a screen shows
+/// for it live with the screen's states (`LoadStateContent.swift`): this is the
+/// connection's fact, not its copy.
 enum ConnectionAvailability: Equatable {
+    /// A committed route with its API client installed: the server is reachable,
+    /// and catalog freshness says whether its data is current.
+    case connected
     /// An attempt is on its way now or on a timer: a route rebuild between its
     /// teardown and its commit, a setup pass running, or a failure that waits
     /// retry.

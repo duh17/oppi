@@ -240,7 +240,7 @@ struct ServerHealthTests {
         #expect(presentation.state == .stale)
         #expect(presentation.label == "Connected")
         #expect(!presentation.isUnreachable)
-        #expect(ServerBadgeConnectionState(presentation) == .connected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected) == .connected)
     }
 
     @Test func connectingTransportShowsConnectingInsteadOfOffline() {
@@ -256,7 +256,7 @@ struct ServerHealthTests {
         #expect(presentation.state == .syncing)
         #expect(presentation.label == "Connecting")
         #expect(!presentation.isUnreachable)
-        #expect(ServerBadgeConnectionState(presentation) == .connecting)
+        #expect(ServerBadgeConnectionState(presentation, availability: .reconnecting) == .recovering)
     }
 
     @Test func focusedStreamRecoveryOverlaysBadgeWithoutChangingAppEventGreenHealth() async throws {
@@ -268,10 +268,11 @@ struct ServerHealthTests {
         )
         let presentation = WorkspaceServerStatusPresentation.derive(health: health)
         #expect(health.transportState == .connected)
-        #expect(ServerBadgeConnectionState(presentation) == .connected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected) == .connected)
 
         let recovering = ServerBadgeConnectionState(
             presentation,
+            availability: .connected,
             isFocusedStreamRecovering: true
         )
         #expect(recovering == .recovering)
@@ -307,6 +308,7 @@ struct ServerHealthTests {
         )
         #expect(ServerBadgeConnectionState(
             offline,
+            availability: .offline,
             isFocusedStreamRecovering: true
         ) == .disconnected)
 
@@ -318,6 +320,7 @@ struct ServerHealthTests {
         )
         #expect(ServerBadgeConnectionState(
             live,
+            availability: .connected,
             hasSyncFailure: true,
             isFocusedStreamRecovering: true
         ) == .syncFailed)
@@ -362,7 +365,7 @@ struct ServerHealthTests {
         #expect(presentation.state == .live)
         #expect(presentation.label == "Updated now")
         #expect(!presentation.isUnreachable)
-        #expect(ServerBadgeConnectionState(presentation) == .connected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected) == .connected)
     }
 }
 
@@ -412,11 +415,39 @@ struct WorkspaceServerStatusPresentationTests {
 @Suite("Server Badge Connection State")
 @MainActor
 struct ServerBadgeConnectionStateTests {
-    @Test(arguments: [true, false]) func refreshWithPriorConnectionEvidenceStaysConnected(isPreparing: Bool) {
+    @Test func connectionAvailabilityOutranksFreshCatalog() {
+        let live = WorkspaceServerStatusPresentation.derive(health: ServerHealth.derive(
+            freshnessState: .live,
+            freshnessLabel: "Updated now",
+            transportStates: [.disconnected],
+            hasCachedCatalog: true
+        ))
+
+        #expect(ServerBadgeConnectionState(live, availability: .reconnecting) == .recovering)
+        #expect(ServerBadgeConnectionState(live, availability: .reconnecting, isPreparing: true) == .connecting)
+        #expect(ServerBadgeConnectionState(live, availability: .waking(serverName: "Studio")) == .connecting)
+        #expect(ServerBadgeConnectionState(live, availability: .offline) == .disconnected)
+        #expect(ServerBadgeConnectionState(live, availability: .unpaired(serverName: "Studio")) == .unpaired)
+        #expect(ServerBadgeConnectionState(live, availability: .connected) == .connected)
+    }
+
+    @Test func staleCatalogDoesNotHideLostTransport() {
+        let stale = WorkspaceServerStatusPresentation.derive(health: ServerHealth.derive(
+            freshnessState: .stale,
+            freshnessLabel: "Updated 10 minutes ago",
+            transportStates: [.disconnected],
+            hasCachedCatalog: true
+        ))
+
+        #expect(ServerBadgeConnectionState(stale, availability: .offline) == .disconnected)
+        #expect(ServerBadgeConnectionState(stale, availability: .reconnecting) == .recovering)
+    }
+
+    @Test(arguments: [true, false]) func preparingWithConnectedAvailabilityStaysConnected(isPreparing: Bool) {
         let presentation = WorkspaceServerStatusPresentation(state: .syncing, label: "", isUnreachable: false)
-        #expect(ServerBadgeConnectionState(presentation, isPreparing: isPreparing, hasConnectionEvidence: true) == .connected)
-        #expect(ServerBadgeConnectionState(presentation, isPreparing: isPreparing, hasConnectionEvidence: false) == .connecting)
-        #expect(ServerBadgeConnectionState(presentation, hasSyncFailure: true, hasConnectionEvidence: true) == .syncFailed)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected, isPreparing: isPreparing) == .connected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .reconnecting, isPreparing: isPreparing) == (isPreparing ? .connecting : .recovering))
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected, hasSyncFailure: true) == .syncFailed)
     }
 
     @Test func connectedPresentationMapsToConnectedBadge() {
@@ -427,12 +458,12 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: true
         )
 
-        let state = ServerBadgeConnectionState(presentation)
+        let state = ServerBadgeConnectionState(presentation, availability: .connected)
         #expect(state == .connected)
         #expect(state.systemImage == "checkmark.circle.fill")
     }
 
-    @Test func syncingPresentationMapsToConnectingBadge() {
+    @Test func syncingPresentationWithConnectedAvailabilityStaysConnected() {
         let presentation = WorkspaceServerStatusPresentation.derive(
             freshnessState: .offline,
             freshnessLabel: "Updated never",
@@ -440,7 +471,7 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: false
         )
 
-        #expect(ServerBadgeConnectionState(presentation) == .connecting)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected) == .connected)
     }
 
     @Test func activeTransportPreparationMapsToRecoveringBadge() {
@@ -453,6 +484,7 @@ struct ServerBadgeConnectionStateTests {
 
         let state = ServerBadgeConnectionState(
             presentation,
+            availability: .offline,
             hasSyncFailure: true,
             isPreparing: true
         )
@@ -471,6 +503,7 @@ struct ServerBadgeConnectionStateTests {
 
         #expect(ServerBadgeConnectionState(
             presentation,
+            availability: .offline,
             hasSyncFailure: false,
             isPreparing: true
         ) == .connecting)
@@ -486,6 +519,7 @@ struct ServerBadgeConnectionStateTests {
 
         let preparing = ServerBadgeConnectionState(
             presentation,
+            availability: .offline,
             hasSyncFailure: false,
             isPreparing: true
         )
@@ -495,6 +529,7 @@ struct ServerBadgeConnectionStateTests {
 
         let offline = ServerBadgeConnectionState(
             presentation,
+            availability: .offline,
             hasSyncFailure: false,
             isPreparing: false
         )
@@ -511,7 +546,7 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: false
         )
 
-        #expect(ServerBadgeConnectionState(presentation) == .disconnected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .offline) == .disconnected)
     }
 
     @Test func eitherCatalogOrSessionFailureMapsToUpdateFailedBadge() {
@@ -522,8 +557,8 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: true
         )
 
-        #expect(ServerBadgeConnectionState(presentation, hasSyncFailure: true) == .syncFailed)
-        #expect(ServerBadgeConnectionState(presentation, hasSyncFailure: false) == .connected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected, hasSyncFailure: true) == .syncFailed)
+        #expect(ServerBadgeConnectionState(presentation, availability: .connected, hasSyncFailure: false) == .connected)
     }
 
     @Test func preparingAndUnavailableStatusNamesPairedHostLane() throws {

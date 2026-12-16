@@ -1,7 +1,4 @@
 import Foundation
-import OSLog
-
-private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Connection")
 
 typealias ServerConnectionAPIClientFactory = @MainActor (
     OppiClientEnvironment,
@@ -27,9 +24,9 @@ enum ServerListRefreshOrigin: Equatable {
 @MainActor @Observable
 final class ServerConnection {
     // Public state
-    private(set) var credentials: ServerCredentials?
+    var credentials: ServerCredentials?
     /// `GET /server/info` version from the last successful bootstrap or capability refresh.
-    private(set) var connectedServerVersion: String?
+    var connectedServerVersion: String?
     /// Pending pairing approvals for this server (`GET /auth/pairing-approvals` + app events).
     let pairingApprovals = PairingApprovalList()
     /// This server's pins (`GET /pins` + `pins_changed`).
@@ -42,28 +39,28 @@ final class ServerConnection {
     private(set) var apiClient: APIClient?
     /// Notified whenever `installAPIClient(_:)` commits or clears `apiClient`.
     @ObservationIgnored var onAPIClientChanged: ((APIClient?) -> Void)?
-    private(set) var iconAssetCache: IconAssetCache?
-    private var iconAssetCacheServerId: String?
-    private(set) var wsClient: WebSocketClient?
-    private var httpAuthSession: DeviceAuthSession?
+    var iconAssetCache: IconAssetCache?
+    var iconAssetCacheServerId: String?
+    var wsClient: WebSocketClient?
+    var httpAuthSession: DeviceAuthSession?
     /// Where this connection's device key comes from; a test hands in its own.
-    private let loadDeviceKey: () throws -> any DeviceKey
+    let loadDeviceKey: () throws -> any DeviceKey
     /// Whether the server still accepts this device's pairing. The device-key
     /// session sets it from the one refresh the server refuses, and every screen
     /// reads it here, so the state is learned once and never guessed per screen.
-    private(set) var devicePairing: DevicePairingState = .paired
+    var devicePairing: DevicePairingState = .paired
     /// The device whose refresh the server refused; a credential for another
     /// device means this device paired again.
-    private var rejectedDeviceId: String?
+    var rejectedDeviceId: String?
     /// The device of the session this connection attached last.
-    private var attachedDeviceId: String?
+    var attachedDeviceId: String?
     /// The session attached last, by identity: a refusal or a refresh from an
     /// earlier session (its request still in flight when a new pairing attached)
     /// says nothing about the credential in use now.
-    private var authSessionAttachment: AuthSessionAttachment?
+    var authSessionAttachment: AuthSessionAttachment?
     /// The name the credential in hand gives the server: an attempt's name, before
     /// its route commits and `credentials` holds one.
-    private var pairingServerName: String?
+    var pairingServerName: String?
     /// Route selection: candidates, LAN promotion and demotion, Tailnet
     /// rebuilds, transport generations, and route recovery.
     @ObservationIgnored private(set) lazy var route = ServerRouteController(host: self)
@@ -71,128 +68,43 @@ final class ServerConnection {
     /// Live dictation socket handed out by `makeDictationStreamClient`. Promotion
     /// is deferred while it is open (rather than rebinding it mid-recording), so
     /// a recording never straddles two routes.
-    private weak var activeDictationClient: DictationStreamClient?
+    private(set) weak var activeDictationClient: DictationStreamClient?
 
-    /// Work a route rebuild must never interrupt: a starting/busy/stopping
-    /// session, a turn send that has not been acknowledged yet (the session is
-    /// not `.busy` until `agentStart`), or a live dictation recording.
-    var hasActiveWork: Bool {
-        sessionStore.sessions.contains { $0.status == .starting || $0.status.isRunning }
-            || !commands.pendingTurnSendsByRequestId.isEmpty
-            || (activeDictationClient?.status ?? .disconnected) != .disconnected
-    }
-
-    private(set) var appEventStreamTransportState: ServerHealth.TransportState = .disconnected
+    var appEventStreamTransportState: ServerHealth.TransportState = .disconnected
     /// Identity of the current connected app-event window. Equality only.
-    private(set) var appEventStreamConnectedAt: Date?
+    var appEventStreamConnectedAt: Date?
     /// REST list repair for the current app-event window (owner slot, follow-up budget).
     var appEventListRepair = AppEventListRepair()
     /// Ask ids stored from replayed app events since the last `app_events_connected` handshake.
     var replayedAskIds: Set<String> = []
-    private(set) var missingRequiredSplitStreamCapabilities: [String] = []
-    private var streamCapabilitiesLoaded = false
-    private var streamCapabilitiesRefreshFailed = false
+    var missingRequiredSplitStreamCapabilities: [String] = []
+    var streamCapabilitiesLoaded = false
+    var streamCapabilitiesRefreshFailed = false
     /// `/server/info` reads, one at a time: a `features_changed` during a read makes it read
     /// once more, and a read a feature switch saved here (`noteFeature`) overtook is not applied.
-    private let capabilitiesRefresh = RefreshCoalescer<ServerInfo>()
-    private var streamCapabilitiesGeneration: UInt64 = 0
+    let capabilitiesRefresh = RefreshCoalescer<ServerInfo>()
+    var streamCapabilitiesGeneration: UInt64 = 0
     /// The one `/server/info` read scheduled after a load found a voice backend still
     /// `checking` or `unreachable` (`scheduleVoiceBackendFollowUpIfNeeded`).
-    private var voiceBackendFollowUpTask: Task<Void, Never>?
+    var voiceBackendFollowUpTask: Task<Void, Never>?
     /// The focused-session stream binding: endpoint, parked frames, external-open
     /// claim, recovery presentation owner, deferred playback disconnects.
     let focusedStreamBinder = FocusedSessionStreamBinder()
-    private(set) var transportPath: ConnectionTransportPath = .paired
+    var transportPath: ConnectionTransportPath = .paired
 
-    var requiredSplitStreamCapabilitiesStatusForDiagnostics: String {
-        if streamCapabilitiesRefreshFailed, streamCapabilitiesLoaded, missingRequiredSplitStreamCapabilities.isEmpty {
-            return "ready:refreshFailed"
-        }
-        if streamCapabilitiesRefreshFailed {
-            return "refreshFailed"
-        }
-        if !streamCapabilitiesLoaded {
-            return "loading"
-        }
-        if missingRequiredSplitStreamCapabilities.isEmpty {
-            return "ready"
-        }
-        return "missing:\(missingRequiredSplitStreamCapabilities.joined(separator: ","))"
-    }
-
-    var hasRequiredSplitStreamCapabilities: Bool {
-        streamCapabilitiesLoaded
-            && missingRequiredSplitStreamCapabilities.isEmpty
-    }
-
-    private func isUnsupportedSplitStreamStatus(_ statusCode: Int?) -> Bool {
-        guard let statusCode else { return false }
-        return statusCode == 404 || statusCode == 405 || statusCode == 426 || statusCode == 501
-    }
-
-    func disableSplitStreamsForUnsupportedEndpoint() {
-        dictationStreamUnsupportedByEndpoint = true
-        missingRequiredSplitStreamCapabilities = ServerInfo.Capabilities.requiredSplitStreamCapabilityNames
-        streamCapabilitiesRefreshFailed = false
-        clearFocusedSessionStreamEndpoint()
-        if let selection = endpointSelection {
-            wsClient?.setPreferredEndpoint(selection)
-        }
-        wsClient?.setStreamURL(nil)
-    }
-
-    func focusedSessionStreamEndpointIsUnsupported() -> Bool {
-        focusedStreamBinder.isBound
-            && isUnsupportedSplitStreamStatus(wsClient?.lastHTTPStatusCode)
-    }
-
-    private(set) var endpointSelection: EndpointSelection?
-
-    // periphery:ignore - used by ServerConnectionTests via @testable import
-    /// Derived focused-session stream state. Server badges should use `serverHealth(forServer:)`.
-    var isConnected: Bool {
-        wsClient?.status == .connected
-    }
-
-    func serverHealth(forServer serverId: String? = nil) -> ServerHealth {
-        let resolvedServerId = serverId ?? currentServerId ?? workspaceStore.activeServerId ?? ""
-        let workspaceCatalog = workspaceStore.workspacesByServer[resolvedServerId] ?? []
-        return ServerHealth.derive(
-            freshnessState: workspaceStore.freshnessState(forServer: resolvedServerId),
-            freshnessLabel: workspaceStore.freshnessLabel(forServer: resolvedServerId),
-            transportStates: [
-                focusedSessionTransportState(),
-                appEventStreamTransportState,
-            ],
-            hasCachedCatalog: !workspaceCatalog.isEmpty
-        )
-    }
-
-    private func focusedSessionTransportState() -> ServerHealth.TransportState {
-        if route.isTransportDemoting {
-            return .connecting
-        }
-        switch wsClient?.status {
-        case .connected:
-            return .connected
-        case .connecting, .reconnecting:
-            return .connecting
-        case .disconnected, nil:
-            return .disconnected
-        }
-    }
+    var endpointSelection: EndpointSelection?
 
     /// Last capabilities snapshot from `/server/info`; nil until loaded and after a transport reset.
     /// The `*Available` flags in `ServerConnection+Capabilities.swift` read it.
-    private(set) var serverCapabilities: ServerInfo.Capabilities?
+    var serverCapabilities: ServerInfo.Capabilities?
     /// Each voice feature's backend from the same snapshot; the AI sharing consent names
     /// where dictation and Live Voice audio goes from it.
-    private(set) var voiceBackends: [ServerInfo.VoiceBackend]?
+    var voiceBackends: [ServerInfo.VoiceBackend]?
     /// Server-level warnings from the latest `/server/info` read.
-    private(set) var serverWarnings: [ServerInfo.StatusWarning] = []
+    var serverWarnings: [ServerInfo.StatusWarning] = []
     /// Set when the dictation stream endpoint answered 404/405/426/501. Overrides the snapshot's
     /// dictation flag until the next capabilities load or transport reset.
-    private(set) var dictationStreamUnsupportedByEndpoint = false
+    var dictationStreamUnsupportedByEndpoint = false
 
     // Stores
     let sessionStore: SessionStore
@@ -405,205 +317,11 @@ final class ServerConnection {
     }
 
     /// Fingerprint of the currently connected server (set after configure).
-    private(set) var currentServerId: String?
+    var currentServerId: String?
 
     // MARK: - Setup
 
-    /// Update the in-memory device-credential snapshot for the same device ID.
-    /// Does not disconnect, reconfigure, bump generations, or replace sessions.
-    @discardableResult
-    func applyPersistedDeviceCredential(_ credential: DeviceCredential) -> Bool {
-        guard let current = credentials,
-              let existing = current.deviceCredential,
-              existing.deviceId == credential.deviceId else {
-            return false
-        }
-        if existing != credential {
-            credentials = current.withDeviceCredential(credential)
-        }
-        return true
-    }
-
-    /// Adopt the complete incoming snapshot when the HTTPS/WSS route is unchanged.
-    @discardableResult
-    func applyPersistedSameRouteCredentials(_ incoming: ServerCredentials) -> Bool {
-        guard hasSameTransportIdentity(as: incoming) else { return false }
-        if credentials != incoming {
-            credentials = incoming
-        }
-        return true
-    }
-
-    func hasSameTransportIdentity(as incoming: ServerCredentials) -> Bool {
-        credentials?.transportIdentity == incoming.transportIdentity
-    }
-
-    /// Configured HTTPS/WSS clients and a selected endpoint. A disconnected
-    /// socket can still be reused; a missing client or endpoint cannot.
-    var hasViableConfiguredTransport: Bool {
-        credentials != nil && apiClient != nil && wsClient != nil && endpointSelection != nil
-    }
-
-    /// What this connection is doing while it has no API client: whether a client
-    /// is on its way by itself, which is what a failed page may promise.
-    var availability: ConnectionAvailability {
-        // A refused pairing outranks every transport answer: retrying the route
-        // cannot help until this device pairs again, so no screen calls it offline.
-        if devicePairing == .rejected { return .unpaired(serverName: unpairedServerName) }
-        // A terminal answer stops every automatic fallback: only configuring the
-        // route again brings its client back.
-        if route.hasFailedClosed { return .offline }
-        if let failure = route.wireGuardFailure { return .wireGuardUnavailable(failure) }
-        // The server stopped answering in the foreground: it gets its time to wake.
-        if route.wake.isWaking { return .waking(serverName: unpairedServerName) }
-        // An attempt really is outstanding or scheduled: a rebuild between its
-        // teardown and its commit, a setup pass running now, or a failure the
-        // timer retries. A pass that failed otherwise waits for a foreground or
-        // path boundary, and its page's own Retry cannot start one either, so the
-        // page says the server is offline instead of promising an attempt.
-        let attemptIsComing = route.isTransportDemoting
-            || route.isConfiguringTransport
-            || route.canRetryInitialTransportOnTimer
-        return attemptIsComing ? .reconnecting : .offline
-    }
-
-    /// The server stopped answering while the app is in front, and still has its
-    /// time to wake (`ServerWakeWindow`): screens that hold saved data say they
-    /// are connecting to it. A refused pairing or a terminal answer is never waking.
-    var isWakingServer: Bool {
-        if case .waking = availability { return true }
-        return false
-    }
-
-    var isFocusedSessionStreamRecovering: Bool {
-        focusedStreamBinder.isRecovering(focusedSessionId: focusedSessionId)
-    }
-
-    func setFocusedSessionStreamRecovering(_ recovering: Bool, sessionId: String) {
-        focusedStreamBinder.setRecovering(recovering, sessionId: sessionId, focusedSessionId: focusedSessionId)
-    }
-
-    private func attachHTTPAuthSession(to client: APIClient, credentials: ServerCredentials) {
-        httpAuthSession = nil
-        authSessionAttachment = nil
-        attachedDeviceId = nil
-        pairingServerName = credentials.name
-        guard let credential = credentials.deviceCredential else { return }
-        attachedDeviceId = credential.deviceId
-        // Pairing again replaces the credential. The same device's retry cannot:
-        // only a refresh the server accepts clears the refusal (`onRefresh`).
-        if let rejectedDeviceId, rejectedDeviceId != credential.deviceId {
-            self.rejectedDeviceId = nil
-            devicePairing = .paired
-        }
-        let attachment = AuthSessionAttachment()
-        do {
-            let session = DeviceAuthSession(
-                credential: credential,
-                key: try loadDeviceKey(),
-                transport: client,
-                // The session lives on this connection (`httpAuthSession`, and the client's
-                // auth box): its callbacks hold the connection weakly, or neither is freed.
-                onRefresh: { [weak self] result in
-                    Task { @MainActor in
-                        guard let self, self.authSessionAttachment === attachment else { return }
-                        self.clearDevicePairingRejection()
-                        self.route.deviceCredentialDidChange?(result)
-                    }
-                },
-                onRejected: { [weak self] code in
-                    Task { @MainActor in
-                        guard let self, self.authSessionAttachment === attachment else { return }
-                        self.devicePairingWasRejected(code: code)
-                    }
-                }
-            )
-            httpAuthSession = session
-            authSessionAttachment = attachment
-            client.attachAuthSession(session)
-        } catch {
-            logger.error("Device-key setup failed; HTTPS auth will fail closed: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    /// The name the unpaired state names: the committed route's server, or the
-    /// one the attempt in flight is for.
-    var unpairedServerName: String { credentials?.name ?? pairingServerName ?? "" }
-
-    /// The server the unpaired state's Pair Again opens: the committed route's, or,
-    /// when a refusal came before any route committed (a cold launch), the server
-    /// whose stores the coordinator bound this connection to.
-    var unpairedServerId: String? { currentServerId ?? workspaceStore.activeServerId }
-
-    /// The server refused this device's pairing (`DeviceAuthError.pairingRefused`):
-    /// every screen shows the unpaired state and nothing retries behind its back.
-    private func devicePairingWasRejected(code: String) {
-        guard devicePairing == .paired else { return }
-        devicePairing = .rejected
-        rejectedDeviceId = attachedDeviceId
-        logger.error("Device pairing refused by the server; pairing again is the only way back (\(code, privacy: .public))")
-        // Every retry of this route would be refused the same way: stop them.
-        route.invalidateTransportAfterTerminalFailure(DeviceAuthError.pairingRefused(code: code))
-    }
-
-    private func clearDevicePairingRejection() {
-        devicePairing = .paired
-        rejectedDeviceId = nil
-    }
-
-    private func resetTransportState(
-        credentials: ServerCredentials,
-        endpointSelection: EndpointSelection?,
-        transportPath: ConnectionTransportPath
-    ) {
-        disconnectAppEventStream()
-        // A new route to the same server resumes its stream; another server's lists are read whole.
-        if credentials.normalizedServerFingerprint != currentServerId {
-            appEventStreamCoordinator.forgetResumePoint()
-        }
-        capabilitiesRefresh.cancel()
-        voiceBackendFollowUpTask?.cancel()
-        voiceBackendFollowUpTask = nil
-        workspaceGitSummaryRefreshTasks.values.forEach { $0.cancel() }
-        workspaceGitSummaryRefreshTasks.removeAll()
-        workspaceGitSummaryRefreshGeneration.removeAll()
-        streamCapabilitiesGeneration &+= 1
-
-        self.credentials = credentials
-        self.currentServerId = credentials.normalizedServerFingerprint
-        if let serverId = credentials.normalizedServerFingerprint {
-            prepareIconAssetCache(for: serverId)
-        }
-        // Bind the catalog stores before the app-event stream starts: its
-        // events refresh the catalog, which is cached per server only.
-        if let serverId = credentials.normalizedServerFingerprint {
-            self.workspaceStore.switchServer(to: serverId)
-            self.serverResourceStore.switchServer(to: serverId)
-        }
-        self.endpointSelection = endpointSelection
-        self.connectedServerVersion = nil
-        self.serverCapabilities = nil
-        self.voiceBackends = nil
-        self.dictationStreamUnsupportedByEndpoint = false
-        self.appEventStreamTransportState = .disconnected
-        self.missingRequiredSplitStreamCapabilities = []
-        self.streamCapabilitiesLoaded = false
-        self.streamCapabilitiesRefreshFailed = false
-        self.clearFocusedSessionStreamEndpoint()
-        self.transportPath = transportPath
-    }
-
-    /// Invalidate in-flight session-list and workspace-catalog refreshes so a
-    /// late result is neither applied nor written to the cache.
-    func cancelListRefreshWork() {
-        listRefreshGeneration &+= 1
-        sessionListRefreshTask?.cancel()
-        sessionListRefreshTask = nil
-        workspaceCatalogRefreshTask?.cancel()
-        workspaceCatalogRefreshTask = nil
-    }
-
-    private func installAPIClient(_ client: APIClient?) {
+    func installAPIClient(_ client: APIClient?) {
         // Route epoch + stream teardown are one structural invariant: any new
         // API client invalidates in-flight list work and the app-event window.
         cancelListRefreshWork()
@@ -626,143 +344,6 @@ final class ServerConnection {
             }
         } else {
             PluginScreenStream.existing(for: self)?.disconnect()
-        }
-    }
-
-    /// One cache per server, created as soon as the connection knows which server
-    /// it is and kept across every route rebuild. Its fetch reads the client
-    /// installed at the moment it asks, so a route change neither drops the
-    /// decoded tier nor points a later fetch at the old route, and a fetch made
-    /// for a server this connection no longer is throws instead of asking that
-    /// other server.
-    func prepareIconAssetCache(for serverId: String) {
-        guard iconAssetCacheServerId != serverId else { return }
-        iconAssetCacheServerId = serverId
-        iconAssetCache = IconAssetCache(
-            fetch: { [weak self] assetId in
-                guard let self else { throw CancellationError() }
-                return try await self.fetchIconAsset(assetId, for: serverId)
-            },
-            disk: IconAssetCache.DiskStore(serverId: serverId)
-        )
-    }
-
-    /// The client installed when the cache asks, not the one it had when the
-    /// cache was made: a route change points later fetches at the new route, and
-    /// a cache whose server is no longer this connection's asks nobody.
-    nonisolated private func fetchIconAsset(_ assetId: String, for serverId: String) async throws -> Data {
-        guard await currentServerId == serverId else { throw CancellationError() }
-        guard let client = await apiClient else {
-            // No route yet: asking again after one installs can draw it.
-            throw APIError.server(status: 503, message: "No route to the server")
-        }
-        return try await client.fetchIconAsset(assetId: assetId)
-    }
-
-    private func makeClientEnvironment(
-        selection: EndpointSelection,
-        credentials: ServerCredentials,
-        tlsCertFingerprint: String? = nil
-    ) -> OppiClientEnvironment {
-        OppiClientEnvironment(
-            baseURL: selection.baseURL,
-            bearerToken: credentials.effectiveAccessToken,
-            pinnedCertificateFingerprint: tlsCertFingerprint ?? credentials.normalizedTLSCertFingerprint,
-            tlsServerName: selection.tlsServerName,
-            processOwnership: .clientOnly
-        )
-    }
-
-    // MARK: - Network Path Change
-
-    /// Handle a network interface change (WiFi→cellular, LAN→Tailscale).
-    ///
-    /// Called by `ConnectionCoordinator` when `NWPathMonitor` detects the
-    /// device changed networks. Clears the stale LAN endpoint (falls back
-    /// to paired/Tailscale) and forces a WebSocket reconnect when needed.
-    ///
-    /// Without this, the WS would burn all reconnect attempts against the
-    /// dead LAN IP, then fully disconnect — requiring an app restart.
-    func handleNetworkPathChange() {
-        let wasOnLAN = transportPath == .lan
-        guard route.beginNetworkPathChange() else { return }
-
-        if wasOnLAN {
-            // LAN is tied to this network context. Stop burning reconnect
-            // attempts against the dead private IP immediately, then start one
-            // fresh HTTPS selection pass. Stream rebind happens
-            // inside reconfigureForExplicitRetry once the next route commits.
-            route.demoteLANAfterPathChange {
-                streamConsumptionTask?.cancel()
-                streamConsumptionTask = nil
-                if let wsClient {
-                    wsClient.cancelReconnectBackoff()
-                    wsClient.disconnect()
-                }
-            }
-            return
-        }
-
-        if apiClient == nil {
-            Task { @MainActor [weak self] in
-                await self?.route.reevaluateNetworkEndpointAtBoundary()
-            }
-            return
-        }
-
-        guard let wsClient else { return }
-
-        let statusBeforePathChange = wsClient.status
-
-        let shouldReconnect: Bool
-        switch statusBeforePathChange {
-        case .reconnecting:
-            // Stale backoff accumulated against the old LAN IP.
-            // Cancel and reconnect immediately with the new endpoint.
-            wsClient.cancelReconnectBackoff()
-            shouldReconnect = true
-
-        case .disconnected:
-            // Dead — try to reconnect with the updated endpoint.
-            shouldReconnect = true
-
-        default:
-            // Connected over a non-LAN route, or still connecting — leave it.
-            // Tailscale handles network mobility internally. A socket that was
-            // on the LAN never reaches here: the `wasOnLAN` branch above
-            // demotes the route and drops that socket at once.
-            shouldReconnect = false
-        }
-
-        guard shouldReconnect else { return }
-
-        var pathChangeMetadata: [String: String] = [
-            "wsStatus": String(describing: statusBeforePathChange),
-            "hasFocusedSession": focusedSessionId == nil ? "false" : "true",
-        ]
-        pathChangeMetadata.merge(diagnosticEndpointMetadata(endpointSelection?.baseURL, prefix: "api")) { current, _ in current }
-        pathChangeMetadata.merge(diagnosticEndpointMetadata(focusedStreamBinder.streamURL, prefix: "stream")) { current, _ in current }
-        ClientLog.info("Network", "Force stream reconnect after path change", metadata: pathChangeMetadata)
-
-        // Tear down old WS + consumption task. Per-session continuations
-        // are preserved; the active endpoint will be reopened below.
-        // Drop parks from the dying socket so attach does not replay two
-        // bootstrap generations after a path-change reconnect.
-        streamConsumptionTask?.cancel()
-        streamConsumptionTask = nil
-        focusedStreamBinder.dropAllParkedFrames()
-        wsClient.disconnect()
-
-        refreshPreparedFocusedSessionEndpointAfterEndpointChange()
-
-        // Reconnect with the updated (Tailscale) endpoint.
-        connectStream()
-        // A stream on its first attempt is already on the current route: the foreground
-        // that reopened it also found the focused socket closed, and the path report that
-        // follows a wake must not drop it for an identical second attempt.
-        if appEventStreamAvailable, !appEventStreamCoordinator.isOpeningFirstAttempt {
-            disconnectAppEventStream()
-            startAppEventStreamIfAvailable()
         }
     }
 
@@ -855,145 +436,6 @@ final class ServerConnection {
         if let currentServerId {
             LiveActivityManager.shared.removeConnection(currentServerId)
         }
-    }
-
-    /// Single-flight `/server/info` load (`capabilitiesRefresh`): a caller that joins a load in
-    /// flight makes it read once more when it ends and waits for that, and a read that a feature
-    /// switch saved here overtook is not applied. `schedulesVoiceBackendFollowUp` applies to a
-    /// load this call starts.
-    func refreshStreamCapabilities(schedulesVoiceBackendFollowUp: Bool = true) async {
-        guard let apiClient else { return }
-        let generation = streamCapabilitiesGeneration
-        await capabilitiesRefresh.refresh(
-            read: { try await apiClient.serverInfo() },
-            apply: { [weak self] info in
-                guard let self, self.streamCapabilitiesGeneration == generation else { return }
-                // Capabilities are loaded whenever a client is installed (setup reads
-                // /server/info first), so a reload leaves a running app-event stream
-                // alone; foreground recovery restarts a stopped one.
-                self.applyStreamCapabilities(info)
-                if schedulesVoiceBackendFollowUp {
-                    self.scheduleVoiceBackendFollowUpIfNeeded(info.voiceBackends)
-                }
-            },
-            failed: { [weak self] error in
-                guard let self, self.streamCapabilitiesGeneration == generation else { return }
-                // A transient failure keeps the snapshot setup loaded.
-                self.streamCapabilitiesRefreshFailed = true
-
-                var metadata = ClientLog.networkErrorMetadata(error)
-                metadata["hadLoadedCapabilities"] = "true"
-                metadata["capabilityStatus"] = self.requiredSplitStreamCapabilitiesStatusForDiagnostics
-                metadata["transport"] = self.transportPath.rawValue
-                let apiBaseURL = apiClient.baseURL
-                metadata.merge(self.diagnosticEndpointMetadata(apiBaseURL, prefix: "api")) { current, _ in current }
-                ClientLog.warning("Network", "Stream capability refresh failed", metadata: metadata)
-            }
-        )
-    }
-
-    /// A `/server/info` load that starts now, never one joined: a read already out may be
-    /// held by a server that was asleep when it went, and fail only at its timeout.
-    func restartStreamCapabilitiesRefresh() async {
-        capabilitiesRefresh.cancel()
-        await refreshStreamCapabilities()
-    }
-
-    static let voiceBackendFollowUpDelay: Duration = .seconds(2)
-
-    /// `/server/info` never waits for a voice backend probe: a read that finds a backend
-    /// `checking` or `unreachable` may only have started one (1.5 s timeout on the server).
-    /// Read once more after it settles, so a backend that came back shows its features on
-    /// this foreground rather than the next. The follow-up read schedules nothing, so a
-    /// backend that stays down costs one extra request, never a loop.
-    private func scheduleVoiceBackendFollowUpIfNeeded(_ backends: [ServerInfo.VoiceBackend]?) {
-        guard voiceBackendFollowUpTask == nil,
-              backends?.contains(where: { $0.health == .checking || $0.health == .unreachable }) == true
-        else { return }
-        let generation = streamCapabilitiesGeneration
-        let delay = _voiceBackendFollowUpDelayForTesting ?? Self.voiceBackendFollowUpDelay
-        voiceBackendFollowUpTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
-            // A transport reset cancels this task and bumps the generation.
-            guard let self, !Task.isCancelled, self.streamCapabilitiesGeneration == generation else {
-                return
-            }
-            self.voiceBackendFollowUpTask = nil
-            await self.refreshStreamCapabilities(schedulesVoiceBackendFollowUp: false)
-        }
-    }
-
-    func noteServerVersionAfterUpdate(_ version: String) {
-        connectedServerVersion = version
-    }
-
-    /// The Durable Sessions setting as the server stored it. The server applies a save at
-    /// once, so the loaded capabilities follow it until the next `/server/info` read.
-    func noteDurableSessionsAvailable(_ available: Bool) {
-        serverCapabilities?.noteDurableSessions(available)
-    }
-
-    /// A feature switch as the server stored it (Server Settings). The server applies
-    /// a save at once, so the loaded capabilities follow it until the next `/server/info` read.
-    func noteFeature(_ feature: ServerFeature, on: Bool) {
-        capabilitiesRefresh.noteLocalChange()
-        guard var capabilities = serverCapabilities else { return }
-        capabilities.features = (capabilities.features ?? [:]).merging([feature.rawValue: on]) { $1 }
-        serverCapabilities = capabilities
-    }
-
-    private func applyStreamCapabilities(_ info: ServerInfo) {
-        connectedServerVersion = info.version
-        let capabilities = info.appCapabilities
-        let previousRelay = pushRelay
-        let offeredRenderPreview = offersRenderPreview
-        serverCapabilities = capabilities
-        // A server upgraded under a running app: its stream is up, so declare the app now.
-        if !offeredRenderPreview, offersRenderPreview, let currentServerId {
-            RenderPreviewController.shared.streamConnected(serverId: currentServerId)
-        }
-        voiceBackends = info.voiceBackends
-        serverWarnings = info.warnings ?? []
-        dictationStreamUnsupportedByEndpoint = false
-        // Only a server that pushes, and that the user opted in for, gets this device's push
-        // key, once per configuration. Otherwise the app never registers with APNs or the
-        // relay, and never asks for notification permission.
-        if let pushRelay, pushRelay != previousRelay, let apiClient {
-            PushRegistration.shared.serverAdvertisesPush(
-                api: apiClient,
-                serverId: currentServerId,
-                deviceId: credentials?.deviceCredential?.deviceId,
-                relay: pushRelay
-            )
-        }
-        missingRequiredSplitStreamCapabilities = ServerInfo.Capabilities
-            .missingRequiredSplitStreamCapabilities(in: capabilities)
-        streamCapabilitiesRefreshFailed = false
-        streamCapabilitiesLoaded = true
-    }
-
-    /// Close this server's live sockets before iOS suspends the app. Foreground recovery
-    /// reopens the focused stream (`connectStream`), the app-event stream
-    /// (`resumeAppEventStreamIfStopped`) and the plugin screens' stream (`resumePluginScreenStream`).
-    func prepareForBackground() {
-        wsClient?.prepareForBackground()
-        disconnectAppEventStream()
-        PluginScreenStream.existing(for: self)?.prepareForBackground()
-    }
-
-    /// Reopens the plugin screens' stream for the screens still watching, if backgrounding closed it.
-    func resumePluginScreenStream() {
-        PluginScreenStream.existing(for: self)?.resume()
-    }
-
-    /// Reopens the app-event stream when it is not running. Returns whether this call started
-    /// one: its handshake then reads the lists (`refreshAfterAppEventConnection`), so the
-    /// caller has nothing left to refresh.
-    @discardableResult
-    func resumeAppEventStreamIfStopped() -> Bool {
-        guard appEventStreamAvailable, !appEventStreamCoordinator.isRunning else { return false }
-        startAppEventStreamIfAvailable()
-        return appEventStreamTransportState == .connecting
     }
 
     func routeStreamMessage(_ frameEvent: StreamFrameEvent) {
@@ -1181,7 +623,7 @@ final class ServerConnection {
 
     // MARK: - Session Streaming
 
-    private func clearFocusedSessionStreamEndpoint() {
+    func clearFocusedSessionStreamEndpoint() {
         focusedStreamBinder.clearBinding()
         wsClient?.setStreamURL(nil)
     }
@@ -1292,7 +734,7 @@ final class ServerConnection {
         return .milliseconds(100)
     }
 
-    private func prepareFocusedSessionStreamEndpoint(sessionId: String, routeScope: SessionRouteScope) {
+    func prepareFocusedSessionStreamEndpoint(sessionId: String, routeScope: SessionRouteScope) {
         let previousBoundSessionId = focusedStreamBinder.boundSessionId
         if previousBoundSessionId != sessionId {
             recordFocusArbitration(
@@ -1358,7 +800,7 @@ final class ServerConnection {
         }
     }
 
-    private func refreshPreparedFocusedSessionEndpointAfterEndpointChange() {
+    func refreshPreparedFocusedSessionEndpointAfterEndpointChange() {
         guard focusedStreamBinder.isBound,
               let sessionId = focusedStreamBinder.boundSessionId,
               let routeScope = focusedStreamBinder.boundRouteScope else {
@@ -1391,7 +833,7 @@ final class ServerConnection {
         ClientLog.warning("Network", "Session stream unavailable", metadata: metadata)
     }
 
-    private func diagnosticEndpointMetadata(_ url: URL?, prefix: String) -> [String: String] {
+    func diagnosticEndpointMetadata(_ url: URL?, prefix: String) -> [String: String] {
         ClientLog.endpointMetadata(url, prefix: prefix)
     }
 
@@ -2083,115 +1525,6 @@ final class ServerConnection {
         return client
     }
 
-    func startAppEventStreamIfAvailable() {
-        guard appEventStreamAvailable,
-              let selection = endpointSelection,
-              let credentials,
-              let streamURL = makeAppEventStreamURL(selection: selection) else {
-            appEventStreamTransportState = .disconnected
-            return
-        }
-
-        appEventStreamTransportState = .connecting
-
-        #if DEBUG
-        if let startAppEventStreamForTesting = _startAppEventStreamForTesting {
-            startAppEventStreamForTesting(streamURL)
-            return
-        }
-        #endif
-
-        let clientGeneration = route.persistentStreamGeneration
-        let session = httpAuthSession
-        let currentTokenProvider: (@Sendable () async throws -> String)?
-        let refreshTokenProvider: (@Sendable () async throws -> String)?
-        if let session {
-            currentTokenProvider = { try await session.currentAccessToken() }
-            refreshTokenProvider = { try await session.refreshAccessToken() }
-        } else {
-            currentTokenProvider = nil
-            refreshTokenProvider = nil
-        }
-        #if DEBUG
-        let webSocketFactory = _appEventWebSocketFactoryForTesting
-        #else
-        let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
-        #endif
-        let resumePoint: (@MainActor () -> AppEventResumePoint?)?
-        if appEventResumeAvailable {
-            resumePoint = { [weak coordinator = appEventStreamCoordinator] in coordinator?.resumePoint }
-        } else {
-            resumePoint = nil
-        }
-        let client = AppEventStreamClient(
-            url: streamURL,
-            token: credentials.effectiveAccessToken,
-            tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
-            tlsServerName: selection.tlsServerName,
-            transportPath: selection.transportPath,
-            tunnelRoute: route.configuredTunnelRoute,
-            diagnosticRemoteIdentity: nil,
-            leftoverExpiresAtMs: credentials.deviceCredential?.expiresAt,
-            currentTokenProvider: currentTokenProvider,
-            refreshTokenProvider: refreshTokenProvider,
-            authRenewer: .forSession(httpAuthSession, streamRole: "app_event_stream"),
-            resumePoint: resumePoint,
-            reconnectDelay: { [wake = route.wake] in
-                wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
-            },
-            webSocketFactory: webSocketFactory
-        )
-        client.onTransportHealthFailure = { @MainActor [weak self, weak client] failure in
-            guard let self,
-                  let client,
-                  self.appEventStreamCoordinator.isCurrentClient(client) else { return }
-            await self.route.handlePersistentStreamHealthFailure(
-                failure,
-                expectedGeneration: clientGeneration
-            )
-        }
-        appEventStreamCoordinator.start(
-            connection: self,
-            client: client,
-            streamURL: streamURL
-        )
-    }
-
-    func disconnectAppEventStream() {
-        appEventListRepair.streamStopped()
-        appEventStreamConnectedAt = nil
-        appEventStreamCoordinator.disconnect()
-        appEventStreamTransportState = .disconnected
-        // Rows stop updating here; the reconnect's list refresh holds again what still runs.
-        screenAwakeController.reconcileSessionActivity(sessionIds: [], owner: ObjectIdentifier(self))
-    }
-
-    func setAppEventStreamTransportState(_ state: ServerHealth.TransportState) {
-        appEventStreamTransportState = state
-        guard state == .connected else {
-            appEventStreamConnectedAt = nil
-            return
-        }
-
-        appEventStreamConnectedAt = Date()
-        route.wake.serverAnswered()
-        appEventListRepair.streamConnected()
-        // Pushes sent while the stream was down are lost, and a Git screen
-        // restored before the client existed is still waiting. A resumed stream
-        // replays the pushes, but only an Oppi tool's edit sends one: a change
-        // made in a terminal or an editor is read here.
-        if let apiClient { gitStatusStore.refreshTracked(apiClient: apiClient) }
-    }
-
-    private func makeAppEventStreamURL(selection: EndpointSelection) -> URL? {
-        guard var components = URLComponents(url: selection.baseURL, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
-        components.scheme = selection.baseURL.scheme == "https" ? "wss" : "ws"
-        components.path = "/app/events/stream"
-        return components.url
-    }
-
     // MARK: - Reconnect State (used by ServerConnection+Refresh)
 
     /// Reentrancy guard — prevents concurrent `reconnectIfNeeded` calls.
@@ -2344,133 +1677,3 @@ final class ServerConnection {
     }
 #endif
 }
-
-// MARK: - Route host
-
-extension ServerConnection: ServerRouteHost {
-    var hasConnectedPersistentStream: Bool {
-        wsClient?.status == .connected || appEventStreamTransportState == .connected
-    }
-
-    func advanceSendGeneration() {
-        sender.advanceTransportGeneration()
-    }
-
-    func makeCandidateClient(
-        selection: EndpointSelection,
-        credentials: ServerCredentials,
-        availabilityObserver: @escaping APIClientAvailabilityObserver,
-        factory: ServerConnectionAPIClientFactory
-    ) -> APIClient {
-        let client = factory(
-            makeClientEnvironment(
-                selection: selection,
-                credentials: credentials,
-                tlsCertFingerprint: credentials.normalizedTLSCertFingerprint
-            ),
-            availabilityObserver
-        )
-        attachHTTPAuthSession(to: client, credentials: credentials)
-        return client
-    }
-
-    func installRoute(
-        credentials: ServerCredentials,
-        selection: EndpointSelection,
-        apiClient: APIClient,
-        serverInfo: ServerInfo,
-        streamGeneration: UInt64
-    ) {
-        resetTransportState(
-            credentials: credentials,
-            endpointSelection: selection,
-            transportPath: selection.transportPath
-        )
-        installAPIClient(apiClient)
-        applyStreamCapabilities(serverInfo)
-
-        // WebSocket composition is created only after authenticated bootstrap
-        // succeeds and the exact winning API client is installed.
-        #if DEBUG
-        let focusedWebSocketFactory = _focusedWebSocketFactoryForTesting
-        let reconnectDelay = _focusedStreamReconnectDelayForTesting ?? WebSocketRecoveryPolicy.reconnectDelay
-        #else
-        let focusedWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
-        let reconnectDelay = WebSocketRecoveryPolicy.reconnectDelay
-        #endif
-        let wsClient = WebSocketClient(
-            credentials: credentials,
-            preferredEndpoint: selection,
-            diagnosticRole: "focused_session",
-            diagnosticRemoteIdentity: nil,
-            tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
-            tlsServerName: selection.tlsServerName,
-            authSession: httpAuthSession,
-            authRenewer: .forSession(httpAuthSession, streamRole: "focused_session"),
-            tunnelRoute: route.configuredTunnelRoute,
-            reconnectDelay: { [wake = route.wake] in
-                wake.retryDelay(seconds: reconnectDelay($0))
-            },
-            webSocketFactory: focusedWebSocketFactory
-        )
-        wsClient.onTransportHealthFailure = { @MainActor [weak self, weak wsClient] failure in
-            guard let self,
-                  let wsClient,
-                  self.wsClient === wsClient else { return }
-            await self.route.handlePersistentStreamHealthFailure(
-                failure,
-                expectedGeneration: streamGeneration
-            )
-        }
-        wsClient.onPingAnswered = { [weak self, weak wsClient] in
-            guard let self, let wsClient, self.wsClient === wsClient else { return }
-            self.silenceWatchdog.recordPingAnswered()
-        }
-        self.wsClient = wsClient
-        wsClient.setStreamURL(nil)
-        sender.wsClient = wsClient
-        sender.focusedSessionProvider = { [weak self] in
-            self?.focusedSessionStore.focused
-        }
-        if appEventStreamAvailable {
-            startAppEventStreamIfAvailable()
-        }
-    }
-
-    func tearDownForRouteRebuild() -> (sessionId: String, routeScope: SessionRouteScope)? {
-        let focusedTarget = focusedStreamBinder.boundTarget
-        streamConsumptionTask?.cancel()
-        streamConsumptionTask = nil
-        wsClient?.disconnect()
-        wsClient = nil
-        disconnectAppEventStream()
-        installAPIClient(nil)
-        endpointSelection = nil
-        return focusedTarget
-    }
-
-    func rebindAfterRouteRebuild(_ focusedTarget: (sessionId: String, routeScope: SessionRouteScope)?) {
-        if let focusedTarget {
-            prepareFocusedSessionStreamEndpoint(sessionId: focusedTarget.sessionId, routeScope: focusedTarget.routeScope)
-            connectStream()
-        }
-        if appEventStreamAvailable { startAppEventStreamIfAvailable() }
-    }
-
-    func tearDownAfterTerminalFailure() {
-        sender.advanceTransportGeneration()
-        disconnectStream()
-        disconnectAppEventStream()
-        installAPIClient(nil)
-        wsClient = nil
-        endpointSelection = nil
-    }
-
-    func refreshListsAfterRouteRecovery() async {
-        await refreshWorkspaceAndSessionLists(force: true, retryAfterJoinedFailure: true)
-    }
-}
-
-/// One attached device-key session, compared by identity: its callbacks count
-/// only while it is still the one attached (`ServerConnection.authSessionAttachment`).
-private final class AuthSessionAttachment: Sendable {}

@@ -110,6 +110,7 @@ extension ConnectionAvailability {
     /// its way is reconnecting, anything else is a server that is not there.
     var unavailableTitle: String {
         switch self {
+        case .connected: String(localized: "Connected")
         case .reconnecting: String(localized: "Reconnecting to the server…")
         case .waking(let serverName): Self.wakingTitle(serverName: serverName)
         case .offline: String(localized: "Server is offline")
