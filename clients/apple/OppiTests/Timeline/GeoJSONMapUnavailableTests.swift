@@ -28,8 +28,8 @@ struct GeoJSONMapUnavailableTests {
     {"type":"Feature","properties":{"name":"Kapiʻolani Park loop"},"geometry":{"type":"LineString","coordinates":[]}}
     """
 
-    private static func load(_ text: String, path: String = "map.geojson") -> GeoJSONMapModel.Contents {
-        GeoJSONMapModel.load(GeoJSONViewerPlan.resolved(path: path, text: text))
+    private static func load(_ text: String) -> GeoJSONMapModel.Contents {
+        GeoJSONMapModel.load(GeoJSONViewerPlan.parsing(text, as: .geojson))
     }
 
     @Test func emptyLineStringSaysThereIsNoMapInsteadOfADecoderError() {

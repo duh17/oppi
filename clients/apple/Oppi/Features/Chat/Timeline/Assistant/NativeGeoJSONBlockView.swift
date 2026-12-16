@@ -461,7 +461,11 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     @discardableResult
     private func openMapPreview() -> Bool {
         guard let code = currentCode, isShowingMap else { return false }
-        let content = FullScreenCodeContent.document(.geoJSON(text: code, filePath: file?.embed.sourcePath == nil ? file?.embed.filePath : nil))
+        let content = FullScreenCodeContent.document(.geoJSON(
+            text: code,
+            filePath: file?.embed.sourcePath == nil ? file?.embed.filePath : nil,
+            kind: currentKind
+        ))
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
             content,
             from: self,

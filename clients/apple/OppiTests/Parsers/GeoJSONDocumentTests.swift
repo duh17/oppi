@@ -86,12 +86,10 @@ struct GeoJSONDocumentTests {
                 content: #"{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]}}"#
             ) == .json
         )
-        #expect(GeoJSONViewerPlan.opening(path: "package.json", text: #"{"name":"oppi"}"#) == nil)
-        #expect(GeoJSONViewerPlan.opening(path: "notes.txt", text: rainierPoint) == nil)
     }
 
     @Test func invalidJSONSurfacesAFailureReasonInsteadOfABlankMap() {
-        let plan = GeoJSONViewerPlan.resolved(path: "broken.geojson", text: "{not json")
+        let plan = GeoJSONViewerPlan.parsing("{not json", as: .geojson)
         #expect(plan.kind == .geojson)
         #expect(plan.source == "{not json")
         #expect(plan.geoJSONData == nil)
@@ -99,9 +97,9 @@ struct GeoJSONDocumentTests {
     }
 
     @Test func invalidTopologySurfacesAFailureReason() {
-        let plan = GeoJSONViewerPlan.resolved(
-            path: "broken.topojson",
-            text: #"{"type":"FeatureCollection","features":[]}"#
+        let plan = GeoJSONViewerPlan.parsing(
+            #"{"type":"FeatureCollection","features":[]}"#,
+            as: .topojson
         )
         #expect(plan.kind == .topojson)
         #expect(plan.geoJSONData == nil)
@@ -182,9 +180,7 @@ struct GeoJSONDocumentTests {
     }
 
     @Test func viewerPlanConvertsTopoJSONForTheMapDecoder() throws {
-        let plan = try #require(
-            GeoJSONViewerPlan.opening(path: "pair.topojson", text: sharedArcTopology)
-        )
+        let plan = GeoJSONViewerPlan.parsing(sharedArcTopology, as: .topojson)
         #expect(plan.kind == .topojson)
         #expect(plan.failureReason == nil)
         let data = try #require(plan.geoJSONData)
@@ -299,7 +295,7 @@ struct GeoJSONDocumentTests {
         {"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[4,0],[4,4],[0,4],[0,0]],[[1,1],[1,3],[3,3],[3,1],[1,1]]]}}]}
         """
         let loaded = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(path: "donut.geojson", text: geoJSON)
+            GeoJSONViewerPlan.parsing(geoJSON, as: .geojson)
         )
         #expect(loaded.failureReason == nil)
         let polygon = try #require(loaded.overlays.first?.overlay as? MKPolygon)
@@ -311,7 +307,7 @@ struct GeoJSONDocumentTests {
         {"type":"Topology","objects":{"sphere":{"type":"Sphere"}},"arcs":[]}
         """
         let loaded = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(path: "sphere.topojson", text: topology)
+            GeoJSONViewerPlan.parsing(topology, as: .topojson)
         )
         #expect(loaded.annotations.isEmpty)
         #expect(loaded.overlays.isEmpty)
@@ -320,7 +316,7 @@ struct GeoJSONDocumentTests {
 
     @Test func mapDecoderLoadsAPointAndRejectsEmptyGeometry() {
         let loaded = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(path: "rainier.geojson", text: rainierPoint)
+            GeoJSONViewerPlan.parsing(rainierPoint, as: .geojson)
         )
         #expect(loaded.failureReason == nil)
         #expect(loaded.annotations.count == 1)
@@ -328,9 +324,9 @@ struct GeoJSONDocumentTests {
         #expect(abs((loaded.annotations.first?.coordinate.latitude ?? 0) - 46.8523) < 0.0001)
 
         let empty = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "empty.geojson",
-                text: #"{"type":"FeatureCollection","features":[]}"#
+            GeoJSONViewerPlan.parsing(
+                #"{"type":"FeatureCollection","features":[]}"#,
+                as: .geojson
             )
         )
         #expect(empty.annotations.isEmpty)
@@ -343,11 +339,11 @@ struct GeoJSONDocumentTests {
         let topo = FullScreenCodeContent.fromText(sharedArcTopology, filePath: "pair.topojson")
         let json = FullScreenCodeContent.fromText(#"{"name":"oppi"}"#, filePath: "package.json")
 
-        guard case .document(.geoJSON(let geoText, let geoPath)) = geo else {
+        guard case .document(.geoJSON(let geoText, let geoPath, .geojson)) = geo else {
             Issue.record("GeoJSON still has no map plan, got \(geo)")
             return
         }
-        guard case .document(.geoJSON(let topoText, let topoPath)) = topo else {
+        guard case .document(.geoJSON(let topoText, let topoPath, .topojson)) = topo else {
             Issue.record("TopoJSON still has no map plan, got \(topo)")
             return
         }

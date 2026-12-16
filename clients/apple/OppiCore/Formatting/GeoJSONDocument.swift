@@ -13,14 +13,6 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
             }
         }
 
-        init?(path: String, content: String? = nil) {
-            switch FileKind.detect(from: path, content: content) {
-            case .geojson: self = .geojson
-            case .topojson: self = .topojson
-            default: return nil
-            }
-        }
-
         init?(fileKind: FileKind) {
             switch fileKind {
             case .geojson: self = .geojson
@@ -36,39 +28,8 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
     let geoJSONData: Data?
     let failureReason: String?
 
-    static func opening(
-        path: String,
-        text: String
-    ) -> GeoJSONViewerPlan? {
-        guard let kind = Kind(path: path, content: text) else { return nil }
-        return parsing(text, as: kind)
-    }
-
-    static func opening(
-        fileKind: FileKind,
-        path: String?,
-        text: String
-    ) -> GeoJSONViewerPlan? {
-        if let path, let plan = opening(path: path, text: text) {
-            return plan
-        }
-        guard let kind = Kind(fileKind: fileKind) else { return nil }
-        return parsing(text, as: kind)
-    }
-
-    static func resolved(path: String?, text: String) -> GeoJSONViewerPlan {
-        if let plan = opening(
-            fileKind: FileKind.detect(from: path, content: text),
-            path: path,
-            text: text
-        ) {
-            return plan
-        }
-        // `opening` takes every geojson and topojson path, so a path that reaches here is neither.
-        return parsing(text, as: .geojson)
-    }
-
-    /// `text` read as `kind`, whatever its path says.
+    /// `text` read as `kind`. The caller knows the kind: from the file's
+    /// `FileKind` (extension or JSON sniff) or from the fence's language.
     static func parsing(_ text: String, as kind: Kind) -> GeoJSONViewerPlan {
         switch kind {
         case .geojson:

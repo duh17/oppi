@@ -66,9 +66,9 @@ struct GeoJSONMapPerfBench {
         }
     }
 
-    private static let onePoint = GeoJSONViewerPlan.resolved(
-        path: "point.geojson",
-        text: #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"title":"Start"},"geometry":{"type":"Point","coordinates":[-122.33,47.68]}}]}"#
+    private static let onePoint = GeoJSONViewerPlan.parsing(
+        #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"title":"Start"},"geometry":{"type":"Point","coordinates":[-122.33,47.68]}}]}"#,
+        as: .geojson
     )
 
     @Test
@@ -118,7 +118,7 @@ struct GeoJSONMapPerfBench {
     }
 
     private static func plan(_ segments: Int) -> GeoJSONViewerPlan {
-        GeoJSONViewerPlan.resolved(path: "route.geojson", text: document(segments: segments))
+        GeoJSONViewerPlan.parsing(document(segments: segments), as: .geojson)
     }
 
     private static func us(_ nanoseconds: Double) -> String {

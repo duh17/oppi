@@ -167,7 +167,7 @@ struct ReaderBarAvailabilityTests {
     /// A map and a rendered diagram ignore reader preferences, so they have no
     /// Viewing Options; both still show their Source.
     @Test func aMapAndADiagramHaveNoViewingOptions() {
-        #expect(available(.document(.geoJSON(text: "{}", filePath: "map.geojson"))) == [.copy, .share, .sourceToggle])
+        #expect(available(.document(.geoJSON(text: "{}", filePath: "map.geojson", kind: .geojson))) == [.copy, .share, .sourceToggle])
         #expect(available(.document(.delimitedTable(text: "a,b", filePath: "t.csv"))) == [
             .copy, .share, .sourceToggle, .viewingOptions,
         ])
@@ -201,7 +201,7 @@ struct ReaderBarAvailabilityTests {
             .terminal(content: "$ make\n", command: "make", trace: nil, sidecarSource: nil),
             .thinking(content: "Hmm", trace: nil),
             .document(.delimitedTable(text: "a,b", filePath: "t.csv")),
-            .document(.geoJSON(text: "{}", filePath: "map.geojson")),
+            .document(.geoJSON(text: "{}", filePath: "map.geojson", kind: .geojson)),
         ]
         samples += diffs.map { .diff($0) }
         for content in samples {

@@ -149,15 +149,15 @@ struct GeoJSONSimpleStyleTests {
     @Test func segmentsThatMeetAndMatchJoinIntoOneOverlay() throws {
         // A route a converter splits into segments: same colour, shared vertices.
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "split.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"stroke":"#ff0000","stroke-width":6},"geometry":{"type":"LineString","coordinates":[[0,0],[0,1]]}},
                   {"type":"Feature","properties":{"stroke":"#ff0000","stroke-width":6},"geometry":{"type":"LineString","coordinates":[[0,1],[0,2]]}},
                   {"type":"Feature","properties":{"stroke":"#ff0000","stroke-width":6},"geometry":{"type":"LineString","coordinates":[[0,2],[0,3]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 1)
@@ -170,15 +170,15 @@ struct GeoJSONSimpleStyleTests {
 
     @Test func segmentsOfDifferentColoursOrWidthsStayApart() throws {
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "split.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"stroke":"#ff0000"},"geometry":{"type":"LineString","coordinates":[[0,0],[0,1]]}},
                   {"type":"Feature","properties":{"stroke":"#00ff00"},"geometry":{"type":"LineString","coordinates":[[0,1],[0,2]]}},
                   {"type":"Feature","properties":{"stroke":"#00ff00","stroke-width":8},"geometry":{"type":"LineString","coordinates":[[0,2],[0,3]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 3)
@@ -188,15 +188,15 @@ struct GeoJSONSimpleStyleTests {
         // The park is drawn after the track, so it is a layer above it; a line
         // after the park is above that.
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "layers.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"stroke":"#ff0000"},"geometry":{"type":"LineString","coordinates":[[0,0],[0,1]]}},
                   {"type":"Feature","properties":{"fill":"#00ff00"},"geometry":{"type":"Polygon","coordinates":[[[1,0],[1,1],[2,1],[2,0],[1,0]]]}},
                   {"type":"Feature","properties":{"stroke":"#ff0000"},"geometry":{"type":"LineString","coordinates":[[0,1],[0,2]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 3)
@@ -209,14 +209,14 @@ struct GeoJSONSimpleStyleTests {
         // Joining these would draw a line across the map that the document never
         // named: a gap is a gap.
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "apart.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"stroke":"#ff0000"},"geometry":{"type":"LineString","coordinates":[[0,0],[0,1]]}},
                   {"type":"Feature","properties":{"stroke":"#ff0000"},"geometry":{"type":"LineString","coordinates":[[0,5],[0,6]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 2)
@@ -224,13 +224,13 @@ struct GeoJSONSimpleStyleTests {
 
     @Test func aFeaturesPropertiesReachItsMarkerAndItsCallout() throws {
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "waypoints.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[{"type":"Feature","properties":\
                 {"title":"Aid station","description":"Water and gels","marker-color":"#ff8800",\
                 "marker-symbol":"water","marker-size":"large"},"geometry":{"type":"Point","coordinates":[-121.7,46.8]}}]}
-                """
+                """,
+                as: .geojson
             )
         )
         let annotation = try #require(contents.annotations.first as? GeoJSONMapAnnotation)
@@ -243,14 +243,14 @@ struct GeoJSONSimpleStyleTests {
 
     @Test func eachFeatureKeepsItsOwnStyleInDocumentOrder() throws {
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "route.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"stroke":"#ff0000","stroke-width":6},"geometry":{"type":"LineString","coordinates":[[0,0],[0,1]]}},
                   {"type":"Feature","properties":{"stroke":"#00ff00","stroke-width":2},"geometry":{"type":"LineString","coordinates":[[0,1],[1,1]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 2)
@@ -275,14 +275,14 @@ struct GeoJSONSimpleStyleTests {
 
     @Test func aPolygonFillsInItsOwnColourAndAnUnstyledOneInTheThemes() throws {
         let contents = GeoJSONMapModel.load(
-            GeoJSONViewerPlan.resolved(
-                path: "areas.geojson",
-                text: """
+            GeoJSONViewerPlan.parsing(
+                """
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"fill":"#3366ff","fill-opacity":0.4},"geometry":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}},
                   {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[2,2],[2,3],[3,3],[3,2],[2,2]]]}}
                 ]}
-                """
+                """,
+                as: .geojson
             )
         )
         #expect(contents.overlays.count == 2)
@@ -345,7 +345,7 @@ struct GeoJSONMapMarkerTests {
         let text = """
         {"type":"FeatureCollection","features":[{"type":"Feature","properties":\(propertiesJSON),"geometry":{"type":"Point","coordinates":[-122.3380,47.6830]}}]}
         """
-        let map = GeoJSONMapView(plan: GeoJSONViewerPlan.resolved(path: "waypoint.geojson", text: text))
+        let map = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(text, as: .geojson))
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 220))
         window.addSubview(map)
         map.frame = window.bounds
@@ -399,7 +399,7 @@ struct GeoJSONMapMarkerTests {
 @Suite("GeoJSON map preview fixtures")
 struct GeoJSONMapPreviewFixtureTests {
     private func load(_ text: String) -> GeoJSONMapModel.Contents {
-        GeoJSONMapModel.load(GeoJSONViewerPlan.resolved(path: "preview.geojson", text: text))
+        GeoJSONMapModel.load(GeoJSONViewerPlan.parsing(text, as: .geojson))
     }
 
     @Test func theStyledPageDrawsATwoThousandSegmentTrackAParkAndFourMarkers() {

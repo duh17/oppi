@@ -87,7 +87,7 @@ struct MarkdownExportChartTests {
     }
 
     private static var mapPlan: GeoJSONViewerPlan {
-        GeoJSONViewerPlan.resolved(path: "inline.geojson", text: mapFence)
+        GeoJSONViewerPlan.parsing(mapFence, as: .geojson)
     }
 
     /// The size an export prepares a map for: its content width, and the height a

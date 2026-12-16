@@ -1335,28 +1335,28 @@ struct ToolPresentationBuilderTests {
         #expect(modeName(readPlaces.expandedContent) == "geoJSON")
         #expect(modeName(writePlaces.expandedContent) == "geoJSON")
 
-        guard case .document(.geoJSON(let readParkText, let readParkPath)) = readPark.expandedContent else {
+        guard case .document(.geoJSON(let readParkText, let readParkPath, .geojson)) = readPark.expandedContent else {
             Issue.record("Expected read park.geojson map")
             return
         }
         #expect(readParkText == park)
         #expect(readParkPath == "park.geojson")
 
-        guard case .document(.geoJSON(let writeParkText, let writeParkPath)) = writePark.expandedContent else {
+        guard case .document(.geoJSON(let writeParkText, let writeParkPath, .geojson)) = writePark.expandedContent else {
             Issue.record("Expected write park.geojson map")
             return
         }
         #expect(writeParkText == park)
         #expect(writeParkPath == "park.geojson")
 
-        guard case .document(.geoJSON(let readPlacesText, let readPlacesPath)) = readPlaces.expandedContent else {
+        guard case .document(.geoJSON(let readPlacesText, let readPlacesPath, .geojson)) = readPlaces.expandedContent else {
             Issue.record("Expected sniffed places.json FeatureCollection map")
             return
         }
         #expect(readPlacesText == places)
         #expect(readPlacesPath == "places.json")
 
-        guard case .document(.geoJSON(let writePlacesText, let writePlacesPath)) = writePlaces.expandedContent else {
+        guard case .document(.geoJSON(let writePlacesText, let writePlacesPath, .geojson)) = writePlaces.expandedContent else {
             Issue.record("Expected write places.json FeatureCollection map")
             return
         }

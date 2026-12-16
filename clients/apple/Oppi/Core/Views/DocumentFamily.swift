@@ -17,7 +17,9 @@ import UIKit
 /// per-fence lifecycles.
 enum DocumentFamily: Equatable {
     case delimitedTable(text: String, filePath: String?)
-    case geoJSON(text: String, filePath: String?)
+    /// `kind` comes from whoever knows it (the file's `FileKind`, a fence's
+    /// language), never from `filePath`: a fence or a source embed has none.
+    case geoJSON(text: String, filePath: String?, kind: GeoJSONViewerPlan.Kind)
 
     /// The family that renders `fileKind`, or nil when it is not a document
     /// format.
@@ -25,23 +27,22 @@ enum DocumentFamily: Equatable {
         switch fileKind {
         case .csv, .tsv:
             self = .delimitedTable(text: text, filePath: filePath)
-        case .geojson, .topojson:
-            self = .geoJSON(text: text, filePath: filePath)
         default:
-            return nil
+            guard let kind = GeoJSONViewerPlan.Kind(fileKind: fileKind) else { return nil }
+            self = .geoJSON(text: text, filePath: filePath, kind: kind)
         }
     }
 
     var text: String {
         switch self {
-        case .delimitedTable(let text, _), .geoJSON(let text, _):
+        case .delimitedTable(let text, _), .geoJSON(let text, _, _):
             return text
         }
     }
 
     var filePath: String? {
         switch self {
-        case .delimitedTable(_, let filePath), .geoJSON(_, let filePath):
+        case .delimitedTable(_, let filePath), .geoJSON(_, let filePath, _):
             return filePath
         }
     }
@@ -80,7 +81,7 @@ enum DocumentFamily: Equatable {
         switch self {
         case .delimitedTable(let text, let filePath):
             return .plainText(content: text, filePath: filePath)
-        case .geoJSON(let text, let filePath):
+        case .geoJSON(let text, let filePath, _):
             return .code(content: text, language: "json", filePath: filePath, startLine: 1)
         }
     }
@@ -107,7 +108,7 @@ enum DocumentFamily: Equatable {
     func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
         switch self {
         case .delimitedTable(let text, _): return .plainText(text, fileName: fileName)
-        case .geoJSON(let text, _): return .json(text, fileName: fileName)
+        case .geoJSON(let text, _, _): return .json(text, fileName: fileName)
         }
     }
 
@@ -129,8 +130,8 @@ enum DocumentFamily: Equatable {
             view.accessibilityIdentifier = "chat.timeline.row.\(itemID).delimitedTable"
             return view
 
-        case .geoJSON(let text, let filePath):
-            let plan = GeoJSONViewerPlan.resolved(path: filePath, text: text)
+        case .geoJSON(let text, _, let kind):
+            let plan = GeoJSONViewerPlan.parsing(text, as: kind)
             if let map = existing as? GeoJSONMapView, map.displays(plan) {
                 return nil
             }
@@ -159,10 +160,8 @@ enum DocumentFamily: Equatable {
             view.accessibilityIdentifier = "full-screen.delimited-table.body"
             return view
 
-        case .geoJSON(let text, let filePath):
-            let view = GeoJSONMapView(
-                plan: GeoJSONViewerPlan.resolved(path: filePath, text: text)
-            )
+        case .geoJSON(let text, _, let kind):
+            let view = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(text, as: kind))
             view.applyReaderPreferences(readerPreferences)
             view.accessibilityIdentifier = "full-screen.geojson.body"
             return view

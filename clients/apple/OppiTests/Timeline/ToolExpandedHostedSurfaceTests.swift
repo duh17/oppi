@@ -223,16 +223,16 @@ struct ToolExpandedHostedSurfaceTests {
         #expect(table.superview == nil)
         #expect(surface.container.subviews.count == 1)
 
-        #expect(surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson")))
+        #expect(surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson", kind: .geojson)))
         #expect(surface.contentView is GeoJSONMapView)
         #expect(surface.container.subviews.count == 1, "A new kind replaces the old view")
-        #expect(!surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson")))
+        #expect(!surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson", kind: .geojson)))
     }
 
     @Test func retiringDropsContentAndLeavesTheExpandedLayout() throws {
         let harness = HostedSurfaceHarness()
         let surface = harness.surface
-        surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson"))
+        surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson", kind: .geojson))
         harness.activate()
         #expect(surface.isActive)
         #expect(!surface.container.isHidden)
@@ -244,7 +244,7 @@ struct ToolExpandedHostedSurfaceTests {
         #expect(surface.contentView == nil)
         #expect(map.superview == nil)
 
-        #expect(surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson")), "A retired surface mounts a fresh view")
+        #expect(surface.installDocument(itemID: "row", family: .geoJSON(text: Self.point, filePath: "p.geojson", kind: .geojson)), "A retired surface mounts a fresh view")
         #expect(surface.contentView !== map)
     }
 
@@ -300,7 +300,7 @@ struct ToolExpandedHostedSurfaceTests {
         {"type":"Feature","properties":{"name":"Rainier"},"geometry":{"type":"Point","coordinates":[-121.7603,46.8523]}}
         """
         return makeTimelineToolConfiguration(
-            expandedContent: .document(.geoJSON(text: geoJSON, filePath: "rainier.geojson")),
+            expandedContent: .document(.geoJSON(text: geoJSON, filePath: "rainier.geojson", kind: .geojson)),
             copyOutputText: geoJSON,
             toolNamePrefix: "read",
             isExpanded: true

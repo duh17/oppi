@@ -169,7 +169,7 @@ struct ToolTimelineRowViewportPolicyTests {
             ),
             PolicyCase(
                 name: "geojson map",
-                content: .document(.geoJSON(text: "{}", filePath: "park.geojson")),
+                content: .document(.geoJSON(text: "{}", filePath: "park.geojson", kind: .geojson)),
                 toolNamePrefix: "read",
                 expectedSurface: .hostedView,
                 expectedMode: .text,

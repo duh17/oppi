@@ -16,8 +16,8 @@ struct DocumentFamilyTests {
     @Test func onlyDocumentFileTypesClassifyAsFamilies() {
         #expect(DocumentFamily(fileKind: .csv, text: "a", filePath: "a.csv") == .delimitedTable(text: "a", filePath: "a.csv"))
         #expect(DocumentFamily(fileKind: .tsv, text: "a", filePath: "a.tsv") == .delimitedTable(text: "a", filePath: "a.tsv"))
-        #expect(DocumentFamily(fileKind: .geojson, text: "{}", filePath: nil) == .geoJSON(text: "{}", filePath: nil))
-        #expect(DocumentFamily(fileKind: .topojson, text: "{}", filePath: "t.topojson") == .geoJSON(text: "{}", filePath: "t.topojson"))
+        #expect(DocumentFamily(fileKind: .geojson, text: "{}", filePath: nil) == .geoJSON(text: "{}", filePath: nil, kind: .geojson))
+        #expect(DocumentFamily(fileKind: .topojson, text: "{}", filePath: "t.topojson") == .geoJSON(text: "{}", filePath: "t.topojson", kind: .topojson))
         #expect(DocumentFamily(fileKind: .json, text: "{}", filePath: "a.json") == nil)
         #expect(DocumentFamily(fileKind: .markdown, text: "#", filePath: "a.md") == nil)
         #expect(DocumentFamily(fileKind: .plain, text: "a,b", filePath: "a.txt") == nil)
@@ -49,7 +49,7 @@ struct DocumentFamilyTests {
     }
 
     @Test func mapReaderTogglesBetweenMapAndJSONSource() throws {
-        let family = DocumentFamily.geoJSON(text: Self.point, filePath: "rainier.geojson")
+        let family = DocumentFamily.geoJSON(text: Self.point, filePath: "rainier.geojson", kind: .geojson)
         let controller = makeController(family)
 
         #expect(controller.installedBodyViewForTesting is GeoJSONMapView)
@@ -71,9 +71,42 @@ struct DocumentFamilyTests {
         #expect(controller.installedBodyViewForTesting is GeoJSONMapView)
     }
 
+    /// A fence has no path to tell TopoJSON from GeoJSON, so the reader must
+    /// take the kind the block drew with.
+    @Test func topoJSONFenceOpensFullScreenAsTopoJSON() async throws {
+        let topology = """
+        {"type":"Topology","objects":{"peak":{"type":"Point","coordinates":[-121.7603,46.8523]}},"arcs":[]}
+        """
+        let host = UIViewController()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let block = NativeGeoJSONBlockView()
+        host.view.addSubview(block)
+        block.applyAsMap(code: topology, kind: .topojson, palette: ThemeRuntimeState.currentPalette())
+        host.view.layoutIfNeeded()
+
+        #expect(block.accessibilityActivate())
+        let opened = await waitForTimelineCondition(timeoutMs: 1_400) { @MainActor in
+            host.presentedViewController is FullScreenCodeViewController
+        }
+        #expect(opened)
+        let reader = try #require(host.presentedViewController as? FullScreenCodeViewController)
+        reader.loadViewIfNeeded()
+        reader.view.layoutIfNeeded()
+        let map = try #require(reader.installedBodyViewForTesting as? GeoJSONMapView)
+        let plan = GeoJSONViewerPlan.parsing(topology, as: .topojson)
+        #expect(plan.kind == .topojson)
+        #expect(plan.geoJSONData != nil)
+        #expect(map.displays(plan))
+        #expect(!map.isUnavailable)
+    }
+
     @Test func toggleTitlesNameTheRenderedSide() {
         let table = DocumentFamily.delimitedTable(text: Self.csv, filePath: nil)
-        let map = DocumentFamily.geoJSON(text: Self.point, filePath: nil)
+        let map = DocumentFamily.geoJSON(text: Self.point, filePath: nil, kind: .geojson)
         #expect(table.sourceToggleTitle(showingSource: false) == String(localized: "Source"))
         #expect(table.sourceToggleTitle(showingSource: true) == String(localized: "Table"))
         #expect(map.sourceToggleTitle(showingSource: false) == String(localized: "Source"))
@@ -91,7 +124,7 @@ struct DocumentFamilyTests {
         #expect(csvText == Self.csv)
         #expect(csvName == "rides.csv")
 
-        let map = makeController(.geoJSON(text: Self.point, filePath: "rainier.geojson"))
+        let map = makeController(.geoJSON(text: Self.point, filePath: "rainier.geojson", kind: .geojson))
         guard case .json(let mapText, let mapName)? = map.shareableContentForTesting else {
             Issue.record("A map should export as JSON")
             return
@@ -122,7 +155,7 @@ struct DocumentFamilyTests {
         let csv = "date,route\n2026-09-01,Lake\n2026-09-02,Ship\n"
         let rows: [(family: DocumentFamily, mounted: (UIView) -> UIView?)] = [
             (.delimitedTable(text: csv, filePath: "rides.csv"), { timelineFirstView(ofType: DelimitedTableRenderView.self, in: $0) }),
-            (.geoJSON(text: Self.point, filePath: "rainier.geojson"), { timelineFirstView(ofType: GeoJSONMapView.self, in: $0) }),
+            (.geoJSON(text: Self.point, filePath: "rainier.geojson", kind: .geojson), { timelineFirstView(ofType: GeoJSONMapView.self, in: $0) }),
         ]
         for item in rows {
             let row = ToolTimelineRowContentView(configuration: makeTimelineToolConfiguration(
