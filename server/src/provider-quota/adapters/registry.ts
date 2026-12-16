@@ -1,4 +1,5 @@
 import type { ProviderQuotaAdapter } from "../types.js";
+import { antigravityProviderQuotaAdapter } from "./antigravity.js";
 import { codexProviderQuotaAdapter } from "./codex.js";
 import { openAIProviderQuotaAdapter } from "./openai.js";
 import { openCodeGoProviderQuotaAdapter } from "./opencode-go.js";
@@ -19,9 +20,11 @@ export const defaultProviderQuotaAdapters: readonly ProviderQuotaAdapter[] = [
   openAIProviderQuotaAdapter,
   openCodeGoProviderQuotaAdapter,
   xaiProviderQuotaAdapter,
+  antigravityProviderQuotaAdapter,
 ];
 
 export {
+  antigravityProviderQuotaAdapter,
   codexProviderQuotaAdapter,
   openAIProviderQuotaAdapter,
   openCodeGoProviderQuotaAdapter,

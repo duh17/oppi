@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { extensionQuotaAdapter, parseExtensionQuota } from "../src/provider-quota/extension.js";
 
 import {
   defaultProviderQuotaAdapters,
+  fetchAntigravityProviderQuota,
   fetchCodexProviderQuota,
   fetchOpenAIProviderQuota,
   fetchOpenCodeGoProviderQuota,
@@ -189,6 +191,203 @@ describe("extension-provided quotas", () => {
       error: "Custom quota fetch failed: Extension quota request failed or returned invalid data",
     });
     expect(result.providers[1]).toMatchObject({ providerId: "healthy", authenticated: true });
+  });
+});
+
+const AGY_USAGE_FIXTURE = readFileSync(
+  new URL("./fixtures/provider-quota/agy-usage.json", import.meta.url),
+  "utf8",
+);
+
+/** Unit tests using the default registry should not spawn a real `agy` binary. */
+function missingAgy(): (file: string, args: readonly string[]) => Promise<string> {
+  return vi.fn(async () => {
+    throw Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
+  });
+}
+
+describe("fetchAntigravityProviderQuota", () => {
+  it("maps the captured agy usage output into per-group 5-hour and weekly windows", async () => {
+    const execFileImpl = vi.fn(async () => AGY_USAGE_FIXTURE);
+
+    const result = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl,
+      now: () => 777,
+    });
+
+    expect(execFileImpl).toHaveBeenCalledWith("agy", ["usage", "--json"]);
+    expect(result).toMatchObject({
+      providerId: "antigravity",
+      displayName: "Antigravity",
+      authenticated: true,
+      planType: null,
+      credits: null,
+      prepaidBalanceCents: null,
+      fetchedAt: 777,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.windows).toHaveLength(3);
+    expect(result.windows.map((window) => window.key)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-weekly",
+    ]);
+
+    const gemini5h = result.windows.find((window) => window.key === "gemini-5h");
+    expect(gemini5h).toMatchObject({
+      shortLabel: "Gemini 5h",
+      title: "Gemini: 5-hour limit",
+      usedPercent: expect.closeTo(100 - 0.9190655946731567 * 100, 5),
+      remainingPercent: expect.closeTo(0.9190655946731567 * 100, 5),
+      limitWindowSeconds: 18_000,
+      resetAt: Math.floor(Date.parse("2026-12-16T20:39:43Z") / 1000),
+      includeWeekdayInReset: false,
+    });
+    expect(gemini5h?.pacing?.source).toBe("snapshot");
+
+    const geminiWeekly = result.windows.find((window) => window.key === "gemini-weekly");
+    expect(geminiWeekly).toMatchObject({
+      shortLabel: "Gemini 7d",
+      title: "Gemini: weekly limit",
+      remainingPercent: expect.closeTo(0.13604573905467987 * 100, 5),
+      limitWindowSeconds: 604_800,
+      resetAt: Math.floor(Date.parse("2026-12-16T22:05:36Z") / 1000),
+      includeWeekdayInReset: true,
+    });
+
+    expect(result.windows.find((window) => window.key === "3p-weekly")).toMatchObject({
+      shortLabel: "Claude and GPT 7d",
+      title: "Claude and GPT: weekly limit",
+      usedPercent: 100,
+      remainingPercent: 0,
+      limitWindowSeconds: 604_800,
+      resetAt: Math.floor(Date.parse("2026-12-17T07:44:59Z") / 1000),
+      includeWeekdayInReset: true,
+    });
+  });
+
+  it("returns unauthenticated when agy is not on PATH", async () => {
+    const missing = Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
+    const result = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl: vi.fn(async () => {
+        throw missing;
+      }),
+      now: () => 778,
+    });
+
+    expect(result).toEqual({
+      providerId: "antigravity",
+      displayName: "Antigravity",
+      authenticated: false,
+      planType: null,
+      windows: [],
+      credits: null,
+      prepaidBalanceCents: null,
+      fetchedAt: 778,
+    });
+  });
+
+  it("runs the binary from OPPI_AGY_BIN when set", async () => {
+    const previous = process.env.OPPI_AGY_BIN;
+    process.env.OPPI_AGY_BIN = " /opt/antigravity/agy ";
+    try {
+      const execFileImpl = vi.fn(async () => AGY_USAGE_FIXTURE);
+      const result = await fetchAntigravityProviderQuota({
+        modelRuntime: { getAuth: vi.fn() },
+        readCredential: vi.fn(() => undefined),
+        execFileImpl,
+        now: () => 782,
+      });
+      expect(execFileImpl).toHaveBeenCalledWith("/opt/antigravity/agy", ["usage", "--json"]);
+      expect(result.authenticated).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.OPPI_AGY_BIN;
+      else process.env.OPPI_AGY_BIN = previous;
+    }
+  });
+
+  it("skips buckets without a remaining fraction and reports invalid payloads", async () => {
+    const partial = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl: vi.fn(async () =>
+        JSON.stringify({
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    { id: "gemini-weekly", window: "weekly" },
+                    { window: "weekly", remaining_fraction: 0.25 },
+                    {
+                      id: "gemini-5h",
+                      window: "5h",
+                      remaining_fraction: 0.5,
+                      reset_time: "1970-01-01T00:00:00Z",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      ),
+      now: () => 779,
+    });
+    expect(partial.error).toBeUndefined();
+    expect(partial.windows).toHaveLength(1);
+    expect(partial.windows[0]).toMatchObject({
+      key: "gemini-5h",
+      remainingPercent: 50,
+      resetAt: null,
+    });
+
+    const invalid = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl: vi.fn(async () => "not json"),
+      now: () => 780,
+    });
+    expect(invalid.authenticated).toBe(true);
+    expect(invalid.windows).toEqual([]);
+    expect(invalid.error).toBe("Antigravity quota fetch failed: invalid response payload.");
+
+    const notSuccess = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl: vi.fn(async () =>
+        JSON.stringify({
+          status: "OK",
+          command: { name: "usage", data: { groups: [] } },
+        }),
+      ),
+      now: () => 783,
+    });
+    expect(notSuccess.authenticated).toBe(true);
+    expect(notSuccess.windows).toEqual([]);
+    expect(notSuccess.error).toBe("Antigravity quota fetch failed: invalid response payload.");
+  });
+
+  it("surfaces a failed agy command as a structured error", async () => {
+    const result = await fetchAntigravityProviderQuota({
+      modelRuntime: { getAuth: vi.fn() },
+      readCredential: vi.fn(() => undefined),
+      execFileImpl: vi.fn(async () => {
+        throw new Error("agy usage exited with code 1");
+      }),
+      now: () => 781,
+    });
+
+    expect(result.authenticated).toBe(true);
+    expect(result.windows).toEqual([]);
+    expect(result.error).toBe("Antigravity quota fetch failed: agy usage exited with code 1");
   });
 });
 
@@ -1333,6 +1532,7 @@ describe("fetchProviderQuotas", () => {
       },
       readCredential,
       fetchImpl,
+      execFileImpl: missingAgy(),
       now: () => 50,
     });
 
@@ -1342,6 +1542,7 @@ describe("fetchProviderQuotas", () => {
       "openai",
       "opencode-go",
       "xai",
+      "antigravity",
     ]);
     expect(result.providers[0]?.windows).toHaveLength(2);
     expect(result.providers[1]).toMatchObject({
@@ -1399,6 +1600,7 @@ describe("fetchProviderQuotas", () => {
       modelRuntime: { getAuth } as never,
       readCredential,
       fetchImpl: fetchImpl as never,
+      execFileImpl: missingAgy(),
       now: () => 60,
     });
 
@@ -1476,6 +1678,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
       now: () => NOW_MS,
       openaiUseCodexPlan: options.useCodexPlan,
       adapters: options.adapters,
+      execFileImpl: missingAgy(),
     });
     return { result, getAuth, fetchImpl };
   }
@@ -1516,6 +1719,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
       "openai",
       "opencode-go",
       "xai",
+      "antigravity",
     ]);
     const [legacy, official] = status.providers;
     // Legacy adapter identity and behavior are unchanged.
@@ -1613,6 +1817,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
       modelRuntime: { getAuth: vi.fn(async () => ({ auth: { apiKey: LEGACY_TOKEN } })) } as never,
       readCredential,
       fetchImpl: fetchImpl as never,
+      execFileImpl: missingAgy(),
       now: () => NOW_MS,
       openaiUseCodexPlan: true,
     });
@@ -1635,6 +1840,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
         modelRuntime: { getAuth: vi.fn() } as never,
         readCredential: (providerId) => bothSignedIn[providerId as keyof Creds] as never,
         fetchImpl: vi.fn() as never,
+        execFileImpl: missingAgy(),
         now: () => NOW_MS,
         openaiUseCodexPlan: true,
         cache: {

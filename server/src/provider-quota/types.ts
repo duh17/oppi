@@ -73,6 +73,8 @@ export interface FetchProviderQuotasOptions {
   modelRuntime: QuotaModelRuntime;
   readCredential?: (providerId: string) => Credential | undefined;
   fetchImpl?: FetchLike;
+  /** Runs a local quota CLI (the Antigravity adapter); tests override it instead of spawning. */
+  execFileImpl?: (file: string, args: readonly string[]) => Promise<string>;
   now?: () => number;
   /** Override the built-in adapter list (tests / future extension). */
   adapters?: readonly ProviderQuotaAdapter[];
