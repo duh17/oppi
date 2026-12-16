@@ -20,6 +20,10 @@ import {
   CONVERSATION_STREAM_SNAPSHOT_FILE,
   serializeConversationStreamFixture,
 } from "./conversation-stream-fixtures.js";
+import {
+  buildConversationStreamGolden,
+  CONVERSATION_STREAM_GOLDEN_FILE,
+} from "./conversation-stream-golden.js";
 
 const messages = buildCanonicalServerMessages();
 const expectedSnapshot = serializeProtocolFixture(SERVER_MESSAGES_FIXTURE_DESCRIPTION, messages);
@@ -98,6 +102,14 @@ describe("protocol snapshots", () => {
         serializeConversationStreamFixture(),
         tracked,
       ),
+    ).not.toThrow();
+  });
+
+  it("matches the committed conversation stream golden byte-for-byte", async () => {
+    const tracked = readFileSync(CONVERSATION_STREAM_GOLDEN_FILE, "utf-8");
+    const generated = await buildConversationStreamGolden();
+    expect(() =>
+      assertProtocolFixtureBytes("conversation-stream-golden.json", generated, tracked),
     ).not.toThrow();
   });
 

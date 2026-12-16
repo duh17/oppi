@@ -712,6 +712,20 @@ class ConversationRoom implements DocPresenter {
   }
 }
 
+/** Clock and timer source for frame pacing (`Date.now` and `setTimeout` by default). */
+export type ConversationStreamClock = {
+  now: () => number;
+  setTimer: (fn: () => void, ms: number) => () => void;
+};
+
+const SYSTEM_CLOCK: ConversationStreamClock = {
+  now: () => Date.now(),
+  setTimer: (fn, ms) => {
+    const handle = setTimeout(fn, ms);
+    return () => clearTimeout(handle);
+  },
+};
+
 /** One socket's view of a room: what it has sent, and when it may send again. */
 export class ConversationStreamSubscription {
   private sentHead = 0;
@@ -726,7 +740,7 @@ export class ConversationStreamSubscription {
    */
   private sentFloor = 0;
   private sentDocs = new Map<string, JsonObject>();
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private timer: (() => void) | undefined;
   private lastSentAt = 0;
   private disposed = false;
 
@@ -739,6 +753,7 @@ export class ConversationStreamSubscription {
     private readonly mode: ConversationStreamMode = "full",
     /** `attach.previewBytes`: cut finished tool output in snapshots and resume updates. */
     private readonly previewBytes?: number,
+    private readonly clock: ConversationStreamClock = SYSTEM_CLOCK,
   ) {
     this.docs = mode === "live" ? LIVE_DOCS : CONVERSATION_CLIENT_DOCS;
   }
@@ -773,9 +788,9 @@ export class ConversationStreamSubscription {
 
   notify(): void {
     if (this.disposed || this.timer) return;
-    const wait = Math.max(0, this.lastSentAt + CONVERSATION_FRAME_INTERVAL_MS - Date.now());
+    const wait = Math.max(0, this.lastSentAt + CONVERSATION_FRAME_INTERVAL_MS - this.clock.now());
     // Even a zero wait yields, so commits published in the same turn share a frame.
-    this.timer = setTimeout(() => {
+    this.timer = this.clock.setTimer(() => {
       this.timer = undefined;
       if (!this.disposed) this.flush(false);
     }, wait);
@@ -784,7 +799,7 @@ export class ConversationStreamSubscription {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    clearTimeout(this.timer);
+    this.timer?.();
     this.timer = undefined;
     this.room.leave(this);
   }
@@ -797,7 +812,7 @@ export class ConversationStreamSubscription {
   }
 
   private emit(frame: ConversationStreamServerMessage): void {
-    this.lastSentAt = Date.now();
+    this.lastSentAt = this.clock.now();
     this.send(frame);
   }
 
@@ -962,6 +977,8 @@ export async function attachConversationStream(options: {
   afterEntryId?: number;
   /** `attach.previewBytes`: cut finished tool output in the first frame (`previewToolOutput`). */
   previewBytes?: number;
+  /** Clock and timer source for frame pacing (`Date.now` and `setTimeout` by default). */
+  clock?: ConversationStreamClock;
   send: SendFrame;
   /** The room failed after this subscription started; re-attach from `cursor` to resume. */
   onLost?: () => void;
@@ -986,6 +1003,7 @@ export async function attachConversationStream(options: {
       options.onLost,
       options.mode,
       options.previewBytes,
+      options.clock,
     );
     room.join(subscription);
     try {

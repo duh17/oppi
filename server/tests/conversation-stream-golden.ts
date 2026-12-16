@@ -3,6 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+  type AssistantMessageEventStream,
+  type Provider,
+} from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   fauxAssistantMessage,
@@ -24,8 +30,10 @@ import { DurableInputCards } from "../src/durable-ui.js";
 import { agentMessageEntry } from "../plugins/subagents/agent-message.js";
 import { userInputEntry, withPromptContext } from "../src/prompt-context.js";
 import {
+  CONVERSATION_FRAME_INTERVAL_MS,
   attachConversationStream,
   readOlderConversationEntries,
+  type ConversationStreamClock,
 } from "../src/durable-conversation-stream.js";
 import { readDurableTrace } from "../src/durable-history.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
@@ -47,11 +55,75 @@ const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const INTERRUPTED = Array.from({ length: 60 }, (_, index) => `partial${index}`).join(" ");
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** Stand-ins for the run's temp folder and for every clock time the run produced. */
 const GOLDEN_DIR = "/tmp/oppi-conversation-golden";
 const GOLDEN_TIME = 1_800_000_000_000;
+
+/**
+ * Yields past every queued microtask (SQLite reads, commit observers, presentation passes).
+ * Determinism relies on presentation passes finishing within one `setImmediate`, which holds
+ * because `node:sqlite` reads are synchronous; async file I/O in a presentation pass would make
+ * frames timing-dependent again.
+ */
+const drainMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * Virtual clock shared by `Harness` (`partialIntervalMs`, `outputIntervalMs`, `persistWithinMs`)
+ * and `ConversationStreamSubscription` (`CONVERSATION_FRAME_INTERVAL_MS`). Timers fire only when
+ * `advance()` steps time forward, removing wall-clock races from frame batching and partial flushes.
+ */
+class DeterministicClock implements ConversationStreamClock {
+  private current: number;
+  private nextId = 1;
+  private readonly timers = new Map<number, { due: number; fn: () => void }>();
+
+  constructor(start: number) {
+    this.current = start;
+  }
+
+  now = (): number => this.current;
+
+  setTimer = (fn: () => void, ms: number): (() => void) => {
+    const id = this.nextId++;
+    this.timers.set(id, { due: this.current + Math.max(0, ms), fn });
+    return () => {
+      this.timers.delete(id);
+    };
+  };
+
+  async advance(ms: number): Promise<void> {
+    await drainMicrotasks();
+    const target = this.current + ms;
+    for (;;) {
+      let earliestId: number | undefined;
+      let earliest: { due: number; fn: () => void } | undefined;
+      for (const [id, timer] of this.timers) {
+        if (timer.due > target) continue;
+        if (
+          !earliest ||
+          timer.due < earliest.due ||
+          (timer.due === earliest.due && id < earliestId!)
+        ) {
+          earliest = timer;
+          earliestId = id;
+        }
+      }
+      if (!earliest || earliestId === undefined) break;
+      this.timers.delete(earliestId);
+      this.current = earliest.due;
+      earliest.fn();
+      await drainMicrotasks();
+    }
+    this.current = target;
+  }
+}
+
+function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
+  if (!signal || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
 
 /**
  * Rewrites the temp folder to `GOLDEN_DIR` and each `timestamp` or card `at` taken during the run
@@ -61,32 +133,41 @@ const GOLDEN_TIME = 1_800_000_000_000;
 function pinRunValues(
   value: unknown,
   dir: string,
-  start: number,
-  end: number,
+  ranges: ReadonlyArray<readonly [number, number]>,
   key?: string,
 ): unknown {
   if (key === "timestamp" || key === "at") {
-    if (typeof value === "number" && value >= start && value <= end) return GOLDEN_TIME;
+    if (typeof value === "number" && ranges.some(([lo, hi]) => value >= lo && value <= hi))
+      return GOLDEN_TIME;
     if (typeof value === "string") {
       const ms = Date.parse(value);
-      if (ms >= start && ms <= end) return new Date(GOLDEN_TIME).toISOString();
+      if (ranges.some(([lo, hi]) => ms >= lo && ms <= hi))
+        return new Date(GOLDEN_TIME).toISOString();
     }
   }
   if (typeof value === "string") return value.split(dir).join(GOLDEN_DIR);
-  if (Array.isArray(value)) return value.map((item) => pinRunValues(item, dir, start, end));
+  if (Array.isArray(value)) return value.map((item) => pinRunValues(item, dir, ranges));
   if (value && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value).map(([name, inner]) => [
         name,
-        pinRunValues(inner, dir, start, end, name),
+        pinRunValues(inner, dir, ranges, name),
       ]),
     );
   }
   return value;
 }
 
+type StreamScript = (
+  outer: AssistantMessageEventStream,
+  message: AssistantMessage,
+  signal: AbortSignal | undefined,
+) => Promise<void>;
+
 export async function buildConversationStreamGolden(): Promise<string> {
   const start = Date.now();
+  const clock = new DeterministicClock(GOLDEN_TIME);
+  const flushFrames = () => clock.advance(CONVERSATION_FRAME_INTERVAL_MS);
   const dir = mkdtempSync(join(tmpdir(), "oppi-conversation-golden-"));
   const models = await ModelRuntime.create({
     authPath: join(dir, "auth.json"),
@@ -94,9 +175,185 @@ export async function buildConversationStreamGolden(): Promise<string> {
     modelsStorePath: join(dir, "models-cache.json"),
     refreshOnCreate: false,
   });
-  // Slow enough that streamed text reaches clients as several append frames.
-  const faux = fauxProvider({ tokensPerSecond: 120, tokenSize: { min: 4, max: 4 } });
-  models.registerNativeProvider(faux.provider);
+
+  // Instant faux provider for deterministic usage/cache accounting; the wrapper below paces
+  // streaming deltas and frame flushes against `clock` instead of wall-clock timers.
+  const faux = fauxProvider();
+  let callIndex = 0;
+  let resolveInterruptedPartial!: () => void;
+  const interruptedPartialFlushed = new Promise<void>((resolve) => {
+    resolveInterruptedPartial = resolve;
+  });
+
+  const scripts = new Map<number, StreamScript>([
+    // Turn 1: flush two live frames (initial partial + text append op) before the tool call lands.
+    [
+      1,
+      async (outer, message) => {
+        const partial: AssistantMessage = { ...message, content: [], stopReason: "pending" };
+        outer.push({ type: "start", partial: structuredClone(partial) });
+
+        const thinking = message.content[0];
+        if (thinking?.type !== "thinking") throw new Error("expected thinking block in call 1");
+        partial.content = [...partial.content, { type: "thinking", thinking: "" }];
+        outer.push({ type: "thinking_start", contentIndex: 0, partial: structuredClone(partial) });
+        partial.content[0] = { type: "thinking", thinking: thinking.thinking };
+        outer.push({
+          type: "thinking_delta",
+          contentIndex: 0,
+          delta: thinking.thinking,
+          partial: structuredClone(partial),
+        });
+        outer.push({
+          type: "thinking_end",
+          contentIndex: 0,
+          content: thinking.thinking,
+          partial: structuredClone(partial),
+        });
+
+        const text = message.content[1];
+        if (text?.type !== "text") throw new Error("expected text block in call 1");
+        const firstChunk = text.text.slice(0, 16);
+        const restChunk = text.text.slice(16);
+        partial.content = [...partial.content, { type: "text", text: "" }];
+        outer.push({ type: "text_start", contentIndex: 1, partial: structuredClone(partial) });
+        partial.content[1] = { type: "text", text: firstChunk };
+        outer.push({
+          type: "text_delta",
+          contentIndex: 1,
+          delta: firstChunk,
+          partial: structuredClone(partial),
+        });
+        await flushFrames();
+
+        partial.content[1] = { type: "text", text: text.text };
+        outer.push({
+          type: "text_delta",
+          contentIndex: 1,
+          delta: restChunk,
+          partial: structuredClone(partial),
+        });
+        await flushFrames();
+        outer.push({
+          type: "text_end",
+          contentIndex: 1,
+          content: text.text,
+          partial: structuredClone(partial),
+        });
+
+        const toolCall = message.content[2];
+        if (toolCall?.type !== "toolCall") throw new Error("expected toolCall block in call 1");
+        partial.content = [
+          ...partial.content,
+          { type: "toolCall", id: toolCall.id, name: toolCall.name, arguments: {} },
+        ];
+        outer.push({ type: "toolcall_start", contentIndex: 2, partial: structuredClone(partial) });
+        partial.content[2] = toolCall;
+        outer.push({
+          type: "toolcall_end",
+          contentIndex: 2,
+          toolCall,
+          partial: structuredClone(partial),
+        });
+
+        outer.push({ type: "done", reason: "toolUse", message });
+        outer.end(message);
+      },
+    ],
+    // Turn 10 (interrupted): flush a deterministic partial onto `pi.live`, then hold until close aborts.
+    [
+      11,
+      async (outer, message, signal) => {
+        const partial: AssistantMessage = { ...message, content: [], stopReason: "pending" };
+        outer.push({ type: "start", partial: structuredClone(partial) });
+        const text = message.content[0];
+        if (text?.type !== "text") throw new Error("expected text block in interrupted call");
+        const chunk = text.text.slice(0, 32);
+        partial.content = [{ type: "text", text: "" }];
+        outer.push({ type: "text_start", contentIndex: 0, partial: structuredClone(partial) });
+        partial.content[0] = { type: "text", text: chunk };
+        outer.push({
+          type: "text_delta",
+          contentIndex: 0,
+          delta: chunk,
+          partial: structuredClone(partial),
+        });
+        await flushFrames();
+        resolveInterruptedPartial();
+        await waitForAbort(signal);
+        const aborted: AssistantMessage = {
+          ...structuredClone(partial),
+          stopReason: "aborted",
+          errorMessage: "Request was aborted",
+          timestamp: clock.now(),
+        };
+        outer.push({ type: "error", reason: "aborted", error: aborted });
+        outer.end(aborted);
+      },
+    ],
+  ]);
+
+  const gateStream = (
+    inner: AssistantMessageEventStream,
+    signal: AbortSignal | undefined,
+  ): AssistantMessageEventStream => {
+    const outer = createAssistantMessageEventStream();
+    const index = ++callIndex;
+    void (async () => {
+      try {
+        const message = await inner.result();
+        // Flush commits queued before this model call (user/system, tool results, compactions).
+        await flushFrames();
+        const script = scripts.get(index);
+        if (script) {
+          await script(outer, message, signal);
+          return;
+        }
+        outer.push({
+          type: "start",
+          partial: { ...message, content: [], stopReason: "pending" },
+        });
+        if (message.stopReason === "error" || message.stopReason === "aborted") {
+          outer.push({ type: "error", reason: message.stopReason, error: message });
+          outer.end(message);
+          return;
+        }
+        outer.push({
+          type: "done",
+          reason: message.stopReason as "stop" | "length" | "toolUse",
+          message,
+        });
+        outer.end(message);
+      } catch (error) {
+        const failed = fauxAssistantMessage([], {
+          stopReason: "error",
+          errorMessage: error instanceof Error ? error.message : String(error),
+          timestamp: clock.now(),
+        });
+        outer.push({ type: "error", reason: "error", error: failed });
+        outer.end(failed);
+      }
+    })();
+    return outer;
+  };
+
+  const gatedProvider: Provider = {
+    ...faux.provider,
+    stream(model, transcriptContext, options) {
+      return gateStream(
+        faux.provider.stream(model, transcriptContext, options),
+        options?.signal,
+      );
+    },
+    streamSimple(model, transcriptContext, options) {
+      return gateStream(
+        faux.provider.streamSimple(model, transcriptContext, options),
+        options?.signal,
+      );
+    },
+  };
+
+  models.registerNativeProvider(gatedProvider);
   await models.setRuntimeApiKey("faux", "test-only-faux-credential");
   await models.refresh({ allowNetwork: false });
   const registry = createRegistry();
@@ -108,6 +365,8 @@ export async function buildConversationStreamGolden(): Promise<string> {
         models,
         registry,
         env: () => new NodeExecutionEnv({ cwd: dir }),
+        now: clock.now,
+        setTimer: clock.setTimer,
         // Manual compaction keeps only the newest turn, so older history exists to page.
         settings: {
           compaction: {
@@ -154,18 +413,18 @@ export async function buildConversationStreamGolden(): Promise<string> {
         conversationId: id,
         renderers,
         media,
+        clock,
         ...(afterEntryId !== undefined ? { afterEntryId } : {}),
         send: (frame) => {
           record(frame);
           hold(frame);
         },
       });
-    const settle = () => wait(300);
     const turn = async (content: SubmissionDraft) => {
       const submission = await conversation.submit(content, context);
       await submission.wait(context);
       await conversation.waitForIdle(context);
-      await settle();
+      await flushFrames();
     };
 
     let subscription = await attach();
@@ -226,7 +485,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
         },
       });
     }, context);
-    await settle();
+    await flushFrames();
 
     // An extension-generated input: card metadata first, then the input it names.
     const report = "build ok\nexit 0";
@@ -266,7 +525,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
     // card in the stream and the trace alike.
     await conversation.reset("Notes: the child changed 3 files; next, the rename.", context);
     await conversation.waitForIdle(context);
-    await settle();
+    await flushFrames();
 
     // A user input with places from panes, placed as `oppi.user-input`: the context block
     // before `textOffset` is for the model only; the entry keeps the places and quotes, without anchors.
@@ -297,7 +556,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
     // A real compaction: the summary request is the next faux answer.
     await conversation.compact(undefined, context);
     await conversation.waitForIdle(context);
-    await settle();
+    await flushFrames();
 
     // A restart mid-answer: the retried attempt's partial must never show.
     const interrupted = await conversation.submit(
@@ -305,18 +564,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
       context,
     );
     void interrupted.wait(context).catch(() => undefined);
-    const streamed = frames.length;
-    for (let tries = 0; tries < 200; tries += 1) {
-      const live = frames
-        .slice(streamed)
-        .some(
-          (frame) =>
-            frame.type === "update" &&
-            JSON.stringify(frame.docs?.["pi.live"] ?? []).includes("partial1"),
-        );
-      if (live) break;
-      await wait(25);
-    }
+    await interruptedPartialFlushed;
     await harness.close(context);
     subscription.dispose();
     faux.setResponses([fauxAssistantMessage("A complete answer after the restart.")]);
@@ -325,7 +573,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
     subscription = await attach(Math.max(...held));
     harness.resume();
     await conversation.waitForIdle(context);
-    await settle();
+    await flushFrames();
 
     // Page the history the compaction left out, as a client scrolling up does.
     for (;;) {
@@ -351,8 +599,10 @@ export async function buildConversationStreamGolden(): Promise<string> {
     const recorded = pinRunValues(
       { frames, trace: JSON.parse(JSON.stringify(trace)) as unknown },
       dir,
-      start,
-      Date.now(),
+      [
+        [start, Date.now()],
+        [GOLDEN_TIME, clock.now()],
+      ],
     );
     return `${JSON.stringify(
       {

@@ -108,12 +108,31 @@
                 },
                 {
                   "type": "text",
-                  "text": ""
+                  "text": "Listing the file"
                 }
               ],
               "timestamp": 1800000000000,
               "stopReason": "pending"
             }
+          ]
+        ]
+      }
+    },
+    {
+      "type": "update",
+      "conversationId": 2,
+      "docs": {
+        "pi.live": [
+          [
+            "a",
+            [
+              "generation",
+              "message",
+              "content",
+              1,
+              "text"
+            ],
+            "s."
           ]
         ]
       }
@@ -1678,6 +1697,59 @@
     {
       "type": "update",
       "conversationId": 2,
+      "docs": {
+        "pi.live": [
+          [
+            "d",
+            [
+              "generation",
+              "message"
+            ]
+          ]
+        ],
+        "pi.usage": [
+          [
+            "s",
+            [
+              "models",
+              "faux/faux-1",
+              "output"
+            ],
+            256
+          ],
+          [
+            "s",
+            [
+              "models",
+              "faux/faux-1",
+              "cacheRead"
+            ],
+            6856
+          ],
+          [
+            "s",
+            [
+              "models",
+              "faux/faux-1",
+              "cacheWrite"
+            ],
+            1071
+          ],
+          [
+            "s",
+            [
+              "models",
+              "faux/faux-1",
+              "totalTokens"
+            ],
+            8647
+          ]
+        ]
+      }
+    },
+    {
+      "type": "update",
+      "conversationId": 2,
       "entries": [
         {
           "id": 58,
@@ -1730,15 +1802,6 @@
               "cacheRead"
             ],
             7607
-          ],
-          [
-            "s",
-            [
-              "models",
-              "faux/faux-1",
-              "cacheWrite"
-            ],
-            1071
           ],
           [
             "s",
