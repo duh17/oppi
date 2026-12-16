@@ -1,7 +1,8 @@
 /**
  * Where the checker reads what the app draws by: the native subset (`protocol/vega-lite-subset.json`),
  * the live document grammar (`protocol/live-documents.json`) and the Vega engine the app ships,
- * found through the bundled-library manifest (`protocol/libraries.json`). A build carries copies
+ * found through the bundled-library manifest (`protocol/libraries.json`), and the format table
+ * (`protocol/formats.json`) file serving reads too (`src/formats.ts`). A build carries copies
  * in `<build>/view-check/` (`scripts/copy-view-check.mjs`), so the installed package checks
  * without a checkout; source runs (tsx, vitest) read the checkout's own files.
  */
@@ -27,6 +28,10 @@ export const SUBSET_PATH = fromBundle
 export const LIVE_DOCUMENTS_PATH = fromBundle
   ? join(bundled, "live-documents.json")
   : join(checkout, "protocol", "live-documents.json");
+
+export const FORMATS_PATH = fromBundle
+  ? join(bundled, "formats.json")
+  : join(checkout, "protocol", "formats.json");
 
 /** `protocol/libraries.json`: the libraries the app bundles, with each file's hash and size. */
 export interface LibraryManifest {

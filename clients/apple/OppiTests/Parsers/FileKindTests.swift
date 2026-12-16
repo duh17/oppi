@@ -32,9 +32,8 @@ struct FileKindTests {
         }
     }
 
-    /// The document renderers and text formats the server's media contract
-    /// (`protocol/file-kinds.json`, below) does not list, in any case and
-    /// under any directory.
+    /// The document renderers and text formats the phone opens as text
+    /// (`protocol/formats.json`, below), in any case and under any directory.
     @Test(arguments: [
         ("README.md", FileKind.markdown),
         ("docs/guide.mdx", .markdown),
@@ -185,22 +184,29 @@ struct FilePreviewCategoryTests {
 
 @Suite("File kind table")
 struct FileKindTableTests {
-    /// `protocol/file-kinds.json`, the extensions the server must serve as the same kind
-    /// (`server/tests/file-kinds-contract.test.ts` holds the other half).
-    @Test func everyExtensionTheServerContractListsOpensAsThatKind() throws {
-        let fixture = try JSONDecoder().decode(
-            [String: [String]].self,
-            from: ProtocolFixtures.data("file-kinds.json")
-        )
-        let categories: [String: FilePreviewCategory] = [
-            "image": .image, "audio": .audio, "video": .video, "pdf": .pdf, "model3d": .model3D, "book": .book,
+    /// `protocol/formats.json`: every extension the phone opens as something other
+    /// than text, the server serves as the same kind (its `sizeClass`), so the phone
+    /// fetches it with the right cap (`server/tests/formats.test.ts` holds the
+    /// server to each row's content type and class).
+    @Test func everyExtensionThePhoneOpensAsMediaIsServedAsThatKind() throws {
+        struct Formats: Decodable {
+            struct Row: Decodable { let extensions: [String]; let appKind: String?; let sizeClass: String? }
+            let formats: [Row]
+        }
+        let table = try JSONDecoder().decode(Formats.self, from: ProtocolFixtures.data("formats.json"))
+        let sizeClasses: [FilePreviewCategory: String] = [
+            .image: "image", .audio: "audio", .video: "video", .pdf: "pdf", .model3D: "model3d", .book: "book",
         ]
-        #expect(Set(fixture.keys) == Set(categories.keys))
-        for (name, extensions) in fixture {
-            for ext in extensions {
-                #expect(FileKind.detect(from: "file.\(ext)").previewCategory == categories[name], "\(ext)")
+        var opened: Set<FilePreviewCategory> = []
+        for row in table.formats where row.appKind != nil {
+            for ext in row.extensions {
+                let category = FileKind.detect(from: "file.\(ext)").previewCategory
+                guard let sizeClass = sizeClasses[category] else { continue }
+                opened.insert(category)
+                #expect(row.sizeClass == sizeClass, "\(ext)")
             }
         }
+        #expect(opened == Set(sizeClasses.keys))
     }
 
     @Test func onlyHTMLAndSVGLoadAsWebStrings() {

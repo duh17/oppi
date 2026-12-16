@@ -4,88 +4,42 @@ import Foundation
 /// the MIME type the media players and image decoders are told, and whether
 /// the viewer paints it by loading its text into a web view.
 ///
-/// Extensions not listed here are source code (`SyntaxLanguage.detect`) or
-/// plain text. `FileKind.detect` is the entry point for a path; the lookups
-/// below serve callers that hold only an extension.
+/// The rows are generated from `protocol/formats.json`, which the server's
+/// file serving reads too (`FormatTable.generated.swift`, written by
+/// `clients/apple/scripts/generate-format-table.ts`). Extensions not listed
+/// are source code (`SyntaxLanguage.detect`) or plain text. `FileKind.detect`
+/// is the entry point for a path; the lookups below serve callers that hold
+/// only an extension.
 enum FileKindTable {
     struct Row: Sendable {
+        let id: FormatID
         let extensions: [String]
         let kind: FileKind
-        /// What a player or decoder is told when it has only the extension.
+        let family: FormatFamily
+        /// What a player or decoder is told when it has only the extension
+        /// (`appMime`). Rows the app opens as text may carry one for players
+        /// (AIFF); Reality files carry one because they are not
+        /// `public.3d-content`, so Share names them by it.
         let mimeType: String?
         /// The viewer loads the file's text into a web view (HTML and SVG).
         let rendersAsWebString: Bool
 
-        init(_ extensions: [String], _ kind: FileKind, mimeType: String? = nil, rendersAsWebString: Bool = false) {
+        init(
+            _ id: FormatID,
+            _ extensions: [String],
+            _ kind: FileKind,
+            family: FormatFamily,
+            mimeType: String? = nil,
+            rendersAsWebString: Bool = false
+        ) {
+            self.id = id
             self.extensions = extensions
             self.kind = kind
+            self.family = family
             self.mimeType = mimeType
             self.rendersAsWebString = rendersAsWebString
         }
     }
-
-    static let rows: [Row] = [
-        // Document renderers
-        Row(["tex", "latex"], .latex),
-        Row(["org"], .orgMode),
-        Row(["mmd", "mermaid"], .mermaid),
-        Row(["dot", "gv"], .graphviz),
-        Row(["md", "mdx", "markdown"], .markdown),
-        Row(["html", "htm"], .html, rendersAsWebString: true),
-        Row(["csv"], .csv),
-        Row(["tsv"], .tsv),
-        Row(["geojson"], .geojson),
-        Row(["topojson"], .topojson),
-
-        // Images
-        Row(["jpg", "jpeg"], .image, mimeType: "image/jpeg"),
-        Row(["png"], .image, mimeType: "image/png"),
-        Row(["gif"], .image, mimeType: "image/gif"),
-        Row(["webp"], .image, mimeType: "image/webp"),
-        Row(["ico"], .image, mimeType: "image/x-icon"),
-        Row(["bmp"], .image, mimeType: "image/bmp"),
-        Row(["tif", "tiff"], .image, mimeType: "image/tiff"),
-        Row(["heic"], .image, mimeType: "image/heic"),
-        Row(["heif"], .image, mimeType: "image/heif"),
-        Row(["svg"], .image, mimeType: "image/svg+xml", rendersAsWebString: true),
-
-        // Audio
-        Row(["wav"], .audio, mimeType: "audio/wav"),
-        Row(["mp3"], .audio, mimeType: "audio/mpeg"),
-        Row(["m4a", "m4b", "aac"], .audio, mimeType: "audio/mp4"),
-        Row(["flac"], .audio, mimeType: "audio/flac"),
-        Row(["ogg"], .audio, mimeType: "audio/ogg"),
-        Row(["opus"], .audio, mimeType: "audio/opus"),
-        Row(["caf"], .audio, mimeType: "audio/x-caf"),
-        // Audio the app can tell a player about but does not open as audio.
-        Row(["aif", "aiff", "aifc"], .plain, mimeType: "audio/aiff"),
-        Row(["oga"], .plain, mimeType: "audio/ogg"),
-
-        // Video
-        Row(["mp4", "m4v"], .video, mimeType: "video/mp4"),
-        Row(["mov"], .video, mimeType: "video/quicktime"),
-        Row(["webm"], .video, mimeType: "video/webm"),
-        Row(["avi"], .video, mimeType: "video/x-msvideo"),
-
-        // Documents and scenes the phone renders itself
-        Row(["pdf"], .pdf),
-        Row(["usdz"], .usdz),
-        Row(["usd", "usda", "usdc"], .usd),
-        // Not a `public.3d-content` type, so Share names it by its MIME type.
-        Row(["reality"], .reality, mimeType: "model/vnd.reality"),
-        Row(["stl"], .stl),
-        Row(["obj"], .obj),
-        Row(["ply"], .ply),
-        Row(["abc"], .alembic),
-        Row(["epub"], .book),
-
-        // Binary
-        Row(["bin", "gz", "zip", "tar", "bz2", "xz", "7z", "rar",
-             "dmg", "iso", "img",
-             "car", "nib", "mobileprovision", "p12", "cer",
-             "dylib", "so", "a", "o", "exe", "dll",
-             "woff", "woff2", "ttf", "otf", "eot"], .binary),
-    ]
 
     private static let rowsByExtension: [String: Row] = {
         var table: [String: Row] = [:]

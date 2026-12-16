@@ -23,7 +23,6 @@ struct VegaLiteSpecTests {
             let selectionTypes, selectionEncodings, selectionEvents, selectionBindings: [String]
             struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows, engineRows: Int }
             let limits: Limits
-            let linkedLanguages: [String]
             let reasons: [String: String]
         }
         let table = try JSONDecoder().decode(Table.self, from: ProtocolFixtures.data("vega-lite-subset.json"))
@@ -61,8 +60,15 @@ struct VegaLiteSpecTests {
         #expect(table.limits.jsonBytes == VegaLiteBudget.jsonBytes)
         #expect(table.limits.parsedRows == VegaLiteBudget.parsedRows)
         #expect(table.limits.engineRows == VegaEngine.maxRows)
-        // The fences and embedded files that draw as linked tables and maps.
-        #expect(Set(table.linkedLanguages) == Set(MarkdownDataKind.allCases.map(\.rawValue)))
+        // The fences and embedded files that draw as linked tables and maps:
+        // the `linked` rows of the format table, which `oppi render` reads too.
+        struct Formats: Decodable {
+            struct Row: Decodable { let linked: Bool?; let fences: [String]? }
+            let formats: [Row]
+        }
+        let formats = try JSONDecoder().decode(Formats.self, from: ProtocolFixtures.data("formats.json"))
+        let linkedLanguages = formats.formats.filter { $0.linked == true }.flatMap { $0.fences ?? [] }
+        #expect(Set(linkedLanguages) == Set(MarkdownDataKind.allCases.map(\.rawValue)))
         // The checker prints these templates too: an agent reads the card's reason from it.
         #expect(table.reasons == VegaLiteReason.templates)
 

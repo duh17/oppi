@@ -1,3 +1,5 @@
+import { FORMAT_TABLE } from "./formats.js";
+
 const HLS_CONTENT_TYPES = new Set(["application/vnd.apple.mpegurl", "application/x-mpegurl"]);
 
 export const MAX_BROWSE_IMAGE_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -16,94 +18,6 @@ export const MAX_BROWSE_BOOK_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
 export const MAX_WORKSPACE_FILE_EDIT_BYTES = 1_048_576; // 1 MiB
 
 const TEXT_PLAIN = "text/plain; charset=utf-8";
-
-/** Extensions served as plain text. One row of `FILE_KINDS` below. */
-const TEXT_EXTENSIONS = [
-  ".txt",
-  ".md",
-  ".markdown",
-  ".org",
-  ".rst",
-  ".adoc",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".jsonl",
-  ".json5",
-  ".html",
-  ".htm",
-  ".css",
-  ".scss",
-  ".sass",
-  ".less",
-  ".py",
-  ".pyi",
-  ".rs",
-  ".go",
-  ".swift",
-  ".java",
-  ".kt",
-  ".kts",
-  ".scala",
-  ".c",
-  ".cpp",
-  ".cc",
-  ".cxx",
-  ".h",
-  ".hpp",
-  ".hxx",
-  ".rb",
-  ".php",
-  ".lua",
-  ".pl",
-  ".pm",
-  ".r",
-  ".sh",
-  ".bash",
-  ".zsh",
-  ".fish",
-  ".ps1",
-  ".yml",
-  ".yaml",
-  ".toml",
-  ".ini",
-  ".cfg",
-  ".conf",
-  ".xml",
-  ".xsl",
-  ".xsd",
-  ".sql",
-  ".graphql",
-  ".gql",
-  ".proto",
-  ".csv",
-  ".tsv",
-  ".log",
-  ".lock",
-  ".gitignore",
-  ".gitattributes",
-  ".editorconfig",
-  ".prettierrc",
-  ".eslintrc",
-  ".babelrc",
-  ".tf",
-  ".hcl",
-  ".ex",
-  ".exs",
-  ".erl",
-  ".hs",
-  ".ml",
-  ".fs",
-  ".dart",
-  ".zig",
-  ".nim",
-  ".patch",
-  ".diff",
-];
 
 const TEXT_FILENAMES = new Set([
   "makefile",
@@ -136,81 +50,25 @@ interface FileKindRow {
 }
 
 /**
- * The one table of file types the server serves: extension to content type and
- * class. A later row never overrides an earlier one for the same extension.
- * The client keeps its own table (`FileKindTable.swift`); `protocol/file-kinds.json`
- * pins the two together for every extension the phone opens as something other
- * than text.
+ * The file types the server serves: extension to content type and class, the rows of
+ * `protocol/formats.json` with a `mime`. Any other file is served as application/octet-stream,
+ * or as plain text when its name is one of `TEXT_FILENAMES`. The app's `FileKindTable` is generated from the same file.
  */
-export const FILE_KINDS: readonly FileKindRow[] = [
-  { kind: "image", contentType: "image/apng", extensions: [".apng"] },
-  { kind: "image", contentType: "image/avif", extensions: [".avif"] },
-  { kind: "image", contentType: "image/bmp", extensions: [".bmp"] },
-  { kind: "image", contentType: "image/gif", extensions: [".gif"] },
-  { kind: "image", contentType: "image/heic", extensions: [".heic"] },
-  { kind: "image", contentType: "image/heif", extensions: [".heif"] },
-  { kind: "image", contentType: "image/vnd.microsoft.icon", extensions: [".ico"] },
-  { kind: "image", contentType: "image/jpeg", extensions: [".jpeg", ".jpg"] },
-  { kind: "image", contentType: "image/png", extensions: [".png"] },
-  { kind: "image", contentType: "image/svg+xml", extensions: [".svg"] },
-  { kind: "image", contentType: "image/tiff", extensions: [".tif", ".tiff"] },
-  { kind: "image", contentType: "image/webp", extensions: [".webp"] },
+export const FILE_KINDS: readonly FileKindRow[] = FORMAT_TABLE.formats.flatMap((row) =>
+  row.mime && row.sizeClass
+    ? [
+        {
+          kind: row.sizeClass,
+          contentType: row.mime,
+          extensions: row.extensions.map((extension) => `.${extension}`),
+        },
+      ]
+    : [],
+);
 
-  { kind: "text", contentType: "application/json; charset=utf-8", extensions: [".json"] },
-  { kind: "text", contentType: "text/html; charset=utf-8", extensions: [".html", ".htm"] },
-  { kind: "text", contentType: "text/css; charset=utf-8", extensions: [".css"] },
-  { kind: "text", contentType: "text/xml; charset=utf-8", extensions: [".xml"] },
-  { kind: "text", contentType: "text/csv; charset=utf-8", extensions: [".csv"] },
-  { kind: "pdf", contentType: "application/pdf", extensions: [".pdf"] },
-  // 3D models the phone opens natively: RealityKit's USD and Reality files and
-  // Model I/O's STL, OBJ, PLY, and Alembic. `x-` types have no IANA registration.
-  { kind: "model3d", contentType: "model/vnd.usdz+zip", extensions: [".usdz"] },
-  { kind: "model3d", contentType: "model/vnd.usda", extensions: [".usda"] },
-  { kind: "model3d", contentType: "model/x-usd", extensions: [".usd", ".usdc"] },
-  { kind: "model3d", contentType: "model/vnd.reality", extensions: [".reality"] },
-  { kind: "model3d", contentType: "model/stl", extensions: [".stl"] },
-  { kind: "model3d", contentType: "model/obj", extensions: [".obj"] },
-  { kind: "model3d", contentType: "model/x-ply", extensions: [".ply"] },
-  { kind: "model3d", contentType: "model/x-alembic", extensions: [".abc"] },
-  { kind: "book", contentType: "application/epub+zip", extensions: [".epub"] },
-  { kind: "text", contentType: TEXT_PLAIN, extensions: TEXT_EXTENSIONS },
-
-  { kind: "audio", contentType: "audio/aac", extensions: [".aac"] },
-  { kind: "audio", contentType: "audio/x-aiff", extensions: [".aif", ".aifc", ".aiff"] },
-  { kind: "audio", contentType: "audio/amr", extensions: [".amr"] },
-  { kind: "audio", contentType: "audio/x-caf", extensions: [".caf"] },
-  { kind: "audio", contentType: "audio/flac", extensions: [".flac"] },
-  { kind: "audio", contentType: "audio/mp4", extensions: [".m4a", ".m4b"] },
-  { kind: "audio", contentType: "audio/midi", extensions: [".mid", ".midi"] },
-  { kind: "audio", contentType: "audio/mpeg", extensions: [".mp3", ".mpga"] },
-  { kind: "audio", contentType: "audio/ogg", extensions: [".oga", ".ogg"] },
-  { kind: "audio", contentType: "audio/opus", extensions: [".opus"] },
-  { kind: "audio", contentType: "audio/wav", extensions: [".wav", ".wave"] },
-  { kind: "audio", contentType: "audio/webm", extensions: [".weba"] },
-
-  { kind: "video", contentType: "video/3gpp2", extensions: [".3g2"] },
-  { kind: "video", contentType: "video/3gpp", extensions: [".3gp"] },
-  { kind: "video", contentType: "video/x-msvideo", extensions: [".avi"] },
-  { kind: "video", contentType: "video/x-flv", extensions: [".flv"] },
-  { kind: "video", contentType: "video/mp2t", extensions: [".m2ts"] },
-  { kind: "video", contentType: "video/x-m4v", extensions: [".m4v"] },
-  { kind: "video", contentType: "video/x-matroska", extensions: [".mkv"] },
-  { kind: "video", contentType: "video/quicktime", extensions: [".mov", ".qt"] },
-  { kind: "video", contentType: "video/mp4", extensions: [".mp4"] },
-  { kind: "video", contentType: "video/mpeg", extensions: [".mpe", ".mpeg", ".mpg"] },
-  { kind: "video", contentType: "video/ogg", extensions: [".ogv"] },
-  { kind: "video", contentType: "video/webm", extensions: [".webm"] },
-  { kind: "video", contentType: "video/x-ms-wmv", extensions: [".wmv"] },
-
-  { kind: "playlist", contentType: "application/vnd.apple.mpegurl", extensions: [".m3u8"] },
-];
-
-const FILE_KIND_BY_EXTENSION = new Map<string, FileKindRow>();
-for (const row of FILE_KINDS) {
-  for (const extension of row.extensions) {
-    if (!FILE_KIND_BY_EXTENSION.has(extension)) FILE_KIND_BY_EXTENSION.set(extension, row);
-  }
-}
+const FILE_KIND_BY_EXTENSION = new Map<string, FileKindRow>(
+  FILE_KINDS.flatMap((row) => row.extensions.map((extension) => [extension, row] as const)),
+);
 
 /** Kinds whose content type is one fixed string, not a `type/` prefix. */
 const FILE_KIND_BY_EXACT_CONTENT_TYPE = new Map<string, FileKindClass>(

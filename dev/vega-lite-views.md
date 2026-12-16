@@ -4,7 +4,7 @@ A ` ```vega-lite ` Markdown block draws natively (`VegaLiteRenderer` over `OppiC
 
 ## Contract and routing
 
-- `protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scales, transforms, time units, expression functions, data caps, linked table/map fence kinds (`MarkdownDataKind`), and reason templates. `VegaLiteSubset`/`VegaLiteReason` (app) and `server/src/view-check/check-view.ts` (`oppi render`) both follow it—change all three together.
+- `protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scales, transforms, time units, expression functions, data caps and reason templates. The linked table/map fence kinds (`MarkdownDataKind`) are the `fences` of `protocol/formats.json`'s `linked` rows. `VegaLiteSubset`/`VegaLiteReason` (app) and `server/src/view-check/check-view.ts` (`oppi render`) both follow it—change all three together.
 - `VegaLiteNormalizer` expands `repeat`, `row`/`column`/`facet` channels, and `errorbar`/`errorband`. `VegaLiteSpec.parse` is the subset check: `.outside` routes to `VegaEngine`, `.invalid` renders a fallback card.
 - Mermaid `pie`, `xychart`, and `quadrantChart` route through `MermaidParser.isChart` → `VegaLiteMermaidChart` into the native subset.
 - `VegaLiteStatistics` ports `vega-statistics` line for line; regenerate `OppiTests/Fixtures/vega-lite-parity.json` with `scripts/vega-lite/parity-goldens.ts` (`--check` in review). Facets run child transforms/bins over all rows before splitting panels so bins align; layers stay layer-major so still layers precede selection layers.

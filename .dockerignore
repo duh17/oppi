@@ -11,6 +11,7 @@ protocol/
 !protocol/vega-lite-subset.json
 !protocol/live-documents.json
 !protocol/libraries.json
+!protocol/formats.json
 server/dist/
 server/coverage/
 server/.pi/

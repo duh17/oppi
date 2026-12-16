@@ -12,9 +12,10 @@ COPY server/ ./
 # runtime stage inherits dist/. Without them sessions in the container lose the docs hint.
 COPY docs/ /opt/docs/
 # `oppi render`'s checker reads the native subset, the live document grammar and the Vega engine
-# (found through libraries.json); the build copies them into dist/view-check (copy-view-check.mjs)
-# and fails without them.
-COPY protocol/vega-lite-subset.json protocol/live-documents.json protocol/libraries.json /opt/protocol/
+# (found through libraries.json), and file serving reads the format table; the build copies them
+# into dist/view-check (copy-view-check.mjs) and fails without them.
+COPY protocol/vega-lite-subset.json protocol/live-documents.json protocol/libraries.json \
+     protocol/formats.json /opt/protocol/
 COPY clients/apple/Oppi/Resources/VegaEngine/ /opt/clients/apple/Oppi/Resources/VegaEngine/
 # The built-in plugins are real files under server/plugins.
 RUN npm run build \

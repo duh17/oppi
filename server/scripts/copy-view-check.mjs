@@ -1,5 +1,6 @@
 // Copies what `oppi render`'s checker reads (src/view-check/assets.ts) into <build>/view-check:
-// the native subset and live document grammar from protocol/, and the Vega engine the app ships
+// the native subset, live document grammar and format table (which file serving reads too) from
+// protocol/, and the Vega engine the app ships
 // with its licences: the JavaScriptCore libraries of protocol/libraries.json, under the same
 // paths. copy-oppi-docs.mjs runs it, so every build that bundles the docs (npm build, prepare,
 // the dev restart's versioned builds, the test build) bundles these too.
@@ -22,6 +23,7 @@ export const VIEW_CHECK_FILES = {
   "vega-lite-subset.json": "protocol/vega-lite-subset.json",
   "live-documents.json": "protocol/live-documents.json",
   "libraries.json": "protocol/libraries.json",
+  "formats.json": "protocol/formats.json",
   ...Object.fromEntries([...enginePaths].map((path) => [path, `${libraries.resources}/${path}`])),
 };
 

@@ -198,6 +198,7 @@ describe("npm pack contents guard", () => {
       expect(result.stderr).toContain("default-agent.js: packed JS has no matching server source");
       expect(result.stderr).toContain("npm-shrinkwrap.json is missing");
       expect(result.stderr).toContain("dist/view-check/VegaEngine/vega-lite.min.js is missing");
+      expect(result.stderr).toContain("dist/view-check/formats.json is missing");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

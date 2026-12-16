@@ -66,6 +66,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
 import { dataSourceLines } from "../cli/data-source-lines.js";
+import { LINKED_LANGUAGES } from "../formats.js";
 import { ENGINE_SCRIPTS, SUBSET_PATH } from "./assets.js";
 import { analyzeLinks, type LinkGroup } from "./links.js";
 import {
@@ -138,7 +139,10 @@ export interface Subset {
     /** Rows a chart drawn by the Vega engine may read, all sources together. */
     engineRows: number;
   };
-  /** Fence languages and embedded file extensions that draw as linked tables and maps. */
+  /**
+   * Fence languages and embedded file extensions that draw as linked tables and maps: the
+   * `fences` of `protocol/formats.json`'s linked rows, not a list in the subset file.
+   */
   linkedLanguages: string[];
   /** Reason templates the app's cards print; `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
   reasons: Record<string, string>;
@@ -152,7 +156,8 @@ export interface FileProbe {
 }
 
 export function loadSubset(path = SUBSET_PATH): Subset {
-  return JSON.parse(readFileSync(path, "utf8")) as Subset;
+  const subset = JSON.parse(readFileSync(path, "utf8")) as Omit<Subset, "linkedLanguages">;
+  return { ...subset, linkedLanguages: [...LINKED_LANGUAGES] };
 }
 
 /** The bundled engine's globals: `vega` and `vegaLite`, as the app's context holds them. */
