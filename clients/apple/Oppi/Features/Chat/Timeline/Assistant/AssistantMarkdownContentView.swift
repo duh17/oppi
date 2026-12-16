@@ -90,6 +90,9 @@ final class AssistantMarkdownContentView: UIView {
         /// Draws fenced code without its header toolbar and with tight padding, for
         /// capped previews that need the first lines of code, not chrome.
         let compactCodeBlocks: Bool
+        /// Wraps fenced code's long lines by default, for a document whose rows are narrower
+        /// than their commands (a plugin page's drawer detail) so nothing starts cut off.
+        let wrapsCodeBlocks: Bool
         /// A chart whose spec changes keeps its drawn picture until the new one is
         /// ready, for a document rewritten in place (a plugin page). Off where a
         /// view is reused for another document (the timeline).
@@ -116,9 +119,11 @@ final class AssistantMarkdownContentView: UIView {
             renderingMode: ContentRenderingMode = .live,
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
             compactCodeBlocks: Bool = false,
+            wrapsCodeBlocks: Bool = false,
             holdsDrawnCharts: Bool = false
         ) {
             self.compactCodeBlocks = compactCodeBlocks
+            self.wrapsCodeBlocks = wrapsCodeBlocks
             self.holdsDrawnCharts = holdsDrawnCharts
             self.content = content
             self.isStreaming = isStreaming
@@ -156,6 +161,7 @@ final class AssistantMarkdownContentView: UIView {
             renderingMode: ContentRenderingMode = .live,
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
             compactCodeBlocks: Bool = false,
+            wrapsCodeBlocks: Bool = false,
             holdsDrawnCharts: Bool = false
         ) -> Self {
             Self(
@@ -176,6 +182,7 @@ final class AssistantMarkdownContentView: UIView {
                 renderingMode: renderingMode,
                 resourcePressure: resourcePressure,
                 compactCodeBlocks: compactCodeBlocks,
+                wrapsCodeBlocks: wrapsCodeBlocks,
                 holdsDrawnCharts: holdsDrawnCharts
             )
         }
@@ -198,6 +205,7 @@ final class AssistantMarkdownContentView: UIView {
                 && lhs.renderingMode == rhs.renderingMode
                 && lhs.resourcePressure == rhs.resourcePressure
                 && lhs.compactCodeBlocks == rhs.compactCodeBlocks
+                && lhs.wrapsCodeBlocks == rhs.wrapsCodeBlocks
                 && lhs.holdsDrawnCharts == rhs.holdsDrawnCharts
                 && lhs.typographyRevision == rhs.typographyRevision
         }

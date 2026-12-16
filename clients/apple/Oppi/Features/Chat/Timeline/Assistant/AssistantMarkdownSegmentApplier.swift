@@ -657,6 +657,7 @@ final class AssistantMarkdownSegmentApplier {
                 highlightScheduling: highlightScheduling(isOpen: isOpen, config: config),
                 isCompact: config.compactCodeBlocks
             )
+            if config.wrapsCodeBlocks { codeView.startWrapped() }
             stackView.addArrangedSubview(codeView)
             codeBlockViews[index] = codeView
 
@@ -1107,6 +1108,7 @@ final class AssistantMarkdownSegmentApplier {
                             highlightScheduling: highlightScheduling(isOpen: isOpen, config: config),
                             isCompact: config.compactCodeBlocks
                         )
+                        if config.wrapsCodeBlocks { codeView.startWrapped() }
                         if isOpen {
                             ToolTimelineRowPresentationHelpers.invalidateEnclosingStreamingHeightCache(startingAt: codeView)
                         }

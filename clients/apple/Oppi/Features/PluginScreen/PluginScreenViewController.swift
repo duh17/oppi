@@ -1039,8 +1039,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         let cell = dequeueRow(item, at: indexPath)
         guard let cell = cell as? UICollectionViewListCell else { return cell }
-        // Rows stand on their section's card; session cards and documents keep their own.
-        if !(cell is PluginScreenMarkdownCell), !(cell is PluginScreenDropSlotCell), cell.contentConfiguration as? SessionListEntryConfiguration == nil {
+        // Rows stand on their section's card; session cards keep their own.
+        if !(cell is PluginScreenDropSlotCell), cell.contentConfiguration as? SessionListEntryConfiguration == nil {
             let section = dataSource?.sectionIdentifier(for: indexPath.section)
             let onCard = section.map { id in onCard(id, page: content?.sections.first { $0.id == id }) } ?? true
             PluginScreenStyle.paintRow(cell, onCard: onCard)
@@ -1050,7 +1050,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // under the last: they read as the item's, and the next item as its peer.
         // A detail row drawn as a view moves itself in and leads its separator from there; one the
         // list draws (a switch, a fallback) indents with the list, its separator following its text.
-        if let parent = parent(of: item) {
+        let detailInset = parent(of: item).map { titleInset(of: $0) } ?? 0
+        if let markdown = cell as? PluginScreenMarkdownCell {
+            markdown.detailInset = detailInset
+        } else if let parent = parent(of: item) {
             let inset = titleInset(of: parent)
             if var content = cell.contentConfiguration as? ControlViewContent {
                 content.insets.leading += inset

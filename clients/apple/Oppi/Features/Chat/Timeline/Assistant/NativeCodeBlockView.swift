@@ -617,15 +617,19 @@ final class NativeCodeBlockView: UIView {
     }
 
     @objc private func wrapTapped() {
-        isLineWrappingEnabled.toggle()
+        setLineWrapping(!isLineWrappingEnabled, resetHorizontalOffset: true)
+        invalidateTimelineLayout()
+    }
+
+    private func setLineWrapping(_ enabled: Bool, resetHorizontalOffset: Bool) {
+        isLineWrappingEnabled = enabled
         updateWrapButton()
         if isLineWrappingEnabled {
             _ = presentPrettyJSONIfEligible(recolor: false)
         } else {
             restoreOriginalCodeIfPrettyWasShowing()
         }
-        applyCurrentLineWrapping(resetHorizontalOffset: true)
-        invalidateTimelineLayout()
+        applyCurrentLineWrapping(resetHorizontalOffset: resetHorizontalOffset)
     }
 
     /// Wraps the lines of a block its author asked to open wrapped (a surface
@@ -634,7 +638,8 @@ final class NativeCodeBlockView: UIView {
     func startWrapped() {
         guard !startedWrapped else { return }
         startedWrapped = true
-        if !isLineWrappingEnabled { wrapTapped() }
+        guard !isLineWrappingEnabled else { return }
+        setLineWrapping(true, resetHorizontalOffset: true)
     }
 
     /// Shows the header's expand button, which runs `action`, or hides it for nil. A host that

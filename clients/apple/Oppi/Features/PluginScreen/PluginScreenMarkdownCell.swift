@@ -24,6 +24,16 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
     private var live: (markdown: String, model: LiveDocumentModel)?
     /// Draws the row again after its live data changed.
     private var redraw: (() -> Void)?
+    /// How far an item's detail row starts past the list's leading margin, so it lines up under
+    /// the item's title.
+    var detailInset: CGFloat = 0 {
+        didSet {
+            guard detailInset != oldValue else { return }
+            leadingConstraint?.constant = detailInset
+            setNeedsLayout()
+        }
+    }
+    private var leadingConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -33,16 +43,19 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
-        // The document stands on the page like a note, not inside a row's card; the handler keeps
-        // the list kit from painting one.
-        configurationUpdateHandler = { cell, _ in cell.backgroundConfiguration = .clear() }
+        let leading = stack.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor)
+        leadingConstraint = leading
         NSLayoutConstraint.activate([
             // Below the section's rounded corner, which clips a first heading's opening glyph.
             stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            leading,
+            stack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            // The line between rows starts where the document does.
+            separatorLayoutGuide.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
         ])
+        // The row stands on its section's card in a mixed section, or bare on the page as a
+        // document; the page paints either (`PluginScreenStyle.paintRow`).
     }
 
     @available(*, unavailable)
@@ -52,7 +65,7 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
     /// document view, which holds the row's charts and tables.
     func configure(_ row: PluginScreenRow, identifier: String, access: MarkdownResourceAccess, themeID: ThemeID) {
         markdownView.accessibilityIdentifier = identifier
-        if contentView.bounds.width > 0 { markdownView.hostLayoutWidth = contentView.bounds.width }
+        updateHostLayoutWidth()
         let markdown = row.markdown ?? ""
         let sourceFilePath = row.folder.map { ($0 as NSString).appendingPathComponent("page.md") }
         if live?.markdown != markdown {
@@ -80,6 +93,7 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
                 // A document in the folder: `./x.csv` and `![[x.csv]]` read beside it.
                 sourceFilePath: sourceFilePath,
                 renderingMode: .staticReader,
+                wrapsCodeBlocks: true,
                 holdsDrawnCharts: true
             ))
             model.loadChoices(access: reading)
@@ -117,7 +131,18 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if contentView.bounds.width > 0 { markdownView.hostLayoutWidth = contentView.bounds.width }
+        updateHostLayoutWidth()
+    }
+
+    /// The width the document is laid out at: the list's margins inside the cell, less the
+    /// item-detail inset. The document's height follows this width.
+    private func documentWidth(forCellWidth cellWidth: CGFloat) -> CGFloat {
+        cellWidth - detailInset - contentView.layoutMargins.left - contentView.layoutMargins.right
+    }
+
+    private func updateHostLayoutWidth() {
+        let width = documentWidth(forCellWidth: contentView.bounds.width)
+        if width > 0, contentView.bounds.width > 0 { markdownView.hostLayoutWidth = width }
     }
 
     /// Measured at the width the row will have: the document's height follows its width.
@@ -126,13 +151,16 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
         withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
         verticalFittingPriority: UILayoutPriority
     ) -> CGSize {
-        // The document spans the content view, which spans the cell (it has no accessories).
-        markdownView.measure(atWidth: targetSize.width) {
+        let cellWidth = targetSize.width.isFinite && targetSize.width > 0 ? targetSize.width : bounds.width
+        let width = documentWidth(forCellWidth: cellWidth)
+        let fit = {
             super.systemLayoutSizeFitting(
                 targetSize,
                 withHorizontalFittingPriority: horizontalFittingPriority,
                 verticalFittingPriority: verticalFittingPriority
             )
         }
+        guard width > 1, cellWidth > 1 else { return fit() }
+        return markdownView.measure(atWidth: width, fit)
     }
 }

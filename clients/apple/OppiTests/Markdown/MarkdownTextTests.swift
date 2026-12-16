@@ -744,6 +744,82 @@ struct FlatSegmentBuildTests {
         ])
     }
 
+    @Test @MainActor func listHangingIndentsAlignWrappedLinesForTopLevelNestedAndOrderedItems() throws {
+        let markdown = """
+        - Top level item with enough words to wrap onto another visual line without any doubt at all.
+          - Nested item with enough words to wrap onto another visual line without any doubt at all.
+        1. Ordered item with enough words to wrap onto another visual line without any doubt at all.
+        """
+        let segments = FlatSegment.build(from: parseCommonMark(markdown), themeID: .dark)
+        guard case .text(let attributed) = try #require(segments.first) else {
+            Issue.record("Expected list text segment")
+            return
+        }
+        let textView = UITextView(frame: CGRect(x: 0, y: 0, width: 220, height: 600))
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        textView.textContainer.widthTracksTextView = true
+        textView.attributedText = NSAttributedString(attributed)
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+        let layoutManager = try #require(textView.layoutManager)
+        let text = textView.textStorage.string as NSString
+
+        func glyphX(_ glyph: Int) -> CGFloat {
+            layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX
+                + layoutManager.location(forGlyphAt: glyph).x
+        }
+
+        func expectWrappedLineAligned(_ phrase: String) throws {
+            let range = text.range(of: phrase)
+            try #require(range.location != NSNotFound, "\(phrase) missing")
+            let firstGlyph = layoutManager.glyphIndexForCharacter(at: range.location)
+            var lineGlyphs = NSRange()
+            _ = layoutManager.lineFragmentRect(forGlyphAt: firstGlyph, effectiveRange: &lineGlyphs)
+            let wrappedGlyph = NSMaxRange(lineGlyphs)
+            try #require(wrappedGlyph < layoutManager.numberOfGlyphs, "\(phrase) should wrap")
+            try #require(
+                layoutManager.characterIndexForGlyph(at: wrappedGlyph) < NSMaxRange(text.lineRange(for: range)),
+                "\(phrase) wrapped line should stay in its item"
+            )
+            let itemX = glyphX(firstGlyph)
+            let wrappedX = glyphX(wrappedGlyph)
+            #expect(
+                abs(itemX - wrappedX) <= 0.5,
+                "\(phrase): item text at \(itemX), wrapped line at \(wrappedX)"
+            )
+        }
+
+        try expectWrappedLineAligned("Top level item")
+        try expectWrappedLineAligned("Nested item")
+        try expectWrappedLineAligned("Ordered item")
+    }
+
+    @Test @MainActor func readerTextScaleScalesListHangingIndents() throws {
+        let config = AssistantMarkdownContentView.Configuration.make(
+            content: "item",
+            isStreaming: false,
+            themeID: .dark,
+            readerPreferences: FullScreenReaderPreferences(textScale: 1.25, wrapsText: false)
+        )
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = 4
+        style.headIndent = 12
+        let attributed = AttributedString(NSAttributedString(string: "item", attributes: [
+            .font: AppFont.messageBody,
+            .paragraphStyle: style,
+        ]))
+        let segments = AssistantMarkdownSegmentSource.applyReaderPreferences(to: [.text(attributed)], config: config)
+        guard case .text(let scaled) = try #require(segments.first) else {
+            Issue.record("Expected scaled text segment")
+            return
+        }
+        let scaledStyle = try #require(
+            NSAttributedString(scaled).attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        )
+        #expect(abs(scaledStyle.firstLineHeadIndent - 5) < 0.01)
+        #expect(abs(scaledStyle.headIndent - 15) < 0.01)
+    }
+
     @Test func htmlBlockRendersAsMonospaced() {
         let blocks: [MarkdownBlock] = [.htmlBlock("<div>hello</div>")]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
@@ -5102,8 +5178,13 @@ struct NativeMermaidBlockViewTests {
         "flowchart TD\n" + (1..<40).map { "    N\($0)[Step \($0)] --> N\($0 + 1)[Step \($0 + 1)]" }
             .joined(separator: "\n"),
         "sequenceDiagram\n    participant A as Agent\n    participant S as Server\n    participant P as Phone\n"
-            + (0..<60).map { ["    A->>S: request \($0) with a few words", "    S->>S: think about request \($0)",
-                              "    S-->>P: forward \($0)"][$0 % 3] }.joined(separator: "\n"),
+            + (0..<60).map {
+                [
+                    "    A->>S: request \($0) with a few words",
+                    "    S->>S: think about request \($0)",
+                    "    S-->>P: forward \($0)",
+                ][$0 % 3]
+            }.joined(separator: "\n"),
     ])
     func tallDiagramKeepsTwoPixelsAPointInline(source: String) throws {
         let view = makeDiagramView()

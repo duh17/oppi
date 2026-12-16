@@ -712,6 +712,8 @@ final class AssistantMarkdownSegmentSource {
             let paragraph = ((attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
                 ?? NSMutableParagraphStyle()
             paragraph.lineSpacing = lineSpacing
+            paragraph.headIndent *= scale
+            paragraph.firstLineHeadIndent *= scale
             mutable.addAttribute(.paragraphStyle, value: paragraph, range: range)
 
             // An inline formula is an image: draw it again at the text's new size.
