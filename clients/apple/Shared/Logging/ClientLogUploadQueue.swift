@@ -13,6 +13,7 @@ actor ClientLogUploadQueue {
     private let flushInterval: Duration
 
     private var uploader: (any ClientLogUploading)?
+    private var uploaderGeneration: UInt64 = 0
     private var metadata: ClientLogUploadMetadata?
     private var backlog: [ClientLogUploadEntry] = []
     private var flushing = false
@@ -54,6 +55,10 @@ actor ClientLogUploadQueue {
         }
 
         self.uploader = uploader
+        uploaderGeneration &+= 1
+        retryPending = false
+        flushTask?.cancel()
+        flushTask = nil
         if uploader != nil {
             flushIfNeeded()
         }
@@ -114,6 +119,7 @@ actor ClientLogUploadQueue {
             droppedCount += overflow
         }
 
+        guard uploader != nil else { return }
         if backlog.count >= maxBatchSize, !retryTimerOwnsNextAttempt {
             flushIfNeeded()
         } else {
@@ -126,6 +132,7 @@ actor ClientLogUploadQueue {
             clearUploadState()
             return
         }
+        guard uploader != nil else { return }
         guard !flushing else { return }
         guard !backlog.isEmpty else { return }
         guard !retryTimerOwnsNextAttempt else { return }
@@ -177,16 +184,12 @@ actor ClientLogUploadQueue {
         flushTask = nil
 
         guard let metadata else {
-            scheduleFlushTimerIfNeeded()
-            return
-        }
-
-        guard let uploader else {
-            scheduleFlushTimerIfNeeded()
             return
         }
 
         while !backlog.isEmpty {
+            guard let currentUploader = uploader else { return }
+            let attemptGeneration = uploaderGeneration
             let batch = Array(backlog.prefix(maxBatchSize))
             backlog.removeFirst(min(maxBatchSize, backlog.count))
 
@@ -213,11 +216,19 @@ actor ClientLogUploadQueue {
             )
 
             do {
-                try await uploader.uploadClientLogs(request: request)
+                try await currentUploader.uploadClientLogs(request: request)
                 retryPending = false
             } catch {
                 backlog = batch + backlog
                 droppedCount += batchDroppedCount
+                if uploader == nil {
+                    retryPending = false
+                    return
+                }
+                if uploaderGeneration != attemptGeneration {
+                    retryPending = false
+                    continue
+                }
                 retryPending = true
                 scheduleFlushTimerIfNeeded()
                 return
@@ -243,6 +254,7 @@ actor ClientLogUploadQueue {
 
     private func clearUploadState() {
         uploader = nil
+        uploaderGeneration &+= 1
         backlog.removeAll(keepingCapacity: true)
         droppedCount = 0
         retryPending = false

@@ -11,11 +11,12 @@ final class MetricKitService: NSObject, MXMetricManagerSubscriber {
 
     private let uploader = MetricKitUploadQueue()
     private let diagnosticFingerprintLock = NSLock()
-    private var configured = false
+    @MainActor private var configured = false
     private var queuedDiagnosticFingerprints = Set<String>()
 
     override private init() {}
 
+    @MainActor
     func configure() {
         guard !configured else { return }
         configured = true
@@ -29,49 +30,71 @@ final class MetricKitService: NSObject, MXMetricManagerSubscriber {
 
     /// Called when the user toggles the diagnostics preference in Settings.
     /// Re-evaluates upload eligibility and flushes any queued data.
+    @MainActor
     func refreshAfterPreferenceChange() {
         let allowed = TelemetrySettings.allowsRemoteDiagnosticsUpload
         metricKitLog.info("Telemetry preference changed (upload=\(allowed, privacy: .public))")
 
         let client = allowed ? currentAPIClient : nil
-        Task {
-            await TelemetryEventUploader.shared.setUploadClient(client)
-        }
         ClientLogUploadService.configureUploader(client)
-
-        guard allowed else {
-            Task { await uploader.clear() }
-            return
+        if allowed {
+            collectPastDiagnosticPayloadsIfAllowed(reason: "preference_change")
         }
-        collectPastDiagnosticPayloadsIfAllowed(reason: "preference_change")
-        Task {
-            await uploader.setClient(client)
-            await uploader.flushIfNeeded()
+        enqueueUploadClientUpdate { [uploader] in
+            await TelemetryEventUploader.shared.setUploadClient(client)
+            if allowed {
+                await uploader.setClient(client)
+                await uploader.flushIfNeeded()
+            } else {
+                await uploader.clear()
+            }
         }
     }
 
     /// Stored reference so refreshAfterPreferenceChange can re-wire.
-    private var currentAPIClient: APIClient?
+    @MainActor private(set) var currentAPIClient: APIClient?
+    /// Chains uploader-client hops in FIFO order so an earlier `nil` teardown
+    /// can never land after a newer paired client.
+    @MainActor private var uploadClientTailTask: Task<Void, Never>?
 
+    @MainActor
     func setUploadClient(_ client: APIClient?) {
         currentAPIClient = client
 
-        Task {
-            await TelemetryEventUploader.shared.setUploadClient(client)
-        }
+        let allowed = TelemetrySettings.allowsRemoteDiagnosticsUpload
         ClientLogUploadService.configureUploader(client)
-
-        guard TelemetrySettings.allowsRemoteDiagnosticsUpload else {
-            Task { await uploader.clear() }
-            return
+        if allowed, client != nil {
+            collectPastDiagnosticPayloadsIfAllowed(reason: "set_upload_client")
         }
-
-        collectPastDiagnosticPayloadsIfAllowed(reason: "set_upload_client")
-        Task {
-            await uploader.setClient(client)
-            await uploader.flushIfNeeded()
+        enqueueUploadClientUpdate { [uploader] in
+            await TelemetryEventUploader.shared.setUploadClient(client)
+            if !allowed {
+                await uploader.clear()
+            } else if let client {
+                await uploader.setClient(client)
+                await uploader.flushIfNeeded()
+            } else {
+                await uploader.setClient(nil)
+            }
         }
     }
+
+    @MainActor
+    private func enqueueUploadClientUpdate(_ operation: @escaping @Sendable () async -> Void) {
+        let predecessor = uploadClientTailTask
+        uploadClientTailTask = Task.detached(priority: .utility) {
+            await predecessor?.value
+            await operation()
+        }
+    }
+
+    #if DEBUG
+    // periphery:ignore - deterministic barrier for upload-client ordering tests
+    @MainActor
+    func waitForUploadClientUpdatesForTesting() async {
+        await uploadClientTailTask?.value
+    }
+    #endif
 
     func didReceive(_ payloads: [MXMetricPayload]) {
         guard !payloads.isEmpty else { return }

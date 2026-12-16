@@ -82,6 +82,10 @@ public actor DeviceAuthSession {
     public private(set) var accessToken: String
     public private(set) var expiresAt: Date
     private var refreshChallenge: DeviceAuthChallenge?
+    /// Set once the server terminally refuses this device's pairing (`pairingRefused`).
+    /// No retry on this session can succeed, so further token requests fail closed
+    /// without hitting `/auth/challenge` again.
+    private var rejectedCode: String?
 
     private var inFlightRefresh: Task<String, Error>?
     /// Invoked after a successful refresh so the connection layer can persist
@@ -152,6 +156,9 @@ public actor DeviceAuthSession {
     /// Return a usable access token, refreshing single-flight when near expiry
     /// or when the cached token is empty.
     public func currentAccessToken() async throws -> String {
+        if let rejectedCode {
+            throw DeviceAuthError.pairingRefused(code: rejectedCode)
+        }
         if !accessToken.isEmpty, clock().addingTimeInterval(skew) < expiresAt {
             return accessToken
         }
@@ -163,6 +170,9 @@ public actor DeviceAuthSession {
     /// Pass the bearer that just received 401 as `replacing`. If another caller
     /// already minted a newer token, return that instead of issuing another nonce.
     public func refreshAccessToken(replacing staleToken: String? = nil) async throws -> String {
+        if let rejectedCode {
+            throw DeviceAuthError.pairingRefused(code: rejectedCode)
+        }
         if let staleToken,
            !staleToken.isEmpty,
            accessToken != staleToken,
@@ -192,6 +202,8 @@ public actor DeviceAuthSession {
         do {
             return try await exchangeRefresh()
         } catch DeviceAuthError.pairingRefused(let code) {
+            rejectedCode = code
+            refreshChallenge = nil
             onRejected?(code)
             throw DeviceAuthError.pairingRefused(code: code)
         }

@@ -283,6 +283,8 @@ final class ConnectionCoordinator {
     private static let pathMonitorQueueLabel = "oppi.path-monitor"
     private static let pathChangeDebounceDelay: Duration = .milliseconds(200)
 
+    private let setUploadClient: @MainActor (APIClient?) -> Void
+
     init(
         serverStore: ServerStore,
         wireGuardProfiles: WireGuardProfileStore = WireGuardProfileStore(),
@@ -290,7 +292,8 @@ final class ConnectionCoordinator {
         lanDiscovery: LANDiscovery = LANDiscovery(),
         timelineCache: TimelineCache? = nil,
         fileBrowserCache: FileBrowserCache = .shared,
-        seenStorage: SessionSeenLedgerStorage? = nil
+        seenStorage: SessionSeenLedgerStorage? = nil,
+        setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) }
     ) {
         self.serverStore = serverStore
         self.wireGuardProfiles = wireGuardProfiles
@@ -299,6 +302,7 @@ final class ConnectionCoordinator {
         self.fileBrowserCache = fileBrowserCache
         self.seenStorage = seenStorage
         self.lanDiscovery = lanDiscovery
+        self.setUploadClient = setUploadClient
         deviceCredentialRefreshSaver = DeviceCredentialRefreshSaver(
             save: { [serverStore] serverId, expectedDeviceId, result in
                 try serverStore.persistDeviceCredentialRefresh(
@@ -355,7 +359,7 @@ final class ConnectionCoordinator {
         let connection = stagePairedServerConnection(server)
         activeServerId = server.id
         selectionRevision += 1
-        MetricKitService.shared.setUploadClient(connection.apiClient)
+        syncActiveUploadClient()
         return connection
     }
 
@@ -377,12 +381,7 @@ final class ConnectionCoordinator {
             self.serverStore.server(for: server.id) != nil
                 && self.connections[server.id] === connection
         })
-        let prepared = await ensureConnectionReady(for: server)
-        if activeServerId == server.id,
-           serverStore.server(for: server.id) != nil,
-           prepared !== disconnectedSentinel {
-            MetricKitService.shared.setUploadClient(prepared.apiClient)
-        }
+        _ = await ensureConnectionReady(for: server)
     }
 
     private func stagePairedServerConnection(_ server: PairedServer) -> ServerConnection {
@@ -583,6 +582,9 @@ final class ConnectionCoordinator {
         _onConnectionPreparedForTesting?(serverId, connection)
         #endif
         connections[serverId] = connection
+        if activeServerId == serverId {
+            syncActiveUploadClient()
+        }
         endInitialSetupRetry(serverId)
         logger.warning("Created ready connection for \(server.name, privacy: .public) (\(serverId.prefix(16), privacy: .public))")
         return connection
@@ -713,6 +715,21 @@ final class ConnectionCoordinator {
         // The server's artwork belongs to it, not to a route: a cold launch draws
         // cached rows before its first API client exists.
         connection.prepareIconAssetCache(for: serverId)
+        bindUploadClientObserver(for: connection, serverId: serverId)
+    }
+
+    private func bindUploadClientObserver(for connection: ServerConnection, serverId: String) {
+        connection.onAPIClientChanged = { [weak self, weak connection] client in
+            guard let self,
+                  let connection,
+                  self.activeServerId == serverId,
+                  self.connections[serverId] === connection else { return }
+            self.setUploadClient(client)
+        }
+    }
+
+    private func syncActiveUploadClient() {
+        setUploadClient(activeServerId.flatMap { connections[$0]?.apiClient })
     }
 
     func prepareInactiveConnectionsReady(excluding selectedServerId: String) async {
@@ -1154,7 +1171,7 @@ final class ConnectionCoordinator {
     private func activatePreparedConnection(_ connection: ServerConnection, server: PairedServer) {
         activeServerId = server.id
         selectionRevision += 1
-        MetricKitService.shared.setUploadClient(connection.apiClient)
+        syncActiveUploadClient()
         logger.warning("Switched to server \(server.name, privacy: .public) (\(server.id.prefix(16), privacy: .public))")
     }
 
@@ -1292,6 +1309,10 @@ final class ConnectionCoordinator {
         connections[id]?.route.endRebuildRetryForRemoval()
         // Remove identity before suspension so a re-pair cannot observe or reuse it.
         let removedConnection = connections.removeValue(forKey: id)
+        removedConnection?.onAPIClientChanged = nil
+        if id == activeServerId {
+            setUploadClient(nil)
+        }
         // The call holds the microphone on its own socket; with the server gone there is no
         // chat left to end it from.
         await liveVoiceCalls?.endCall(serverId: id)
@@ -1520,9 +1541,6 @@ final class ConnectionCoordinator {
             return
         }
 
-        if serverId == activeServerId {
-            MetricKitService.shared.setUploadClient(connection.apiClient)
-        }
         await connection.refreshWorkspaceAndSessionLists(force: force)
     }
 

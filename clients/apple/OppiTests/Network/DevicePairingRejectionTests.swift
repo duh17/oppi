@@ -528,4 +528,173 @@ struct DevicePairingRejectionTests {
         #expect(configuration.button.title == "Pair Again")
         #expect(configuration.secondaryButton.title == "Close Pane")
     }
+
+    /// A revoked client held by a background uploader (telemetry or client logs)
+    /// must not keep polling `/auth/challenge` after the first `unknown_device`.
+    @Test func aRefusedClientDoesNotKeepPollingChallengeAcrossRepeatedCalls() async throws {
+        let challenges = OSAllocatedUnfairLock(initialState: 0)
+        let scope = scope { _, route in
+            switch route {
+            case "POST /auth/challenge":
+                challenges.withLock { $0 += 1 }
+                return Self.unknownDevice
+            default:
+                return nil
+            }
+        }
+        defer { scope.end() }
+        let connection = makeConnection()
+        let client = makeTestURLProtocolClient(host: Self.host)
+        let configured = await configure(connection, client: client, credentials: credentials())
+        #expect(!configured)
+        #expect(await waitForMainActorCondition { connection.devicePairing == .rejected })
+
+        for _ in 0..<3 {
+            do {
+                _ = try await client.serverInfo()
+                Issue.record("expected pairingRefused")
+            } catch let error as DeviceAuthError {
+                #expect(error == .pairingRefused(code: "unknown_device"))
+            }
+        }
+
+        #expect(challenges.withLock { $0 } == 1, "subsequent calls on the refused client fail closed without hitting /auth/challenge")
+        _ = await scope.settle()
+    }
+
+    // MARK: Upload-client ownership
+
+    @Test func activeServerTeardownRouteRebuildAndRepairDriveUploadClient() async throws {
+        let info = Self.serverInfoJSON
+        let otherHost = "mini.example.test"
+        let scope = scope { host, route in
+            switch (host, route) {
+            case (Self.host, "GET /server/info"), (otherHost, "GET /server/info"):
+                return (200, info)
+            default:
+                return nil
+            }
+        }
+        defer { scope.end() }
+
+        let serverA = try #require(PairedServer(from: ServerCredentials(
+            host: Self.host,
+            port: 7749,
+            token: "sk_a",
+            name: "Studio",
+            scheme: .https,
+            serverFingerprint: "sha256:upload-owner-a"
+        )))
+        let serverB = try #require(PairedServer(from: ServerCredentials(
+            host: otherHost,
+            port: 7749,
+            token: "sk_b",
+            name: "Mini",
+            scheme: .https,
+            serverFingerprint: "sha256:upload-owner-b"
+        )))
+
+        let store = ServerStore()
+        store.replaceServersForPreview([serverA, serverB])
+        var recordedClients: [APIClient?] = []
+        let coordinator = ConnectionCoordinator(
+            serverStore: store,
+            setUploadClient: { recordedClients.append($0) }
+        )
+        coordinator._initialLANEndpointForTesting = { _ in nil }
+        coordinator._apiClientFactoryForTesting = { env, _ in
+            makeTestURLProtocolClient(host: env.baseURL.host ?? Self.host)
+        }
+
+        // 1. Activate server A shell (nil) and bootstrap its route (installs client1).
+        let connA = coordinator.activatePairedServerShell(serverA)
+        #expect(recordedClients.count == 1)
+        #expect(recordedClients.last.flatMap { $0 } == nil)
+
+        _ = await coordinator.ensureConnectionReady(for: serverA)
+        let client1 = try #require(connA.apiClient)
+        #expect(recordedClients.last.flatMap { $0 } === client1)
+
+        // 2. Inactive server B connecting and tearing down must not touch A's upload client.
+        let countBeforeB = recordedClients.count
+        let connB = await coordinator.ensureConnectionReady(for: serverB)
+        #expect(connB.apiClient != nil)
+        connB.tearDownAfterTerminalFailure()
+        #expect(recordedClients.count == countBeforeB)
+
+        // 3. Route-rebuild teardown detaches (nil); new route reinstalls (client2).
+        _ = connA.tearDownForRouteRebuild()
+        #expect(recordedClients.last.flatMap { $0 } == nil)
+        _ = await coordinator.ensureConnectionReady(for: serverA, forceReconfigure: true)
+        let client2 = try #require(connA.apiClient)
+        #expect(client2 !== client1)
+        #expect(recordedClients.last.flatMap { $0 } === client2)
+
+        // 4. Terminal failure detaches (nil); re-pair / reconfigure reinstalls (client3).
+        connA.tearDownAfterTerminalFailure()
+        #expect(recordedClients.last.flatMap { $0 } == nil)
+        _ = await coordinator.ensureConnectionReady(for: serverA, forceReconfigure: true)
+        let client3 = try #require(connA.apiClient)
+        #expect(client3 !== client2)
+        #expect(recordedClients.last.flatMap { $0 } === client3)
+
+        connA.tearDownAfterTerminalFailure()
+        _ = await scope.settle()
+    }
+
+    @Test func removingLastActiveServerDetachesUploadClient() async throws {
+        let info = Self.serverInfoJSON
+        let scope = scope { _, route in
+            route == "GET /server/info" ? (200, info) : nil
+        }
+        defer { scope.end() }
+
+        let server = try #require(PairedServer(from: ServerCredentials(
+            host: Self.host,
+            port: 7749,
+            token: "sk_last",
+            name: "OnlyServer",
+            scheme: .https,
+            serverFingerprint: "sha256:upload-owner-last"
+        )))
+        let store = ServerStore(
+            loadServers: { .init(records: [server], unreadableIds: []) },
+            saveServer: { _, _ in }
+        )
+        store.load()
+        let indexKey = SharedConstants.pairedServerIdsKey
+        let sharedIndex = SharedConstants.sharedDefaults.stringArray(forKey: indexKey)
+        let standardIndex = UserDefaults.standard.stringArray(forKey: indexKey)
+        defer {
+            if let sharedIndex {
+                SharedConstants.sharedDefaults.set(sharedIndex, forKey: indexKey)
+            } else {
+                SharedConstants.sharedDefaults.removeObject(forKey: indexKey)
+            }
+            if let standardIndex {
+                UserDefaults.standard.set(standardIndex, forKey: indexKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: indexKey)
+            }
+        }
+        var recordedClients: [APIClient?] = []
+        let coordinator = ConnectionCoordinator(
+            serverStore: store,
+            setUploadClient: { recordedClients.append($0) }
+        )
+        coordinator._initialLANEndpointForTesting = { _ in nil }
+        coordinator._apiClientFactoryForTesting = { _, _ in
+            makeTestURLProtocolClient(host: Self.host)
+        }
+
+        let conn = coordinator.activatePairedServerShell(server)
+        _ = await coordinator.ensureConnectionReady(for: server)
+        let installed = try #require(conn.apiClient)
+        #expect(recordedClients.last.flatMap { $0 } === installed)
+
+        await coordinator.removeServer(id: server.id)
+        #expect(coordinator.activeServerId == nil)
+        #expect(recordedClients.last.flatMap { $0 } == nil)
+        _ = await scope.settle()
+    }
 }

@@ -161,6 +161,10 @@ final class StreamAuthRenewer {
         let token: String
         do {
             token = try await source.freshToken(replacing)
+        } catch DeviceAuthError.pairingRefused {
+            guard !Task.isCancelled else { return }
+            stop()
+            return
         } catch {
             guard !Task.isCancelled else { return }
             renewalLogger.error("Token for renewal unavailable: \(error.localizedDescription, privacy: .public)")

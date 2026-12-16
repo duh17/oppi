@@ -40,6 +40,8 @@ final class ServerConnection {
 
     // Networking
     private(set) var apiClient: APIClient?
+    /// Notified whenever `installAPIClient(_:)` commits or clears `apiClient`.
+    @ObservationIgnored var onAPIClientChanged: ((APIClient?) -> Void)?
     private(set) var iconAssetCache: IconAssetCache?
     private var iconAssetCacheServerId: String?
     private(set) var wsClient: WebSocketClient?
@@ -610,6 +612,7 @@ final class ServerConnection {
             route.forgetInstalledClient()
         }
         apiClient = client
+        onAPIClientChanged?(client)
         // A committed route carries a new address and auth session. The plugin screens' stream
         // reads both on each attempt, so reconnecting it here moves every watch onto this route;
         // a socket left on the old one would retry it until the app relaunches.

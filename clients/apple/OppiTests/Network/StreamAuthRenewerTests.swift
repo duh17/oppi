@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Oppi
 
@@ -114,6 +115,79 @@ struct StreamAuthRenewerTests {
         renewer.stop()
         renewer.handle(.renewed(expiresAt: clock.now.addingTimeInterval(600)))
         #expect(socket.renewedTokens.isEmpty)
+    }
+
+    @Test func pairingRefusedDuringTokenRefreshStopsRenewing() async throws {
+        let clock = ManualRenewalClock()
+        let expiry = clock.now.addingTimeInterval(600)
+        let mintAttempts = OSAllocatedUnfairLock(initialState: 0)
+        let renewer = StreamAuthRenewer(
+            source: StreamAuthRenewer.Source(
+                expiry: { _ in expiry },
+                freshToken: { _ in
+                    mintAttempts.withLock { $0 += 1 }
+                    throw DeviceAuthError.pairingRefused(code: "unknown_device")
+                }
+            ),
+            streamRole: "test",
+            now: { clock.now },
+            sleep: clock.sleep
+        )
+        let socket = RenewalSocketRecorder()
+        renewer.start(token: "at_a", send: socket.send, onRenewed: socket.renewed)
+
+        #expect(await waitForMainActorCondition { clock.sleeps == [540] })
+        clock.elapse()
+        #expect(await waitForMainActorCondition { mintAttempts.withLock { $0 } == 1 && !clock.isSleeping })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
+            clock.sleeps.count == 1 && !clock.isSleeping
+        })
+        #expect(socket.sentTokens.isEmpty)
+    }
+
+    @Test func cancelledRefusedTaskDoesNotStopReplacementStart() async throws {
+        let clock = ManualRenewalClock()
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<String, Error>?>(initialState: nil)
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let renewer = StreamAuthRenewer(
+            source: StreamAuthRenewer.Source(
+                expiry: { _ in await clock.now.addingTimeInterval(600) },
+                freshToken: { stale in
+                    if stale == "at_old" {
+                        started.withLock { $0 = true }
+                        return try await withCheckedThrowingContinuation { continuation in
+                            gate.withLock { $0 = continuation }
+                        }
+                    }
+                    return "at_new_fresh"
+                }
+            ),
+            streamRole: "test",
+            now: { clock.now },
+            sleep: clock.sleep
+        )
+        let socket = RenewalSocketRecorder()
+        renewer.start(token: "at_old", send: socket.send, onRenewed: socket.renewed)
+        #expect(await waitForMainActorCondition { clock.sleeps == [540] })
+        clock.elapse()
+        #expect(await waitForMainActorCondition { started.withLock { $0 } })
+
+        // Replace with a new socket while the old task is suspended in freshToken,
+        // then let the cancelled old task throw pairingRefused.
+        renewer.start(token: "at_new", send: socket.send, onRenewed: socket.renewed)
+        #expect(await waitForMainActorCondition { clock.sleeps == [540, 540] })
+        let continuation = gate.withLock { c in
+            let held = c
+            c = nil
+            return held
+        }
+        continuation?.resume(throwing: DeviceAuthError.pairingRefused(code: "unknown_device"))
+
+        // The replacement renewal must still be armed and succeed when its clock fires.
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) { clock.isSleeping })
+        clock.elapse()
+        #expect(await waitForMainActorCondition { socket.sentTokens == ["at_new_fresh"] })
+        renewer.stop()
     }
 
     private func makeRenewer(clock: ManualRenewalClock, tokens: RenewalTokenSource) -> StreamAuthRenewer {

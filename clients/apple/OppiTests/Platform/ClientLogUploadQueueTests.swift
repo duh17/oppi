@@ -179,6 +179,90 @@ struct ClientLogUploadQueueTests {
         #expect(entries.map(\.ts) == [1_000, 2_000, 3_000])
         #expect(entries.map(\.seq) == [1, 2, 3])
     }
+
+    @Test func detachingUploaderCancelsRetryTimerAndReattachingDrainsBacklog() async {
+        let failing = FlakyClientLogUploader()
+        let queue = ClientLogUploadQueue(
+            clientKind: .ios,
+            appInstanceId: "app-1",
+            bootId: "boot-1",
+            isUploadAllowed: { true },
+            nowMs: { 1 },
+            flushInterval: .milliseconds(50)
+        )
+        await queue.setMetadata(ClientLogUploadMetadata(
+            appVersion: "1", buildNumber: "1", osVersion: "test", deviceModel: "test"
+        ))
+        await queue.setUploader(failing)
+
+        await queue.record(ts: 1, level: .error, category: "Test", message: "before detach")
+        await queue.flushNow()
+        #expect(await failing.attempts == 1)
+
+        // Detaching cancels the retry timer and buffers without retrying while nil.
+        await queue.setUploader(nil)
+        await queue.record(ts: 2, level: .error, category: "Test", message: "while detached")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(await failing.attempts == 1)
+
+        // Reattaching a healthy uploader drains both kept entries immediately.
+        let healthy = FlakyClientLogUploader()
+        await healthy.setFailing(false)
+        await queue.setUploader(healthy)
+        #expect(await healthy.waitForUploadedEntries(2) == 2)
+    }
+
+    @Test func replacingUploaderWhileUploadFailsKeepsNewUploaderAndDrainsBacklog() async {
+        actor SuspendedFailingUploader: ClientLogUploading {
+            struct Failed: Error {}
+            private(set) var started = false
+            private var continuation: CheckedContinuation<Void, Error>?
+
+            func uploadClientLogs(request _: ClientLogUploadRequest) async throws {
+                started = true
+                try await withCheckedThrowingContinuation { continuation = $0 }
+            }
+
+            func waitUntilStarted() async {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+                while !started, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+
+            func fail() {
+                continuation?.resume(throwing: Failed())
+                continuation = nil
+            }
+        }
+
+        let oldUploader = SuspendedFailingUploader()
+        let queue = ClientLogUploadQueue(
+            clientKind: .ios,
+            appInstanceId: "app-1",
+            bootId: "boot-1",
+            isUploadAllowed: { true },
+            nowMs: { 1 },
+            flushInterval: .seconds(60)
+        )
+        await queue.setMetadata(ClientLogUploadMetadata(
+            appVersion: "1", buildNumber: "1", osVersion: "test", deviceModel: "test"
+        ))
+        await queue.setUploader(oldUploader)
+        await queue.record(ts: 1, level: .error, category: "Test", message: "in flight")
+
+        let flushTask = Task { await queue.flushNow() }
+        await oldUploader.waitUntilStarted()
+
+        // Swap in a replacement uploader while the old upload is suspended, then fail the old one.
+        let replacement = FlakyClientLogUploader()
+        await replacement.setFailing(false)
+        await queue.setUploader(replacement)
+        await oldUploader.fail()
+        await flushTask.value
+
+        #expect(await replacement.waitForUploadedEntries(1) == 1)
+    }
 }
 
 @Suite("ClientLog.networkErrorMetadata")

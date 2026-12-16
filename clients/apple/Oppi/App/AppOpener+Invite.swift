@@ -136,8 +136,7 @@ extension AppOpener {
             // inbox dismisses it, so its claim release is a no-op and the
             // re-synced list shows.
             navigation.open(.place(.allSessions))
-            if let api = selectedConnection.apiClient {
-                MetricKitService.shared.setUploadClient(api)
+            if selectedConnection.apiClient != nil {
                 await selectedConnection.refreshWorkspaceCatalog(force: true)
             }
 #if DEBUG

@@ -185,4 +185,65 @@ struct TelemetryEventUploaderTests {
         #expect(await uploader.pendingCount == 0)
         #expect(UploaderURLProtocol.requests.isEmpty)
     }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(5),
+        _ predicate: () async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            if await predicate() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return await predicate()
+    }
+
+    @Test func detachingClientCancelsRetryTimerAndReattachingDrainsBacklog() async {
+        UploaderURLProtocol.reset { index in
+            index == 1
+                ? (500, #"{"error":"down"}"#)
+                : (200, #"{"ok":true,"accepted":2,"dropped":{}}"#)
+        }
+        let uploader = TelemetryEventUploader(
+            isUploadAllowed: { true },
+            flushInterval: .milliseconds(50)
+        )
+        await uploader.setUploadClient(makeClient())
+        await uploader.enqueue(event(1))
+        await uploader.flush()
+        #expect(UploaderURLProtocol.requests.count == 1)
+        #expect(await uploader.pendingCount == 1)
+
+        // Detaching cancels the pending retry timer and avoids scheduling while nil.
+        await uploader.setUploadClient(nil)
+        await uploader.enqueue(event(2))
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(UploaderURLProtocol.requests.count == 1)
+        #expect(await uploader.pendingCount == 2)
+
+        // Installing a fresh client flushes the buffered events without racing flushIfNeeded.
+        await uploader.setUploadClient(makeClient())
+        let drained = await waitUntil {
+            await uploader.pendingCount == 0 && UploaderURLProtocol.requests.count == 2
+        }
+        #expect(drained)
+        #expect(UploaderURLProtocol.requests.map(\.path) == ["/telemetry/events", "/telemetry/events"])
+        let secondBody = UploaderURLProtocol.requests.last?.body ?? Data()
+        #expect(Self.events(in: secondBody)?.count == 2)
+    }
+
+    @MainActor
+    @Test func metricKitServiceSerializesUploadClientTransitionsInOrder() async {
+        let client1 = makeClient()
+        let client2 = makeClient()
+        MetricKitService.shared.setUploadClient(client1)
+        MetricKitService.shared.setUploadClient(nil)
+        MetricKitService.shared.setUploadClient(client2)
+        await MetricKitService.shared.waitForUploadClientUpdatesForTesting()
+        #expect(MetricKitService.shared.currentAPIClient === client2)
+
+        MetricKitService.shared.setUploadClient(nil)
+        await MetricKitService.shared.waitForUploadClientUpdatesForTesting()
+        #expect(MetricKitService.shared.currentAPIClient == nil)
+    }
 }

@@ -49,8 +49,12 @@ actor TelemetryEventUploader {
         }
 
         apiClient = client
-        guard client != nil else { return }
-        flushIfNeeded()
+        if client != nil {
+            flushIfNeeded()
+        } else {
+            flushTask?.cancel()
+            flushTask = nil
+        }
     }
 
     func enqueue(_ event: TelemetryEventPayload) {
@@ -61,6 +65,7 @@ actor TelemetryEventUploader {
             backlog.removeFirst(backlog.count - maxPending)
         }
 
+        guard apiClient != nil else { return }
         if backlog.count >= maxBatchSize {
             flushIfNeeded()
         } else {
@@ -73,6 +78,7 @@ actor TelemetryEventUploader {
 
     func flushIfNeeded() {
         guard isUploadAllowed() else { return }
+        guard apiClient != nil else { return }
         guard !flushing else { return }
         guard !backlog.isEmpty else { return }
 
@@ -95,12 +101,8 @@ actor TelemetryEventUploader {
         flushTask?.cancel()
         flushTask = nil
 
-        guard let apiClient else {
-            scheduleFlushTimerIfNeeded()
-            return
-        }
-
         while !backlog.isEmpty {
+            guard let client = apiClient else { return }
             let batch = Array(backlog.prefix(maxBatchSize))
             backlog.removeFirst(min(maxBatchSize, backlog.count))
 
@@ -111,14 +113,19 @@ actor TelemetryEventUploader {
             )
 
             do {
-                if let response = try await apiClient.uploadTelemetryEvents(request: request),
+                if let response = try await client.uploadTelemetryEvents(request: request),
                    !response.dropped.isEmpty {
                     onDrops(response, batch.count)
                 }
             } catch {
                 backlog = batch + backlog
-                scheduleFlushTimerIfNeeded()
-                return
+                if apiClient === client {
+                    scheduleFlushTimerIfNeeded()
+                    return
+                }
+                if apiClient == nil {
+                    return
+                }
             }
         }
     }

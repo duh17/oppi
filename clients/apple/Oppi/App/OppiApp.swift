@@ -1016,9 +1016,6 @@ final class OppiApp {
             // The picker may have selected another paired shell during bootstrap.
             selectedServerReady = await coordinator.switchToServerReady(server)
         }
-        if selectedServerReady {
-            MetricKitService.shared.setUploadClient(preparedConnection.apiClient)
-        }
         // Transport not-ready is not a catalog/session sync failure. Keep the
         // cached inbox and Connecting/Recovering until an actual list request
         // fails. Launch telemetry below still records offline_cache_only.
