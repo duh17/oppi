@@ -8,7 +8,14 @@ import UIKit
 /// added in document order, so a later feature draws on top of an earlier one:
 /// that is what layers are on this map.
 final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
+    enum ActivitySummaryPresentation {
+        case compact
+        case full
+    }
+
     private let plan: GeoJSONViewerPlan
+    private let allowsInteraction: Bool
+    private let summaryPresentation: ActivitySummaryPresentation
     private let mapView = MKMapView(frame: .zero)
     /// The style of each added overlay, which the delegate's renderer request
     /// arrives with only the overlay itself.
@@ -17,6 +24,9 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     /// state every other document block uses, never a decoder message.
     private let statusView = UIContentUnavailableView(loadState: .loading(nil))
     private let contents: GeoJSONMapModel.Contents
+    /// Activity stats computed from timestamped tracks in the adapted GeoJSON.
+    let activityStats: GeoActivityStats?
+    private var summaryView: GeoActivitySummaryView?
     /// The rows a linked selection marks, drawn over the features: a line of
     /// the matched stretches of each route, and a dot per matched point or
     /// lone vertex (a scrub's one vertex).
@@ -25,13 +35,23 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     private var highlightDots: [GeoJSONHighlightAnnotation] = []
     /// Each linked row's map position, made on the first tap.
     private var linkedMapPoints: [MKMapPoint]?
+    /// The map size and card-covered bottom the geometry was last fitted to;
+    /// a change in either fits it again.
+    private var fittedLayout: (size: CGSize, coveredBottom: CGFloat)?
 
     /// The most dots a highlight draws; a larger selection is a stretch of line.
     static let maxHighlightDots = 400
 
-    init(plan: GeoJSONViewerPlan, allowsInteraction: Bool = true) {
+    init(
+        plan: GeoJSONViewerPlan,
+        allowsInteraction: Bool = true,
+        activitySummary: ActivitySummaryPresentation? = nil
+    ) {
         self.plan = plan
+        self.allowsInteraction = allowsInteraction
+        summaryPresentation = activitySummary ?? (allowsInteraction ? .full : .compact)
         contents = GeoJSONMapModel.load(plan)
+        activityStats = contents.activityStats
         super.init(frame: .zero)
         configure(allowsInteraction: allowsInteraction)
         applyContents()
@@ -256,7 +276,59 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         mapView.addAnnotations(contents.annotations)
         // Document order, so a later feature draws on top of an earlier one.
         mapView.addOverlays(contents.overlays.map(\.overlay), level: .aboveRoads)
-        fitVisibleGeometry()
+        installActivitySummaryIfNeeded()
+    }
+
+    private func installActivitySummaryIfNeeded() {
+        summaryView?.removeFromSuperview()
+        summaryView = nil
+        guard let stats = activityStats else { return }
+        let summary = GeoActivitySummaryView(stats: stats, isCompact: summaryPresentation == .compact)
+        summary.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(summary)
+        summaryView = summary
+
+        if summaryPresentation == .full {
+            let preferredWidth = summary.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -24)
+            preferredWidth.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                summary.centerXAnchor.constraint(equalTo: safeAreaLayoutGuide.centerXAnchor),
+                summary.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 12),
+                summary.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -12),
+                summary.widthAnchor.constraint(lessThanOrEqualToConstant: 540),
+                preferredWidth,
+                summary.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -12),
+                summary.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor, constant: 12),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                summary.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                summary.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+                summary.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            ])
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        var coveredBottom: CGFloat = 0
+        if let summaryView {
+            coveredBottom = max(0, mapView.bounds.maxY - convert(summaryView.frame, to: mapView).minY)
+            // MapKit places its logo and Legal link inside the map's layout
+            // margins (on top of the safe area), so the margin lifts them above
+            // the stats card instead of under it.
+            let inset = max(0, coveredBottom - mapView.safeAreaInsets.bottom)
+            if mapView.layoutMargins.bottom != inset {
+                mapView.layoutMargins.bottom = inset
+            }
+        }
+        // Fitted once the map has a size and the card its height, and again
+        // when either changes (rotation, splits shown or hidden, text size).
+        let size = mapView.bounds.size
+        guard contents.failure == nil, size.width > 0, size.height > 0,
+              fittedLayout?.size != size || fittedLayout?.coveredBottom != coveredBottom else { return }
+        fittedLayout = (size, coveredBottom)
+        fitVisibleGeometry(coveredBottom: coveredBottom)
     }
 
     /// A map with no coordinates is empty; a map that did not decode failed.
@@ -269,31 +341,47 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         }
     }
 
-    private func fitVisibleGeometry() {
-        if contents.overlays.isEmpty, contents.annotations.count == 1,
-           let annotation = contents.annotations.first {
-            mapView.setRegion(
-                MKCoordinateRegion(
-                    center: annotation.coordinate,
-                    latitudinalMeters: 2_500,
-                    longitudinalMeters: 2_500
-                ),
-                animated: false
-            )
-            return
-        }
-
+    /// Fits every feature into the part of the map the card leaves clear
+    /// (`coveredBottom` points from the bottom), with room for marker pins
+    /// above their points and their titles to either side.
+    private func fitVisibleGeometry(coveredBottom: CGFloat) {
         var rect = MKMapRect.null
         for overlay in contents.overlays {
             rect = rect.union(overlay.overlay.boundingMapRect)
         }
+        // A lone point shows 2.5 km around it; a point among others, 500 m.
+        let pointSpan = contents.overlays.isEmpty && contents.annotations.count == 1 ? 2_500.0 : 500.0
         for annotation in contents.annotations {
             let point = MKMapPoint(annotation.coordinate)
-            let pad = MKMapSize(width: 500, height: 500)
-            rect = rect.union(MKMapRect(origin: MKMapPoint(x: point.x - pad.width / 2, y: point.y - pad.height / 2), size: pad))
+            let side = pointSpan * MKMapPointsPerMeterAtLatitude(annotation.coordinate.latitude)
+            rect = rect.union(MKMapRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side))
         }
         guard !rect.isNull, !rect.isEmpty else { return }
-        mapView.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 36, left: 28, bottom: 36, right: 28), animated: false)
+
+        // MapKit pads inside the safe area and the layout margins, which
+        // `layoutSubviews` raised above the card, so these are only the room
+        // for pins and their titles.
+        let size = mapView.bounds.size
+        let safe = mapView.safeAreaInsets
+        let titleFont = UIFont.preferredFont(forTextStyle: .caption1)
+        let widestTitle = contents.annotations.compactMap(\.title).map {
+            ($0 as NSString).size(withAttributes: [.font: titleFont]).width
+        }.max() ?? 0
+        let side = 28 + min(widestTitle / 2, size.width / 4)
+        var top: CGFloat = contents.annotations.isEmpty ? 28 : 48
+        var bottom: CGFloat = contents.annotations.isEmpty ? 20 : 28
+        // A card that leaves only a strip of map (landscape iPhone, splits
+        // shown) keeps the strip for the track.
+        let clearHeight = size.height - safe.top - max(coveredBottom, safe.bottom)
+        if clearHeight < top + bottom + 60 {
+            top = 8
+            bottom = 8
+        }
+        mapView.setVisibleMapRect(
+            rect,
+            edgePadding: UIEdgeInsets(top: top, left: side, bottom: bottom, right: side),
+            animated: false
+        )
     }
 }
 

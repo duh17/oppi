@@ -128,6 +128,9 @@ enum DebugHarnessLaunch {
         // A linked csv table's card: hugging its columns, or filling the message
         // and scrolling when they do not fit.
         case "data-tables": return DataTablePreviewController(root: root)
+        // A synthetic activity track on the map viewer: inline in Markdown or
+        // full screen with the activity stats card.
+        case "geo-activity": return GeoActivityPreviewController(root: root)
         case "markdown-math": return MarkdownMathPreviewController(root: root)
         // A table whose cells hold the list HTML agents write.
         case "markdown-lists": return MarkdownListsPreviewController(root: root)

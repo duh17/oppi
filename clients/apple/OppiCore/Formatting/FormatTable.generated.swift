@@ -14,6 +14,9 @@ enum FormatID: String, CaseIterable, Sendable {
     case tsv
     case geojson
     case topojson
+    case gpx
+    case kml
+    case tcx
     case jpeg
     case png
     case gif
@@ -91,6 +94,9 @@ extension FileKindTable {
         Row(.tsv, ["tsv"], .tsv, family: .table, fences: ["tsv"]),
         Row(.geojson, ["geojson"], .geojson, family: .geo, fences: ["geojson"]),
         Row(.topojson, ["topojson"], .topojson, family: .geo, fences: ["topojson"]),
+        Row(.gpx, ["gpx"], .gpx, family: .geo, fences: ["gpx"]),
+        Row(.kml, ["kml"], .kml, family: .geo, fences: ["kml"]),
+        Row(.tcx, ["tcx"], .tcx, family: .geo, fences: ["tcx"]),
         Row(.jpeg, ["jpg", "jpeg"], .image, family: .image, mimeType: "image/jpeg"),
         Row(.png, ["png"], .image, family: .image, mimeType: "image/png"),
         Row(.gif, ["gif"], .image, family: .image, mimeType: "image/gif"),
@@ -142,6 +148,9 @@ extension FileKind {
     static let tsv = Self("TSV", .text)
     static let geojson = Self("GeoJSON", .text, syntax: .json)
     static let topojson = Self("TopoJSON", .text, syntax: .json)
+    static let gpx = Self("GPX", .text, syntax: .xml)
+    static let kml = Self("KML", .text, syntax: .xml)
+    static let tcx = Self("TCX", .text, syntax: .xml)
 }
 
 /// The linked rows: data a document draws in place (`ResourceReference.swift`).
@@ -150,6 +159,9 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
     case tsv
     case geojson
     case topojson
+    case gpx
+    case kml
+    case tcx
 
     var format: FormatID {
         switch self {
@@ -157,6 +169,9 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
         case .tsv: .tsv
         case .geojson: .geojson
         case .topojson: .topojson
+        case .gpx: .gpx
+        case .kml: .kml
+        case .tcx: .tcx
         }
     }
 }

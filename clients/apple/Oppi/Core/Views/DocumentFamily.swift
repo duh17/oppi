@@ -256,7 +256,7 @@ enum GeoContentRenderer: NativeDocumentRenderer {
         if let map = existing as? GeoJSONMapView, map.displays(plan) {
             return nil
         }
-        let view = GeoJSONMapView(plan: plan)
+        let view = GeoJSONMapView(plan: plan, activitySummary: .compact)
         view.accessibilityIdentifier = "chat.timeline.row.\(itemID).geojson"
         return view
     }

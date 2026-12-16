@@ -17,9 +17,10 @@ interface FormatRow {
   mime?: string;
   /** Present exactly when `mime` is. */
   sizeClass?: FileKindClass;
-  /** The app's `FileKind`; the server does not read it, nor `appLabel` and `appSyntax`. */
+  /** The app's `FileKind`; the server does not read it, nor `appLabel`. */
   appKind?: string;
   appLabel?: string;
+  /** Read by the server only to tell a linked JSON format from XML or binary (`isLinkedJsonExtension`). */
   appSyntax?: string;
   appMime?: string;
   webString?: boolean;
@@ -68,4 +69,10 @@ export function linkedFence(lang: string): LinkedDraw | undefined {
 export function linkedExtension(extension: string): LinkedDraw | undefined {
   const row = linkedRows.find((candidate) => candidate.extensions.includes(extension));
   return row && linkedDraw(row);
+}
+
+/** Whether a linked extension's format is JSON (geojson, topojson), not XML or binary. */
+export function isLinkedJsonExtension(extension: string): boolean {
+  const row = linkedRows.find((candidate) => candidate.extensions.includes(extension));
+  return row?.appSyntax === "json";
 }

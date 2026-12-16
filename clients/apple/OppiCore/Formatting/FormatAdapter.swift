@@ -36,6 +36,9 @@ enum FormatAdapters {
         TSVAdapter.self,
         GeoJSONAdapter.self,
         TopoJSONAdapter.self,
+        GPXAdapter.self,
+        KMLAdapter.self,
+        TCXAdapter.self,
     ]
 
     private static let byFormat = Dictionary(uniqueKeysWithValues: all.map { ($0.format, $0) })

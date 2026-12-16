@@ -66,7 +66,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
 import { dataSourceLines } from "../cli/data-source-lines.js";
-import { linkedExtension, linkedFence, type LinkedDraw } from "../formats.js";
+import {
+  isLinkedJsonExtension,
+  linkedExtension,
+  linkedFence,
+  type LinkedDraw,
+} from "../formats.js";
 import { SUBSET_PATH } from "../protocol-files.js";
 import { ENGINE_SCRIPTS } from "./assets.js";
 import { analyzeLinks, type LinkGroup } from "./links.js";
@@ -742,7 +747,7 @@ function checkEmbed(
         : file.error,
     );
   if (file.card) result.card.push(file.card);
-  if (isMap && !file.error && !file.card) {
+  if (isMap && isLinkedJsonExtension(embed.kind) && !file.error && !file.card) {
     try {
       JSON.parse(files.read(resolvePath(embed.target)));
     } catch {

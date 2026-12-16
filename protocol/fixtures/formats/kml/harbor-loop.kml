@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <name>Harbor 5K Loop</name>
+    <Style id="trackStyle">
+      <LineStyle><color>fff7a27a</color><width>3</width></LineStyle>
+    </Style>
+    <Placemark>
+      <name>Harbor Start</name>
+      <description>Synthetic 5K loop start</description>
+      <Point><coordinates>-71.047464,42.3601,28</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>Harbor 5K Track</name>
+      <styleUrl>#trackStyle</styleUrl>
+      <gx:Track>
+        <when>2026-10-12T14:30:00Z</when>
+        <when>2026-10-12T14:30:49Z</when>
+        <when>2026-10-12T14:31:39Z</when>
+        <when>2026-10-12T14:32:30Z</when>
+        <when>2026-10-12T14:33:20Z</when>
+        <when>2026-10-12T14:34:08Z</when>
+        <when>2026-10-12T14:34:50Z</when>
+        <when>2026-10-12T14:35:27Z</when>
+        <when>2026-10-12T14:35:58Z</when>
+        <when>2026-10-12T14:36:25Z</when>
+        <when>2026-10-12T14:36:54Z</when>
+        <when>2026-10-12T14:37:25Z</when>
+        <when>2026-10-12T14:38:01Z</when>
+        <when>2026-10-12T14:38:42Z</when>
+        <when>2026-10-12T14:39:27Z</when>
+        <when>2026-10-12T14:40:15Z</when>
+        <when>2026-10-12T14:41:04Z</when>
+        <when>2026-10-12T14:41:48Z</when>
+        <when>2026-10-12T14:42:25Z</when>
+        <when>2026-10-12T14:42:52Z</when>
+        <when>2026-10-12T14:43:09Z</when>
+        <when>2026-10-12T14:43:26Z</when>
+        <when>2026-10-12T14:43:52Z</when>
+        <when>2026-10-12T14:44:27Z</when>
+        <when>2026-10-12T14:45:09Z</when>
+        <when>2026-10-12T14:45:54Z</when>
+        <when>2026-10-12T14:46:39Z</when>
+        <when>2026-10-12T14:47:22Z</when>
+        <when>2026-10-12T14:48:01Z</when>
+        <when>2026-10-12T14:48:35Z</when>
+        <when>2026-10-12T14:49:07Z</when>
+        <when>2026-10-12T14:49:35Z</when>
+        <when>2026-10-12T14:50:04Z</when>
+        <when>2026-10-12T14:50:36Z</when>
+        <when>2026-10-12T14:51:15Z</when>
+        <when>2026-10-12T14:52:01Z</when>
+        <when>2026-10-12T14:52:51Z</when>
+        <when>2026-10-12T14:53:45Z</when>
+        <when>2026-10-12T14:54:38Z</when>
+        <when>2026-10-12T14:55:30Z</when>
+        <when>2026-10-12T14:56:19Z</when>
+        <gx:coord>-71.047464 42.3601 28</gx:coord>
+        <gx:coord>-71.047739 42.361493 35.2</gx:coord>
+        <gx:coord>-71.048528 42.362817 42.6</gx:coord>
+        <gx:coord>-71.049729 42.364008 48.8</gx:coord>
+        <gx:coord>-71.051198 42.365013 53.1</gx:coord>
+        <gx:coord>-71.052774 42.36579 54.9</gx:coord>
+        <gx:coord>-71.054311 42.366316 54.6</gx:coord>
+        <gx:coord>-71.055707 42.366582 52.8</gx:coord>
+        <gx:coord>-71.056916 42.366599 50.5</gx:coord>
+        <gx:coord>-71.057957 42.36639 48.7</gx:coord>
+        <gx:coord>-71.0589 42.365991 48</gx:coord>
+        <gx:coord>-71.059843 42.365447 48.7</gx:coord>
+        <gx:coord>-71.060884 42.364806 50.5</gx:coord>
+        <gx:coord>-71.062093 42.364115 52.8</gx:coord>
+        <gx:coord>-71.063489 42.363416 54.6</gx:coord>
+        <gx:coord>-71.065026 42.362741 54.9</gx:coord>
+        <gx:coord>-71.066602 42.362113 53.1</gx:coord>
+        <gx:coord>-71.068071 42.361541 48.8</gx:coord>
+        <gx:coord>-71.069272 42.361024 42.6</gx:coord>
+        <gx:coord>-71.070061 42.36055 35.2</gx:coord>
+        <gx:coord>-71.070336 42.3601 28</gx:coord>
+        <gx:coord>-71.070061 42.35965 22.5</gx:coord>
+        <gx:coord>-71.069272 42.359176 19.9</gx:coord>
+        <gx:coord>-71.068071 42.358659 21.2</gx:coord>
+        <gx:coord>-71.066602 42.358087 26.4</gx:coord>
+        <gx:coord>-71.065026 42.357459 35.1</gx:coord>
+        <gx:coord>-71.063489 42.356784 45.9</gx:coord>
+        <gx:coord>-71.062093 42.356085 57.2</gx:coord>
+        <gx:coord>-71.060884 42.355394 67</gx:coord>
+        <gx:coord>-71.059843 42.354753 73.6</gx:coord>
+        <gx:coord>-71.0589 42.354209 76</gx:coord>
+        <gx:coord>-71.057957 42.35381 73.6</gx:coord>
+        <gx:coord>-71.056916 42.353601 67</gx:coord>
+        <gx:coord>-71.055707 42.353618 57.2</gx:coord>
+        <gx:coord>-71.054311 42.353884 45.9</gx:coord>
+        <gx:coord>-71.052774 42.35441 35.1</gx:coord>
+        <gx:coord>-71.051198 42.355187 26.4</gx:coord>
+        <gx:coord>-71.049729 42.356192 21.2</gx:coord>
+        <gx:coord>-71.048528 42.357383 19.9</gx:coord>
+        <gx:coord>-71.047739 42.358707 22.5</gx:coord>
+        <gx:coord>-71.047464 42.3601 28</gx:coord>
+        <ExtendedData>
+          <SchemaData>
+            <gx:SimpleArrayData name="heartrate">
+              <gx:value>146</gx:value>
+              <gx:value>148</gx:value>
+              <gx:value>150</gx:value>
+              <gx:value>151</gx:value>
+              <gx:value>152</gx:value>
+              <gx:value>153</gx:value>
+              <gx:value>153</gx:value>
+              <gx:value>152</gx:value>
+              <gx:value>152</gx:value>
+              <gx:value>151</gx:value>
+              <gx:value>150</gx:value>
+              <gx:value>148</gx:value>
+              <gx:value>147</gx:value>
+              <gx:value>147</gx:value>
+              <gx:value>146</gx:value>
+              <gx:value>146</gx:value>
+              <gx:value>147</gx:value>
+              <gx:value>148</gx:value>
+              <gx:value>149</gx:value>
+              <gx:value>151</gx:value>
+              <gx:value>153</gx:value>
+              <gx:value>155</gx:value>
+              <gx:value>157</gx:value>
+              <gx:value>158</gx:value>
+              <gx:value>159</gx:value>
+              <gx:value>160</gx:value>
+              <gx:value>160</gx:value>
+              <gx:value>159</gx:value>
+              <gx:value>159</gx:value>
+              <gx:value>158</gx:value>
+              <gx:value>157</gx:value>
+              <gx:value>155</gx:value>
+              <gx:value>154</gx:value>
+              <gx:value>154</gx:value>
+              <gx:value>153</gx:value>
+              <gx:value>153</gx:value>
+              <gx:value>154</gx:value>
+              <gx:value>155</gx:value>
+              <gx:value>156</gx:value>
+              <gx:value>158</gx:value>
+              <gx:value>160</gx:value>
+            </gx:SimpleArrayData>
+          </SchemaData>
+        </ExtendedData>
+      </gx:Track>
+    </Placemark>
+  </Document>
+</kml>

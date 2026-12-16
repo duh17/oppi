@@ -53,6 +53,9 @@ enum GeoJSONMapModel {
         var overlays: [Overlay]
         /// Set when nothing could be drawn. Never carries a decoder message.
         var failure: Failure?
+        /// The activity of the document's timestamped tracks, read from the
+        /// same parse; nil when no track carries times.
+        var activityStats: GeoActivityStats?
 
         /// The one-line form, for a surface that shows the state as a sentence
         /// instead of a title and detail.
@@ -65,11 +68,11 @@ enum GeoJSONMapModel {
         guard plan.failureReason == nil, let data = plan.geoJSONData else {
             return failure(.invalidDocument)
         }
-        guard let drawableData = GeoJSONGeometryFilter.drawableData(from: data) else {
+        guard let drawable = GeoJSONGeometryFilter.drawableData(from: data) else {
             return failure(.noCoordinates)
         }
         do {
-            let objects = try MKGeoJSONDecoder().decode(drawableData)
+            let objects = try MKGeoJSONDecoder().decode(drawable.data)
             var annotations: [MKPointAnnotation] = []
             var builder = OverlayBuilder()
             for object in objects {
@@ -79,7 +82,12 @@ enum GeoJSONMapModel {
             guard !annotations.isEmpty || !builder.overlays.isEmpty else {
                 return failure(.noCoordinates)
             }
-            return Contents(annotations: annotations, overlays: builder.overlays, failure: nil)
+            return Contents(
+                annotations: annotations,
+                overlays: builder.overlays,
+                failure: nil,
+                activityStats: drawable.root.flatMap(GeoActivityStats.compute(geoJSONObject:))
+            )
         } catch {
             // Foundation's decode errors ("The operation couldn't be completed.
             // (Foundation._GenericObjCError error 0.)") tell a person nothing,
@@ -206,17 +214,19 @@ private enum GeoJSONGeometryFilter {
 
     /// The document without its undrawable members, or nil when nothing
     /// drawable is left. Bytes this filter did not change are returned as they
-    /// came in, so MapKit decodes exactly what the document said.
-    static func drawableData(from data: Data) -> Data? {
+    /// came in, so MapKit decodes exactly what the document said. `root` is the
+    /// document as parsed, for other readers of the same bytes; nil when it is
+    /// not JSON.
+    static func drawableData(from data: Data) -> (data: Data, root: Any?)? {
         guard let root = try? JSONSerialization.jsonObject(with: data) else {
-            return data
+            return (data, nil)
         }
         guard let sanitized = drawable(root) else { return nil }
         guard sanitized.dropped,
               let encoded = try? JSONSerialization.data(withJSONObject: sanitized.value) else {
-            return data
+            return (data, root)
         }
-        return encoded
+        return (encoded, root)
     }
 
     /// The drawable part of one GeoJSON node, or nil when it draws nothing.

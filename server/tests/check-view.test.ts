@@ -542,6 +542,19 @@ describe("check-view embedded files and linked blocks", () => {
     expect(map?.errors).toEqual(["route.geojson is not valid JSON: the map shows that instead"]);
   });
 
+  test("XML geo embeds (gpx, kml, tcx) classify as maps without requiring JSON syntax", () => {
+    const results = checkDocument("![[run.gpx]]\n\n![[harbor.kml]]\n\n![[tempo.tcx]]\n", {
+      "run.gpx": "<gpx/>",
+      "harbor.kml": "<kml/>",
+      "tempo.tcx": "<TrainingCenterDatabase/>",
+    });
+    expect(results.map((result) => [result.fence, result.draws, result.verdict])).toEqual([
+      ["gpx", "map", "ok"],
+      ["kml", "map", "ok"],
+      ["tcx", "map", "ok"],
+    ]);
+  });
+
   test("a wiki embed reads from the workspace root unless it starts ./; a Markdown embed from the document's folder", () => {
     const files = { "notes/laps.csv": laps, "laps.csv": laps };
     const results = checkView(
