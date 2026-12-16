@@ -39,6 +39,7 @@ import {
   buildObject, buildObjectRefusal, type CommandStore, type FrontendCommand, frontendCommands, hostObjectRefusals, loadCommands, parseWaitArgs,
   type ReloadEvent, singleFileCommand, type SourceRecord, staleSources, storeCommands, waitVerdict,
 } from "./hot-reload-commands";
+import { ensureBuildLink } from "./build-root";
 import { compilationCache, packagesResolvedMarker } from "./sim-pool-build";
 import { APP_BUNDLE_ID } from "./sim-pool-ops";
 import { applyXcodeToolchain } from "./xcode-toolchain";
@@ -221,6 +222,8 @@ function buildEngine(): void {
 }
 
 function commandBuild(): void {
+  // Link .build before writing: a later simulator claim migrates a real .build folder and drops its contents.
+  ensureBuildLink(appleDir);
   mkdirSync(stateDir, { recursive: true });
   for (const step of ["generate-project.sh", "ensure-prebuilt-frameworks.sh"]) {
     if (run("/bin/bash", [join(appleDir, "scripts", step)]).status !== 0) die(`${step} failed`, 1);
