@@ -25,11 +25,8 @@ import {
   type PairingTokenConsumption,
   type RefreshResult,
 } from "./storage/device-auth.js";
-import {
-  ConfigStore,
-  DEFAULT_DATA_DIR,
-  type ConfigValidationResult,
-} from "./storage/config-store.js";
+import { ConfigStore, DEFAULT_DATA_DIR } from "./storage/config-store.js";
+import type { ConfigValidationResult } from "./storage/config-validation.js";
 import type { WorkspaceSessionSummarySnapshot } from "./storage/session-dao.js";
 import {
   ICON_ASSET_ORPHAN_GRACE_MS,

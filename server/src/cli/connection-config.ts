@@ -2,11 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { AuthStore } from "../storage/auth-store.js";
-import {
-  ConfigStore,
-  DEFAULT_DATA_DIR,
-  type ConfigValidationResult,
-} from "../storage/config-store.js";
+import { ConfigStore, DEFAULT_DATA_DIR } from "../storage/config-store.js";
+import type { ConfigValidationResult } from "../storage/config-validation.js";
 import type { PairingCodeSlot, PairingTokenOrigin, ServerConfig } from "../types.js";
 import type { LocalApiConnection } from "./local-api-client.js";
 

@@ -195,11 +195,6 @@
       "owner": "SP1 session protocol modules",
       "reason": "Four topics and a 590-line translatePiEvent; a move-only split later."
     },
-    "server/src/storage/config-store.ts": {
-      "budget": 1600,
-      "owner": "CF1 config schema validation",
-      "reason": "Hand-written normalizeConfig with 77 error pushes; needs its own scout."
-    },
     "server/src/telemetry/catalog.ts": {
       "budget": 1546,
       "owner": "server telemetry",

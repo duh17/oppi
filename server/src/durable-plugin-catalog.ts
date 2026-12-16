@@ -106,7 +106,7 @@ const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-
  * `experimental.durableExtensions.enabled` lists its extension; `disabled` is for every other
  * plugin. A saved Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not
  * one: it follows push, on for a top-level session while a device takes agent messages. A
- * config.json from before these shipped off keeps the ones it had on (`storage/config-store.ts`).
+ * config.json from before these shipped off keeps the ones it had on (`storage/config-validation.ts`).
  */
 const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "ask",
