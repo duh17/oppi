@@ -1,5 +1,6 @@
 import AVFoundation
 import Speech
+import DictationCore
 import Testing
 @testable import Oppi
 
@@ -33,7 +34,7 @@ struct AppleOnDeviceSpeechSettingsTests {
     }
 
     @Test func sustainedAnalyzerBackpressureIsBoundedAndCannotRevive() async throws {
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(events: events.continuation)
         let format = try #require(AVAudioFormat(
             commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false
@@ -58,7 +59,7 @@ struct AppleOnDeviceSpeechSettingsTests {
     @Test(arguments: ["age", "bytes", "count"])
     func independentBackpressureBoundsFailClosed(bound: String) async throws {
         let clock = AnalyzerBufferTestClock()
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         // Lower only the byte budget to isolate its admission check with real
         // supported mono PCM; the default hard ceiling remains 4 MiB.
         let inputs = AnalyzerInputBuffer(
@@ -91,7 +92,7 @@ struct AppleOnDeviceSpeechSettingsTests {
 
     @Test func transientPressureReportsRecoveryWithoutErrorAndDrainsOnStop() async throws {
         let diagnostics = AnalyzerPressureTestLog()
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(events: events.continuation, diagnostic: { diagnostics.append($0) })
         let format = try #require(AVAudioFormat(
             commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false
@@ -113,7 +114,7 @@ struct AppleOnDeviceSpeechSettingsTests {
     @Test func stoppedInputWithStuckConsumerExpiresWithoutAnotherTapAndCancelsAnalyzerOnce() async throws {
         let clock = AnalyzerBufferTestClock()
         let failures = AnalyzerPressureTestLog()
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(
             events: events.continuation, onFailure: { failures.append(["cancel": "analyzer"]) },
             now: { clock.now }
@@ -139,7 +140,7 @@ struct AppleOnDeviceSpeechSettingsTests {
     }
 
     @Test func cancelWakesWaitingConsumerAndRejectsLateProducer() async throws {
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(events: events.continuation)
         let task = Task {
             var iterator = inputs.makeAsyncIterator()
@@ -153,7 +154,7 @@ struct AppleOnDeviceSpeechSettingsTests {
     }
 
     @Test func flushPassthroughFeedYieldsNothing() async throws {
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         try DictationPCMFeed(
@@ -175,7 +176,7 @@ struct AppleOnDeviceSpeechSettingsTests {
         ))
         let converter = try #require(TestFailingFlushConverter(from: format, to: format))
         converter.reportsNSError = reportsNSError
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(events: events.continuation)
         DictationPCMFeed(
             converter: DictationAudioConverter(converter: converter),
@@ -224,7 +225,7 @@ struct AppleOnDeviceSpeechSettingsTests {
         }
         #expect(conversionError == nil)
 
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
         DictationPCMFeed(
             converter: DictationAudioConverter(converter: converter),
@@ -254,7 +255,7 @@ struct AppleOnDeviceSpeechSettingsTests {
         inputBuffer.frameLength = 2_048
         _ = try converter.convert(inputBuffer, at: nil)
 
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
         SpeechConverterFeed(converter: converter, inputBuilder: stream).flush()
         stream.finish()

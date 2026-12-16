@@ -1,4 +1,5 @@
 import Foundation
+import DictationCore
 
 @MainActor
 final class VoiceInputSessionMonitor {
@@ -16,7 +17,7 @@ final class VoiceInputSessionMonitor {
         session: any VoiceTranscriptionSession,
         recordingStartTime: ContinuousClock.Instant,
         onAudioLevel: @escaping @MainActor (VoiceSpectrumFrame) -> Void,
-        onEvent: @escaping @MainActor (VoiceSessionEvent) -> Void,
+        onEvent: @escaping @MainActor (DictationEvent) -> Void,
         onFirstTranscript: @escaping @MainActor (_ latencyMs: Int, _ resultType: String) -> Void,
         onError: @escaping @MainActor (Error) -> Void
     ) {
@@ -123,7 +124,7 @@ final class VoiceInputSessionMonitor {
         return task
     }
 
-    nonisolated private static func firstTranscriptResultType(for event: VoiceSessionEvent) -> String? {
+    nonisolated private static func firstTranscriptResultType(for event: DictationEvent) -> String? {
         switch event {
         case .partialTranscript:
             return "volatile"
@@ -131,7 +132,7 @@ final class VoiceInputSessionMonitor {
             return "final"
         case .replaceFinalTranscript(_, let snap, _, _):
             return snap ? "final" : "preview"
-        case .sttResolved, .transcriptIncomplete, .captureLimitReached, .engineLost, .pausePass:
+        case .backendResolved, .transcriptIncomplete, .captureLimitReached, .engineLost, .pausePass:
             return nil
         }
     }

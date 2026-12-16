@@ -1,17 +1,5 @@
 import Foundation
-
-/// Visual lifecycle of a dictation final-pass diff transition in the composer.
-enum DictationFinalPassPhase: Equatable, Sendable {
-    /// 0–500 ms: full green tint + underline and full-opacity red struck-through overlay.
-    case landing
-    /// 500–1000 ms: tint fading, struck-through overlay shrinking and fading out.
-    case settling
-    /// Motion off (`MotionPolicy`), 0–1000 ms: the landing's green tint and underline on
-    /// changed words, held still; no removed-word overlay and no fade.
-    case still
-    /// >= 1000 ms (or after snap): clean final text; notice visible if words changed.
-    case settled
-}
+import DictationCore
 
 /// Active final-pass diff state for the composer that ran a dictation take.
 struct VoiceFinalPassState: Equatable, Sendable {
@@ -22,27 +10,41 @@ struct VoiceFinalPassState: Equatable, Sendable {
     let diff: DictationFinalPassDiff
     /// The composer's marks: the whole final text, computed once when the pass is published.
     let marks: DictationFinalPassDiff.Marks
-    var phase: DictationFinalPassPhase
+    var phase: DictationCorrectionPhase
     let takeTelemetry: VoiceTakeTelemetry?
     var didAnnounce: Bool
+    let landedAt: ContinuousClock.Instant
 
     init(
         take: VoiceCaptureTakeIdentity,
         source: String,
         textPrefix: String,
         diff: DictationFinalPassDiff,
-        phase: DictationFinalPassPhase,
+        phase: DictationCorrectionPhase,
         takeTelemetry: VoiceTakeTelemetry?,
-        didAnnounce: Bool = false
+        didAnnounce: Bool = false,
+        landedAt: ContinuousClock.Instant = .now,
+        marks: DictationFinalPassDiff.Marks? = nil
     ) {
         self.take = take
         self.source = source
         self.textPrefix = textPrefix
         self.diff = diff
-        marks = diff.marks()
+        self.marks = marks ?? diff.marks()
         self.phase = phase
         self.takeTelemetry = takeTelemetry
         self.didAnnounce = didAnnounce
+        self.landedAt = landedAt
+    }
+
+    func correctionPhase(at now: ContinuousClock.Instant, reduceMotion: Bool) -> DictationCorrectionPhase {
+        DictationCorrection(
+            kind: .finalPass,
+            startUTF16: 0,
+            diff: diff,
+            marks: marks,
+            landedAt: landedAt
+        ).phase(at: now, reduceMotion: reduceMotion)
     }
 
     var liveFullText: String { textPrefix + diff.liveText }
@@ -71,7 +73,8 @@ struct VoicePausePassState: Equatable, Sendable {
     let startUTF16: Int
     let diff: DictationFinalPassDiff
     let marks: DictationFinalPassDiff.Marks
-    var phase: DictationFinalPassPhase
+    var phase: DictationCorrectionPhase
+    let landedAt: ContinuousClock.Instant
 
     init(
         take: VoiceCaptureTakeIdentity,
@@ -79,15 +82,28 @@ struct VoicePausePassState: Equatable, Sendable {
         textPrefix: String,
         startUTF16: Int,
         diff: DictationFinalPassDiff,
-        phase: DictationFinalPassPhase
+        phase: DictationCorrectionPhase,
+        landedAt: ContinuousClock.Instant = .now,
+        marks: DictationFinalPassDiff.Marks? = nil
     ) {
         self.take = take
         self.source = source
         self.textPrefix = textPrefix
         self.startUTF16 = startUTF16
         self.diff = diff
-        marks = diff.marks()
+        self.marks = marks ?? diff.marks()
         self.phase = phase
+        self.landedAt = landedAt
+    }
+
+    func correctionPhase(at now: ContinuousClock.Instant, reduceMotion: Bool) -> DictationCorrectionPhase {
+        DictationCorrection(
+            kind: .pausePass,
+            startUTF16: startUTF16,
+            diff: diff,
+            marks: marks,
+            landedAt: landedAt
+        ).phase(at: now, reduceMotion: reduceMotion)
     }
 
     var isAnimating: Bool {
@@ -99,11 +115,6 @@ struct VoicePausePassState: Equatable, Sendable {
 }
 
 extension VoiceInputManager {
-    static let finalPassLandingDuration: Duration = .milliseconds(500)
-    static let finalPassSettleDuration: Duration = .milliseconds(500)
-    /// Motion off shows the changed words as long as landing and settling together.
-    static let finalPassStillDuration: Duration = .milliseconds(1000)
-
     /// Cancels the pause pass's change animation: a new take, an edit, send, or teardown.
     /// Stop ends it with the take, whose text is no longer recording.
     func clearPausePass() {
@@ -117,10 +128,10 @@ extension VoiceInputManager {
     /// Publishes a pause pass's revised segment at the final pass's landing phase, then
     /// settles it like the final pass (still under Motion off). The take's text is already
     /// the revised text when this runs.
-    func publishPausePass(_ revision: VoicePausePassRevision) {
+    func publishPausePass(_ revision: DictationRevision) {
         guard state == .recording, takeDraftLook == .wholeTakeSecondary,
               let take = currentCaptureTakeIdentity(), let source = activeRecordingSource else { return }
-        wholeTakeDraftSettledPrefixLength = revision.settledPrefixLength
+        wholeTakeDraftSettledPrefixUTF16 = revision.settledPrefixUTF16
         pausePassTask?.cancel()
         pausePassTask = nil
         guard let diff = DictationFinalPassDiff.compute(
@@ -131,41 +142,63 @@ extension VoiceInputManager {
             markTranscriptPresentationChanged()
             return
         }
-        let prefix = String(finalizedTranscript.prefix(max(0, revision.startOffset)))
-        let startUTF16 = (prefix as NSString).length
-        let still = !noticeEnvironment.playsMotionMoments()
+        let startUTF16 = revision.startUTF16
+        let environment = noticeEnvironment
+        let still = !environment.playsMotionMoments()
+        let landedAt = environment.now()
+        let marks = diff.marks()
+        let initialPhase = DictationCorrection(
+            kind: .pausePass,
+            startUTF16: startUTF16,
+            diff: diff,
+            marks: marks,
+            landedAt: landedAt
+        ).phase(at: landedAt, reduceMotion: still)
         pausePass = VoicePausePassState(
             take: take,
             source: source,
             textPrefix: activeTakeTextPrefix,
             startUTF16: startUTF16,
             diff: diff,
-            phase: still ? .still : .landing
+            phase: initialPhase,
+            landedAt: landedAt,
+            marks: marks
         )
         markTranscriptPresentationChanged()
 
-        let environment = noticeEnvironment
         pausePassTask = Task { @MainActor [weak self] in
-            do {
-                try await environment.sleep(still ? Self.finalPassStillDuration : Self.finalPassLandingDuration)
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled, self.pausePass?.take == take else { return }
-            if !still, var current = self.pausePass, current.phase == .landing {
-                current.phase = .settling
-                self.pausePass = current
-                self.markTranscriptPresentationChanged()
-                do {
-                    try await environment.sleep(Self.finalPassSettleDuration)
-                } catch {
+            while !Task.isCancelled {
+                guard let self, let current = self.pausePass, current.take == take else { return }
+                switch current.correctionPhase(at: environment.now(), reduceMotion: still) {
+                case .landing:
+                    do {
+                        try await environment.sleep(DictationCorrection.landingDuration)
+                    } catch {
+                        return
+                    }
+                case .settling:
+                    var settling = current
+                    settling.phase = .settling
+                    self.pausePass = settling
+                    self.markTranscriptPresentationChanged()
+                    do {
+                        try await environment.sleep(DictationCorrection.settlingDuration)
+                    } catch {
+                        return
+                    }
+                case .still:
+                    do {
+                        try await environment.sleep(DictationCorrection.stillDuration)
+                    } catch {
+                        return
+                    }
+                case .settled:
+                    self.pausePassTask = nil
+                    self.pausePass = nil
+                    self.markTranscriptPresentationChanged()
                     return
                 }
-                guard !Task.isCancelled, self.pausePass?.take == take else { return }
             }
-            self.pausePassTask = nil
-            self.pausePass = nil
-            self.markTranscriptPresentationChanged()
         }
     }
 
@@ -216,47 +249,59 @@ extension VoiceInputManager {
     ) {
         finalPassTask?.cancel()
         finalPassTask = nil
-        let still = !noticeEnvironment.playsMotionMoments()
-        let initialPhase: DictationFinalPassPhase = still ? .still : .landing
+        let environment = noticeEnvironment
+        let still = !environment.playsMotionMoments()
+        let landedAt = environment.now()
+        let marks = diff.marks()
+        let initialPhase = DictationCorrection(
+            kind: .finalPass,
+            startUTF16: 0,
+            diff: diff,
+            marks: marks,
+            landedAt: landedAt
+        ).phase(at: landedAt, reduceMotion: still)
         finalPass = VoiceFinalPassState(
             take: take,
             source: source,
             textPrefix: textPrefix,
             diff: diff,
             phase: initialPhase,
-            takeTelemetry: takeTelemetry
+            takeTelemetry: takeTelemetry,
+            landedAt: landedAt,
+            marks: marks
         )
         markTranscriptPresentationChanged()
 
-        let environment = noticeEnvironment
         finalPassTask = Task { @MainActor [weak self] in
-            if still {
-                do {
-                    try await environment.sleep(Self.finalPassStillDuration)
-                } catch {
-                    return
-                }
-                guard let self, !Task.isCancelled, self.finalPass?.take == take else { return }
-                self.settleFinalPass(for: take)
-            } else {
-                do {
-                    try await environment.sleep(Self.finalPassLandingDuration)
-                } catch {
-                    return
-                }
-                guard let self, !Task.isCancelled, self.finalPass?.take == take else { return }
-                if var current = self.finalPass, current.phase == .landing {
-                    current.phase = .settling
-                    self.finalPass = current
+            while !Task.isCancelled {
+                guard let self, let current = self.finalPass, current.take == take else { return }
+                switch current.correctionPhase(at: environment.now(), reduceMotion: still) {
+                case .landing:
+                    do {
+                        try await environment.sleep(DictationCorrection.landingDuration)
+                    } catch {
+                        return
+                    }
+                case .settling:
+                    var settling = current
+                    settling.phase = .settling
+                    self.finalPass = settling
                     self.markTranscriptPresentationChanged()
-                }
-                do {
-                    try await environment.sleep(Self.finalPassSettleDuration)
-                } catch {
+                    do {
+                        try await environment.sleep(DictationCorrection.settlingDuration)
+                    } catch {
+                        return
+                    }
+                case .still:
+                    do {
+                        try await environment.sleep(DictationCorrection.stillDuration)
+                    } catch {
+                        return
+                    }
+                case .settled:
+                    self.settleFinalPass(for: take)
                     return
                 }
-                guard !Task.isCancelled, self.finalPass?.take == take else { return }
-                self.settleFinalPass(for: take)
             }
         }
     }
@@ -285,7 +330,7 @@ extension VoiceInputManager {
         textPrefix: String = "",
         liveText: String,
         finalText: String,
-        phase: DictationFinalPassPhase
+        phase: DictationCorrectionPhase
     ) {
         finalPassTask?.cancel()
         finalPassTask = nil

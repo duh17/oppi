@@ -1,3 +1,4 @@
+import DictationCore
 import UIKit
 
 /// Show: the take's final text as a word diff, drawn by the composer's own renderer. A

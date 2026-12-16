@@ -1,6 +1,7 @@
 import AVFoundation
 import CohereKit
 import CryptoKit
+import DictationCore
 import Foundation
 import Synchronization
 import Testing
@@ -180,7 +181,7 @@ private final class FakeCohereCapture: DictationCaptureEngine {
 }
 
 /// The pause-pass revisions in a take's event stream.
-private func pausePassRevisions(in events: [VoiceSessionEvent]) -> [VoicePausePassRevision] {
+private func pausePassRevisions(in events: [DictationEvent]) -> [DictationRevision] {
     events.compactMap { event in
         if case .pausePass(let revision) = event { revision } else { nil }
     }
@@ -2076,8 +2077,8 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let collectTask = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events {
                 collected.append(event)
             }
@@ -2255,8 +2256,8 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let collectTask = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -2356,7 +2357,7 @@ struct CohereSessionTests {
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -2417,10 +2418,6 @@ struct CohereSessionTests {
 
     @Test("Live text drops clean mode's unfinished-clause ellipsis, committed or not; the batch pass keeps its own")
     func liveTextDropsUnfinishedEllipsis() async throws {
-        #expect(CohereSession.withoutUnfinishedEllipses("...").isEmpty)
-        #expect(CohereSession.withoutUnfinishedEllipses("And so… my fellow...") == "And so my fellow")
-        #expect(CohereSession.withoutUnfinishedEllipses("我想……") == "我想")
-
         let dir = try makeTempDir(prefix: "cohere-live-ellipsis")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
@@ -2440,7 +2437,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -2500,7 +2497,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -2515,8 +2512,8 @@ struct CohereSessionTests {
                 "the animation's before-text is the ellipsis-free text the person saw")
         #expect(!pass.liveText.contains("...") && !pass.liveText.contains("…"))
         #expect(pass.revisedText == "And so, my fellow", "the revised segment is live text too")
-        #expect(pass.startOffset == 0)
-        #expect(pass.settledPrefixLength == "And so, my fellow".count)
+        #expect(pass.startUTF16 == 0)
+        #expect(pass.settledPrefixUTF16 == "And so, my fellow".utf16.count)
 
         // The take keeps stripping after the pass, and the next revision starts where the
         // cleaned displayed text puts it, not where the raw text with "…" would.
@@ -2530,8 +2527,8 @@ struct CohereSessionTests {
         let second = try #require(passes.last)
         #expect(second.liveText == "again")
         #expect(second.revisedText == "Then, later.")
-        #expect(second.startOffset == "And so, my fellow ".count)
-        #expect(second.settledPrefixLength == "And so, my fellow Then, later.".count)
+        #expect(second.startUTF16 == "And so, my fellow ".utf16.count)
+        #expect(second.settledPrefixUTF16 == "And so, my fellow Then, later.".utf16.count)
         for case let .replaceFinalTranscript(text, false, committed, active) in events.withLock({ $0 }) {
             for shown in [text, committed ?? "", active ?? ""] {
                 #expect(!shown.contains("...") && !shown.contains("…"), "live text showed \(shown)")
@@ -2571,7 +2568,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -2620,8 +2617,8 @@ struct CohereSessionTests {
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let collectTask = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -2689,8 +2686,8 @@ struct CohereSessionTests {
         available.withLock { $0 = threshold - 1 }
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let collectTask = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -2820,8 +2817,8 @@ struct CohereSessionTests {
         #expect(prep.modelPath == .joinPrewarm)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let events = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let events = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -2988,13 +2985,13 @@ struct CohereSessionTests {
     /// Starts a provider take and collects its events until the session finishes.
     private func startTake(
         _ provider: CohereVoiceProvider
-    ) async throws -> (session: any VoiceTranscriptionSession, events: Task<[VoiceSessionEvent], Error>) {
+    ) async throws -> (session: any VoiceTranscriptionSession, events: Task<[DictationEvent], Error>) {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let events = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let events = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -3336,7 +3333,7 @@ struct CohereSessionTests {
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -3397,7 +3394,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -3466,7 +3463,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -3534,7 +3531,7 @@ struct CohereSessionTests {
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
         _ = try await session.start()
-        let events = Mutex<[VoiceSessionEvent]>([])
+        let events = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
@@ -3626,8 +3623,8 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
+        let collectTask = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
@@ -3763,7 +3760,7 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let recordedEvents = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events {
                 recordedEvents.withLock { $0.append(event) }
@@ -3868,7 +3865,7 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let recordedEvents = Mutex<[DictationEvent]>([])
         let streamError = Mutex<Error?>(nil)
         let collectTask = Task<Void, Never> {
             do {
@@ -3964,7 +3961,7 @@ struct CohereSessionTests {
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
 
-        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let recordedEvents = Mutex<[DictationEvent]>([])
         let collectTask = Task<Void, Error> {
             for try await event in session.events {
                 recordedEvents.withLock { $0.append(event) }

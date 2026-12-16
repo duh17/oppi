@@ -230,6 +230,50 @@ struct PastableUITextViewStyledTextTests {
         #expect(storage.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil, "Unchanged text stays plain")
     }
 
+    @Test func volatileSuffixRangeCountsUTF16WithEmojiAndCJK() {
+        let font = UIFont.systemFont(ofSize: 17)
+        let background = UIColor.systemBlue.withAlphaComponent(0.2)
+
+        let emojiText = "hello 👍 我们去公园"
+        let emojiSuffix = "👍 我们去公园"
+        let emojiView = PastableUITextView()
+        emojiView.applyStyledText(
+            emojiText,
+            font: font,
+            baseColor: .label,
+            volatileSuffixLength: emojiSuffix.utf16.count,
+            volatileColor: .systemBlue,
+            volatileBackgroundColor: background
+        )
+        let nsEmoji = emojiText as NSString
+        let emojiStart = nsEmoji.length - emojiSuffix.utf16.count
+        #expect(emojiStart == 6)
+        #expect(emojiView.textStorage.attribute(.backgroundColor, at: emojiStart - 1, effectiveRange: nil) == nil)
+        for location in emojiStart..<nsEmoji.length {
+            let color = emojiView.textStorage.attribute(.backgroundColor, at: location, effectiveRange: nil) as? UIColor
+            #expect(color?.isEqual(background) == true, "suffix UTF-16 unit \(location) is volatile")
+        }
+
+        let cjkText = "我们去公园测试"
+        let cjkSuffix = "测试"
+        let cjkView = PastableUITextView()
+        cjkView.applyStyledText(
+            cjkText,
+            font: font,
+            baseColor: .label,
+            volatileSuffixLength: cjkSuffix.utf16.count,
+            volatileColor: .systemBlue,
+            volatileBackgroundColor: background
+        )
+        let nsCJK = cjkText as NSString
+        let cjkStart = nsCJK.length - cjkSuffix.utf16.count
+        #expect(cjkView.textStorage.attribute(.backgroundColor, at: cjkStart - 1, effectiveRange: nil) == nil)
+        for location in cjkStart..<nsCJK.length {
+            let color = cjkView.textStorage.attribute(.backgroundColor, at: location, effectiveRange: nil) as? UIColor
+            #expect(color?.isEqual(background) == true, "CJK suffix unit \(location) is volatile")
+        }
+    }
+
     @Test func streamedUpdatesKeepTerminalCaretImmediatelyAndAfterDeferredCorrection() async {
         let textView = CountingPastableTextView()
         let font = UIFont.systemFont(ofSize: 17)

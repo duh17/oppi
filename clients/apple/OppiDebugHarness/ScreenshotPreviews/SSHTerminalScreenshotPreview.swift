@@ -1,5 +1,6 @@
 #if DEBUG
 import Synchronization
+import DictationCore
 import UIKit
 
 /// Which OSC 7501 report this preview feeds through the real terminal engine.
@@ -677,13 +678,13 @@ final class SSHTerminalPreviewController: PreviewRootController {
 /// the script ends, so Stop has words left to type.
 @MainActor
 final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
-    private let eventSink: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventSink: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let levelSink: AsyncStream<VoiceSpectrumFrame>.Continuation
     private var playback: Task<Void, Never>?
 
-    static let script: [VoiceSessionEvent] = [
+    static let script: [DictationEvent] = [
         .partialTranscript("Find"), .partialTranscript("Find the"), .partialTranscript("Find the flaky"),
         .partialTranscript("Find the flaky test"), .partialTranscript("Find the flaky test in the"),
         .partialTranscript("Find the flaky test in the terminal"),

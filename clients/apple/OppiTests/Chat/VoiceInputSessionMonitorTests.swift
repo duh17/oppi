@@ -1,3 +1,4 @@
+import DictationCore
 import Foundation
 import Testing
 @testable import Oppi
@@ -10,7 +11,7 @@ struct VoiceInputSessionMonitorTests {
         let monitor = VoiceInputSessionMonitor()
 
         var receivedLevels: [VoiceSpectrumFrame] = []
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
         var firstTranscript: (Int, String)?
 
         monitor.bind(
@@ -27,7 +28,7 @@ struct VoiceInputSessionMonitorTests {
         )
 
         session.yieldAudioLevel(0.25)
-        session.yieldEvent(.sttResolved(backend: "test", model: "test"))
+        session.yieldEvent(.backendResolved(backend: "test", model: "test"))
         session.yieldEvent(.partialTranscript("hel"))
         session.yieldEvent(.appendFinalTranscript("hello"))
 
@@ -57,7 +58,7 @@ struct VoiceInputSessionMonitorTests {
             }
         )
 
-        session.yieldEvent(.sttResolved(backend: "test", model: "test"))
+        session.yieldEvent(.backendResolved(backend: "test", model: "test"))
         session.yieldEvent(.replaceFinalTranscript("one"))
         session.yieldEvent(.partialTranscript("two"))
 
@@ -117,7 +118,7 @@ struct VoiceInputSessionMonitorTests {
     @Test func stopAwaitsSessionStopAndStopsForwarding() async {
         let session = TestVoiceSession()
         let monitor = VoiceInputSessionMonitor()
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
 
         monitor.bind(
             session: session,
@@ -175,7 +176,7 @@ struct VoiceInputSessionMonitorTests {
         }
         let sessionB = MockVoiceSession()
         let monitor = VoiceInputSessionMonitor()
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
         var receivedLevels: [VoiceSpectrumFrame] = []
 
         bindMonitor(monitor, session: sessionA)
@@ -220,7 +221,7 @@ struct VoiceInputSessionMonitorTests {
         }
         let sessionB = MockVoiceSession()
         let monitor = VoiceInputSessionMonitor()
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
 
         bindMonitor(monitor, session: sessionA)
 
@@ -253,7 +254,7 @@ struct VoiceInputSessionMonitorTests {
         let first = TestVoiceSession()
         let second = TestVoiceSession()
         let monitor = VoiceInputSessionMonitor()
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
 
         monitor.bind(
             session: first,
@@ -287,7 +288,7 @@ struct VoiceInputSessionMonitorTests {
     @Test func teardownStopsAllForwarding() async {
         let session = TestVoiceSession()
         let monitor = VoiceInputSessionMonitor()
-        var receivedEvents: [VoiceSessionEvent] = []
+        var receivedEvents: [DictationEvent] = []
 
         monitor.bind(
             session: session,
@@ -342,7 +343,7 @@ private func bindMonitor(
     _ monitor: VoiceInputSessionMonitor,
     session: any VoiceTranscriptionSession,
     onAudioLevel: @escaping @MainActor (VoiceSpectrumFrame) -> Void = { _ in },
-    onEvent: @escaping @MainActor (VoiceSessionEvent) -> Void = { _ in },
+    onEvent: @escaping @MainActor (DictationEvent) -> Void = { _ in },
     onError: @escaping @MainActor (Error) -> Void = { error in
         Issue.record("Unexpected monitor error: \(error)")
     }
@@ -367,7 +368,7 @@ private enum EventKind {
     case replaceFinalTranscript
 }
 
-private func eventText(_ event: VoiceSessionEvent, expecting kind: EventKind) -> String? {
+private func eventText(_ event: DictationEvent, expecting kind: EventKind) -> String? {
     switch (event, kind) {
     case (.partialTranscript(let text), .partialTranscript):
         return text
@@ -391,16 +392,16 @@ private actor TestCounter {
 }
 
 private final class TestVoiceSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
 
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private let stopCounter = TestCounter()
     private let cancelCounter = TestCounter()
 
     init() {
-        let eventPair = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self, throwing: Error.self)
+        let eventPair = AsyncThrowingStream.makeStream(of: DictationEvent.self, throwing: Error.self)
         events = eventPair.stream
         eventContinuation = eventPair.continuation
 
@@ -427,7 +428,7 @@ private final class TestVoiceSession: VoiceTranscriptionSession {
         audioContinuation.finish()
     }
 
-    func yieldEvent(_ event: VoiceSessionEvent) {
+    func yieldEvent(_ event: DictationEvent) {
         eventContinuation.yield(event)
     }
 

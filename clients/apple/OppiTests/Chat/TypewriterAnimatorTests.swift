@@ -254,6 +254,31 @@ struct TypewriterAnimatorTests {
         #expect(animator.visibleAnimatedSuffixLength == 0)
     }
 
+    @Test func visibleAnimatedSuffixLengthCountsUTF16() async throws {
+        let animator = TypewriterAnimator()
+        let prefix = "Ready"
+        animator.update(fullText: prefix)
+        animator.commitCurrentAnimation()
+
+        let fullText = "Ready😀😀 我们去公园测试"
+        animator.update(fullText: fullText)
+        #expect(animator.isAnimating)
+        #expect(animator.displayText == prefix)
+
+        for _ in 0..<100 where animator.displayText == prefix {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let revealed = String(animator.displayText.dropFirst(animator.stablePrefixCount))
+        #expect(!revealed.isEmpty, "the animation revealed at least one character")
+        #expect(revealed.contains("😀"))
+        #expect(animator.visibleAnimatedSuffixLength == revealed.utf16.count)
+        #expect(animator.visibleAnimatedSuffixLength > revealed.count,
+                "the revealed emoji counts as two UTF-16 units")
+
+        animator.commitCurrentAnimation()
+        #expect(animator.visibleAnimatedSuffixLength == 0)
+    }
+
     @Test func rapidUpdatesConverge() async throws {
         let animator = TypewriterAnimator()
 

@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import DictationCore
 import OSLog
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "VoiceInput")
@@ -150,332 +151,6 @@ final class VoiceInputManager {
         }
     }
 
-    /// Yuwp-style preview split for full-replacement transcript updates.
-    /// Everything after `committedText` stays visually volatile until the next
-    /// segment commit (`snap`) settles it.
-    private struct ReplaceTranscriptState {
-        var committedText = ""
-        var activeText = ""
-        /// Best-known settled prefix carried across later corrections.
-        /// Stored as text, not a raw count, so boundary protection survives
-        /// word merges/splits and other length-changing corrections.
-        private var protectedCommittedText = ""
-
-        var isTracking: Bool {
-            !committedText.isEmpty || !activeText.isEmpty
-        }
-
-        mutating func reset() {
-            committedText = ""
-            activeText = ""
-            protectedCommittedText = ""
-        }
-
-        mutating func applyReplacement(
-            fullText: String,
-            snap: Bool,
-            explicitCommittedText: String? = nil,
-            explicitActiveText: String? = nil
-        ) {
-            let trimmedFullText = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedFullText.isEmpty else {
-                reset()
-                return
-            }
-
-            if snap {
-                committedText = trimmedFullText
-                activeText = ""
-                protectedCommittedText = trimmedFullText
-                return
-            }
-
-            let trimmedCommitted = explicitCommittedText?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedActive = explicitActiveText?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let protectedBoundary = Self.inferredProtectedBoundary(
-                in: trimmedFullText,
-                protectedText: protectedCommittedText
-            )
-
-            if explicitCommittedText != nil || explicitActiveText != nil,
-               let boundary = Self.boundaryFromExplicitSplit(
-                    in: trimmedFullText,
-                    explicitCommittedText: trimmedCommitted,
-                    explicitActiveText: trimmedActive,
-                    protectedBoundary: protectedBoundary
-               ) {
-                applyBoundary(boundary, in: trimmedFullText)
-                return
-            }
-
-            if let boundary = Self.boundaryFromCommittedPrefix(
-                in: trimmedFullText,
-                committedText: committedText,
-                protectedBoundary: protectedBoundary
-            ) {
-                applyBoundary(boundary, in: trimmedFullText)
-                return
-            }
-
-            if let boundary = protectedBoundary {
-                applyBoundary(boundary, in: trimmedFullText)
-                return
-            }
-
-            committedText = ""
-            activeText = trimmedFullText
-        }
-
-        func visibleActiveSuffixLength(in displayText: String) -> Int {
-            guard isTracking else { return 0 }
-            let trimmedDisplayText = displayText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedDisplayText.isEmpty else { return 0 }
-
-            let committedPrefixLength = committedVisiblePrefixLength(in: trimmedDisplayText)
-            return max(0, trimmedDisplayText.count - committedPrefixLength)
-        }
-
-        func committedVisiblePrefixLength(in displayText: String) -> Int {
-            guard !displayText.isEmpty, !committedText.isEmpty else { return 0 }
-            var boundary = min(displayText.count, Self.commonPrefixCount(displayText, committedText))
-
-            if !activeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               boundary < displayText.count {
-                let index = displayText.index(displayText.startIndex, offsetBy: boundary)
-                if Self.isWhitespace(displayText[index]) {
-                    boundary = min(displayText.count, boundary + 1)
-                }
-            }
-
-            return boundary
-        }
-
-        private mutating func applyBoundary(_ boundary: Int, in fullText: String) {
-            let clampedBoundary = max(0, min(boundary, fullText.count))
-            let boundaryIndex = fullText.index(fullText.startIndex, offsetBy: clampedBoundary)
-            committedText = String(fullText[..<boundaryIndex])
-
-            var activeStart = boundaryIndex
-            if activeStart < fullText.endIndex, Self.isWhitespace(fullText[activeStart]) {
-                activeStart = fullText.index(after: activeStart)
-            }
-            activeText = String(fullText[activeStart...])
-
-            if !committedText.isEmpty {
-                protectedCommittedText = committedText
-            }
-        }
-
-        private static func boundaryFromExplicitSplit(
-            in fullText: String,
-            explicitCommittedText: String?,
-            explicitActiveText: String?,
-            protectedBoundary: Int?
-        ) -> Int? {
-            let minimumBoundary = protectedBoundary ?? 0
-
-            if let activeText = explicitActiveText,
-               !activeText.isEmpty,
-               let activeBoundary = boundaryFromActiveSuffix(in: fullText, activeText: activeText) {
-                return max(minimumBoundary, activeBoundary)
-            }
-
-            if let committedText = explicitCommittedText,
-               !committedText.isEmpty,
-               let committedBoundary = bestPrefixBoundary(for: committedText, in: fullText) {
-                return max(minimumBoundary, committedBoundary)
-            }
-
-            if minimumBoundary > 0 {
-                return minimumBoundary
-            }
-
-            return nil
-        }
-
-        private static func boundaryFromCommittedPrefix(
-            in fullText: String,
-            committedText: String,
-            protectedBoundary: Int?
-        ) -> Int? {
-            let trimmedCommitted = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedCommitted.isEmpty else { return protectedBoundary }
-            guard let boundary = bestPrefixBoundary(for: trimmedCommitted, in: fullText) else {
-                return protectedBoundary
-            }
-            if let protectedBoundary {
-                return max(boundary, protectedBoundary)
-            }
-            return boundary
-        }
-
-        private static func boundaryFromActiveSuffix(in fullText: String, activeText: String) -> Int? {
-            guard !activeText.isEmpty, fullText.hasSuffix(activeText) else { return nil }
-            let activeStart = fullText.index(fullText.endIndex, offsetBy: -activeText.count)
-            if activeStart > fullText.startIndex {
-                let previous = fullText.index(before: activeStart)
-                if isWhitespace(fullText[previous]) {
-                    return fullText.distance(from: fullText.startIndex, to: previous)
-                }
-            }
-            return fullText.distance(from: fullText.startIndex, to: activeStart)
-        }
-
-        private static func inferredProtectedBoundary(in fullText: String, protectedText: String) -> Int? {
-            let trimmedProtected = protectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedProtected.isEmpty else { return nil }
-            return bestPrefixBoundary(for: trimmedProtected, in: fullText)
-        }
-
-        private static func bestPrefixBoundary(for targetText: String, in fullText: String) -> Int? {
-            guard !targetText.isEmpty, !fullText.isEmpty else { return nil }
-
-            if fullText == targetText {
-                return fullText.count
-            }
-
-            let separator = targetText + " "
-            if fullText.hasPrefix(separator) {
-                return targetText.count
-            }
-
-            if let tokenBoundary = bestTokenPrefixBoundary(for: targetText, in: fullText) {
-                return tokenBoundary
-            }
-
-            return bestCharacterPrefixBoundary(for: targetText, in: fullText)
-        }
-
-        private static func bestCharacterPrefixBoundary(for targetText: String, in fullText: String) -> Int? {
-            let target = Array(targetText)
-            let full = Array(fullText)
-            var previous = Array(0...full.count)
-            var current = Array(repeating: 0, count: full.count + 1)
-
-            for (i, targetCharacter) in target.enumerated() {
-                current[0] = i + 1
-                for (j, fullCharacter) in full.enumerated() {
-                    let substitutionCost = targetCharacter == fullCharacter ? 0 : 1
-                    current[j + 1] = min(
-                        previous[j + 1] + 1,
-                        current[j] + 1,
-                        previous[j] + substitutionCost
-                    )
-                }
-                swap(&previous, &current)
-            }
-
-            var bestBoundary: Int?
-            var bestDistance = Int.max
-            var bestSimilarity = -Double.infinity
-
-            for boundary in 0...full.count {
-                let distance = previous[boundary]
-                let denominator = max(target.count, boundary, 1)
-                let similarity = 1 - (Double(distance) / Double(denominator))
-                let isBetter = distance < bestDistance
-                    || (distance == bestDistance && similarity > bestSimilarity)
-                    || (distance == bestDistance && similarity == bestSimilarity
-                        && boundary > (bestBoundary ?? 0))
-                if isBetter {
-                    bestBoundary = boundary
-                    bestDistance = distance
-                    bestSimilarity = similarity
-                }
-            }
-
-            guard let bestBoundary, bestSimilarity >= 0.6 else { return nil }
-            return bestBoundary
-        }
-
-        private struct WordToken {
-            let text: String
-            let boundary: Int
-        }
-
-        private static func bestTokenPrefixBoundary(for targetText: String, in fullText: String) -> Int? {
-            let targetTokens = wordTokens(in: targetText)
-            let fullTokens = wordTokens(in: fullText)
-            guard !targetTokens.isEmpty, !fullTokens.isEmpty else { return nil }
-
-            var previous = Array(0...fullTokens.count)
-            var current = Array(repeating: 0, count: fullTokens.count + 1)
-
-            for (i, targetToken) in targetTokens.enumerated() {
-                current[0] = i + 1
-                for (j, fullToken) in fullTokens.enumerated() {
-                    let substitutionCost = targetToken.text == fullToken.text ? 0 : 1
-                    current[j + 1] = min(
-                        previous[j + 1] + 1,
-                        current[j] + 1,
-                        previous[j] + substitutionCost
-                    )
-                }
-                swap(&previous, &current)
-            }
-
-            var bestBoundary: Int?
-            var bestDistance = Int.max
-            var bestSimilarity = -Double.infinity
-
-            for tokenCount in 1...fullTokens.count {
-                let distance = previous[tokenCount]
-                let denominator = max(targetTokens.count, tokenCount, 1)
-                let similarity = 1 - (Double(distance) / Double(denominator))
-                let boundary = fullTokens[tokenCount - 1].boundary
-                let isBetter = distance < bestDistance
-                    || (distance == bestDistance && similarity > bestSimilarity)
-                    || (distance == bestDistance && similarity == bestSimilarity
-                        && boundary > (bestBoundary ?? 0))
-                if isBetter {
-                    bestBoundary = boundary
-                    bestDistance = distance
-                    bestSimilarity = similarity
-                }
-            }
-
-            guard let bestBoundary, bestSimilarity >= 0.65 else { return nil }
-            return bestBoundary
-        }
-
-        private static func wordTokens(in text: String) -> [WordToken] {
-            let nsText = text as NSString
-            var tokens: [WordToken] = []
-
-            text.enumerateSubstrings(
-                in: text.startIndex..<text.endIndex,
-                options: [.byWords, .substringNotRequired]
-            ) { _, substringRange, _, _ in
-                let nsRange = NSRange(substringRange, in: text)
-                let tokenText = nsText.substring(with: nsRange).lowercased()
-                let boundary = nsRange.location + nsRange.length
-                tokens.append(WordToken(text: tokenText, boundary: boundary))
-            }
-
-            return tokens
-        }
-
-        private static func commonPrefixCount(_ lhs: String, _ rhs: String) -> Int {
-            var count = 0
-            var leftIndex = lhs.startIndex
-            var rightIndex = rhs.startIndex
-
-            while leftIndex < lhs.endIndex,
-                  rightIndex < rhs.endIndex,
-                  lhs[leftIndex] == rhs[rightIndex] {
-                count += 1
-                leftIndex = lhs.index(after: leftIndex)
-                rightIndex = rhs.index(after: rightIndex)
-            }
-
-            return count
-        }
-
-        private static func isWhitespace(_ character: Character) -> Bool {
-            character.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
-        }
-    }
-
     // MARK: - Published State
 
     private(set) var state: State = .idle {
@@ -544,7 +219,7 @@ final class VoiceInputManager {
         activeRecordingSource = owner
         activeEngine = .serverDictation
         let fullText = [committedText, activeText].filter { !$0.isEmpty }.joined(separator: " ")
-        replaceTranscriptState.applyReplacement(
+        take.applyReplacement(
             fullText: fullText, snap: false,
             explicitCommittedText: committedText, explicitActiveText: activeText
         )
@@ -639,11 +314,11 @@ final class VoiceInputManager {
     /// The draft look of the take that is recording or finishing, nil when none shows.
     /// Set once the take resolves its engine and kept through Stop's final pass.
     private(set) var takeDraftLook: VoiceTakeDraftLook?
-    /// How many characters of a whole-take draft have finished and paint solid. Cohere
-    /// paints the whole take until its final text, except that a pause pass advances this
-    /// offset for each finished segment it revised; the rest stays draft.
+    /// How many UTF-16 code units of a whole-take draft have finished and paint solid.
+    /// Cohere paints the whole take until its final text, except that a pause pass advances
+    /// this offset for each finished segment it revised; the rest stays draft.
     /// Advanced by a pause pass; the final pass and teardown clear it.
-    var wholeTakeDraftSettledPrefixLength = 0
+    var wholeTakeDraftSettledPrefixUTF16 = 0
 
     /// Source UI that owns the active recording session.
     /// Dictation uses one shared manager, so consumers must check this before
@@ -675,14 +350,14 @@ final class VoiceInputManager {
         (finalizedTranscript + volatileTranscript).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Visible volatile suffix in the current transcript preview.
+    /// Visible volatile suffix in the current transcript preview, in UTF-16 code units.
     /// Used by the composer to tint unstable text without affecting settled text.
     var currentTranscriptVolatileSuffixLength: Int {
         if let stoppingPresentation {
             return stoppingPresentation.volatileSuffixLength
         }
-        if replaceTranscriptState.isTracking {
-            return replaceTranscriptState.visibleActiveSuffixLength(in: currentTranscript)
+        if take.isTracking {
+            return take.visibleActiveSuffixLength(in: currentTranscript)
         }
 
         if activeEngine == .classicDictation || activeEngine == .modernSpeech {
@@ -692,18 +367,21 @@ final class VoiceInputManager {
         }
 
         if typewriterAnimator.isAnimating {
-            return min(currentTranscript.count, typewriterAnimator.visibleAnimatedSuffixLength)
+            return min(currentTranscript.utf16.count, typewriterAnimator.visibleAnimatedSuffixLength)
         }
 
         guard !volatileTranscript.isEmpty else { return 0 }
-        return min(currentTranscript.count, volatileTranscript.count)
+        return Self.utf16SuffixLength(
+            of: currentTranscript,
+            characterCount: min(currentTranscript.count, volatileTranscript.count)
+        )
     }
 
-    /// Characters at the end of the composer text this take inserted that still paint as
-    /// its whole-take draft. 0 for Apple's volatile-tail take and when no take shows.
+    /// UTF-16 code units at the end of the composer text this take inserted that still paint
+    /// as its whole-take draft. 0 for Apple's volatile-tail take and when no take shows.
     var currentWholeTakeDraftSuffixLength: Int {
         guard takeDraftLook == .wholeTakeSecondary else { return 0 }
-        return max(0, currentTranscript.count - wholeTakeDraftSettledPrefixLength)
+        return max(0, currentTranscript.utf16.count - wholeTakeDraftSettledPrefixUTF16)
     }
 
     var isRecording: Bool { state == .recording }
@@ -775,7 +453,7 @@ final class VoiceInputManager {
     /// Loudest capture level this take (`VoiceSpectrumFrame.level`), reported at stop: a
     /// take that stays near 0 recorded silence, whatever the transcript says.
     private var inputLevelPeak: Float = 0
-    private var replaceTranscriptState = ReplaceTranscriptState()
+    private var take = DictationTake()
     /// On-device Speech keeps a long volatile window. Paint new words as draft
     /// until a pause, then keep that prefix settled even if later results arrive.
     private var onDevicePauseSettled = false
@@ -1214,7 +892,7 @@ final class VoiceInputManager {
         resultUpdateCount = 0
         takeTranscriptIncomplete = false
         inputLevelPeak = 0
-        replaceTranscriptState.reset()
+        take.reset()
         activeRecordingSource = source
         // Expose the take before any suspension so dismiss can retire it even if
         // route resolution or the dictionary endpoint stalls. A later composer must not inherit it.
@@ -1318,7 +996,7 @@ final class VoiceInputManager {
         dictationSessionStart = startTime
         activeEngine = engine
         takeDraftLook = engine.paintsWholeTakeAsDraft ? .wholeTakeSecondary : .volatileSuffix
-        wholeTakeDraftSettledPrefixLength = 0
+        wholeTakeDraftSettledPrefixUTF16 = 0
         beginPlaybackCaptureInterruptionIfNeeded()
 
         // SpeechAnalyzer/DictationTranscriber capture needs microphone access.
@@ -2194,17 +1872,17 @@ final class VoiceInputManager {
     }
     #endif
 
-    private func applySessionEvent(_ event: VoiceSessionEvent) {
+    private func applySessionEvent(_ event: DictationEvent) {
         switch event {
         case .partialTranscript(let text):
-            replaceTranscriptState.reset()
+            take.reset()
             volatileTranscript = text
             resultUpdateCount += 1
             noteOnDeviceLiveDraft()
             markTranscriptPresentationChanged()
             logger.debug("Volatile: \(text.count) chars")
         case .appendFinalTranscript(let text):
-            replaceTranscriptState.reset()
+            take.reset()
             finalizedTranscript += text
             volatileTranscript = ""
             resultUpdateCount += 1
@@ -2212,7 +1890,7 @@ final class VoiceInputManager {
             markTranscriptPresentationChanged()
             logger.debug("Finalized append: \(text.count) chars")
         case .replaceFinalTranscript(let text, let snap, let committedText, let activeText):
-            replaceTranscriptState.applyReplacement(
+            take.applyReplacement(
                 fullText: text,
                 snap: snap,
                 explicitCommittedText: committedText,
@@ -2234,7 +1912,7 @@ final class VoiceInputManager {
             markTranscriptPresentationChanged()
             logger.debug("Finalized replace: \(text.count) chars\(snap ? " (snap)" : "")")
 
-        case .sttResolved(let backend, let model):
+        case .backendResolved(let backend, let model):
             // The backend and model resolved after readiness. The take's later
             // events (first result, end) carry the real values.
             activeTake?.provider.sttBackend = backend
@@ -2274,14 +1952,14 @@ final class VoiceInputManager {
         cancelOnDevicePauseSettle()
         finalizedTranscript = ""
         volatileTranscript = ""
-        replaceTranscriptState.reset()
+        take.reset()
         clearPausePass()
         stoppingPresentation = nil
         voiceSpectrum = .zero
         activeLanguageLabel = nil
         activeEngine = nil
         takeDraftLook = nil
-        wholeTakeDraftSettledPrefixLength = 0
+        wholeTakeDraftSettledPrefixUTF16 = 0
         activeRecordingSource = nil
         activeTakeTextPrefix = ""
         clearActiveStartIdentity()
@@ -2473,9 +2151,16 @@ final class VoiceInputManager {
 
     private func onDeviceDraftSuffixLength(in displayText: String) -> Int {
         if onDevicePauseSettled || displayText.isEmpty { return 0 }
-        if onDeviceSettledPrefix.isEmpty { return displayText.count }
+        if onDeviceSettledPrefix.isEmpty { return displayText.utf16.count }
         let shared = zip(displayText, onDeviceSettledPrefix).prefix { $0 == $1 }.count
-        return max(0, displayText.count - shared)
+        return Self.utf16SuffixLength(of: displayText, characterCount: max(0, displayText.count - shared))
+    }
+
+    private static func utf16SuffixLength(of text: String, characterCount: Int) -> Int {
+        let clamped = max(0, min(characterCount, text.count))
+        guard clamped > 0 else { return 0 }
+        let start = text.index(text.endIndex, offsetBy: -clamped)
+        return text[start...].utf16.count
     }
 
     private func cancelOnDevicePauseSettle() {

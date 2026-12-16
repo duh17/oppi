@@ -1,3 +1,4 @@
+import DictationCore
 import Accelerate
 @preconcurrency import AVFoundation
 import CoreHaptics
@@ -535,7 +536,7 @@ extension DictationAudioCapture {
     nonisolated static func enqueueCaptureInput<Element: Sendable>(
         _ input: Element,
         into continuation: AsyncStream<Element>.Continuation,
-        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+        events: AsyncThrowingStream<DictationEvent, Error>.Continuation
     ) -> Bool {
         switch continuation.yield(input) {
         case .enqueued:
@@ -560,7 +561,7 @@ extension DictationAudioCapture {
     nonisolated static func failCaptureConversion<Element: Sendable>(
         _ error: Error,
         into continuation: AsyncStream<Element>.Continuation,
-        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+        events: AsyncThrowingStream<DictationEvent, Error>.Continuation
     ) {
         // Publish before closing input: server finalization must not win with a
         // successful but incomplete transcript. Closing input also prevents a later

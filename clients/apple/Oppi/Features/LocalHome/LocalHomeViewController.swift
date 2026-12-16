@@ -429,9 +429,7 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         let taken = prefix + transcript
         let paint = ComposerShared.draftPaint(manager: manager, owner: Self.owner, currentText: taken)
         let takenLength = (taken as NSString).length
-        // The paint counts characters; the text view counts UTF-16.
-        let draftStart = taken.index(taken.endIndex, offsetBy: -min(paint.suffixLength, taken.count))
-        let draftLength = takenLength - NSRange(taken.startIndex..<draftStart, in: taken).length
+        let draftLength = min(paint.suffixLength, takenLength)
         render(
             take.insertion.joined(taken),
             cursor: takenLength,

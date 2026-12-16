@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CohereKit
+import DictationCore
 import Foundation
 import os
 import OSLog
@@ -117,10 +118,10 @@ final class CohereTakeSampleBuffer: Sendable {
 /// the buffer cannot keep at Stop is dropped without failing the take.
 final class CohereTakeSink: DictationPCMSink {
     private let sampleBuffer: CohereTakeSampleBuffer
-    private let events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let events: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let lost = Atomic<Bool>(false)
 
-    init(sampleBuffer: CohereTakeSampleBuffer, events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) {
+    init(sampleBuffer: CohereTakeSampleBuffer, events: AsyncThrowingStream<DictationEvent, Error>.Continuation) {
         self.sampleBuffer = sampleBuffer
         self.events = events
     }
@@ -176,7 +177,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let appleOfflineFallback: AppleOfflineFallback
     private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
+    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
     /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
@@ -203,7 +204,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
+        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
             let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
             return try DictationMicrophone.start(voiceEngine: .cohere, openerFallback: .readyAtMic) { inputFormat in
                 try DictationPCMFeed(
@@ -589,7 +590,7 @@ final class CohereSession: VoiceTranscriptionSession {
     /// Shared transcript mode for both live steps and the stop-time final pass.
     static let transcriptMode = "clean"
 
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
     private(set) var liveMetrics: VoiceSessionLiveMetrics?
 
@@ -605,12 +606,12 @@ final class CohereSession: VoiceTranscriptionSession {
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
     private let appleOfflineFallback: AppleOfflineFallback
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
+    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let capture: DictationAudioCapture
 
     private var liveSession: CohereLiveSession?
@@ -678,7 +679,7 @@ final class CohereSession: VoiceTranscriptionSession {
         waitUntilAppActive: @escaping @MainActor () async -> Void,
         appleOfflineFallback: @escaping AppleOfflineFallback,
         stopLimits: StopLimits,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
+        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<DictationEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
@@ -697,7 +698,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.voiceActivityFactory = voiceActivityFactory
         self.onSessionEnded = onSessionEnded
 
-        let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
+        let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: DictationEvent.self)
         self.events = events
         self.eventContinuation = eventContinuation
 
@@ -1118,7 +1119,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private func publishLiveStep(_ step: CohereLiveStepResult) {
         guard !stopped else { return }
         languageSplit.record(step)
-        let clean = Self.withoutUnfinishedEllipses
+        let clean = DictationTextRules.withoutUnfinishedEllipses
         lastSettledLiveText = clean(step.settledText)
         let committed = clean(step.committedText)
         let active = clean(step.activeText)
@@ -1151,33 +1152,18 @@ final class CohereSession: VoiceTranscriptionSession {
             // same step can carry later live words, so measure the pass's own text.
             let settled = clean(pass.settledText)
             let revised = clean(pass.revisedText)
-            let startOffset = max(0, settled.count - revised.count)
             cohereVoiceLogger.info(
                 "Cohere pause pass: segment_ms=\(pass.segmentEndSample - pass.segmentStartSample, privacy: .public) pass_ms=\(Int(pass.durationMs.rounded()), privacy: .public) chars=\(pass.revisedText.count, privacy: .public)"
             )
-            eventContinuation.yield(.pausePass(VoicePausePassRevision(
+            eventContinuation.yield(.pausePass(DictationRevision(
                 liveText: clean(pass.liveText),
                 revisedText: revised,
-                startOffset: startOffset,
-                settledPrefixLength: settled.count,
+                characterStart: max(0, settled.count - revised.count),
+                characterSettledPrefix: settled.count,
+                in: settled,
                 durationMs: pass.durationMs
             )))
         }
-    }
-
-    /// Clean mode ends a clause it has not heard finish with "..." or "…", and a pause can
-    /// commit it that way. Live text is a draft, so a word-final ellipsis is dropped and a
-    /// bare one shows as nothing; the batch pass at stop keeps every ellipsis it writes.
-    static func withoutUnfinishedEllipses(_ text: String) -> String {
-        text.split(separator: " ", omittingEmptySubsequences: true)
-            .compactMap { token -> Substring? in
-                var word = token
-                while word.hasSuffix("...") || word.hasSuffix("…") {
-                    word = word.dropLast(word.hasSuffix("…") ? 1 : 3)
-                }
-                return word.isEmpty ? nil : word
-            }
-            .joined(separator: " ")
     }
 
     /// Apple's offline pass over the kept PCM; the live text stays when it hears nothing or

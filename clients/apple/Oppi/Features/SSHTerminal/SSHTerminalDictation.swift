@@ -1,3 +1,4 @@
+import DictationCore
 import UIKit
 
 /// Stable identity of a terminal pane for dictation draft storage: the

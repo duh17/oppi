@@ -1,4 +1,5 @@
 #if DEBUG
+import DictationCore
 import UIKit
 
 /// Design-review preview for dictation final-pass inline diff (slice 1) and the
@@ -457,15 +458,15 @@ private final class HeldFrameClock: @unchecked Sendable {
 /// The take's words: whatever the preview yields, then the final text at Stop.
 @MainActor
 private final class ScriptedTakeSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
     var finalText = ""
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private var levelTask: Task<Void, Never>?
 
     init() {
-        let eventPair = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self, throwing: Error.self)
+        let eventPair = AsyncThrowingStream.makeStream(of: DictationEvent.self, throwing: Error.self)
         events = eventPair.stream
         eventContinuation = eventPair.continuation
         let audioPair = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
@@ -473,7 +474,7 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
         audioLevelContinuation = audioPair.continuation
     }
 
-    func yield(_ event: VoiceSessionEvent) {
+    func yield(_ event: DictationEvent) {
         eventContinuation.yield(event)
     }
 

@@ -251,7 +251,7 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
     // MARK: - Telemetry
 
     /// The backend is resolved once the server reports readiness, so setup
-    /// reports `unknown` and `.sttResolved` fills in the real values later.
+    /// reports `unknown` and `.backendResolved` fills in the real values later.
     private static func providerTelemetry() -> VoiceProviderTelemetry {
         VoiceProviderTelemetry(
             sttProvider: "oppi_server_dictation",

@@ -32,9 +32,13 @@ final class TypewriterAnimator {
     /// freshly revealed, still-volatile tail.
     private(set) var stablePrefixCount = 0
 
+    /// UTF-16 code units at the end of `displayText` still being revealed.
     var visibleAnimatedSuffixLength: Int {
         guard isAnimating else { return 0 }
-        return max(0, displayText.count - stablePrefixCount)
+        let count = max(0, displayText.count - stablePrefixCount)
+        guard count > 0 else { return 0 }
+        let start = displayText.index(displayText.endIndex, offsetBy: -count)
+        return displayText[start...].utf16.count
     }
 
     // MARK: - Internal State

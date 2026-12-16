@@ -1,4 +1,5 @@
 import AVFoundation
+import DictationCore
 import Foundation
 import Testing
 import UIKit
@@ -123,11 +124,12 @@ struct CohereComposerDraftLookTests {
             activeText: ""
         ))
         #expect(await waitForMainActorCondition { manager.currentTranscript == revised })
-        session.yieldEvent(.pausePass(VoicePausePassRevision(
+        session.yieldEvent(.pausePass(DictationRevision(
             liveText: live,
             revisedText: revised,
-            startOffset: 0,
-            settledPrefixLength: revised.count,
+            characterStart: 0,
+            characterSettledPrefix: revised.count,
+            in: revised,
             durationMs: 140
         )))
         #expect(await waitForMainActorCondition { manager.currentComposerPausePass != nil })

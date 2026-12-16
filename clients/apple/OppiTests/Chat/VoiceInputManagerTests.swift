@@ -1,4 +1,5 @@
 import AVFoundation
+import DictationCore
 import Foundation
 import Speech
 import SwiftUI
@@ -26,7 +27,7 @@ enum TestCaptureFailureKind: CaseIterable, Sendable {
             ))
             let converter = try #require(TestFailingFlushConverter(from: format, to: format))
             converter.reportsNSError = self == .converterFlush
-            let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+            let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
             let inputs = AnalyzerInputBuffer(events: events.continuation)
             DictationPCMFeed(
                 converter: DictationAudioConverter(converter: converter),
@@ -2466,6 +2467,44 @@ struct VoiceInputManagerTests {
         await manager.cancelRecording()
     }
 
+    @Test func onDeviceDraftSuffixLengthCountsUTF16WithEmojiAndCJK() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        classicProvider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.onDevicePauseSettleDelay = .seconds(60)
+        manager.setEngineSelection(.init(mode: .onDevice))
+
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
+        let first = "😀😀 我们去公园"
+        #expect(first.utf16.count != first.count)
+        session.yieldEvent(.partialTranscript(first))
+        #expect(await waitForMainActorCondition {
+            manager.currentTranscript == first
+                && manager.currentTranscriptVolatileSuffixLength == first.utf16.count
+        })
+
+        manager.onDevicePauseSettleDelay = .milliseconds(20)
+        session.yieldEvent(.partialTranscript(first))
+        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 })
+
+        manager.onDevicePauseSettleDelay = .seconds(60)
+        let second = first + " 👋"
+        session.yieldEvent(.partialTranscript(second))
+        #expect(await waitForMainActorCondition {
+            manager.currentTranscript == second
+                && manager.currentTranscriptVolatileSuffixLength == " 👋".utf16.count
+        })
+
+        await manager.cancelRecording()
+    }
+
     @Test(arguments: [VoiceInputManager.TranscriptionEngine.classicDictation, .modernSpeech], [false, true])
     func onDeviceStopDropsDraftTintWhileProcessing(
         engine: VoiceInputManager.TranscriptionEngine, settled: Bool
@@ -3362,202 +3401,6 @@ struct VoiceInputManagerTests {
         #expect(manager.currentTranscript.isEmpty)
     }
 
-    /// When the server does NOT provide committedText/activeText, the manager
-    /// must infer the split from the previous committedText state using the
-    /// splitActiveText heuristic. This is the path non-Oppi providers use.
-    @Test func replaceTranscriptInfersSplitFromPreviousStateWithoutExplicitFields() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        // First replace without explicit split — no prior committedText,
-        // so the entire text becomes volatile (heuristic else branch).
-        session.yieldEvent(.replaceFinalTranscript("Hello world."))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world." })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "Hello world.".count,
-                "Before any snap, the full visible transcript should stay volatile")
-
-        // Snap without explicit split — settles everything.
-        session.yieldEvent(.replaceFinalTranscript("Hello world.", snap: true))
-        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 },
-                "A snap should settle the visible text immediately")
-
-        // Second replace without explicit split — heuristic should detect that
-        // "Hello world." is already committed and treat "testing now" as active.
-        session.yieldEvent(.replaceFinalTranscript("Hello world. testing now"))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world. testing now" })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "testing now".count,
-                "Heuristic split should keep only the new tail volatile")
-
-        await manager.cancelRecording()
-    }
-
-    @Test func replaceTranscriptUsesExplicitCommittedAndActiveSplitFromProxy() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello world.",
-            committedText: "",
-            activeText: "Hello world."
-        ))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world." })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "Hello world.".count,
-                "Before the first segment commit, the full visible transcript should stay volatile")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello world.",
-            snap: true,
-            committedText: "Hello world.",
-            activeText: ""
-        ))
-        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 },
-                "A snap/segment commit should settle the visible text immediately")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello world. testing now",
-            committedText: "Hello world.",
-            activeText: "testing now"
-        ))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world. testing now" })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "testing now".count,
-                "With an explicit proxy split, only the active tail should stay volatile")
-
-        await manager.cancelRecording()
-    }
-
-    @Test func replaceTranscriptDoesNotBleedCommittedTextWhenHeuristicSplitFailsAfterChunkCommit() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello wurld.",
-            snap: true,
-            committedText: "Hello wurld.",
-            activeText: ""
-        ))
-        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 })
-
-        session.yieldEvent(.replaceFinalTranscript("Hello world. testing now"))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world. testing now" })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "testing now".count,
-                "A corrected committed chunk must stay settled when the heuristic split fails")
-
-        await manager.cancelRecording()
-    }
-
-    @Test func replaceTranscriptDoesNotBleedCommittedTextWhenExplicitSplitRetreats() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello world.",
-            snap: true,
-            committedText: "Hello world.",
-            activeText: ""
-        ))
-        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 })
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "Hello world. testing now",
-            committedText: "Hello",
-            activeText: "world. testing now"
-        ))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript == "Hello world. testing now" })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "testing now".count,
-                "Once a chunk is committed, later proxy splits must not repaint it as volatile")
-
-        await manager.cancelRecording()
-    }
-
-    @Test func replaceTranscriptDoesNotBleedCommittedTextWhenCorrectionChangesCommittedPrefixLength() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        session.yieldEvent(.replaceFinalTranscript(
-            "screen recording stopped",
-            snap: true,
-            committedText: "screen recording stopped",
-            activeText: ""
-        ))
-        #expect(await waitForMainActorCondition { manager.currentTranscriptVolatileSuffixLength == 0 })
-
-        session.yieldEvent(.replaceFinalTranscript("screen recording randomly stopped testing now"))
-        #expect(await waitForMainActorCondition {
-            manager.finalizedTranscript == "screen recording randomly stopped testing now"
-        })
-        manager.typewriterAnimator.commitCurrentAnimation()
-        #expect(manager.currentTranscriptVolatileSuffixLength == "testing now".count,
-                "Committed text that is corrected to a different length must stay settled")
-
-        await manager.cancelRecording()
-    }
-
     @Test func retiredPreparingStartDoesNotEraseNewerStartOwnership() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
@@ -3950,14 +3793,14 @@ private final class CachedAppleTestProvider: VoiceTranscriptionProvider {
 /// Real queue/event boundary and manager route orchestration, without microphone/ASR hardware.
 @MainActor
 private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
     let inputs: AnalyzerInputBuffer
-    let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     var rebuilds = 0
     init() {
-        let eventPair = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let eventPair = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         events = eventPair.stream
         eventContinuation = eventPair.continuation
         inputs = AnalyzerInputBuffer(events: eventPair.continuation)

@@ -1,5 +1,5 @@
 {
-  "originHash" : "cbf1839683c25fadc064338cb2a5a4717474e186c93751623d7bef5acd22535b",
+  "originHash" : "a17bbec909fc9b3e6aa00a05d889defc7cca33f9f4f1c870f22fdf1bd53be04f",
   "pins" : [
     {
       "identity" : "swift-asn1",
@@ -221,8 +221,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/duh17/yuwp-kit",
       "state" : {
-        "revision" : "91937eb08870656c256291002a38090abbda8ce4",
-        "version" : "0.1.1"
+        "revision" : "ec9ce2b69d1f066877b77e32fcdc11943b114884",
+        "version" : "0.2.0"
       }
     }
   ],

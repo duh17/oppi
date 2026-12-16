@@ -1,3 +1,4 @@
+import DictationCore
 import UIKit
 
 /// Visual palette and animation values for a dictation final-pass diff phase.
@@ -17,7 +18,7 @@ struct DictationFinalPassStyling: Equatable {
 
     @MainActor
     static func resolve(
-        phase: DictationFinalPassPhase,
+        phase: DictationCorrectionPhase,
         colors: ComposerThemeColors,
         traitCollection: UITraitCollection
     ) -> Self {
@@ -138,7 +139,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
     private weak var textView: UITextView?
     private var entries: [ChipEntry] = []
     private var currentTake: VoiceCaptureTakeIdentity?
-    private var currentPhase: DictationFinalPassPhase?
+    private var currentPhase: DictationCorrectionPhase?
     private var currentItems: [DictationFinalPassDiff.RemovedOverlayItem] = []
     private var lastMeasuredContainerWidth: CGFloat = 0
     private var lastMeasuredText: String?
@@ -190,7 +191,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
     @discardableResult
     func apply(
         take: VoiceCaptureTakeIdentity?,
-        phase: DictationFinalPassPhase?,
+        phase: DictationCorrectionPhase?,
         items: [DictationFinalPassDiff.RemovedOverlayItem],
         colors: ComposerThemeColors
     ) -> Bool {

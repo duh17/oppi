@@ -169,8 +169,8 @@ class PastableUITextView: UITextView {
         finalPassMarks: DictationFinalPassTextMarks? = nil,
         scrollCaretToVisible: Bool = false
     ) {
-        let clampedVolatileSuffixLength = max(0, min(volatileSuffixLength, text.count))
         let totalLength = (text as NSString).length
+        let clampedVolatileSuffixLength = max(0, min(volatileSuffixLength, totalLength))
         let marks = finalPassMarks?.clamped(toLength: totalLength)
         let styleUnchanged = Self.hasExactUTF16Representation(renderedTextCache, text)
             && renderedVolatileSuffixLengthCache == clampedVolatileSuffixLength
@@ -276,8 +276,10 @@ class PastableUITextView: UITextView {
             textStorage.setAttributes(baseAttributes, range: fullRange)
 
             if clampedVolatileSuffixLength > 0 {
-                let volatileStart = text.index(text.endIndex, offsetBy: -clampedVolatileSuffixLength)
-                let volatileRange = NSRange(volatileStart..<text.endIndex, in: text)
+                let volatileRange = NSRange(
+                    location: totalLength - clampedVolatileSuffixLength,
+                    length: clampedVolatileSuffixLength
+                )
                 textStorage.addAttributes(
                     [
                         .foregroundColor: volatileColor,

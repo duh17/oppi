@@ -1,3 +1,4 @@
+import DictationCore
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
@@ -638,7 +639,7 @@ enum ComposerShared {
     /// blue with a box, or Cohere's whole inserted text in the theme's secondary text with
     /// no box until its final text lands.
     struct DraftPaint: Equatable {
-        /// Characters at the end of the composer text this take inserted that paint as draft.
+        /// UTF-16 code units at the end of the composer text this take inserted that paint as draft.
         let suffixLength: Int
         /// True for a whole-take draft (Cohere), false for a volatile-tail draft (Apple).
         let isWholeTake: Bool

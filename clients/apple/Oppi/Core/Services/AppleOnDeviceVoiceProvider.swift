@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import DictationCore
 import Foundation
 import OSLog
 import Speech
@@ -340,13 +341,13 @@ enum TranscriberModule {
 
 @MainActor
 final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
 
     private let transcriber: TranscriberModule
     private let preferredAudioFormat: AVAudioFormat?
     private let contextualStrings: [String]
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let capture: DictationAudioCapture
 
     private var analyzer: SpeechAnalyzer?
@@ -373,11 +374,11 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         self.analyzerFinishLimit = analyzerFinishLimit
 
         let eventPair: (
-            AsyncThrowingStream<VoiceSessionEvent, Error>,
-            AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+            AsyncThrowingStream<DictationEvent, Error>,
+            AsyncThrowingStream<DictationEvent, Error>.Continuation
         ) = {
-            var capturedContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation?
-            let stream = AsyncThrowingStream<VoiceSessionEvent, Error> {
+            var capturedContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation?
+            let stream = AsyncThrowingStream<DictationEvent, Error> {
                 capturedContinuation = $0
             }
             guard let continuation = capturedContinuation else {

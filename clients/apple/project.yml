@@ -78,7 +78,7 @@ packages:
   # YUWPKIT_PATH=<checkout> scripts/generate-project.sh builds against a local checkout.
   YuwpKit:
     url: https://github.com/duh17/yuwp-kit
-    exactVersion: "0.1.1"
+    exactVersion: "0.2.0"
   # Holds the one deprecated PencilKit call, outside the targets that treat warnings as errors.
   PencilKitLegacy:
     path: Packages/PencilKitLegacy
@@ -510,6 +510,8 @@ targets:
       - sdk: PencilKit.framework
       - package: YuwpKit
         product: CohereKit
+      - package: YuwpKit
+        product: DictationCore
       - package: PencilKitLegacy
         product: PencilKitLegacy
       - package: swift-cmark
@@ -844,6 +846,8 @@ targets:
       - target: Oppi
       - package: YuwpKit
         product: CohereKit
+      - package: YuwpKit
+        product: DictationCore
       - framework: Vendor/GhosttyVt/ghostty-vt.xcframework
         embed: false
       - package: swift-nio
@@ -868,6 +872,8 @@ targets:
         type: group
     dependencies:
       - target: Oppi
+      - package: YuwpKit
+        product: DictationCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.OppiPerfTests

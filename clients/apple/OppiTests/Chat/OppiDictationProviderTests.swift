@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import DictationCore
 import Foundation
 import Synchronization
 import Testing
@@ -45,7 +46,7 @@ private func installTestDictationTransport(
 @MainActor
 final class TestPCMDictationSession: VoiceTranscriptionSession {
     let session: OppiDictationSession
-    var events: AsyncThrowingStream<VoiceSessionEvent, Error> { session.events }
+    var events: AsyncThrowingStream<DictationEvent, Error> { session.events }
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { session.audioLevels }
 
     init(_ session: OppiDictationSession) { self.session = session }
@@ -243,7 +244,7 @@ struct PCMConversionTests {
             of: Data.self,
             bufferingPolicy: .bufferingOldest(1)
         )
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         withExtendedLifetime(stream) {
             #expect(DictationAudioCapture.enqueueCaptureInput(Data([1]), into: continuation, events: events.continuation))
             #expect(!DictationAudioCapture.enqueueCaptureInput(Data([2]), into: continuation, events: events.continuation))
@@ -332,9 +333,9 @@ struct DictationEventMappingTests {
         #expect(event == nil)
     }
 
-    /// Map a server message to the VoiceSessionEvent it would produce,
+    /// Map a server message to the DictationEvent it would produce,
     /// following the same logic as OppiDictationSession's message listener.
-    private func mapServerMessage(_ message: ServerMessage) -> VoiceSessionEvent? {
+    private func mapServerMessage(_ message: ServerMessage) -> DictationEvent? {
         switch message {
         case .dictationReady:
             return nil
@@ -481,7 +482,7 @@ struct DictationDisconnectRegressionTests {
     }
 
     private func consumeStreamError(
-        from events: AsyncThrowingStream<VoiceSessionEvent, Error>
+        from events: AsyncThrowingStream<DictationEvent, Error>
     ) async -> Error? {
         do {
             for try await _ in events {}
@@ -933,7 +934,7 @@ struct OppiDictationProviderLifecycleTests {
         let resolvedTask = Task { () -> (String, String)? in
             do {
                 for try await event in session.events {
-                    if case .sttResolved(let backend, let model) = event {
+                    if case .backendResolved(let backend, let model) = event {
                         return (backend, model)
                     }
                 }
@@ -1229,10 +1230,10 @@ struct OppiDictationSessionMessageListenerTests {
         messageCont.yield(.dictationFinal(text: "Done"))
 
         let (events, _) = await collectTask.value
-        // dictationReady should not produce any VoiceSessionEvent transcript
+        // dictationReady should not produce any DictationEvent transcript
         let transcriptEvents = events.filter {
             if case .replaceFinalTranscript("Done", _, _, _) = $0 { return false }
-            if case .sttResolved = $0 { return false }
+            if case .backendResolved = $0 { return false }
             return true
         }
         #expect(transcriptEvents.isEmpty)
@@ -1270,10 +1271,10 @@ struct OppiDictationSessionMessageListenerTests {
     // MARK: - Helpers
 
     private func collectEvents(
-        from events: AsyncThrowingStream<VoiceSessionEvent, Error>,
+        from events: AsyncThrowingStream<DictationEvent, Error>,
         count: Int
-    ) async -> [VoiceSessionEvent] {
-        var collected: [VoiceSessionEvent] = []
+    ) async -> [DictationEvent] {
+        var collected: [DictationEvent] = []
         do {
             for try await event in events {
                 collected.append(event)
@@ -1284,9 +1285,9 @@ struct OppiDictationSessionMessageListenerTests {
     }
 
     private func collectAllEvents(
-        from events: AsyncThrowingStream<VoiceSessionEvent, Error>
-    ) async -> ([VoiceSessionEvent], Error?) {
-        var collected: [VoiceSessionEvent] = []
+        from events: AsyncThrowingStream<DictationEvent, Error>
+    ) async -> ([DictationEvent], Error?) {
+        var collected: [DictationEvent] = []
         do {
             for try await event in events {
                 collected.append(event)
@@ -1354,7 +1355,7 @@ struct DictationServerCaptureTests {
     @Test(arguments: [16_000.0, 24_000.0, 44_100.0, 48_000.0])
     func capturedPCMIs16kMonoInt16AtAnyInputRate(inputRate: Double) async throws {
         let audio = AsyncStream<DictationAudioInput>.makeStream(bufferingPolicy: .unbounded)
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let source = try #require(AVAudioFormat(standardFormatWithSampleRate: inputRate, channels: 1))
         let feed = try DictationPCMFeed(
             from: source, to: DictationAudioCapture.speechFormat(),
@@ -1504,12 +1505,12 @@ struct ServerTakeLostTests {
 
     /// Events as they arrive, readable while the take runs.
     private final class EventLog {
-        var events: [VoiceSessionEvent] = []
+        var events: [DictationEvent] = []
         var error: Error?
         var finished = false
     }
 
-    private func collect(_ events: AsyncThrowingStream<VoiceSessionEvent, Error>) -> EventLog {
+    private func collect(_ events: AsyncThrowingStream<DictationEvent, Error>) -> EventLog {
         let log = EventLog()
         Task { @MainActor in
             do {
@@ -1919,13 +1920,13 @@ struct OppiDictationSessionAudioDrainTests {
             messages: messageStream
         )
 
-        let collectTask = Task { () -> [VoiceSessionEvent] in
-            var events: [VoiceSessionEvent] = []
+        let collectTask = Task { () -> [DictationEvent] in
+            var events: [DictationEvent] = []
             do {
                 for try await event in session.events {
                     events.append(event)
                     // Collect the metric tag event then stop
-                    if case .sttResolved = event { break }
+                    if case .backendResolved = event { break }
                 }
             } catch {}
             return events
@@ -1941,11 +1942,11 @@ struct OppiDictationSessionAudioDrainTests {
 
         let events = await collectTask.value
         let metricEvents = events.filter {
-            if case .sttResolved = $0 { return true }
+            if case .backendResolved = $0 { return true }
             return false
         }
         #expect(metricEvents.count == 1)
-        if case .sttResolved(let backend, let model) = metricEvents.first {
+        if case .backendResolved(let backend, let model) = metricEvents.first {
             #expect(backend == "mlx-server")
             #expect(model == "Qwen3-ASR")
         }
@@ -1978,7 +1979,7 @@ struct OppiDictationSessionAudioDrainTests {
         var metricTagCount = 0
         do {
             for try await event in session.events {
-                if case .sttResolved = event {
+                if case .backendResolved = event {
                     metricTagCount += 1
                 }
             }
@@ -2038,8 +2039,8 @@ struct OppiDictationSessionAudioDrainTests {
         session._startAudioDrainTaskForTesting()
         session._startMessageListenerForTesting()
 
-        let eventsTask = Task { () -> [VoiceSessionEvent] in
-            var events: [VoiceSessionEvent] = []
+        let eventsTask = Task { () -> [DictationEvent] in
+            var events: [DictationEvent] = []
             do {
                 for try await event in session.events {
                     events.append(event)
@@ -2071,7 +2072,7 @@ struct OppiDictationSessionAudioDrainTests {
     }
 
     private func consumeStreamError(
-        from events: AsyncThrowingStream<VoiceSessionEvent, Error>
+        from events: AsyncThrowingStream<DictationEvent, Error>
     ) async -> Error? {
         do {
             for try await _ in events {}
@@ -2423,8 +2424,8 @@ struct DictationErrorSurfacingTests {
             }
         }
 
-        let eventsTask = Task { () -> (events: [VoiceSessionEvent], error: Error?) in
-            var collected: [VoiceSessionEvent] = []
+        let eventsTask = Task { () -> (events: [DictationEvent], error: Error?) in
+            var collected: [DictationEvent] = []
             do {
                 for try await event in session.events {
                     collected.append(event)
@@ -2482,7 +2483,7 @@ struct DictationErrorSurfacingTests {
     }
 
     private func consumeStreamError(
-        from events: AsyncThrowingStream<VoiceSessionEvent, Error>
+        from events: AsyncThrowingStream<DictationEvent, Error>
     ) async -> Error? {
         do {
             for try await _ in events {}
@@ -2493,10 +2494,10 @@ struct DictationErrorSurfacingTests {
     }
 }
 
-// MARK: - VoiceSessionEvent Equatable (test support)
+// MARK: - DictationEvent Equatable (test support)
 
-extension VoiceSessionEvent: @retroactive Equatable {
-    public static func == (lhs: VoiceSessionEvent, rhs: VoiceSessionEvent) -> Bool {
+extension DictationEvent: @retroactive Equatable {
+    public static func == (lhs: DictationEvent, rhs: DictationEvent) -> Bool {
         switch (lhs, rhs) {
         case (.partialTranscript(let a), .partialTranscript(let b)):
             return a == b
@@ -2510,7 +2511,7 @@ extension VoiceSessionEvent: @retroactive Equatable {
                 && snapA == snapB
                 && committedA == committedB
                 && activeA == activeB
-        case (.sttResolved(let backendA, let modelA), .sttResolved(let backendB, let modelB)):
+        case (.backendResolved(let backendA, let modelA), .backendResolved(let backendB, let modelB)):
             return backendA == backendB && modelA == modelB
         case (.pausePass(let a), .pausePass(let b)):
             return a == b

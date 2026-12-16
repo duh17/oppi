@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 // `UnsafeMutableAudioBufferListPointer`: AVFoundation re-exports it on iOS but not to Mac Catalyst.
+import DictationCore
 import CoreAudio
 import Foundation
 import Speech
@@ -48,14 +49,14 @@ final class AnalyzerInputBuffer: AsyncSequence, @unchecked Sendable {
     private var failed = false
     private var deadlineTask: Task<Void, Never>?
     private var waiter: CheckedContinuation<AnalyzerInput?, Never>?
-    private let events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let events: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let now: @Sendable () -> ContinuousClock.Instant
     private let diagnostic: @Sendable ([String: String]) -> Void
     private let onFailure: @Sendable () -> Void
     private let byteLimit: Int
 
     init(
-        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation,
+        events: AsyncThrowingStream<DictationEvent, Error>.Continuation,
         byteLimit: Int = AnalyzerInputBuffer.maxBytes,
         onFailure: @escaping @Sendable () -> Void = {},
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },

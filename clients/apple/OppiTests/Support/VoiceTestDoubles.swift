@@ -1,3 +1,4 @@
+import DictationCore
 import Foundation
 @testable import Oppi
 
@@ -130,10 +131,10 @@ final class MockVoiceProvider: VoiceTranscriptionProvider {
 
 @MainActor
 final class MockVoiceSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
 
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
 
     var startTimings = VoiceSessionStartTimings(analyzerStartMs: 11, audioStartMs: 22)
@@ -153,7 +154,7 @@ final class MockVoiceSession: VoiceTranscriptionSession {
     private var didCancel = false
 
     init() {
-        let eventPair = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self, throwing: Error.self)
+        let eventPair = AsyncThrowingStream.makeStream(of: DictationEvent.self, throwing: Error.self)
         events = eventPair.stream
         eventContinuation = eventPair.continuation
 
@@ -202,7 +203,7 @@ final class MockVoiceSession: VoiceTranscriptionSession {
         audioLevelContinuation.finish()
     }
 
-    func yieldEvent(_ event: VoiceSessionEvent) {
+    func yieldEvent(_ event: DictationEvent) {
         eventContinuation.yield(event)
     }
 

@@ -59,7 +59,7 @@ extension ComposerBarController {
             )
             : nil
         // A call's whole transcript is still being heard; it reads like dictation's live words.
-        let draft = transcript.map { ComposerShared.DraftPaint.volatileTail(suffixLength: $0.count) }
+        let draft = transcript.map { ComposerShared.DraftPaint.volatileTail(suffixLength: $0.utf16.count) }
             ?? ComposerShared.draftPaint(
                 manager: content.voiceInputManager,
                 owner: .inlineComposer,

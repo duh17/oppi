@@ -1,4 +1,5 @@
 import AVFoundation
+import DictationCore
 import Foundation
 import Synchronization
 import Testing
@@ -11,7 +12,7 @@ import Testing
 struct DictationCaptureStartupTests {
     @Test func bufferedConversionWithoutOutputCanDeliverTheNextBuffer() async throws {
         let audio = AsyncStream<DictationAudioInput>.makeStream()
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let events = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
         let target = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let converter = try #require(TestOrdinaryConverter(from: source, to: target))

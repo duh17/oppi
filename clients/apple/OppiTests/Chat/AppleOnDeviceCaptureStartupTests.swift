@@ -1,4 +1,5 @@
 import AVFoundation
+import DictationCore
 import Foundation
 import Speech
 import Testing
@@ -548,14 +549,14 @@ struct AppleOnDeviceCaptureStartupTests {
 @MainActor
 private final class DelayedAppleSessionEvents: VoiceTranscriptionSession {
     let session: AppleOnDeviceVoiceSession
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { session.audioLevels }
     let deliverError = AsyncGate()
     private(set) var cancelCalls = 0
 
     init(_ session: AppleOnDeviceVoiceSession) {
         self.session = session
-        let pair = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
+        let pair = AsyncThrowingStream<DictationEvent, Error>.makeStream()
         events = pair.stream
         Task { [deliverError] in
             do {

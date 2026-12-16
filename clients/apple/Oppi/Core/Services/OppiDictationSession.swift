@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import DictationCore
 import OSLog
 import Synchronization
 
@@ -32,7 +33,7 @@ enum DictationAudioInput: Sendable {
 /// that PCM instead of the server's final.
 @MainActor
 final class OppiDictationSession: VoiceTranscriptionSession {
-    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let events: AsyncThrowingStream<DictationEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
 
     private let transport: any DictationTransport
@@ -42,7 +43,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     private let recordingMessages: AsyncStream<ServerMessage>
     /// Releases the provider-created message route when this session finishes.
     private var onCleanup: (() -> Void)?
-    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let capture: DictationAudioCapture
     private var messageListenTask: Task<Void, Never>?
     /// Consumes immediately, retaining pre-ready PCM before sending on the WS.
@@ -113,7 +114,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         self.appleOfflineFallback = appleOfflineFallback
         self.captureFactory = captureFactory
 
-        let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
+        let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: DictationEvent.self)
         self.events = events
         self.eventContinuation = eventContinuation
 
@@ -385,7 +386,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
                     case .ready(let info):
                         ready = true
                         if let info {
-                            eventContinuation.yield(.sttResolved(
+                            eventContinuation.yield(.backendResolved(
                                 backend: info.sttProvider,
                                 model: info.sttModel
                             ))
@@ -668,12 +669,12 @@ extension OppiDictationSession {
 /// server's final.
 final class DictationServerPCMSink: DictationPCMSink {
     private let audio: AsyncStream<DictationAudioInput>.Continuation
-    private let events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let events: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let kept: DictationKeptPCM?
 
     init(
         audio: AsyncStream<DictationAudioInput>.Continuation,
-        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation,
+        events: AsyncThrowingStream<DictationEvent, Error>.Continuation,
         kept: DictationKeptPCM? = nil
     ) {
         self.audio = audio

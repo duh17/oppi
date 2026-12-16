@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import DictationCore
 import Synchronization
 
 /// Stable identifiers for pluggable voice transcription backends.
@@ -110,45 +111,6 @@ struct VoiceSessionStartTimings: Sendable {
     }
 }
 
-/// A pause pass's revised text for a finished Cohere segment, in the take's displayed text.
-struct VoicePausePassRevision: Sendable, Equatable {
-    /// The segment's live text before the batch decode, for the change animation.
-    let liveText: String
-    let revisedText: String
-    /// Character offset in the take's displayed text where `revisedText` starts.
-    let startOffset: Int
-    /// Characters of the take's displayed text that are now settled.
-    let settledPrefixLength: Int
-    let durationMs: Double
-}
-
-/// Provider-agnostic session events streamed back to the manager.
-enum VoiceSessionEvent: Sendable {
-    case partialTranscript(String)
-    case appendFinalTranscript(String)
-    case replaceFinalTranscript(
-        String,
-        snap: Bool = false,
-        committedText: String? = nil,
-        activeText: String? = nil
-    )
-    /// A finished Cohere segment's text changed in place after a pause pass. The take's
-    /// settled prefix advances to `settledPrefixLength`; only the finished segment is solid.
-    case pausePass(VoicePausePassRevision)
-    /// The STT backend and model the server resolved after async readiness;
-    /// unknown at setup time, so later events of the take carry the real values.
-    case sttResolved(backend: String, model: String)
-    /// The take's final text may miss part of what was said; the text is kept.
-    case transcriptIncomplete
-    /// The take reached its length limit: the audio so far is kept, and the take
-    /// ends as Stop would end it, final pass included.
-    case captureLimitReached
-    /// The engine or its connection died mid-take. The session keeps the take's audio and
-    /// finishes it at Stop (Apple's offline pass when the engine cannot); the take ends as
-    /// Stop would end it.
-    case engineLost(Error)
-}
-
 /// Optional live-streaming metrics reported by a session at stop (no transcript text).
 struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let stepP50Ms: Double?
@@ -257,7 +219,7 @@ struct VoiceSessionFinalPass: Sendable, Equatable {
 
 @MainActor
 protocol VoiceTranscriptionSession: AnyObject {
-    var events: AsyncThrowingStream<VoiceSessionEvent, Error> { get }
+    var events: AsyncThrowingStream<DictationEvent, Error> { get }
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
     var liveMetrics: VoiceSessionLiveMetrics? { get }
     /// Set by `stop()`.
