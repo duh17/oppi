@@ -23,4 +23,5 @@ export { defaultProviderQuotaAdapters } from "./adapters/registry.js";
 export { fetchCodexProviderQuota } from "./adapters/codex.js";
 export { fetchOpenAIProviderQuota } from "./adapters/openai.js";
 export { fetchOpenCodeGoProviderQuota } from "./adapters/opencode-go.js";
+export { fetchOpenRouterProviderQuota } from "./adapters/openrouter.js";
 export { fetchXaiProviderQuota } from "./adapters/xai.js";

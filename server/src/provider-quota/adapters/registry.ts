@@ -2,6 +2,7 @@ import type { ProviderQuotaAdapter } from "../types.js";
 import { codexProviderQuotaAdapter } from "./codex.js";
 import { openAIProviderQuotaAdapter } from "./openai.js";
 import { openCodeGoProviderQuotaAdapter } from "./opencode-go.js";
+import { openRouterProviderQuotaAdapter } from "./openrouter.js";
 import { xaiProviderQuotaAdapter } from "./xai.js";
 
 /**
@@ -19,11 +20,13 @@ export const defaultProviderQuotaAdapters: readonly ProviderQuotaAdapter[] = [
   openAIProviderQuotaAdapter,
   openCodeGoProviderQuotaAdapter,
   xaiProviderQuotaAdapter,
+  openRouterProviderQuotaAdapter,
 ];
 
 export {
   codexProviderQuotaAdapter,
   openAIProviderQuotaAdapter,
   openCodeGoProviderQuotaAdapter,
+  openRouterProviderQuotaAdapter,
   xaiProviderQuotaAdapter,
 };

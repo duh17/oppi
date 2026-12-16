@@ -232,7 +232,11 @@ describe("GET /server/provider-quotas with global provider extensions", () => {
       ],
     });
     expect(openai[0]?.error).toBeUndefined();
-    expect(quotas.providers.map((p) => p.providerId).sort()).toEqual(["openai", "openai-codex"]);
+    expect(quotas.providers.map((p) => p.providerId).sort()).toEqual([
+      "openai",
+      "openai-codex",
+      "openrouter",
+    ]);
 
     // One legacy-only usage call; the official token never leaves the machine.
     expect(usageRequests).toHaveLength(1);

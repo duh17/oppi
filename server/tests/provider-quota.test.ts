@@ -6,6 +6,7 @@ import {
   fetchCodexProviderQuota,
   fetchOpenAIProviderQuota,
   fetchOpenCodeGoProviderQuota,
+  fetchOpenRouterProviderQuota,
   fetchProviderQuotas,
   quotaAdaptersForProviders,
   fetchXaiProviderQuota,
@@ -994,6 +995,553 @@ describe("fetchOpenCodeGoProviderQuota", () => {
   });
 });
 
+describe("fetchOpenRouterProviderQuota", () => {
+  const KEY_URL = "https://openrouter.ai/api/v1/key";
+  const CREDITS_URL = "https://openrouter.ai/api/v1/credits";
+  const apiKeyCredential = { type: "api_key", key: "sk-or-test-secret" } as const;
+
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const keyData = (data: Record<string, unknown>) => json({ data });
+  const creditsData = (total_credits: number, total_usage: number) =>
+    json({ data: { total_credits, total_usage } });
+
+  const authRuntime = (apiKey = "sk-or-test-secret") => ({
+    getAuth: vi.fn(async () => ({ auth: { apiKey }, source: "OAuth" })),
+  });
+
+  function fetchByUrl(handlers: {
+    key?: () => Response | Promise<Response>;
+    credits?: () => Response | Promise<Response>;
+  }) {
+    return vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === KEY_URL) return handlers.key?.() ?? json({}, 404);
+      if (url === CREDITS_URL) return handlers.credits?.() ?? json({}, 404);
+      return json({}, 404);
+    });
+  }
+
+  it("returns unauthenticated when no openrouter credential is stored", async () => {
+    const fetchImpl = vi.fn();
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => undefined),
+      fetchImpl: fetchImpl as never,
+      now: () => 30,
+    });
+
+    expect(result).toEqual({
+      providerId: "openrouter",
+      displayName: "OpenRouter",
+      authenticated: false,
+      planType: null,
+      windows: [],
+      credits: null,
+      prepaidBalanceCents: null,
+      fetchedAt: 30,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("maps a weekly key cap to a bar and the /credits balance to cents", async () => {
+    const fetchedAt = Date.parse("2026-08-15T12:00:00.000Z");
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          label: "placeholder-key-label",
+          limit: 50,
+          limit_reset: "weekly",
+          limit_remaining: 12.5,
+          usage: 37.5,
+          usage_daily: 2.5,
+          usage_weekly: 37.5,
+          usage_monthly: 40,
+          is_free_tier: false,
+        }),
+      credits: () => creditsData(100, 37.5),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => fetchedAt,
+    });
+
+    expect(result).toMatchObject({
+      providerId: "openrouter",
+      displayName: "OpenRouter",
+      authenticated: true,
+      planType: null,
+      prepaidBalanceCents: 6250,
+      fetchedAt,
+      windows: [
+        {
+          key: "weekly",
+          shortLabel: "7d",
+          title: "Weekly",
+          usedPercent: 75,
+          remainingPercent: 25,
+          limitWindowSeconds: 604_800,
+          resetAt: Math.floor(Date.parse("2026-08-17T00:00:00.000Z") / 1000),
+          includeWeekdayInReset: true,
+        },
+      ],
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.note).toBe("Spend: $2.50 today · $37.50 this week · $40.00 this month");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls.map(([url]) => String(url)).sort()).toEqual([CREDITS_URL, KEY_URL]);
+    for (const [, init] of fetchImpl.mock.calls as unknown as Array<
+      [string, { headers: Headers }]
+    >) {
+      expect(init.headers.get("Authorization")).toBe("Bearer sk-or-test-secret");
+    }
+    expect(JSON.stringify(result)).not.toContain("sk-or-test-secret");
+  });
+
+  it("surfaces daily, weekly, and monthly spend when the key has no cap", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: null,
+          limit_reset: null,
+          limit_remaining: null,
+          usage_daily: 0.12,
+          usage_weekly: 1.5,
+          usage_monthly: 4.25,
+          is_free_tier: false,
+        }),
+      credits: () => creditsData(10, 4.25),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 31,
+    });
+
+    expect(result).toMatchObject({
+      providerId: "openrouter",
+      authenticated: true,
+      planType: null,
+      windows: [],
+      prepaidBalanceCents: 575,
+      note: "Spend: $0.12 today · $1.50 this week · $4.25 this month",
+      fetchedAt: 31,
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  it("marks a free-tier key and omits the balance when /credits returns 403", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: null,
+          limit_reset: null,
+          limit_remaining: null,
+          usage_daily: 0,
+          usage_weekly: 0,
+          usage_monthly: 0,
+          is_free_tier: true,
+        }),
+      credits: () => json({ error: { message: "forbidden" } }, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 32,
+    });
+
+    expect(result).toMatchObject({
+      providerId: "openrouter",
+      authenticated: true,
+      planType: "Free",
+      windows: [],
+      prepaidBalanceCents: null,
+      note: "Spend: $0.00 today · $0.00 this week · $0.00 this month",
+      fetchedAt: 32,
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  it("prefers effective_budget over the key limit and derives a monthly UTC reset", async () => {
+    const fetchedAt = Date.parse("2026-08-15T12:00:00.000Z");
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: 100,
+          limit_reset: "daily",
+          limit_remaining: 50,
+          effective_budget: {
+            scope: "member",
+            limit_usd: 50,
+            spend_usd: 40,
+            remaining_usd: 10,
+            reset_interval: "monthly",
+            resets_at: null,
+          },
+          is_free_tier: false,
+        }),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => fetchedAt,
+    });
+
+    expect(result.windows).toEqual([
+      expect.objectContaining({
+        key: "monthly",
+        shortLabel: "30d",
+        title: "Monthly",
+        usedPercent: 80,
+        remainingPercent: 20,
+        limitWindowSeconds: 31 * 24 * 60 * 60,
+        resetAt: Math.floor(Date.parse("2026-09-01T00:00:00.000Z") / 1000),
+        includeWeekdayInReset: false,
+      }),
+    ]);
+    expect(result.error).toBeUndefined();
+  });
+
+  it("uses a daily UTC reset boundary for a daily cap", async () => {
+    const fetchedAt = Date.parse("2026-08-15T23:30:00.000Z");
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: 10,
+          limit_reset: "daily",
+          limit_remaining: 2.5,
+          is_free_tier: false,
+        }),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => fetchedAt,
+    });
+
+    expect(result.windows[0]).toMatchObject({
+      key: "daily",
+      shortLabel: "1d",
+      title: "Daily",
+      usedPercent: 75,
+      remainingPercent: 25,
+      limitWindowSeconds: 86_400,
+      resetAt: Math.floor(Date.parse("2026-08-16T00:00:00.000Z") / 1000),
+      includeWeekdayInReset: false,
+    });
+  });
+
+  it("shows a lifetime cap bar with no window length or reset time", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: 25,
+          limit_reset: null,
+          limit_remaining: 5,
+          usage: 20,
+          is_free_tier: false,
+        }),
+      credits: () => creditsData(25, 20),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 39,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.prepaidBalanceCents).toBe(500);
+    expect(result.windows).toEqual([
+      expect.objectContaining({
+        key: "limit",
+        shortLabel: "limit",
+        title: "Spend limit",
+        usedPercent: 80,
+        remainingPercent: 20,
+        limitWindowSeconds: null,
+        resetAt: null,
+        includeWeekdayInReset: false,
+      }),
+    ]);
+  });
+
+  it("starts the key and credits requests in parallel", async () => {
+    const urls: string[] = [];
+    const releases: Array<() => void> = [];
+    const fetchImpl = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      urls.push(url);
+      return new Promise<Response>((resolve) => {
+        releases.push(() =>
+          resolve(
+            url === CREDITS_URL
+              ? creditsData(10, 0)
+              : keyData({ usage_daily: 1, usage_weekly: 1, usage_monthly: 1 }),
+          ),
+        );
+      });
+    });
+    const pending = fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 33,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(urls.sort()).toEqual([CREDITS_URL, KEY_URL]);
+    for (const release of releases) release();
+    expect((await pending).authenticated).toBe(true);
+  });
+
+  it("keeps key usage when /credits fails with a network error", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () =>
+        keyData({
+          limit: 50,
+          limit_reset: "weekly",
+          limit_remaining: 40,
+          is_free_tier: false,
+        }),
+      credits: () => {
+        throw new Error("credits socket hang up");
+      },
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 34,
+    });
+
+    expect(result.authenticated).toBe(true);
+    expect(result.error).toBeUndefined();
+    expect(result.prepaidBalanceCents).toBeNull();
+    expect(result.windows[0]).toMatchObject({ key: "weekly", usedPercent: 20 });
+  });
+
+  it("keeps the /credits balance when /key fails with a network error", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () => {
+        throw new Error("socket hang up");
+      },
+      credits: () => creditsData(20, 5),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 35,
+    });
+
+    expect(result).toMatchObject({
+      providerId: "openrouter",
+      authenticated: true,
+      planType: null,
+      windows: [],
+      prepaidBalanceCents: 1500,
+      fetchedAt: 35,
+      error: "OpenRouter quota fetch failed: socket hang up",
+    });
+  });
+
+  it("surfaces a structured error on a /key HTTP failure without echoing the key", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () => json({ error: { message: "User not found" } }, 401),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 36,
+    });
+
+    expect(result).toEqual({
+      providerId: "openrouter",
+      displayName: "OpenRouter",
+      authenticated: true,
+      planType: null,
+      windows: [],
+      credits: null,
+      prepaidBalanceCents: null,
+      fetchedAt: 36,
+      error: "OpenRouter quota fetch failed (401): User not found",
+    });
+    expect(JSON.stringify(result)).not.toContain("sk-or-test-secret");
+  });
+
+  it("accepts an OAuth credential's access key", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () => keyData({ usage_daily: 0.5, usage_weekly: 0.5, usage_monthly: 0.5 }),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime("sk-or-oauth-secret"),
+      readCredential: vi.fn(
+        () =>
+          ({
+            type: "oauth",
+            access: "sk-or-oauth-secret",
+            refresh: "",
+            expires: Number.MAX_SAFE_INTEGER,
+          }) as const,
+      ),
+      fetchImpl: fetchImpl as never,
+      now: () => 37,
+    });
+
+    expect(result.authenticated).toBe(true);
+    expect(result.note).toBe("Spend: $0.50 today · $0.50 this week · $0.50 this month");
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, { headers: Headers }];
+    expect(init.headers.get("Authorization")).toBe("Bearer sk-or-oauth-secret");
+  });
+
+  it("reports an invalid /key payload", async () => {
+    const fetchImpl = fetchByUrl({
+      key: () => json({}, 200),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 38,
+    });
+
+    expect(result.authenticated).toBe(true);
+    expect(result.windows).toEqual([]);
+    expect(result.error).toBe("OpenRouter quota fetch failed: invalid response payload.");
+  });
+  it("treats a $0 key limit as a fully used cap", async () => {
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchByUrl({
+        key: () =>
+          keyData({
+            limit: 0,
+            limit_reset: "daily",
+            limit_remaining: 0,
+            usage_daily: 0,
+            usage_weekly: 0,
+            usage_monthly: 0,
+            is_free_tier: false,
+          }),
+        credits: () => json({}, 403),
+      }) as never,
+      now: () => 40,
+    });
+
+    expect(result.windows).toEqual([
+      expect.objectContaining({
+        key: "daily",
+        shortLabel: "1d",
+        usedPercent: 100,
+        remainingPercent: 0,
+      }),
+    ]);
+    expect(result.note).toBe("Spend: $0.00 today · $0.00 this week · $0.00 this month");
+  });
+
+  it("treats a $0 effective budget limit as a fully used cap", async () => {
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime(),
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchByUrl({
+        key: () =>
+          keyData({
+            effective_budget: {
+              limit_usd: 0,
+              spend_usd: 0,
+              remaining_usd: 0,
+              reset_interval: "monthly",
+            },
+            is_free_tier: false,
+          }),
+        credits: () => json({}, 403),
+      }) as never,
+      now: () => 41,
+    });
+
+    expect(result.windows).toEqual([
+      expect.objectContaining({
+        key: "monthly",
+        shortLabel: "30d",
+        usedPercent: 100,
+        remainingPercent: 0,
+      }),
+    ]);
+  });
+
+  it("sends the resolved key and never a stored !command reference", async () => {
+    const storedReference = "!op read op://Personal/openrouter/api-key";
+    const fetchImpl = fetchByUrl({
+      key: () => keyData({ usage_daily: 1, usage_weekly: 1, usage_monthly: 1 }),
+      credits: () => json({}, 403),
+    });
+
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: authRuntime("sk-or-resolved-secret"),
+      readCredential: vi.fn(() => ({ type: "api_key", key: storedReference }) as const),
+      fetchImpl: fetchImpl as never,
+      now: () => 42,
+    });
+
+    expect(result.authenticated).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchImpl.mock.calls as unknown as Array<
+      [string, { headers: Headers }]
+    >) {
+      expect(init.headers.get("Authorization")).toBe("Bearer sk-or-resolved-secret");
+      expect(JSON.stringify([...init.headers.entries()])).not.toContain("op://");
+      expect(JSON.stringify([...init.headers.entries()])).not.toContain("op read");
+    }
+    expect(JSON.stringify(result)).not.toContain("op://");
+  });
+
+  it("reports a missing access token when auth resolves no key", async () => {
+    const fetchImpl = vi.fn();
+    const result = await fetchOpenRouterProviderQuota({
+      modelRuntime: { getAuth: vi.fn(async () => ({ auth: {}, source: "OAuth" })) },
+      readCredential: vi.fn(() => apiKeyCredential),
+      fetchImpl: fetchImpl as never,
+      now: () => 43,
+    });
+
+    expect(result).toEqual({
+      providerId: "openrouter",
+      displayName: "OpenRouter",
+      authenticated: true,
+      planType: null,
+      windows: [],
+      credits: null,
+      prepaidBalanceCents: null,
+      fetchedAt: 43,
+      error: "OpenRouter credential is present, but no access token is available.",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
 describe("deriveProviderQuotaPacing", () => {
   const baseWindow: ProviderQuotaWindow = {
     key: "hourly",
@@ -1364,6 +1912,7 @@ describe("fetchProviderQuotas", () => {
       "openai",
       "opencode-go",
       "xai",
+      "openrouter",
     ]);
     expect(result.providers[0]?.windows).toHaveLength(2);
     expect(result.providers[1]).toMatchObject({
@@ -1538,6 +2087,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
       "openai",
       "opencode-go",
       "xai",
+      "openrouter",
     ]);
     const [legacy, official] = status.providers;
     // Legacy adapter identity and behavior are unchanged.
