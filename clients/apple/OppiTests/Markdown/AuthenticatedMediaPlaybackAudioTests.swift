@@ -183,6 +183,38 @@ struct AuthenticatedMediaPlaybackAudioTests {
         }
         #expect(restored, "unmute left volume=\(player.volume)")
     }
+
+    @Test("a hosted test run plays authenticated media at zero output gain")
+    func hostedTestRunSilencesMediaOutput() async throws {
+        #expect(TestLaunchContract.silencesAudioOutput)
+        let body = try Data(contentsOf: try TestFixtures.url("eleven-chapters.m4a"))
+        let server = try AuthenticatedRangeHTTPServer(
+            body: body, token: "Bearer test", filename: "eleven-chapters.m4a", contentType: "audio/mp4"
+        )
+        defer { server.stop() }
+        let session = AuthenticatedMediaPlaybackSession(source: AuthenticatedMediaSource(
+            url: server.url,
+            authorizationHeaderValue: "Bearer test",
+            tlsCertFingerprint: nil,
+            contentTypeHint: "audio/mp4",
+            sourceFileExtension: "m4a"
+        ))
+        defer { session.teardown() }
+        let item = try #require(session.player.currentItem)
+
+        let silenced = await waitForMainActorCondition(timeout: .seconds(8)) {
+            guard let parameters = item.audioMix?.inputParameters, !parameters.isEmpty else { return false }
+            return parameters.allSatisfy { parameters in
+                var start: Float = 1
+                var end: Float = 1
+                var range = CMTimeRange.zero
+                return parameters.getVolumeRamp(for: .zero, startVolume: &start, endVolume: &end, timeRange: &range)
+                    && start == 0 && end == 0
+            }
+        }
+        #expect(silenced, "audio mix=\(String(describing: item.audioMix?.inputParameters))")
+        #expect(session.player.volume > 0, "the app-managed volume stays as is")
+    }
 }
 
 private func dummyMediaSource() -> AuthenticatedMediaSource {

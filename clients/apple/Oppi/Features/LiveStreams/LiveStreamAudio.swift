@@ -345,6 +345,9 @@ final class LiveStreamPlayout {
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
         // A rate off 1 keeps the pitch.
         audioRenderer.audioTimePitchAlgorithm = .timeDomain
+        #if DEBUG
+        if TestLaunchContract.silencesAudioOutput { audioRenderer.volume = 0 }
+        #endif
     }
 
     /// The audio renderer failed this publish's audio (a format this device does not decode):

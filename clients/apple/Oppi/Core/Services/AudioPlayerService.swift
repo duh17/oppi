@@ -1151,6 +1151,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             }
         }
         audioPlayer.delegate = delegate
+        #if DEBUG
+        if TestLaunchContract.silencesAudioOutput { audioPlayer.volume = 0 }
+        #endif
 
         self.player = audioPlayer
         self.playbackDelegate = delegate
@@ -1262,6 +1265,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
 
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        #if DEBUG
+        if TestLaunchContract.silencesAudioOutput { engine.mainMixerNode.outputVolume = 0 }
+        #endif
         try engine.start()
         node.play()
 
@@ -1521,6 +1527,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             let node = AVAudioPlayerNode()
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
+            #if DEBUG
+            if TestLaunchContract.silencesAudioOutput { engine.mainMixerNode.outputVolume = 0 }
+            #endif
             try engine.start()
             streamEngine = engine
             streamNode = node
@@ -1598,6 +1607,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     // periphery:ignore - the simulator cannot make the system pause AVPlayer;
     // AudioPlayerSystemPauseTests pauses this real player from outside instead
     var _mediaPlayerForTesting: AVPlayer? { mediaPlaybackSession?.player }
+
+    // periphery:ignore - test seam used by AudioPlayerServiceLifecycleTests
+    var _outputGainForTesting: Float? { player?.volume ?? streamEngine?.mainMixerNode.outputVolume }
 
     // periphery:ignore - test seam used by audio completion tests
     func _finishDataPlaybackForTesting() {

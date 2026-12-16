@@ -467,7 +467,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             // SpringBoard alerts only at launch), and while it is up the pool simulator's scene
             // stays inactive, which fails every later run on that device that needs frames.
             let environment = ProcessInfo.processInfo.environment
-            if environment["XCTestConfigurationFilePath"] != nil || environment["PI_E2E_INVITE_URL"] != nil {
+            if TestLaunchContract.isHostedUnitTest(environment: environment) || environment["PI_E2E_INVITE_URL"] != nil {
                 return false
             }
             #endif

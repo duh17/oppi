@@ -33,8 +33,21 @@ enum TestLaunchContract {
     static func supportedInterfaceOrientations(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> UIInterfaceOrientationMask {
-        environment["XCTestConfigurationFilePath"] != nil ? .portrait : .all
+        isHostedUnitTest(environment: environment) ? .portrait : .all
     }
+
+    /// True in the app process of a hosted unit-test run.
+    static func isHostedUnitTest(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Hosted unit tests really play media through this app, and a simulator sends its
+    /// audio to the Mac's default output; no simulator setting reroutes it. In such a
+    /// run every player and engine the app owns plays at zero output gain, set where it
+    /// is built, past the volume and mute state the app manages and tests read.
+    static let silencesAudioOutput = isHostedUnitTest()
 
     /// First thing at launch, before any store reads defaults or any scene mounts.
     @MainActor

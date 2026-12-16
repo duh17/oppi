@@ -112,6 +112,30 @@ struct AudioPlayerServiceLifecycleTests {
         if !captureReleased { player.endCaptureInterruption() }
     }
 
+    @Test(arguments: ["data", "file", "pcm", "rebuilt pcm"])
+    func hostedTestRunPlaysAtZeroOutputGain(path: String) throws {
+        #expect(TestLaunchContract.silencesAudioOutput)
+        let player = AudioPlayerService()
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("silent-\(UUID()).wav")
+        defer {
+            player.stop()
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        switch path {
+        case "data":
+            player.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "silent-data")
+        case "file":
+            try Self.makeSilentWAV().write(to: fileURL)
+            player.toggleFilePlayback(fileURL: fileURL, itemID: "silent-file")
+        case "pcm":
+            player._startPCMStreamForTesting(id: "silent-pcm")
+        default:
+            player._startPCMStreamForTesting(id: "silent-pcm")
+            player._rebuildPCMStreamForTesting()
+        }
+        #expect(player._outputGainForTesting == 0)
+    }
+
     @Test func currentPCMStreamIsNotSuppressedWhenCaptureBegins() {
         #expect(!AudioPlayerService.shouldSuppressAudioStreamDuringCapture(
             captureActive: true,

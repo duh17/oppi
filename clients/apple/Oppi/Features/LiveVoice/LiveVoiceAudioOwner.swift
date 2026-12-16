@@ -707,6 +707,9 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
         let spectrum = try VoiceSpectrumAnalyzer()
         engine.attach(playerNode)
         engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        #if DEBUG
+        if TestLaunchContract.silencesAudioOutput { engine.mainMixerNode.outputVolume = 0 }
+        #endif
         LiveVoiceCaptureEngineHelper.installPlaybackTap(
             player: playerNode,
             format: format,

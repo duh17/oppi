@@ -1167,6 +1167,9 @@ final class AuthenticatedMediaPlaybackSession {
         )
         // Speech-friendly pitch correction when listening faster or slower.
         item.audioTimePitchAlgorithm = .timeDomain
+        #if DEBUG
+        if TestLaunchContract.silencesAudioOutput { item.silenceTestHostOutput() }
+        #endif
         player = CaptureAwareMediaPlayer(playerItem: item)
         captureReleaseObserver = VoiceInputManager.shared.observeCaptureRelease(
             isPlaybackActive: { [weak player] in
@@ -2424,8 +2427,29 @@ extension AuthenticatedMediaPlaybackSession {
 
 }
 
+extension AVPlayerItem {
+    /// `TestLaunchContract.silencesAudioOutput`: an audio mix at zero gain on every audio
+    /// track, set as soon as the tracks load, which leaves the player's `volume` and
+    /// `isMuted` as the app manages them.
+    @MainActor
+    func silenceTestHostOutput() {
+        let asset = asset
+        Task { @MainActor [weak self] in
+            guard let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return }
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = tracks.map { track in
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                parameters.setVolume(0, at: .zero)
+                return parameters
+            }
+            self?.audioMix = mix
+        }
+    }
+}
+
 extension AuthenticatedMediaPlayerModel {
     func debugInstallStandalonePlayerForTesting(item: AVPlayerItem? = nil) -> AVPlayer {
+        if TestLaunchContract.silencesAudioOutput { item?.silenceTestHostOutput() }
         let player = AVPlayer(playerItem: item)
         self.player = player
         debugDidTeardownForTesting = false
