@@ -415,79 +415,22 @@ export class AgentDefinitionStore {
       this.db,
       this.dataDir,
       "agent-definitions-pi-tools",
-      () => this.rewriteCodingTiers(kept),
+      () =>
+        this.rewriteEveryDefinition((parsed) => {
+          if (!isRecord(parsed) || !isRecord(parsed.capabilities)) return undefined;
+          const capabilities = { ...parsed.capabilities };
+          const core = capabilities.core;
+          if (!("core" in capabilities)) return undefined;
+          delete capabilities.core;
+          const note =
+            core === "readonly"
+              ? `a read-only Agent's coding tier became its own Pi tools (${kept.join(", ")}); codemode and tool search come from an MCP server that needs them`
+              : "dropped the full coding tier: this Agent follows the Pi Tools setting, as it did";
+          if (core === "readonly") capabilities.tools = [...kept];
+          return { definition: { ...parsed, capabilities }, notes: [note] };
+        }, "could not rewrite this Agent's coding tier, so it is untouched and cannot start"),
     );
     return { ...result, backupPath };
-  }
-
-  private rewriteCodingTiers(keptForReadOnly: readonly string[]): {
-    migrated: number;
-    notes: Array<{ id: string; notes: string[] }>;
-  } {
-    const currentRows = this.db.prepare("SELECT * FROM agent_definitions").all() as AgentRow[];
-    const versionRows = this.db
-      .prepare("SELECT * FROM agent_definition_versions")
-      .all() as AgentVersionRow[];
-    const updateCurrent = this.db.prepare(
-      "UPDATE agent_definitions SET definition_json = ? WHERE id = ?",
-    );
-    const updateVersion = this.db.prepare(
-      "UPDATE agent_definition_versions SET definition_json = ? WHERE id = ? AND version = ?",
-    );
-    let migrated = 0;
-    const notes: Array<{ id: string; notes: string[] }> = [];
-
-    const rewrite = (rawJson: string): string => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawJson);
-      } catch {
-        return rawJson;
-      }
-      if (!isRecord(parsed) || !isRecord(parsed.capabilities)) return rawJson;
-      const capabilities = { ...parsed.capabilities };
-      const core = capabilities.core;
-      if (!("core" in capabilities)) return rawJson;
-      delete capabilities.core;
-      const note =
-        core === "readonly"
-          ? `a read-only Agent's coding tier became its own Pi tools (${keptForReadOnly.join(", ")}); codemode and tool search come from an MCP server that needs them`
-          : "dropped the full coding tier: this Agent follows the Pi Tools setting, as it did";
-      if (core === "readonly") capabilities.tools = [...keptForReadOnly];
-      const rewritten = JSON.stringify({ ...parsed, capabilities });
-      try {
-        validateAgentDefinition(JSON.parse(rewritten));
-      } catch (error) {
-        notes.push({
-          id: "",
-          notes: [
-            `could not rewrite this Agent's coding tier, so it is untouched and cannot start: ${error instanceof Error ? error.message : String(error)}`,
-          ],
-        });
-        return rawJson;
-      }
-      migrated += 1;
-      notes.push({ id: "", notes: [note] });
-      return rewritten;
-    };
-
-    this.db.transaction(() => {
-      for (const row of currentRows) {
-        const before = notes.length;
-        const rewritten = rewrite(row.definition_json);
-        const last = notes[notes.length - 1];
-        if (notes.length > before && last) last.id = row.id;
-        if (rewritten !== row.definition_json) updateCurrent.run(rewritten, row.id);
-      }
-      for (const row of versionRows) {
-        const before = notes.length;
-        const rewritten = rewrite(row.definition_json);
-        const last = notes[notes.length - 1];
-        if (notes.length > before && last) last.id = `${row.id}@v${row.version}`;
-        if (rewritten !== row.definition_json) updateVersion.run(rewritten, row.id, row.version);
-      }
-    })();
-    return { migrated, notes };
   }
 
   /**
@@ -504,14 +447,33 @@ export class AgentDefinitionStore {
       this.db,
       this.dataDir,
       "agent-definitions-minimal-defaults",
-      () => this.rewriteEveryDefinition((parsed) => withExplicitCapabilities(parsed, defaults)),
+      () =>
+        this.rewriteEveryDefinition((parsed) => {
+          if (isAgentDefinitionV1(parsed)) return undefined;
+          const next = withExplicitCapabilities(parsed, defaults);
+          return next === undefined ? undefined : { definition: next };
+        }, "could not rewrite this Agent, so it is untouched"),
     );
     return { ...result, backupPath };
   }
 
-  /** Every stored row and version through `rewrite` (undefined: unchanged), each result validated. */
+  /**
+   * Every stored row and version through `rewrite` (undefined: unchanged), in one transaction.
+   * Each returned definition is validated unless the rewrite marks it as already canonical.
+   */
   private rewriteEveryDefinition(
-    rewrite: (parsed: unknown) => Record<string, unknown> | undefined,
+    rewrite: (
+      parsed: unknown,
+      note: (messages: string[]) => void,
+    ) =>
+      | {
+          definition: unknown;
+          migrated?: boolean;
+          validate?: boolean;
+          notes?: string[];
+        }
+      | undefined,
+    invalidNotePrefix: string,
   ): {
     migrated: number;
     notes: Array<{ id: string; notes: string[] }>;
@@ -535,31 +497,41 @@ export class AgentDefinitionStore {
       } catch {
         return undefined;
       }
-      if (isAgentDefinitionV1(parsed)) return undefined;
-      const next = rewrite(parsed);
-      if (next === undefined) return undefined;
-      try {
-        validateAgentDefinition(next);
-      } catch (error) {
-        notes.push({
-          id,
-          notes: [
-            `could not rewrite this Agent, so it is untouched: ${error instanceof Error ? error.message : String(error)}`,
-          ],
-        });
-        return undefined;
+      const note = (messages: string[]): void => {
+        notes.push({ id: "", notes: [...messages] });
+      };
+      const result = rewrite(parsed, note);
+      if (result === undefined) return undefined;
+      if (result.validate !== false) {
+        try {
+          validateAgentDefinition(result.definition);
+        } catch (error) {
+          note([`${invalidNotePrefix}: ${error instanceof Error ? error.message : String(error)}`]);
+          return undefined;
+        }
       }
-      migrated += 1;
-      return JSON.stringify(next);
+      if (result.migrated !== false) migrated += 1;
+      if (result.notes !== undefined) note(result.notes);
+      return JSON.stringify(result.definition);
     };
     this.db.transaction(() => {
       for (const row of currentRows) {
+        const before = notes.length;
         const next = rewritten(row.id, row.definition_json);
-        if (next !== undefined) updateCurrent.run(next, row.id);
+        const last = notes[notes.length - 1];
+        if (notes.length > before && last) last.id = row.id;
+        if (next !== undefined && next !== row.definition_json) {
+          updateCurrent.run(next, row.id);
+        }
       }
       for (const row of versionRows) {
+        const before = notes.length;
         const next = rewritten(`${row.id}@v${row.version}`, row.definition_json);
-        if (next !== undefined) updateVersion.run(next, row.id, row.version);
+        const last = notes[notes.length - 1];
+        if (notes.length > before && last) last.id = `${row.id}@v${row.version}`;
+        if (next !== undefined && next !== row.definition_json) {
+          updateVersion.run(next, row.id, row.version);
+        }
       }
     })();
     return { migrated, notes };
@@ -597,81 +569,29 @@ export class AgentDefinitionStore {
       this.db,
       this.dataDir,
       "agent-definitions-v2",
-      () => this.rewriteStoredDefinitions(catalogs),
+      () =>
+        this.rewriteEveryDefinition((parsed, note) => {
+          if (!isRecord(parsed)) return undefined;
+          const result = migrateAgentDefinitionV1(parsed, catalogs);
+          if (result.notes.length > 0) note([...result.notes]);
+          if (result.definition === undefined) {
+            // Already v2: only its historical icon may still need rewriting.
+            return {
+              definition: { ...parsed, icon: migrateIconChoice(parsed.icon) },
+              validate: false,
+              migrated: false,
+            };
+          }
+          const withIcon: Record<string, unknown> = {
+            ...(result.definition as unknown as Record<string, unknown>),
+            icon: migrateIconChoice(result.definition.icon),
+          };
+          // Every migrated row must be something the store would accept from a client. One that
+          // is not stays in its old shape (and refuses to launch by name) instead of being written.
+          return { definition: withIcon };
+        }, "could not migrate this Agent, so it is untouched and cannot start"),
     );
     return { ...result, backupPath };
-  }
-
-  private rewriteStoredDefinitions(catalogs: AgentMigrationCatalogs): {
-    migrated: number;
-    notes: Array<{ id: string; notes: string[] }>;
-  } {
-    const currentRows = this.db.prepare("SELECT * FROM agent_definitions").all() as AgentRow[];
-    const versionRows = this.db
-      .prepare("SELECT * FROM agent_definition_versions")
-      .all() as AgentVersionRow[];
-    const updateCurrent = this.db.prepare(
-      "UPDATE agent_definitions SET definition_json = ? WHERE id = ?",
-    );
-    const updateVersion = this.db.prepare(
-      "UPDATE agent_definition_versions SET definition_json = ? WHERE id = ? AND version = ?",
-    );
-    let migrated = 0;
-    const notes: Array<{ id: string; notes: string[] }> = [];
-
-    const rewrite = (rawJson: string): string => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawJson);
-      } catch {
-        return rawJson;
-      }
-      if (!isRecord(parsed)) return rawJson;
-      const result = migrateAgentDefinitionV1(parsed, catalogs);
-      if (result.notes.length > 0) notes.push({ id: "", notes: [...result.notes] });
-      if (result.definition === undefined) {
-        // Already v2: only its historical icon may still need rewriting.
-        const withIcon = { ...parsed, icon: migrateIconChoice(parsed.icon) };
-        return JSON.stringify(withIcon);
-      }
-      const withIcon: Record<string, unknown> = {
-        ...(result.definition as unknown as Record<string, unknown>),
-        icon: migrateIconChoice(result.definition.icon),
-      };
-      // Every migrated row must be something the store would accept from a client. One that is
-      // not stays in its old shape (and refuses to launch by name) instead of being written.
-      try {
-        validateAgentDefinition(withIcon);
-      } catch (error) {
-        notes.push({
-          id: "",
-          notes: [
-            `could not migrate this Agent, so it is untouched and cannot start: ${error instanceof Error ? error.message : String(error)}`,
-          ],
-        });
-        return rawJson;
-      }
-      migrated += 1;
-      return JSON.stringify(withIcon);
-    };
-
-    this.db.transaction(() => {
-      for (const row of currentRows) {
-        const before = notes.length;
-        const rewritten = rewrite(row.definition_json);
-        const last = notes[notes.length - 1];
-        if (notes.length > before && last) last.id = row.id;
-        if (rewritten !== row.definition_json) updateCurrent.run(rewritten, row.id);
-      }
-      for (const row of versionRows) {
-        const before = notes.length;
-        const rewritten = rewrite(row.definition_json);
-        const last = notes[notes.length - 1];
-        if (notes.length > before && last) last.id = `${row.id}@v${row.version}`;
-        if (rewritten !== row.definition_json) updateVersion.run(rewritten, row.id, row.version);
-      }
-    })();
-    return { migrated, notes };
   }
 
   /** A Genmoji or image icon must name a stored asset of its own kind. */

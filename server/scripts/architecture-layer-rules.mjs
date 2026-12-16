@@ -850,7 +850,7 @@ export function findServerLayerViolations(repoRoot, files = undefined) {
     }
 
     const rawSource = readFileSync(absolutePath, "utf8");
-    const strippedSource = stripCommentsPreservingStrings(rawSource);
+    const strippedSource = stripCommentsAndStrings(rawSource, { preserveStrings: true });
     const runtimeCheck = findFirstPiTuiRuntimeOwnershipCheck(strippedSource);
     if (runtimeCheck && !SERVER_PI_TUI_RUNTIME_CHECK_ALLOWED_FILES.has(importer)) {
       const location = lineAndColumnForIndex(strippedSource, runtimeCheck.index);
@@ -1139,7 +1139,11 @@ function lineAndColumnForIndex(source, index) {
   return { line, column };
 }
 
-function stripCommentsPreservingStrings(source) {
+/**
+ * Replace comments, and Swift string literals unless `preserveStrings` is true, with spaces.
+ * Newlines and offsets stay in place so rule matches map back to source lines.
+ */
+export function stripCommentsAndStrings(source, { preserveStrings = false } = {}) {
   let output = "";
   let index = 0;
   let state = "code";
@@ -1149,6 +1153,7 @@ function stripCommentsPreservingStrings(source) {
   while (index < source.length) {
     const char = source[index];
     const next = source[index + 1] ?? "";
+    const nextTwo = source[index + 2] ?? "";
 
     if (state === "line-comment") {
       if (char === "\n") {
@@ -1185,21 +1190,54 @@ function stripCommentsPreservingStrings(source) {
     }
 
     if (state === "string") {
-      output += char;
-      index += 1;
+      if (preserveStrings) {
+        output += char;
+        index += 1;
+
+        if (char === "\\") {
+          if (index < source.length) {
+            output += source[index];
+            index += 1;
+          }
+          continue;
+        }
+
+        if (char === quote) {
+          state = "code";
+          quote = "";
+        }
+        continue;
+      }
 
       if (char === "\\") {
+        output += " ";
+        index += 1;
         if (index < source.length) {
-          output += source[index];
+          output += source[index] === "\n" ? "\n" : " ";
           index += 1;
         }
         continue;
       }
 
-      if (char === quote) {
+      output += char === "\n" ? "\n" : " ";
+      index += 1;
+
+      if (char === '"') {
         state = "code";
-        quote = "";
       }
+      continue;
+    }
+
+    if (!preserveStrings && state === "multiline-string") {
+      if (char === '"' && next === '"' && nextTwo === '"') {
+        output += "   ";
+        index += 3;
+        state = "code";
+        continue;
+      }
+
+      output += char === "\n" ? "\n" : " ";
+      index += 1;
       continue;
     }
 
@@ -1218,12 +1256,28 @@ function stripCommentsPreservingStrings(source) {
       continue;
     }
 
-    if (char === '"' || char === "'" || char === "`") {
-      output += char;
-      index += 1;
-      quote = char;
-      state = "string";
-      continue;
+    if (preserveStrings) {
+      if (char === '"' || char === "'" || char === "`") {
+        output += char;
+        index += 1;
+        quote = char;
+        state = "string";
+        continue;
+      }
+    } else {
+      if (char === '"' && next === '"' && nextTwo === '"') {
+        output += "   ";
+        index += 3;
+        state = "multiline-string";
+        continue;
+      }
+
+      if (char === '"') {
+        output += " ";
+        index += 1;
+        state = "string";
+        continue;
+      }
     }
 
     output += char;
@@ -1341,7 +1395,7 @@ function findGenericExtensionSurfaceIdentityBranchViolations(repoRoot, files, ma
     }
 
     const rawSource = readFileSync(absolutePath, "utf8");
-    const strippedSource = stripCommentsPreservingStrings(rawSource);
+    const strippedSource = stripCommentsAndStrings(rawSource, { preserveStrings: true });
     const sourceRanges = sourceRangesForGenericExtensionSurfaceIdentityBranches(
       strippedSource,
       file,
@@ -1380,120 +1434,6 @@ function findGenericExtensionSurfaceIdentityBranchViolations(repoRoot, files, ma
   }
 
   return violations;
-}
-
-export function stripSwiftCommentsAndStrings(source) {
-  let output = "";
-  let index = 0;
-  let state = "code";
-  let blockCommentDepth = 0;
-
-  while (index < source.length) {
-    const char = source[index];
-    const next = source[index + 1] ?? "";
-    const nextTwo = source[index + 2] ?? "";
-
-    if (state === "line-comment") {
-      if (char === "\n") {
-        output += "\n";
-        state = "code";
-      } else {
-        output += " ";
-      }
-      index += 1;
-      continue;
-    }
-
-    if (state === "block-comment") {
-      if (char === "/" && next === "*") {
-        blockCommentDepth += 1;
-        output += "  ";
-        index += 2;
-        continue;
-      }
-
-      if (char === "*" && next === "/") {
-        blockCommentDepth -= 1;
-        output += "  ";
-        index += 2;
-        if (blockCommentDepth === 0) {
-          state = "code";
-        }
-        continue;
-      }
-
-      output += char === "\n" ? "\n" : " ";
-      index += 1;
-      continue;
-    }
-
-    if (state === "string") {
-      if (char === "\\") {
-        output += " ";
-        index += 1;
-        if (index < source.length) {
-          output += source[index] === "\n" ? "\n" : " ";
-          index += 1;
-        }
-        continue;
-      }
-
-      output += char === "\n" ? "\n" : " ";
-      index += 1;
-
-      if (char === '"') {
-        state = "code";
-      }
-      continue;
-    }
-
-    if (state === "multiline-string") {
-      if (char === '"' && next === '"' && nextTwo === '"') {
-        output += "   ";
-        index += 3;
-        state = "code";
-        continue;
-      }
-
-      output += char === "\n" ? "\n" : " ";
-      index += 1;
-      continue;
-    }
-
-    if (char === "/" && next === "/") {
-      output += "  ";
-      index += 2;
-      state = "line-comment";
-      continue;
-    }
-
-    if (char === "/" && next === "*") {
-      output += "  ";
-      index += 2;
-      state = "block-comment";
-      blockCommentDepth = 1;
-      continue;
-    }
-
-    if (char === '"' && next === '"' && nextTwo === '"') {
-      output += "   ";
-      index += 3;
-      state = "multiline-string";
-      continue;
-    }
-
-    if (char === '"') {
-      output += " ";
-      index += 1;
-      state = "string";
-      continue;
-    }
-
-    output += char;
-    index += 1;
-  }
-
-  return output;
 }
 
 function makeIosViolation({ rule, file, line, column, reason, remediation }) {
@@ -1538,7 +1478,7 @@ function readSwiftSource(repoRoot, relativePath) {
   const source = readFileSync(absolutePath, "utf8");
   return {
     source,
-    stripped: stripSwiftCommentsAndStrings(source),
+    stripped: stripCommentsAndStrings(source),
   };
 }
 

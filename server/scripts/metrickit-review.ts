@@ -6,11 +6,11 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { asRecord } from "../src/json-shape.ts";
 import { deviceFamily, parseDeviceFamily, type DeviceFamily } from "./device-family.ts";
+import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./review-cli.ts";
 
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -116,16 +116,8 @@ export interface MetricKitReviewResult {
   symbolicationTarget?: SymbolicationTarget;
 }
 
-interface ParsedArgs {
-  dataDir?: string;
-  days: number;
-  hours?: number;
-  since?: string;
-  json: boolean;
-  help: boolean;
-  limit: number;
+interface ParsedArgs extends ReviewArgs {
   symbolicatePath?: string;
-  match?: string;
   device?: DeviceFamily;
 }
 
@@ -443,7 +435,8 @@ function diagnosticsFromPayload(
       osVersion: record.osVersion ?? "unknown",
       deviceModel: record.deviceModel ?? "unknown",
       clientKind: record.clientKind ?? "unknown",
-      device: deviceFamily({ kind: record.clientKind, deviceModel: record.deviceModel }) ?? "unknown",
+      device:
+        deviceFamily({ kind: record.clientKind, deviceModel: record.deviceModel }) ?? "unknown",
       count,
       sessionId: summary.lastSessionId,
       workspaceId: summary.lastWorkspaceId,
@@ -506,7 +499,8 @@ export function buildMetricKitReview(options: {
       records += 1;
       if (
         options.device &&
-        deviceFamily({ kind: record.clientKind, deviceModel: record.deviceModel }) !== options.device
+        deviceFamily({ kind: record.clientKind, deviceModel: record.deviceModel }) !==
+          options.device
       ) {
         continue;
       }
@@ -676,90 +670,6 @@ function printHuman(result: MetricKitReviewResult): void {
   }
 }
 
-function requiredArg(argv: string[], index: number, flag: string): string {
-  const value = argv[index];
-  if (!value || value.startsWith("--")) throw new Error(`${flag} requires a value`);
-  return value;
-}
-
-function patternArg(argv: string[], index: number, flag: string): string {
-  const value = argv[index];
-  if (value === undefined || value.length === 0 || value.startsWith("--")) {
-    throw new Error(
-      `${flag} requires a value; use ${flag}=<pattern> for patterns beginning with --`,
-    );
-  }
-  return value;
-}
-
-function positiveNumber(raw: string, flag: string): number {
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
-    throw new Error(`${flag} requires a positive number`);
-  }
-  const value = Number.parseFloat(raw);
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${flag} requires a positive number`);
-  return value;
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
-  const args: ParsedArgs = {
-    days: 7,
-    json: false,
-    help: false,
-    limit: 20,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith("--match=")) {
-      args.match = arg.slice("--match=".length);
-      if (!args.match) throw new Error("--match requires a value");
-      continue;
-    }
-    switch (arg) {
-      case "--data-dir":
-        args.dataDir = requiredArg(argv, ++i, arg);
-        break;
-      case "--days":
-        args.days = positiveNumber(requiredArg(argv, ++i, arg), arg);
-        args.hours = undefined;
-        args.since = undefined;
-        break;
-      case "--hours":
-        args.hours = positiveNumber(requiredArg(argv, ++i, arg), arg);
-        args.since = undefined;
-        break;
-      case "--since":
-        args.since = requiredArg(argv, ++i, arg);
-        args.hours = undefined;
-        break;
-      case "--limit":
-        args.limit = Math.ceil(positiveNumber(requiredArg(argv, ++i, arg), arg));
-        break;
-      case "--symbolicate":
-        args.symbolicatePath = requiredArg(argv, ++i, arg);
-        break;
-      case "--match":
-        args.match = patternArg(argv, ++i, arg);
-        break;
-      case "--device":
-        args.device = parseDeviceFamily(requiredArg(argv, ++i, arg), arg);
-        break;
-      case "--json":
-        args.json = true;
-        break;
-      case "--help":
-      case "-h":
-        args.help = true;
-        break;
-      default:
-        throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-
-  return args;
-}
-
 function printHelp(): void {
   console.error(`Oppi MetricKit Review
 
@@ -784,25 +694,19 @@ Options:
 }
 
 function main(): void {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.help) {
-    printHelp();
-    process.exit(0);
-  }
-
-  const dataDir = resolve(
-    args.dataDir ?? process.env.OPPI_DATA_DIR ?? join(homedir(), ".config", "oppi"),
+  const args = parseReviewArgs<ParsedArgs>(
+    process.argv.slice(2),
+    { days: 7, json: false, help: false, limit: 20 },
+    {
+      "--symbolicate": (args, value) => {
+        args.symbolicatePath = value;
+      },
+      "--device": (args, value, flag) => {
+        args.device = parseDeviceFamily(value, flag);
+      },
+    },
   );
-  const sinceMs = args.since ? Date.parse(args.since) : undefined;
-  if (args.since && !Number.isFinite(sinceMs)) {
-    throw new Error(`Invalid --since timestamp: ${args.since}`);
-  }
-  let match: RegExp | undefined;
-  try {
-    match = args.match ? new RegExp(args.match, "i") : undefined;
-  } catch {
-    throw new Error(`Invalid --match regex: ${args.match}`);
-  }
+  const { dataDir, sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
   const result = buildMetricKitReview({
     dataDir,
     days: args.days,

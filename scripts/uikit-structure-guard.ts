@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripSwiftCommentsAndStrings } from "../server/scripts/architecture-layer-rules.mjs";
+import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-rules.mjs";
 
 /**
  * UIKit-first ownership guard for the iOS app target (clients/apple/Oppi and
@@ -658,7 +658,7 @@ function scan(): Hit[] {
   const hits: Hit[] = [];
   for (const absFile of scanRoots.flatMap(walkSwiftFiles)) {
     const file = relative(repoRoot, absFile);
-    const stripped = stripSwiftCommentsAndStrings(readFileSync(absFile, "utf8"));
+    const stripped = stripCommentsAndStrings(readFileSync(absFile, "utf8"));
     for (const { name, pattern, exemptFiles, fileMustMatch, pathMustMatch } of constructs) {
       if (exemptFiles?.includes(file)) continue;
       if (pathMustMatch && !pathMustMatch.test(file)) continue;

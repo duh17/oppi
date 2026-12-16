@@ -6,8 +6,9 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+
+import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./review-cli.ts";
 
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -81,16 +82,8 @@ export interface ServerLogReviewResult {
   recent: RecentProblem[];
 }
 
-interface ParsedArgs {
+interface ParsedArgs extends ReviewArgs {
   path?: string;
-  dataDir?: string;
-  days: number;
-  hours?: number;
-  since?: string;
-  json: boolean;
-  help: boolean;
-  limit: number;
-  match?: string;
 }
 
 function inc(map: Record<string, number>, key: string, by = 1): void {
@@ -217,7 +210,8 @@ export function buildServerLogReview(options: {
     typeof options.sinceMs === "number" && Number.isFinite(options.sinceMs)
       ? Math.trunc(options.sinceMs)
       : null;
-  const cutoffMs = explicitSinceMs ?? Date.now() - (hours != null ? hours * HOUR_MS : days * DAY_MS);
+  const cutoffMs =
+    explicitSinceMs ?? Date.now() - (hours != null ? hours * HOUR_MS : days * DAY_MS);
   const windowLabel =
     explicitSinceMs != null
       ? `since ${formatTs(explicitSinceMs)}`
@@ -259,7 +253,10 @@ export function buildServerLogReview(options: {
     };
   }
 
-  const text = [...dailyLogTexts(options.logPath, cutoffMs), readFileSync(options.logPath, "utf8")].join("");
+  const text = [
+    ...dailyLogTexts(options.logPath, cutoffMs),
+    readFileSync(options.logPath, "utf8"),
+  ].join("");
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     lines += 1;
@@ -306,7 +303,13 @@ export function buildServerLogReview(options: {
     logPath: options.logPath,
     logAvailable: true,
     evidenceState:
-      lines === 0 ? "unavailable" : parsed === 0 ? "invalid" : inWindow === 0 ? "stale" : "available",
+      lines === 0
+        ? "unavailable"
+        : parsed === 0
+          ? "invalid"
+          : inWindow === 0
+            ? "stale"
+            : "available",
     lines,
     parsed,
     unparsed,
@@ -400,85 +403,6 @@ function printHuman(result: ServerLogReviewResult): void {
   }
 }
 
-function requiredArg(argv: string[], index: number, flag: string): string {
-  const value = argv[index];
-  if (!value || value.startsWith("--")) throw new Error(`${flag} requires a value`);
-  return value;
-}
-
-function patternArg(argv: string[], index: number, flag: string): string {
-  const value = argv[index];
-  if (value === undefined || value.length === 0 || value.startsWith("--")) {
-    throw new Error(`${flag} requires a value; use ${flag}=<pattern> for patterns beginning with --`);
-  }
-  return value;
-}
-
-function positiveNumber(raw: string, flag: string): number {
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
-    throw new Error(`${flag} requires a positive number`);
-  }
-  const value = Number.parseFloat(raw);
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${flag} requires a positive number`);
-  return value;
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
-  const args: ParsedArgs = {
-    days: 1,
-    json: false,
-    help: false,
-    limit: 20,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith("--match=")) {
-      args.match = arg.slice("--match=".length);
-      if (!args.match) throw new Error("--match requires a value");
-      continue;
-    }
-    switch (arg) {
-      case "--path":
-        args.path = requiredArg(argv, ++i, arg);
-        break;
-      case "--data-dir":
-        args.dataDir = requiredArg(argv, ++i, arg);
-        break;
-      case "--days":
-        args.days = positiveNumber(requiredArg(argv, ++i, arg), arg);
-        args.hours = undefined;
-        args.since = undefined;
-        break;
-      case "--hours":
-        args.hours = positiveNumber(requiredArg(argv, ++i, arg), arg);
-        args.since = undefined;
-        break;
-      case "--since":
-        args.since = requiredArg(argv, ++i, arg);
-        args.hours = undefined;
-        break;
-      case "--limit":
-        args.limit = Math.ceil(positiveNumber(requiredArg(argv, ++i, arg), arg));
-        break;
-      case "--match":
-        args.match = patternArg(argv, ++i, arg);
-        break;
-      case "--json":
-        args.json = true;
-        break;
-      case "--help":
-      case "-h":
-        args.help = true;
-        break;
-      default:
-        throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-
-  return args;
-}
-
 function printHelp(): void {
   console.error(`Oppi Server Log Review
 
@@ -502,26 +426,17 @@ Options:
 }
 
 function main(): void {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.help) {
-    printHelp();
-    process.exit(0);
-  }
-
-  const dataDir = resolve(
-    args.dataDir ?? process.env.OPPI_DATA_DIR ?? join(homedir(), ".config", "oppi"),
+  const args = parseReviewArgs<ParsedArgs>(
+    process.argv.slice(2),
+    { days: 1, json: false, help: false, limit: 20 },
+    {
+      "--path": (args, value) => {
+        args.path = value;
+      },
+    },
   );
+  const { dataDir, sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
   const logPath = resolve(args.path ?? join(dataDir, "server.log"));
-  const sinceMs = args.since ? Date.parse(args.since) : undefined;
-  if (args.since && !Number.isFinite(sinceMs)) {
-    throw new Error(`Invalid --since timestamp: ${args.since}`);
-  }
-  let match: RegExp | undefined;
-  try {
-    match = args.match ? new RegExp(args.match, "i") : undefined;
-  } catch {
-    throw new Error(`Invalid --match regex: ${args.match}`);
-  }
   const result = buildServerLogReview({
     logPath,
     days: args.days,

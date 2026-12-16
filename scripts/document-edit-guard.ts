@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripSwiftCommentsAndStrings } from "../server/scripts/architecture-layer-rules.mjs";
+import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-rules.mjs";
 
 /**
  * Document edit-entry guard for the iOS app target (clients/apple/Oppi and its
@@ -94,7 +94,7 @@ function scan(): { file: string; line: number; rule: string }[] {
     const file = relative(repoRoot, absolute);
     if (file.startsWith(ownerDirectory)) continue;
     const source = readFileSync(absolute, "utf8");
-    const stripped = stripSwiftCommentsAndStrings(source);
+    const stripped = stripCommentsAndStrings(source);
     for (const [name, pattern, rawLines] of rules) {
       if (rawLines) {
         // A symbol lives in a string literal, which the stripper blanks: read
