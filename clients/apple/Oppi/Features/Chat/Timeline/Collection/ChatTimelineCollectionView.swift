@@ -544,7 +544,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
            currentIDs.contains(replacementID) {
             return replacementID
         }
-        if let previousWorkLine = previousWorkLineByID[id],
+        if let previousWorkLine = previousStructuralState.workLineByID[id],
            let sourceID = previousWorkLine.sourceItemIDs.first(where: currentIDs.contains) {
             return sourceID
         }
@@ -577,21 +577,14 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     var drawnAskRecapByID: [String: Bool] = [:]
     /// The live work line drawn as the working row (`ChatTimelineApplyPlan.workingRowLine`).
     var currentWorkingRowLineID: String?
-    private var previousWorkLineByID: [String: QuietTimelineWorkLine] = [:]
     var currentChildTailByID: [String: ConversationChildTail] = [:]
-    private var previousChildTailByID: [String: ConversationChildTail] = [:]
     var currentLiveStreamByID: [String: TimelineLiveStreamTail] = [:]
-    private var previousLiveStreamByID: [String: TimelineLiveStreamTail] = [:]
     private var workLineReplacementIDByPreviousID: [String: String] = [:]
     private var previousItemByID: [String: ChatItem] = [:]
     /// The arguments revision each running tool row was last configured with.
     private var appliedToolArgsRevisions: [String: UInt64] = [:]
-    private var previousStreamingAssistantID: String?
-    private(set) var previousHiddenCount = 0
-    private var previousHasOlderServerPage = false
-    private var previousItemCount = 0
-    private var previousShowsWorkingIndicator = false
-    private var previousHiddenThinkingLabel: String?
+    private var previousStructuralState = ChatTimelineApplyPlan.StructuralState()
+    var previousHiddenCount: Int { previousStructuralState.hiddenCount }
     private var previousThemeID: ThemeID?
     var speakerIncreasedContrast = false
     var speakerDifferentiateWithoutColor = false
@@ -1080,17 +1073,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         defer { frameMeter.contentChanged() }
         let assistantPresentationChanged = context.didChangeAssistantPresentation(for: configuration)
         let chromeStyleChanged = context.didChangeChromeStyle(for: configuration)
-        workLineReplacementIDByPreviousID = Dictionary(uniqueKeysWithValues:
-            previousWorkLineByID.compactMap { previousID, previousLine in
-                guard configuration.workLineByID[previousID] == nil else { return nil }
-                let previousSourceIDs = Set(previousLine.sourceItemIDs)
-                guard let replacement = configuration.workLineByID.values.first(where: {
-                    $0.sourceItemIDs.contains(where: previousSourceIDs.contains)
-                }) else {
-                    return nil
-                }
-                return (previousID, replacement.id)
-            }
+        workLineReplacementIDByPreviousID = ChatTimelineApplyPlan.workLineReplacementIDs(
+            previous: previousStructuralState.workLineByID,
+            next: configuration.workLineByID
         )
         workLineByID = configuration.workLineByID
         currentWorkLineByID = configuration.workLineByID
@@ -1115,8 +1100,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         // Rows that started or stopped being written; their readers follow the change.
         let liveRowsChanged = configuration.liveRowIDs.symmetricDifference(liveRowIDs)
         liveRowIDs = configuration.liveRowIDs
-        // Note: isTimelineBusy is updated AFTER the structurallyUnchanged
-        // check so the comparison detects busy→idle transitions.
+        // isTimelineBusy updates after the check so busy→idle transitions count.
 
         if sessionScopeChanged || chromeStyleChanged {
             (collectionView.collectionViewLayout as? ChatTimelineCachedHeightLayout)?
@@ -1213,29 +1197,25 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         // unchanged, skip the full plan build. Quiet mode folds tools into
         // synthetic work lines, so ChatItem count alone is not the structure
         // — a new live strip can appear while items.count stays put.
-        let previousDisplayIDs = currentIDs.filter {
-            $0 != Self.loadMoreID
-                && $0 != Self.workingIndicatorID
-        }
-        let nextDisplayIDs = configuration.displayRows.map(\.id)
-        if nextDisplayIDs != previousDisplayIDs {
+        let displayRowsChanged = ChatTimelineApplyPlan.displayRowsChanged(
+            currentIDs: currentIDs,
+            nextRows: configuration.displayRows
+        )
+        if displayRowsChanged {
             preparationRunway.cancelAllPrefetch()
             lastPrefetchCenterIndex = nil
             lastPrefetchDirection = 0
         }
-        let structurallyUnchanged = nextDisplayIDs == previousDisplayIDs
-            && configuration.streamingAssistantID == previousStreamingAssistantID
-            && configuration.isBusy == isTimelineBusy
-            && liveRowsChanged.isEmpty
-            && expandedChanged.isEmpty
-            && configuration.showsWorkingIndicator == previousShowsWorkingIndicator
-            && configuration.hiddenCount == previousHiddenCount
-            && configuration.hasOlderServerPage == previousHasOlderServerPage
-            && configuration.workLineByID == previousWorkLineByID
-            && configuration.childTailByID == previousChildTailByID
-            && configuration.liveStreamByID == previousLiveStreamByID
-            && !appearanceChanged
-            && configuration.extensionHiddenThinkingLabel == previousHiddenThinkingLabel
+        let structurallyUnchanged = ChatTimelineApplyPlan.isStructurallyUnchanged(
+            displayRowsChanged: displayRowsChanged,
+            isBusy: configuration.isBusy,
+            previousIsBusy: isTimelineBusy,
+            previous: previousStructuralState,
+            next: .init(configuration: configuration),
+            liveRowsChanged: liveRowsChanged,
+            expandedChanged: expandedChanged,
+            appearanceChanged: appearanceChanged
+        )
 
         if structurallyUnchanged,
            let streamingID = configuration.streamingAssistantID,
@@ -1285,14 +1265,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             dataSource.apply(snapshot, animatingDifferences: false)
             ChatTimelinePerf.endCollectionApply(applyToken)
 
-            previousStreamingAssistantID = configuration.streamingAssistantID
-            previousWorkLineByID = configuration.workLineByID
-            previousHiddenCount = configuration.hiddenCount
-            previousHasOlderServerPage = configuration.hasOlderServerPage
-            previousItemCount = configuration.items.count
+            previousStructuralState = .init(configuration: configuration)
             previousThemeID = currentThemeID
-            previousShowsWorkingIndicator = configuration.showsWorkingIndicator
-            previousHiddenThinkingLabel = configuration.extensionHiddenThinkingLabel
             isTimelineBusy = configuration.isBusy
 
             let hadPendingScrollCommand = isPendingScrollCommand(configuration.scrollCommand)
@@ -1321,28 +1295,15 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             // Even when the assistant is unchanged, mutable items (tools,
             // thinking) may have changed. Scan for them before declaring
             // this a true no-op.
-            var mutableChanged = false
-            for item in configuration.items {
-                let id = item.id
-                guard id != streamingID else { continue }
-                let prev = currentItemByID[id]
-                guard TimelineSnapshotApplier.isStreamingMutableItem(item)
-                    || TimelineSnapshotApplier.isStreamingMutableItem(prev) else {
-                    continue
-                }
-                if prev != item || toolArgsChangedIDs.contains(id) {
-                    mutableChanged = true
-                    break
-                }
-            }
+            let mutableChanged = ChatTimelineApplyPlan.hasChangedMutableItem(
+                items: configuration.items,
+                itemByID: currentItemByID,
+                streamingAssistantID: streamingID,
+                toolArgsChangedIDs: toolArgsChangedIDs
+            )
             if !mutableChanged {
-                previousStreamingAssistantID = configuration.streamingAssistantID
-                previousHiddenCount = configuration.hiddenCount
-                previousHasOlderServerPage = configuration.hasOlderServerPage
-                previousItemCount = configuration.items.count
+                previousStructuralState = .init(configuration: configuration)
                 previousThemeID = currentThemeID
-                previousShowsWorkingIndicator = configuration.showsWorkingIndicator
-                previousHiddenThinkingLabel = configuration.extensionHiddenThinkingLabel
                 isTimelineBusy = configuration.isBusy
                 let hadPendingScrollCommand = isPendingScrollCommand(configuration.scrollCommand)
                 let didScroll = performPendingScrollCommandIfNeeded(
@@ -1387,14 +1348,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                 dataSource.apply(snapshot, animatingDifferences: false)
                 ChatTimelinePerf.endCollectionApply(applyToken)
             }
-            previousStreamingAssistantID = configuration.streamingAssistantID
-            previousWorkLineByID = configuration.workLineByID
-            previousHiddenCount = configuration.hiddenCount
-            previousHasOlderServerPage = configuration.hasOlderServerPage
-            previousItemCount = configuration.items.count
+            previousStructuralState = .init(configuration: configuration)
             previousThemeID = currentThemeID
-            previousShowsWorkingIndicator = configuration.showsWorkingIndicator
-            previousHiddenThinkingLabel = configuration.extensionHiddenThinkingLabel
             isTimelineBusy = configuration.isBusy
 
             let hadPendingScrollCommand = isPendingScrollCommand(configuration.scrollCommand)
@@ -1480,87 +1435,43 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         currentIDs = applyPlan.nextIDs
         currentItemByID = applyPlan.nextItemByID
 
-        var forceReconfigureIDs = Array(toolArgsChangedIDs)
         // While streaming, the change scan compares only rows expected to
         // change, so a row that changes kind (a card gaining terminal output)
         // can go uncounted. Its kept off-screen cell would then come back drawn
         // as the old kind. Redrawn once: cleared below when the row has no cell.
         let kindChangedIDs = cellKindChangedIDs()
-        forceReconfigureIDs += kindChangedIDs
-        // A line that starts or stops being the working row keeps its ID; redraw it.
-        if currentWorkingRowLineID != applyPlan.workingRowLineID {
-            forceReconfigureIDs += [currentWorkingRowLineID, applyPlan.workingRowLineID]
-                .compactMap { $0 }.filter { applyPlan.nextWorkLineByID[$0] != nil }
-            currentWorkingRowLineID = applyPlan.workingRowLineID
-        }
-        if assistantPresentationChanged {
-            forceReconfigureIDs.append(contentsOf:
-                TimelineSnapshotApplier.assistantPresentationItemIDs(
-                    nextIDs: applyPlan.nextIDs,
-                    nextItemByID: applyPlan.nextItemByID
-                )
-            )
-        }
-        if timelineBusyChanged,
-           let finalAssistantID = configuration.streamingAssistantID ?? previousStreamingAssistantID {
-            // Completion can arrive before the reducer clears its streaming
-            // ID. Reconfigure anyway so SafeSizingCell drops its monotonic
-            // streaming-height cache and the final markdown gets a settled
-            // non-streaming layout instead of retaining a blank tail.
-            forceReconfigureIDs.append(finalAssistantID)
-        }
-        forceReconfigureIDs.append(contentsOf: liveRowsChanged.filter { applyPlan.nextItemByID[$0] != nil })
         // An answered ask folds from its call's result in the details store, which a
         // reload refills after the row may have been drawn without it; the row's own
         // item does not change, so it is redrawn here once its fold has.
         drawnAskRecapByID = drawnAskRecapByID.filter { applyPlan.nextItemByID[$0.key] != nil }
-        forceReconfigureIDs.append(contentsOf: drawnAskRecapByID.compactMap { id, drawn in
+        let askRecapChangedIDs = drawnAskRecapByID.compactMap { id, drawn in
             (askAnswerRecap(itemID: id) != nil) != drawn ? id : nil
-        })
-        // Expansion the reducer changed outside a row tap: realized rows keep
-        // their old configuration until reconfigured.
-        forceReconfigureIDs.append(contentsOf: expandedChanged.filter { applyPlan.nextItemByID[$0] != nil })
-        // An agent message's fold is decided at the row's width. A width change
-        // (rotation, a panel opening, an iPad column resize) re-measures rows but
-        // reconfigures none of them, so the card is asked again here.
+        }
         let rowWidthNow = timelineRowWidth() ?? 0
-        if rowWidthNow > 1, lastFoldDecisionRowWidth > 1,
-           abs(rowWidthNow - lastFoldDecisionRowWidth) > 0.5 {
-            forceReconfigureIDs.append(contentsOf: applyPlan.nextIDs.filter { id in
-                guard let item = applyPlan.nextItemByID[id] else { return false }
-                if case .agentMessage = item { return true }
-                return false
-            })
-        }
-        if rowWidthNow > 1 {
-            lastFoldDecisionRowWidth = rowWidthNow
-        }
-        forceReconfigureIDs.append(
-            contentsOf: ChatTimelineApplyPlan.workLineReconfigureIDs(
-                previous: previousWorkLineByID,
-                next: configuration.workLineByID
-            )
+        let forceReconfigureIDs = applyPlan.reconfigureIDs(
+            toolArgsChangedIDs: toolArgsChangedIDs,
+            kindChangedIDs: kindChangedIDs,
+            previousWorkingRowLineID: currentWorkingRowLineID,
+            assistantPresentationChanged: assistantPresentationChanged,
+            timelineBusyChanged: timelineBusyChanged,
+            streamingAssistantID: configuration.streamingAssistantID,
+            previousStreamingAssistantID: previousStructuralState.streamingAssistantID,
+            liveRowsChanged: liveRowsChanged,
+            askRecapChangedIDs: askRecapChangedIDs,
+            expandedChanged: expandedChanged,
+            rowWidth: rowWidthNow,
+            previousFoldDecisionRowWidth: lastFoldDecisionRowWidth,
+            previousWorkLineByID: previousStructuralState.workLineByID,
+            workLineByID: configuration.workLineByID,
+            previousChildTailByID: previousStructuralState.childTailByID,
+            childTailByID: configuration.childTailByID,
+            previousLiveStreamByID: previousStructuralState.liveStreamByID,
+            liveStreamByID: configuration.liveStreamByID,
+            extensionHiddenThinkingLabel: configuration.extensionHiddenThinkingLabel,
+            previousHiddenThinkingLabel: previousStructuralState.extensionHiddenThinkingLabel
         )
-        forceReconfigureIDs.append(
-            contentsOf: ChatTimelineApplyPlan.payloadReconfigureIDs(
-                previous: previousChildTailByID,
-                next: configuration.childTailByID
-            )
-        )
-        forceReconfigureIDs.append(
-            contentsOf: ChatTimelineApplyPlan.payloadReconfigureIDs(
-                previous: previousLiveStreamByID,
-                next: configuration.liveStreamByID
-            )
-        )
-        if configuration.extensionHiddenThinkingLabel != previousHiddenThinkingLabel {
-            forceReconfigureIDs.append(contentsOf: applyPlan.nextIDs.filter { id in
-                if case .thinking = applyPlan.nextItemByID[id] {
-                    return true
-                }
-                return false
-            })
-        }
+        currentWorkingRowLineID = applyPlan.workingRowLineID
+        if rowWidthNow > 1 { lastFoldDecisionRowWidth = rowWidthNow }
 
         TimelineSnapshotApplier.applySnapshot(
             dataSource: dataSource,
@@ -1569,7 +1480,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             nextItemByID: applyPlan.nextItemByID,
             previousItemByID: previousItemByID,
             streamingAssistantID: configuration.streamingAssistantID,
-            previousStreamingAssistantID: previousStreamingAssistantID,
+            previousStreamingAssistantID: previousStructuralState.streamingAssistantID,
             sessionId: configuration.sessionId,
             themeChanged: globalAppearanceChanged,
             isBusy: configuration.isBusy,
@@ -1588,16 +1499,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         for id in applyPlan.removedIDs { registrationKindByID[id] = nil }
 
         previousItemByID = applyPlan.nextItemByID
-        previousWorkLineByID = applyPlan.nextWorkLineByID
-        previousChildTailByID = configuration.childTailByID
-        previousLiveStreamByID = configuration.liveStreamByID
-        previousStreamingAssistantID = configuration.streamingAssistantID
-        previousHiddenCount = configuration.hiddenCount
-            previousHasOlderServerPage = configuration.hasOlderServerPage
-        previousItemCount = configuration.items.count
+        previousStructuralState = .init(configuration: configuration, workLineByID: applyPlan.nextWorkLineByID)
         previousThemeID = currentThemeID
-        previousShowsWorkingIndicator = configuration.showsWorkingIndicator
-        previousHiddenThinkingLabel = configuration.extensionHiddenThinkingLabel
         isTimelineBusy = configuration.isBusy
 
         // Note: detached anchor is NOT cleared here. It persists until
