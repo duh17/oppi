@@ -311,7 +311,23 @@ typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -
 enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
     case csv, tsv, geojson, topojson
 
-    var isTable: Bool { self == .csv || self == .tsv }
+    /// How a block of this kind draws: rows in a grid, or a map.
+    enum Presentation: Hashable, Sendable {
+        case table
+        case map(GeoJSONViewerPlan.Kind)
+    }
+
+    /// The one place a kind picks its view, so a new kind does not compile
+    /// until it says how it draws.
+    var presentation: Presentation {
+        switch self {
+        case .csv, .tsv: .table
+        case .geojson: .map(.geojson)
+        case .topojson: .map(.topojson)
+        }
+    }
+
+    var isTable: Bool { presentation == .table }
 
     init?(fileKind: FileKind) {
         switch fileKind {

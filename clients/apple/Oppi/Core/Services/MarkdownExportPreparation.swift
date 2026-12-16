@@ -260,8 +260,10 @@ extension MarkdownExportPreparation {
             guard let read = VegaLiteChartLoader.cachedMap(embed, access: access) else { return nil }
             text = read
         }
-        let path = data.kind == .topojson ? "inline.topojson" : "inline.geojson"
-        return (GeoJSONViewerPlan.resolved(path: path, text: text), size)
+        guard case .map(let kind) = data.kind.presentation else {
+            preconditionFailure("a \(data.kind) table never draws as a map")
+        }
+        return (GeoJSONViewerPlan.parsing(text, as: kind), size)
     }
 }
 

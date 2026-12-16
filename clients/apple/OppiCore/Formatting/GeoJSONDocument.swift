@@ -41,7 +41,7 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
         text: String
     ) -> GeoJSONViewerPlan? {
         guard let kind = Kind(path: path, content: text) else { return nil }
-        return make(kind: kind, text: text)
+        return parsing(text, as: kind)
     }
 
     static func opening(
@@ -53,7 +53,7 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
             return plan
         }
         guard let kind = Kind(fileKind: fileKind) else { return nil }
-        return make(kind: kind, text: text)
+        return parsing(text, as: kind)
     }
 
     static func resolved(path: String?, text: String) -> GeoJSONViewerPlan {
@@ -65,10 +65,11 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
             return plan
         }
         // `opening` takes every geojson and topojson path, so a path that reaches here is neither.
-        return make(kind: .geojson, text: text)
+        return parsing(text, as: .geojson)
     }
 
-    private static func make(kind: Kind, text: String) -> GeoJSONViewerPlan {
+    /// `text` read as `kind`, whatever its path says.
+    static func parsing(_ text: String, as kind: Kind) -> GeoJSONViewerPlan {
         switch kind {
         case .geojson:
             guard let data = text.data(using: .utf8),

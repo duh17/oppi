@@ -128,7 +128,9 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             )
             return
         }
-        let kind: GeoJSONViewerPlan.Kind = embed.kind == .topojson ? .topojson : .geojson
+        guard case .map(let kind) = embed.kind.presentation else {
+            preconditionFailure("a \(embed.kind) table never draws as a map")
+        }
         let draw = { [weak self] (text: String) in
             guard let self else { return }
             if let stillWidth, self.applyAsStill(code: text, kind: kind, width: stillWidth) { return }
@@ -213,10 +215,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         removePlaceholder()
         currentCode = code
         currentKind = kind
-        let plan = GeoJSONViewerPlan.resolved(
-            path: kind == .topojson ? "inline.topojson" : "inline.geojson",
-            text: code
-        )
+        let plan = GeoJSONViewerPlan.parsing(code, as: kind)
         self.categories = categories
         if let mapView, mapView.displays(plan) {
             showMap(mapView)
@@ -351,10 +350,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// at `width`, so the caller applies the map itself.
     @discardableResult
     func applyAsStill(code: String, kind: GeoJSONViewerPlan.Kind, width: CGFloat) -> Bool {
-        let plan = GeoJSONViewerPlan.resolved(
-            path: kind == .topojson ? "inline.topojson" : "inline.geojson",
-            text: code
-        )
+        let plan = GeoJSONViewerPlan.parsing(code, as: kind)
         let size = CGSize(width: width, height: Self.inlineHeight)
         guard width > 0, let image = GeoJSONMapSnapshot.cached(plan: plan, size: size) else { return false }
         removePlaceholder()

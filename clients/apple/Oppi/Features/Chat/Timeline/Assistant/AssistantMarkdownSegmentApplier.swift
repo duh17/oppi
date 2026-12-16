@@ -1623,7 +1623,9 @@ final class AssistantMarkdownSegmentApplier {
                 mapView.applyAsCode(language: kind.rawValue, code: code, palette: palette, isOpen: true)
                 return
             }
-            let mapKind: GeoJSONViewerPlan.Kind = kind == .topojson ? .topojson : .geojson
+            guard case .map(let mapKind) = kind.presentation else {
+                preconditionFailure("a \(kind) table never draws as a map")
+            }
             if let stillWidth, mapView.applyAsStill(code: code, kind: mapKind, width: stillWidth) { return }
             mapView.applyAsMap(code: code, kind: mapKind, categories: categories, palette: palette)
         case .file(let embed):

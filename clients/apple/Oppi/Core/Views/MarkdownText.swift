@@ -455,13 +455,15 @@ enum FlatSegment: Sendable {
             if let lang = language {
                 let fenceLanguage = MarkdownFence.language(lang)
                 if let kind = MarkdownDataKind(rawValue: fenceLanguage) {
-                    if !kind.isTable {
+                    switch kind.presentation {
+                    case .map:
                         appendSegment(.geoJSONMap(.fence(kind, code: code)), lineRange: lineRange)
                         return
-                    }
-                    if scope.chartFields.linkTable(code, language: fenceLanguage) {
-                        appendSegment(.dataTable(.fence(kind, code: code)), lineRange: lineRange)
-                        return
+                    case .table:
+                        if scope.chartFields.linkTable(code, language: fenceLanguage) {
+                            appendSegment(.dataTable(.fence(kind, code: code)), lineRange: lineRange)
+                            return
+                        }
                     }
                 } else if fenceLanguage == "vega-lite" {
                     appendSegment(.vegaLiteChart(code: code, sourceDirectory: sourceDirectory), lineRange: lineRange)
@@ -1065,7 +1067,10 @@ enum FlatSegment: Sendable {
                 promotedAnyImage = true
             } else if case .dataEmbed(let embed) = inline {
                 flushPendingInlines()
-                segments.append(embed.kind.isTable ? .dataTable(.file(embed)) : .geoJSONMap(.file(embed)))
+                switch embed.kind.presentation {
+                case .table: segments.append(.dataTable(.file(embed)))
+                case .map: segments.append(.geoJSONMap(.file(embed)))
+                }
                 promotedAnyImage = true
             } else if case .streamEmbed(let embed) = inline {
                 flushPendingInlines()
