@@ -24,21 +24,16 @@
  *
  * It ships off. Turn it on with `oppi extensions enable rex-panes`; see README.md.
  */
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { chmodSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 import {
-  chat,
   declareWakingTask,
-  defineDoc,
   defineExtension,
   definePlugin,
   defineTask,
   defineTool,
-  defineView,
   oppiHost,
-  ViewError,
   type Activated,
   type Context,
   type ConversationId,
@@ -46,7 +41,6 @@ import {
   type Submission,
   type TaskId,
   type TaskOutcome,
-  type ViewSessionTarget,
 } from "oppi/v1";
 import { arr, bool, num, obj, opt, str } from "oppi/v1/schema";
 
@@ -57,20 +51,13 @@ import {
   readSidecar,
   resumeCommand,
   sessionCommand,
-  type SidecarData,
 } from "./adapters.js";
 import { unwrap } from "./command.js";
 import { MARKS } from "./marks.js";
 import {
   capMarkdownBlocks,
-  CLEAR_ENDED,
-  CLOSE,
-  drop,
-  ended,
   ENDED_KEPT,
   ENDED_KEPT_MS,
-  finalStatusOf,
-  finished,
   formatTurnReport,
   lastPaneOf,
   MAX_READ_BYTES,
@@ -79,7 +66,6 @@ import {
   panesPage,
   panesSummary,
   paneStatus,
-  REMOVE,
   tail,
   terminalLink,
   tidy,
@@ -89,11 +75,17 @@ import {
   type PanesDocument,
   type PanesState,
   type PaneState,
-  type PaneTurnsState,
-  type RexViewState,
 } from "./pages.js";
-import { failure, gone, inspectSession, isOwnerAttached, label, parsed, rex } from "./rex.js";
-import { headline, RexMonitor } from "./status.js";
+import { gone, inspectSession, isOwnerAttached, label, parsed, rex } from "./rex.js";
+import {
+  cleanupPaneDirs,
+  isExistingDir,
+  makePaneDir,
+  monitor,
+  monitorFor,
+  PanesDoc,
+} from "./state.js";
+import { headline } from "./status.js";
 import { isUuid, type TurnAnswerResult } from "./transcript.js";
 import {
   capture,
@@ -108,6 +100,7 @@ import {
   type LastDoneStamp,
   type TurnEnd,
 } from "./turn.js";
+import { panesView } from "./view.js";
 
 export {
   ENDED_KEPT,
@@ -121,109 +114,6 @@ export {
   type PanesState,
   type PaneState,
 };
-
-// ─── State ──────────────────────────────────────────────────────────────────────────────────────
-
-const PanesDoc = defineDoc<PanesDocument>({
-  kind: "oppi.rex-panes",
-  version: 1,
-  scope: "conversation",
-  history: "latest",
-  fork: "initial",
-  initial: () => ({ panes: [] }),
-  checkpointWhen: () => false,
-});
-
-/**
- * Rex's events for every chat's panes. One per server process: a plugin reload loads this module
- * again, and the new copy retires the old monitor on its first use, not when it loads, so a reload
- * Chord rejects leaves the old code a working monitor and any in-flight watches on the old copy
- * keep receiving events until their last listener unsubscribes, then the old monitor stops. Chord
- * gives a facet no close hook, so removing the plugin leaves its children until their panes close
- * or the server exits.
- */
-const MONITOR = Symbol.for("oppi.rex-panes.monitor");
-const LIVE_MONITORS = Symbol.for("oppi.rex-panes.live-monitors");
-const EXIT_HOOK = Symbol.for("oppi.rex-panes.exit-hook");
-type SharedMonitor = Pick<RexMonitor, "stop"> & Partial<Pick<RexMonitor, "retire">>;
-const shared = globalThis as {
-  [MONITOR]?: SharedMonitor;
-  [LIVE_MONITORS]?: Set<SharedMonitor>;
-  [EXIT_HOOK]?: true;
-};
-const ownMonitor = new RexMonitor({
-  onStop: () => {
-    shared[LIVE_MONITORS]?.delete(ownMonitor);
-  },
-});
-let active = false;
-
-/** This code's monitor, made the process's one on first use. */
-function monitor(): RexMonitor {
-  if (active) return ownMonitor;
-  active = true;
-  const live = (shared[LIVE_MONITORS] ??= new Set<SharedMonitor>());
-  const previous = shared[MONITOR];
-  if (previous && previous !== ownMonitor) {
-    if (typeof previous.retire === "function") previous.retire();
-    else previous.stop();
-  }
-  shared[MONITOR] = ownMonitor;
-  live.add(ownMonitor);
-  // A child outlives a server that exits: it would wait for its session's next event to notice.
-  if (!shared[EXIT_HOOK]) {
-    shared[EXIT_HOOK] = true;
-    process.once("exit", () => {
-      const live = [...(shared[LIVE_MONITORS] ?? [])];
-      for (const mon of live) mon.stop();
-      const current = shared[MONITOR];
-      if (current && !live.includes(current)) current.stop();
-    });
-  }
-  return ownMonitor;
-}
-
-/** Returns the shared monitor and registers `doc.rexSession` for empty-session cleanup. */
-function monitorFor(doc?: Pick<PanesDocument, "rexSession"> | null): RexMonitor {
-  const mon = monitor();
-  if (doc?.rexSession) mon.trackSession(doc.rexSession);
-  return mon;
-}
-
-const PANE_DIR_PREFIX = "oppi-rex-";
-
-/** Creates a 0700 folder in tmpdir for one pane's brief and sidecar files. */
-function makePaneDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), PANE_DIR_PREFIX));
-  chmodSync(dir, 0o700);
-  return dir;
-}
-
-/** True when `path` is unset or currently exists on disk as a directory (Resume needs its folder). */
-function isExistingDir(path: string | undefined): boolean {
-  if (!path) return true;
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** Removes pane folders owned by this plugin when panes leave the list or launch fails. */
-function cleanupPaneDirs(dirs: readonly (string | undefined)[]): void {
-  const root = resolve(tmpdir());
-  for (const dir of dirs) {
-    if (!dir) continue;
-    const resolved = resolve(dir);
-    if (!resolved.startsWith(`${root}${sep}`)) continue;
-    if (!basename(resolved).startsWith(PANE_DIR_PREFIX)) continue;
-    try {
-      rmSync(resolved, { recursive: true, force: true });
-    } catch {
-      // Ignore cleanup failures (already gone, etc.).
-    }
-  }
-}
 
 /** A pane by the id the tool gave, or its Rex block id; else an error that lists the panes. */
 function recorded(panes: Pane[], name: string): Pane {
@@ -1244,242 +1134,6 @@ const read = defineTool({
     let screen = captured.text.split("\n").slice(-count).join("\n");
     if (screen.length > MAX_READ_BYTES) screen = screen.slice(-MAX_READ_BYTES);
     return text(`${pane.id} (${pane.name}), its last ${count} lines at most:\n${screen}`);
-  },
-});
-
-// ─── Chat view ──────────────────────────────────────────────────────────────────────────────────
-
-/** The drawer lists the newest panes; only these are followed. */
-const SHOWN = 30;
-
-/**
- * The blocks each chat's view lists now, by Oppi Session id: a status change redraws only the
- * chats that list its block. Each chat's store numbers its conversations from 1, so only the
- * Session id tells two chats apart. A chat's entry goes when its last watcher stops and none of
- * its blocks is followed: no status of theirs changes again.
- */
-const listed = new Map<string, Set<string>>();
-/** How many watchers each chat's view has, by Oppi Session id. */
-const watchers = new Map<string, number>();
-
-/**
- * The pill (`summary`) shows while at least one of the chat's panes is still open, as the
- * Subagents pill goes once no child is live; ended panes alone, or a Rex that cannot be asked,
- * keep no pill. The drawer lists every pane while the chat has any, ended ones in their own
- * section. Never reads transcripts during drawer load.
- */
-async function loadList(
-  target: ViewSessionTarget,
-  summary: boolean,
-  context: Context,
-): Promise<PanesState | undefined> {
-  const { conversation, sessionId } = target;
-  let saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
-  const mon = monitorFor(saved);
-  const endedNow = new Set<string>();
-  const endedStatus = new Map<string, PaneLastStatus>();
-  const discoveredIds = new Map<string, string>();
-  const sidecars = new Map<string, SidecarData>();
-
-  for (const pane of saved?.panes.slice(-SHOWN) ?? []) {
-    mon.follow(pane.session, pane.block);
-    if (!summary && pane.sidecar) {
-      const sc = readSidecar(pane.sidecar);
-      if (sc) {
-        sidecars.set(pane.id, sc);
-        if (!pane.conversationId && isUuid(sc.conversationId)) {
-          discoveredIds.set(pane.id, sc.conversationId);
-        }
-      }
-    }
-    if (pane.endedAt !== undefined) continue;
-    const status = mon.status(pane.block);
-    if (status && finished(status)) {
-      endedNow.add(pane.id);
-      const final = finalStatusOf(status);
-      if (final) endedStatus.set(pane.id, final);
-    }
-  }
-
-  const now = Date.now();
-  // Asked of a copy first: most loads change nothing and commit nothing.
-  const copy = saved && { ...saved, panes: saved.panes.map((pane) => ({ ...pane })) };
-  const needsCommit = (copy !== undefined && tidy(copy, endedNow, now)) || discoveredIds.size > 0;
-  if (saved && needsCommit) {
-    const droppedDirs: string[] = [];
-    await conversation.commit(async (tx) => {
-      const doc = await tx.doc(PanesDoc, conversation.conversationId);
-      for (const pane of doc.panes) {
-        const discovered = discoveredIds.get(pane.id);
-        if (!pane.conversationId && discovered) pane.conversationId = discovered;
-        const final = endedStatus.get(pane.id);
-        if (final && pane.endedAt === undefined) pane.lastStatus = final;
-      }
-      tidy(doc, endedNow, now, droppedDirs);
-    }, context);
-    cleanupPaneDirs(droppedDirs);
-    saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
-  }
-
-  const panes = saved?.panes.slice(-SHOWN) ?? [];
-  if (panes.length > 0) listed.set(sessionId, new Set(panes.map((pane) => pane.block)));
-  else listed.delete(sessionId);
-  const states = panes.map((pane): PaneState => {
-    const status = mon.status(pane.block);
-    const session = mon.sessionOf(pane.block);
-    const sidecar = sidecars.get(pane.id);
-    return {
-      pane,
-      ...(status ? { status } : {}),
-      ...(session ? { session } : {}),
-      ...(sidecar ? { sidecar } : {}),
-      cwdExists: isExistingDir(pane.cwd),
-    };
-  });
-  if (summary && !states.some((state) => state.status?.open && !ended(state))) return undefined;
-  return states.length > 0 ? { panes: states } : undefined;
-}
-
-/** Loads the Turns subpage (`pane/<id>`) on demand from the pane's transcript; never stored. */
-async function loadTurns(
-  target: ViewSessionTarget,
-  paneId: string,
-  context: Context,
-): Promise<PaneTurnsState | undefined> {
-  const { conversation, sessionId } = target;
-  const saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
-  const pane = saved?.panes.find((candidate) => candidate.id === paneId);
-  if (!pane) return undefined;
-  const mon = monitorFor(saved);
-  mon.follow(pane.session, pane.block);
-  const blocks = listed.get(sessionId) ?? new Set<string>();
-  blocks.add(pane.block);
-  listed.set(sessionId, blocks);
-  const conversationId = pane.conversationId ?? readSidecar(pane.sidecar)?.conversationId;
-  const status = mon.status(pane.block);
-  const isEnded = ended({ pane, ...(status ? { status } : {}) });
-  const shared = {
-    kind: "turns" as const,
-    pane,
-    ended: isEnded,
-    cwdExists: isExistingDir(pane.cwd),
-    ...(conversationId ? { conversationId } : {}),
-  };
-  const adapter = adapterFor(pane.command);
-  if (!conversationId || !isUuid(conversationId) || !adapter?.transcript) {
-    return { ...shared, turns: [], missing: true };
-  }
-  const parsedTranscript = adapter
-    .transcript(conversationId, pane.cwd, { launchArgv: pane.command })
-    .read();
-  if (!parsedTranscript) {
-    return { ...shared, turns: [], missing: true };
-  }
-  return { ...shared, turns: parsedTranscript.turns };
-}
-
-function isTurnsState(state: RexViewState): state is PaneTurnsState {
-  return "kind" in state && state.kind === "turns";
-}
-
-/** The pane a row's action names, as the list page was last drawn. */
-function shownPane(state: RexViewState, values: { readonly pane?: unknown }): PaneState {
-  if (isTurnsState(state)) {
-    throw new ViewError("This chat has no such pane.");
-  }
-  const shown = state.panes.find(({ pane }) => pane.id === values.pane);
-  if (!shown) throw new ViewError("This chat has no such pane.");
-  return shown;
-}
-
-export const panesView = defineView<RexViewState>({
-  id: "rex-panes",
-  title: "Rex Panes",
-  icon: "terminal",
-  placement: chat({ size: "regular" }),
-  load: ({ page, target, summary }, _previous, context) => {
-    if (target.scope !== "session") return undefined;
-    if (page === "list") return loadList(target, summary === true, context);
-    if (page.startsWith("pane/")) return loadTurns(target, page.slice("pane/".length), context);
-    return undefined;
-  },
-  page: (state) => (isTurnsState(state) ? turnsPage(state) : panesPage(state)),
-  actions: {
-    [CLOSE]: {
-      title: "Close",
-      symbol: "xmark.circle",
-      role: "destructive",
-      pending: "Closing\u2026",
-      confirm: {
-        title: "Close this pane?",
-        message: "Its program ends, and Rex closes the pane.",
-        button: "Close",
-      },
-      run: async ({ values }, { state }) => {
-        const { pane } = shownPane(state, values);
-        // A pane Rex closed meanwhile is closed already.
-        const result = await rex(["block", "close", pane.block]);
-        if (result.code !== 0 && !gone(result)) throw failure("rex block close", result);
-      },
-    },
-    [REMOVE]: {
-      title: "Remove",
-      symbol: "trash",
-      role: "destructive",
-      run: async ({ values }, { at, state }, context) => {
-        const shown = shownPane(state, values);
-        if (!ended(shown)) throw new ViewError("That pane is still open: close it first.");
-        if (at.target.scope !== "session") return;
-        const { conversation } = at.target;
-        const dropped = await conversation.commit(
-          async (tx) =>
-            drop(await tx.doc(PanesDoc, conversation.conversationId), new Set([shown.pane.id])),
-          context,
-        );
-        cleanupPaneDirs(dropped);
-      },
-    },
-    [CLEAR_ENDED]: {
-      title: "Clear Ended",
-      pending: "Clearing\u2026",
-      run: async (_input, { at, state }, context) => {
-        if (isTurnsState(state)) return;
-        const ids = new Set(state.panes.filter(ended).map(({ pane }) => pane.id));
-        if (ids.size === 0 || at.target.scope !== "session") return;
-        const { conversation } = at.target;
-        const dropped = await conversation.commit(
-          async (tx) => drop(await tx.doc(PanesDoc, conversation.conversationId), ids),
-          context,
-        );
-        cleanupPaneDirs(dropped);
-      },
-    },
-  },
-  // Rex says when a pane's status changes: redraw the chats that list it. No timer.
-  watch: ({ target }, changed) => {
-    if (target.scope !== "session") return () => undefined;
-    const { sessionId } = target;
-    const mon = monitor();
-    watchers.set(sessionId, (watchers.get(sessionId) ?? 0) + 1);
-    const unsubscribe = mon.subscribe((block) => {
-      if (listed.get(sessionId)?.has(block)) changed();
-    });
-    let stopped = false;
-    return () => {
-      if (stopped) return;
-      stopped = true;
-      unsubscribe();
-      const left = (watchers.get(sessionId) ?? 1) - 1;
-      if (left > 0) {
-        watchers.set(sessionId, left);
-        return;
-      }
-      watchers.delete(sessionId);
-      const blocks = listed.get(sessionId) ?? [];
-      if (![...blocks].some((block) => mon.sessionOf(block) !== undefined)) {
-        listed.delete(sessionId);
-      }
-    };
   },
 });
 

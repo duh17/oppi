@@ -19,6 +19,7 @@
     "wakers.ts",
     "widget.ts",
     "view.ts",
+    "reporter.ts",
     "README.md",
     "package.json"
   ],

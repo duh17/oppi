@@ -11,7 +11,6 @@ import {
   ENDED_KEPT_MS,
   paneRow,
   panesPage,
-  panesView,
   paneStatus,
   send,
   start,
@@ -22,6 +21,7 @@ import {
 } from "./server.ts";
 import type { BlockStatus } from "./status.ts";
 import { parseTranscript } from "./transcript.ts";
+import { panesView } from "./view.ts";
 
 // A fake `rex` on PATH: `block close <block>` appends the block to `closed`, answers "not found"
 // (exit 3) for a block with a gone.<block> file, and fails for one with a broken.<block> file;

@@ -442,8 +442,8 @@ describe("RexMonitor", () => {
     }
   });
 
-  test("reloaded server.ts retires a previous monitor that supports retire() and falls back to stop()", () => {
-    const serverPath = JSON.stringify(join(import.meta.dir, "server.ts"));
+  test("reloaded panes view retires a previous monitor that supports retire() and falls back to stop()", () => {
+    const viewPath = JSON.stringify(join(import.meta.dir, "view.ts"));
     const runReload = (withRetire: boolean): string[] => {
       const previous = withRetire
         ? `{ retire: () => calls.push("retire"), stop: () => calls.push("stop") }`
@@ -451,7 +451,7 @@ describe("RexMonitor", () => {
       const script = `const MONITOR = Symbol.for("oppi.rex-panes.monitor");
         const calls = [];
         globalThis[MONITOR] = ${previous};
-        const { panesView } = await import(${serverPath});
+        const { panesView } = await import(${viewPath});
         const stopWatch = panesView.watch(
           { page: "list", target: { scope: "session", sessionId: "s", conversation: {} } },
           () => undefined,
@@ -474,7 +474,7 @@ describe("RexMonitor", () => {
   });
 
   test("exit hook stops every unstopped monitor (including a retired one) and stopped monitors leave the set", () => {
-    const serverPath = JSON.stringify(join(import.meta.dir, "server.ts"));
+    const viewPath = JSON.stringify(join(import.meta.dir, "view.ts"));
     const statusPath = JSON.stringify(join(import.meta.dir, "status.ts"));
     const outFile = join(dir, "exit-stops.json");
     const script = `
@@ -499,7 +499,7 @@ describe("RexMonitor", () => {
       unsubDrained();
       const drainedStillInSet = live.has(drained);
 
-      // Simulate a previous live monitor with an active watch when server.ts reloads.
+      // Simulate a previous live monitor with an active watch when the plugin reloads.
       const prev = new RexMonitor({
         onStop: () => {
           stopped.push("prev");
@@ -510,7 +510,7 @@ describe("RexMonitor", () => {
       prev.subscribe(() => undefined);
       globalThis[MONITOR] = prev;
 
-      const { panesView } = await import(${serverPath});
+      const { panesView } = await import(${viewPath});
       panesView.watch(
         { page: "list", target: { scope: "session", sessionId: "s", conversation: {} } },
         () => undefined,
