@@ -6,7 +6,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Vega
 
 /// The official Vega engine for a chart outside the native subset: Vega-Lite
 /// 6.5 and Vega 6.4, shipped in the app (`Resources/VegaEngine`, vendored by
-/// `scripts/vendor-vega-engine.ts`), run headless in a `JSContext` on its own
+/// `scripts/vendor-libraries.ts`), run headless in a `JSContext` on its own
 /// serial queue, never the main thread. A spec goes in as JSON, data inline;
 /// a scenegraph comes out (`VegaScene`). Nothing reaches the network and
 /// nothing is generated as code: expressions run through `vega-interpreter`,

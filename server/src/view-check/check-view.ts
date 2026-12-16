@@ -63,11 +63,10 @@
  * `layout-ncol` that is not a column count, and one inside another div (its blocks draw plainly).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
 import { dataSourceLines } from "../cli/data-source-lines.js";
-import { ENGINE_DIR, SUBSET_PATH } from "./assets.js";
+import { ENGINE_SCRIPTS, SUBSET_PATH } from "./assets.js";
 import { analyzeLinks, type LinkGroup } from "./links.js";
 import {
   answerMessage,
@@ -184,8 +183,7 @@ export function loadEngine(): Engine {
       clearInterval,
       performance,
     });
-    for (const file of ["vega.min.js", "vega-lite.min.js"])
-      runInContext(readFileSync(join(ENGINE_DIR, file), "utf8"), context);
+    for (const file of ENGINE_SCRIPTS) runInContext(readFileSync(file, "utf8"), context);
     engine = { vega: context.vega, vegaLite: context.vegaLite } as Engine;
   }
   return engine;

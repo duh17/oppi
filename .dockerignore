@@ -10,6 +10,7 @@ docs/demo/
 protocol/
 !protocol/vega-lite-subset.json
 !protocol/live-documents.json
+!protocol/libraries.json
 server/dist/
 server/coverage/
 server/.pi/

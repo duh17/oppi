@@ -1,61 +1,56 @@
 #!/usr/bin/env bun
 /**
- * Vendors the Vega engine the app runs for charts outside its native Vega-Lite subset
+ * Vendors the third-party libraries the app bundles, as `protocol/libraries.json` lists them.
+ * Today that is the Vega engine the app runs for charts outside its native Vega-Lite subset
  * (`VegaEngine`): the official `vega` and `vega-lite` browser bundles and `vega-interpreter`,
  * the CSP-safe expression evaluator that keeps the engine free of `eval` and `Function`.
  *
- *   bun clients/apple/scripts/vendor-vega-engine.ts           # write Oppi/Resources/VegaEngine
- *   bun clients/apple/scripts/vendor-vega-engine.ts --check   # exit 1 if the tracked files differ
+ *   bun clients/apple/scripts/vendor-libraries.ts           # write the files and their hashes
+ *   bun clients/apple/scripts/vendor-libraries.ts --check   # exit 1 if a tracked file or hash differs
  *
- * Supply chain: each npm tarball must match the `dist.integrity` pinned below before a byte of
- * it is read. The two bundles ship as published. `vega-interpreter` is published only as an ES
+ * Supply chain: each npm tarball must match the entry's pinned `integrity` before a byte of it
+ * is read. Files ship as published, except `vega-interpreter`: it is published only as an ES
  * module that imports three `vega-util` names, so it is wrapped into a classic script that takes
  * them from the `vega` global (the same `vega-util` that `vega.min.js` bundles) and publishes
  * `globalThis.vegaInterpreter`; the wrap asserts the exact import and export lines, so a new
- * upstream shape fails here instead of shipping. `VegaEngine-LICENSES.md` records versions, the SHA-256 of
- * every shipped file, and the licences, and is generated with them, so the two cannot drift.
+ * upstream shape fails here instead of shipping. The manifest records each shipped file's
+ * SHA-256 and size, and every licence file (`VegaEngine-LICENSES.md`) records versions, hashes
+ * and licence texts; all are generated together, so none can drift.
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
-interface Pin {
-  name: string;
-  version: string;
-  integrity: string;
-  /** Path inside the tarball of the file the app loads. */
-  file: string;
-  /** Name it ships under in the app bundle. */
-  output: string;
+interface LibraryFile {
+  /** Path under the manifest's `resources` folder. */
+  path: string;
+  /** Path inside the npm tarball. */
+  source: string;
+  sha256: string;
+  bytes: number;
 }
 
-const PINS: Pin[] = [
-  {
-    name: "vega",
-    version: "6.4.0",
-    integrity:
-      "sha512-rHXCq2LpEWCLMjXBEj7hocY9G0/i5TGYRayGGSj06VTF4+l2IG2Z7oeZKCjWbUh/7hTE/mVhbaOPB72wCElh6g==",
-    file: "package/build/vega.min.js",
-    output: "vega.min.js",
-  },
-  {
-    name: "vega-lite",
-    version: "6.5.0",
-    integrity:
-      "sha512-fMXF6s0MrIg0UTWnLIfeFtgSLzVhyzSKobzGrh5rhS+mL6FOYFG3m7ouJ4U23gj65EK+gl9FIIT5w7wLNaAzkA==",
-    file: "package/build/vega-lite.min.js",
-    output: "vega-lite.min.js",
-  },
-  {
-    name: "vega-interpreter",
-    version: "2.3.2",
-    integrity:
-      "sha512-JDAoi3taFcCDLujZG84TNNUXdkAZ5WsSHssx8lWVYaxb9Slsjk7v7PtRIYXpSlUwLaKGRBqoJ9KDs36Z0eMEIw==",
-    file: "package/build/vega-interpreter.js",
-    output: "vega-interpreter.js",
-  },
-];
+interface Library {
+  name: string;
+  version: string;
+  runtime: "jsc" | "web";
+  /** The npm tarball's `dist.integrity`. */
+  integrity: string;
+  files: LibraryFile[];
+  licence: { spdx: string; file: string };
+  importMap: Record<string, string>;
+}
+
+interface Manifest {
+  /** Repository path the file and licence paths are relative to. */
+  resources: string;
+  libraries: Library[];
+}
+
+const SCRIPT = "clients/apple/scripts/vendor-libraries.ts";
+const REPO = join(import.meta.dir, "..", "..", "..");
+const MANIFEST_PATH = join(REPO, "protocol", "libraries.json");
 
 /**
  * Packages the two browser bundles compile in (Vega's and Vega-Lite's production dependencies,
@@ -91,11 +86,11 @@ const BUNDLED: Array<{ name: string; version: string; integrity: string }> = [
   ["topojson-client", "3.1.0", "sha512-605uxS6bcYxGXw9qi62XyrV6Q3xwbndjachmNxu8HWTtVPxZfEJN9fd/SZS1Q54Sn2y0TMyMxFj/cJINqGHrKw=="],
 ].map(([name, version, integrity]) => ({ name: name ?? "", version: version ?? "", integrity: integrity ?? "" }));
 
-const ROOT = join(import.meta.dir, "..");
-const OUT = join(ROOT, "Oppi", "Resources", "VegaEngine");
-const CACHE = join(ROOT, ".build", "vega-engine");
+const CACHE = join(import.meta.dir, "..", ".build", "libraries");
 
-function tarball(pin: Pick<Pin, "name" | "version" | "integrity">): Buffer {
+type Pin = Pick<Library, "name" | "version" | "integrity">;
+
+function tarball(pin: Pin): Buffer {
   const path = join(CACHE, `${pin.name}-${pin.version}.tgz`);
   if (!existsSync(path)) {
     mkdirSync(CACHE, { recursive: true });
@@ -110,7 +105,7 @@ function tarball(pin: Pick<Pin, "name" | "version" | "integrity">): Buffer {
   return bytes;
 }
 
-function extract(pin: Pick<Pin, "name" | "version" | "integrity">, member: string): string {
+function extract(pin: Pin, member: string): string {
   const path = join(CACHE, `${pin.name}-${pin.version}.tgz`);
   tarball(pin);
   return execFileSync("tar", ["-xzOf", path, member], { maxBuffer: 16 * 1024 * 1024 }).toString("utf8");
@@ -120,7 +115,7 @@ const INTERPRETER_IMPORT = "import { ascending, isString, DisallowedObjectProper
 const INTERPRETER_EXPORT = "export { expression as expressionInterpreter };";
 
 /** The ES module as a classic script: `vega-util` from the `vega` global, the result on `globalThis`. */
-function wrapInterpreter(source: string): string {
+function wrapInterpreter(source: string, version: string): string {
   const lines = source.split("\n");
   if (lines[0] !== INTERPRETER_IMPORT) throw new Error(`vega-interpreter: unexpected first line ${lines[0]}`);
   const exportIndex = lines.lastIndexOf(INTERPRETER_EXPORT);
@@ -130,7 +125,7 @@ function wrapInterpreter(source: string): string {
   }
   const body = lines.slice(1, exportIndex).join("\n");
   return [
-    `// vega-interpreter ${PINS[2]?.version}, wrapped by clients/apple/scripts/vendor-vega-engine.ts.`,
+    `// vega-interpreter ${version}, wrapped by ${SCRIPT}.`,
     "(function () {",
     "\"use strict\";",
     "const { ascending, isString, DisallowedObjectProperties } = globalThis.vega;",
@@ -143,64 +138,92 @@ function wrapInterpreter(source: string): string {
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
-function render(): Map<string, string> {
+const licenceText = (pin: Pin): string => extract(pin, "package/LICENSE").trim();
+
+/** The Vega engine's notice: every library that names it, then the packages the bundles compile in. */
+function vegaLicences(libraries: Library[], files: Map<string, string>, manifest: Manifest): string {
+  const rows = libraries.flatMap((library) =>
+    library.files.map((file) => {
+      const text = files.get(join(manifest.resources, file.path)) ?? "";
+      return `| \`${basename(file.path)}\` | ${library.name} ${library.version} | ${library.licence.spdx} | ${Buffer.byteLength(text).toLocaleString("en-US")} | \`${sha256(text)}\` |`;
+    }),
+  );
+  const licences = libraries.map(
+    (library) => `## ${library.name} ${library.version}\n\n\`\`\`text\n${licenceText(library)}\n\`\`\``,
+  );
+  const bundled = BUNDLED.map((pin) => `### ${pin.name} ${pin.version}\n\n\`\`\`text\n${licenceText(pin)}\n\`\`\``);
+  return [
+    "# Vega engine licences",
+    "",
+    "Oppi draws a Vega-Lite chart outside its native subset with the official Vega engine, run",
+    "headless in JavaScriptCore (`VegaEngine`). These files ship in the app bundle unchanged from",
+    "npm, except `vega-interpreter.js`, which is wrapped into a classic script. Generated by",
+    `\`${SCRIPT}\` from \`protocol/libraries.json\`; edit the pins there, never these files.`,
+    "",
+    "| File | Package | Licence | Bytes | SHA-256 |",
+    "|---|---|---|---|---|",
+    ...rows,
+    "",
+    ...licences.flatMap((block) => [block, ""]),
+    "## Packages the bundles include",
+    "",
+    "`vega.min.js` and `vega-lite.min.js` compile in these packages; their notices follow.",
+    "",
+    ...bundled.flatMap((block) => [block, ""]),
+  ].join("\n");
+}
+
+/** How each licence file the manifest names is written, from the libraries that name it. */
+const LICENCE_FILES: Record<string, typeof vegaLicences> = {
+  "VegaEngine/VegaEngine-LICENSES.md": vegaLicences,
+};
+
+/** Every file the manifest describes, by repository path, and the manifest with their hashes. */
+function render(manifest: Manifest): Map<string, string> {
   const files = new Map<string, string>();
-  for (const pin of PINS) {
-    const source = extract(pin, pin.file);
-    files.set(pin.output, pin.name === "vega-interpreter" ? wrapInterpreter(source) : source);
+  for (const library of manifest.libraries) {
+    for (const file of library.files) {
+      const source = extract(library, file.source);
+      const text = library.name === "vega-interpreter" ? wrapInterpreter(source, library.version) : source;
+      files.set(join(manifest.resources, file.path), text);
+      file.sha256 = sha256(text);
+      file.bytes = Buffer.byteLength(text);
+    }
   }
-  const license = (pin: Pin): string => extract(pin, "package/LICENSE").trim();
-  const rows = PINS.map((pin) => {
-    const text = files.get(pin.output) ?? "";
-    return `| \`${pin.output}\` | ${pin.name} ${pin.version} | BSD-3-Clause | ${Buffer.byteLength(text).toLocaleString("en-US")} | \`${sha256(text)}\` |`;
-  });
-  const licenses = PINS.map((pin) => `## ${pin.name} ${pin.version}\n\n\`\`\`text\n${license(pin)}\n\`\`\``);
-  const bundled = BUNDLED.map(
-    (pin) => `### ${pin.name} ${pin.version}\n\n\`\`\`text\n${extract(pin, "package/LICENSE").trim()}\n\`\`\``,
-  );
-  files.set(
-    "VegaEngine-LICENSES.md",
-    [
-      "# Vega engine licences",
-      "",
-      "Oppi draws a Vega-Lite chart outside its native subset with the official Vega engine, run",
-      "headless in JavaScriptCore (`VegaEngine`). These files ship in the app bundle unchanged from",
-      "npm, except `vega-interpreter.js`, which is wrapped into a classic script. Generated by",
-      "`clients/apple/scripts/vendor-vega-engine.ts`; edit the pins there, never these files.",
-      "",
-      "| File | Package | Licence | Bytes | SHA-256 |",
-      "|---|---|---|---|---|",
-      ...rows,
-      "",
-      ...licenses.flatMap((block) => [block, ""]),
-      "## Packages the bundles include",
-      "",
-      "`vega.min.js` and `vega-lite.min.js` compile in these packages; their notices follow.",
-      "",
-      ...bundled.flatMap((block) => [block, ""]),
-    ].join("\n"),
-  );
+  for (const licence of new Set(manifest.libraries.map((library) => library.licence.file))) {
+    const write = LICENCE_FILES[licence];
+    if (!write) throw new Error(`${licence}: no notice writer in ${SCRIPT}`);
+    const libraries = manifest.libraries.filter((library) => library.licence.file === licence);
+    files.set(join(manifest.resources, licence), write(libraries, files, manifest));
+  }
+  files.set("protocol/libraries.json", `${JSON.stringify(manifest, null, 2)}\n`);
   return files;
 }
 
 function main(args: string[]): number {
   const check = args.includes("--check");
-  const files = render();
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as Manifest;
+  for (const library of manifest.libraries) {
+    if (library.runtime !== "jsc" && library.runtime !== "web") {
+      throw new Error(`${library.name}: runtime ${library.runtime} is neither jsc nor web`);
+    }
+  }
+  const files = render(manifest);
   let stale = 0;
-  if (!check) mkdirSync(OUT, { recursive: true });
   for (const [name, text] of files) {
-    const path = join(OUT, name);
+    const path = join(REPO, name);
     const current = existsSync(path) ? readFileSync(path, "utf8") : undefined;
     if (current === text) continue;
     if (check) {
       console.error(`stale: ${path}`);
       stale++;
     } else {
+      mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, text);
       console.log(`wrote ${path} (${Buffer.byteLength(text)} bytes)`);
     }
   }
-  if (check && stale === 0) console.log(`Vega engine files match the pins (${files.size} files).`);
+  if (check && stale === 0) console.log(`Bundled libraries match the manifest (${files.size} files).`);
   return stale === 0 ? 0 : 1;
 }
 

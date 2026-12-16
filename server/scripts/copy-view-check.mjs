@@ -1,23 +1,28 @@
 // Copies what `oppi render`'s checker reads (src/view-check/assets.ts) into <build>/view-check:
 // the native subset and live document grammar from protocol/, and the Vega engine the app ships
-// with its licences. copy-oppi-docs.mjs runs it, so every build that bundles the docs (npm build,
-// prepare, the dev restart's versioned builds, the test build) bundles these too.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+// with its licences: the JavaScriptCore libraries of protocol/libraries.json, under the same
+// paths. copy-oppi-docs.mjs runs it, so every build that bundles the docs (npm build, prepare,
+// the dev restart's versioned builds, the test build) bundles these too.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(serverRoot, "..");
 
+const libraries = JSON.parse(readFileSync(join(repoRoot, "protocol/libraries.json"), "utf8"));
+const engine = libraries.libraries.filter((library) => library.runtime === "jsc");
+const enginePaths = new Set([
+  ...engine.flatMap((library) => library.files.map((file) => file.path)),
+  ...engine.map((library) => library.licence.file),
+]);
+
 /** Target path under <build>/view-check → its source in the repository. */
 export const VIEW_CHECK_FILES = {
   "vega-lite-subset.json": "protocol/vega-lite-subset.json",
   "live-documents.json": "protocol/live-documents.json",
-  "VegaEngine/vega.min.js": "clients/apple/Oppi/Resources/VegaEngine/vega.min.js",
-  "VegaEngine/vega-lite.min.js": "clients/apple/Oppi/Resources/VegaEngine/vega-lite.min.js",
-  "VegaEngine/vega-interpreter.js": "clients/apple/Oppi/Resources/VegaEngine/vega-interpreter.js",
-  "VegaEngine/VegaEngine-LICENSES.md":
-    "clients/apple/Oppi/Resources/VegaEngine/VegaEngine-LICENSES.md",
+  "libraries.json": "protocol/libraries.json",
+  ...Object.fromEntries([...enginePaths].map((path) => [path, `${libraries.resources}/${path}`])),
 };
 
 export function copyViewCheck(buildRoot) {

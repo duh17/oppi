@@ -1,0 +1,62 @@
+{
+  "resources": "clients/apple/Oppi/Resources",
+  "libraries": [
+    {
+      "name": "vega",
+      "version": "6.4.0",
+      "runtime": "jsc",
+      "integrity": "sha512-rHXCq2LpEWCLMjXBEj7hocY9G0/i5TGYRayGGSj06VTF4+l2IG2Z7oeZKCjWbUh/7hTE/mVhbaOPB72wCElh6g==",
+      "files": [
+        {
+          "path": "VegaEngine/vega.min.js",
+          "source": "package/build/vega.min.js",
+          "sha256": "8f6a3587cf8d4f42c7e08120e3eb05d067e746d554e39d2dcf52acc0bd5ba28f",
+          "bytes": 521123
+        }
+      ],
+      "licence": {
+        "spdx": "BSD-3-Clause",
+        "file": "VegaEngine/VegaEngine-LICENSES.md"
+      },
+      "importMap": {}
+    },
+    {
+      "name": "vega-lite",
+      "version": "6.5.0",
+      "runtime": "jsc",
+      "integrity": "sha512-fMXF6s0MrIg0UTWnLIfeFtgSLzVhyzSKobzGrh5rhS+mL6FOYFG3m7ouJ4U23gj65EK+gl9FIIT5w7wLNaAzkA==",
+      "files": [
+        {
+          "path": "VegaEngine/vega-lite.min.js",
+          "source": "package/build/vega-lite.min.js",
+          "sha256": "83e215e84e308ee8688fa6503ba0f1cf8a3c05c0d61df2841a0b92bf86809e00",
+          "bytes": 257954
+        }
+      ],
+      "licence": {
+        "spdx": "BSD-3-Clause",
+        "file": "VegaEngine/VegaEngine-LICENSES.md"
+      },
+      "importMap": {}
+    },
+    {
+      "name": "vega-interpreter",
+      "version": "2.3.2",
+      "runtime": "jsc",
+      "integrity": "sha512-JDAoi3taFcCDLujZG84TNNUXdkAZ5WsSHssx8lWVYaxb9Slsjk7v7PtRIYXpSlUwLaKGRBqoJ9KDs36Z0eMEIw==",
+      "files": [
+        {
+          "path": "VegaEngine/vega-interpreter.js",
+          "source": "package/build/vega-interpreter.js",
+          "sha256": "dc4fcf974a6ae5d6ad9a9d9ebd998f48e75624cb05fb89ee9fb054e5d076e3d2",
+          "bytes": 9223
+        }
+      ],
+      "licence": {
+        "spdx": "BSD-3-Clause",
+        "file": "VegaEngine/VegaEngine-LICENSES.md"
+      },
+      "importMap": {}
+    }
+  ]
+}

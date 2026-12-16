@@ -156,10 +156,17 @@ describe("npm pack contents guard", () => {
   });
 
   it("runs as a CLI against a dist tree", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "oppi-pack-contents-"));
+    // A repository with server/ in it: copy-view-check.mjs reads ../protocol/libraries.json.
+    const repo = mkdtempSync(path.join(tmpdir(), "oppi-pack-contents-"));
+    const root = path.join(repo, "server");
     const scriptPath = path.join(root, "scripts", "check-pack-contents.mjs");
     try {
-      mkdirSync(path.join(root, "scripts"));
+      mkdirSync(path.join(repo, "protocol"));
+      writeFileSync(
+        path.join(repo, "protocol", "libraries.json"),
+        readFileSync(new URL("../../protocol/libraries.json", import.meta.url), "utf8"),
+      );
+      mkdirSync(path.join(root, "scripts"), { recursive: true });
       mkdirSync(path.join(root, "src", "routes"), { recursive: true });
       mkdirSync(path.join(root, "dist", "src", "routes"), { recursive: true });
       writeFileSync(path.join(root, "package.json"), '{"version":"0.0.0"}\n');
@@ -192,7 +199,7 @@ describe("npm pack contents guard", () => {
       expect(result.stderr).toContain("npm-shrinkwrap.json is missing");
       expect(result.stderr).toContain("dist/view-check/VegaEngine/vega-lite.min.js is missing");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });

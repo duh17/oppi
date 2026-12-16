@@ -1,4 +1,4 @@
-// vega-interpreter 2.3.2, wrapped by clients/apple/scripts/vendor-vega-engine.ts.
+// vega-interpreter 2.3.2, wrapped by clients/apple/scripts/vendor-libraries.ts.
 (function () {
 "use strict";
 const { ascending, isString, DisallowedObjectProperties } = globalThis.vega;

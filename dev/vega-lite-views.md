@@ -13,7 +13,7 @@ A ` ```vega-lite ` Markdown block draws natively (`VegaLiteRenderer` over `OppiC
 
 - `VegaEngine` owns one `JSContext` on a serial queue (never main thread), lazy-loaded on first use and dropped on memory warnings. Runs exceeding `chartBudget` show a fallback card and abandon the context onto a fresh one; timeout/busy cards are never cached.
 - **No network, no `eval`/`Function`:** `VegaEngineInput` inlines local data (`engineRows` cap, generated `sequence` included) and evaluates expressions through `vega-interpreter` (`ast: true`). `VegaEngineBridge.js` is the only app script.
-- Vendored bundles live in `Oppi/Resources/VegaEngine` (`clients/apple/scripts/vendor-vega-engine.ts`, `--check` fails on drift); never edit by hand.
+- Vendored bundles live in `Oppi/Resources/VegaEngine`, pinned with their hashes in `protocol/libraries.json` (`clients/apple/scripts/vendor-libraries.ts`, `--check` fails on drift; `server/tests/bundled-libraries.test.ts` checks the hashes, the Acknowledgements notice and the web size budget); never edit by hand.
 - `VegaSceneLayout` maps `VegaSceneTheme` tokens at layout time so theme changes never rerun the engine. `ChartDrawTelemetry` (`app.chart_draw`, `app.chart_load`) and `server/scripts/chart-draw-review.ts` track native vs engine usage.
 
 ## Data and live documents
