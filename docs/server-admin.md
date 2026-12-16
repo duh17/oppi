@@ -124,7 +124,7 @@ oppi dictionary add --phrase 'Project name'
 oppi dictionary add --workspace <id> --phrase 'Workspace term'
 ```
 
-The lists are hints, not guaranteed corrections. On-device dictation uses them without sending them anywhere: Apple's transcriber takes them as hints, and Cohere Nano's final pass at Stop rewrites close misspellings of a phrase (live text is unchanged). The phone keeps a copy of the last list it read for each workspace, so on-device dictation still has the phrases when the server is slow or out of reach. For server dictation, the phone sends phrases to the server and its speech provider only after **Send Selected Phrases to Server Dictation** in **App Settings → Voice & Dictation**. Live Voice on the `yuwp` backend always sends the call's phrases with its audio.
+The lists are hints, not guaranteed corrections. On-device dictation uses them without sending them anywhere: Apple's transcriber takes them as hints. The phone keeps a copy of the last list it read for each workspace, so on-device dictation still has the phrases when the server is slow or out of reach. For server dictation, the phone sends phrases to the server and its speech provider only after **Send Selected Phrases to Server Dictation** in **App Settings → Voice & Dictation**. Live Voice on the `yuwp` backend always sends the call's phrases with its audio.
 
 ## Push
 

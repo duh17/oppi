@@ -48,7 +48,7 @@ extension CohereEngineFactory {
             return (metal4: support.metal4, physicalMemory: support.physicalMemory)
         },
         load: { modelDirectory in
-            guard let metallibURL = Bundle.main.url(forResource: "Cohere", withExtension: "metallib") else {
+            guard let metallibURL = try? CohereKit.metallibURL() else {
                 throw CohereError.metalLibraryNotFound
             }
             return try await CohereEngine(modelDirectory: modelDirectory, metallibURL: metallibURL)

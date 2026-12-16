@@ -74,9 +74,11 @@ packages:
   swift-nio-ssh:
     url: https://github.com/apple/swift-nio-ssh
     from: "0.15.0"
-  # The Cohere Transcribe 2 engine, shared with Yuwp by vendoring this directory.
-  CohereKit:
-    path: Packages/CohereKit
+  # On-device audio kit shared with Yuwp; CohereKit is its Cohere Transcribe 2 engine.
+  # YUWPKIT_PATH=<checkout> scripts/generate-project.sh builds against a local checkout.
+  YuwpKit:
+    url: https://github.com/duh17/yuwp-kit
+    exactVersion: "0.1.1"
   # Holds the one deprecated PencilKit call, outside the targets that treat warnings as errors.
   PencilKitLegacy:
     path: Packages/PencilKitLegacy
@@ -503,16 +505,10 @@ targets:
         basedOnDependencyAnalysis: false
         shell: /bin/bash
         showEnvVars: false
-      - script: |
-          "$SRCROOT/Packages/CohereKit/scripts/build-metallib.sh"
-        name: BuildCohereMetallib
-        basedOnDependencyAnalysis: false
-        shell: /bin/bash
-        showEnvVars: false
     dependencies:
       - sdk: PaperKit.framework
       - sdk: PencilKit.framework
-      - package: CohereKit
+      - package: YuwpKit
         product: CohereKit
       - package: PencilKitLegacy
         product: PencilKitLegacy
@@ -846,7 +842,7 @@ targets:
         buildPhase: resources
     dependencies:
       - target: Oppi
-      - package: CohereKit
+      - package: YuwpKit
         product: CohereKit
       - framework: Vendor/GhosttyVt/ghostty-vt.xcframework
         embed: false
@@ -913,36 +909,6 @@ targets:
         CODE_SIGNING_ALLOWED: "NO"
         # QAVerificationSupport/OppiTestLaunch.swift picks the E2E reset token by it.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) OPPI_E2E_TESTS"
-
-  # Dev-only macOS CLI for Cohere model conversion and parity benchmarking.
-  # Never shipped and excluded from all app schemes.
-  CohereBench:
-    type: tool
-    platform: macOS
-    sources:
-      - path: CohereBench
-        type: group
-    dependencies:
-      - package: CohereKit
-        product: CohereKit
-    settings:
-      base:
-        PRODUCT_NAME: CohereBench
-        ENABLE_USER_SCRIPT_SANDBOXING: false
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGNING_ALLOWED: "YES"
-        MACOSX_DEPLOYMENT_TARGET: "26.0"
-        ARCHS: arm64
-        TARGETED_DEVICE_FAMILY: ""
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: ""
-        INFOPLIST_KEY_UILaunchScreen_Generation: ""
-    postBuildScripts:
-      - script: |
-          "$SRCROOT/Packages/CohereKit/scripts/build-metallib.sh" "$BUILT_PRODUCTS_DIR/Cohere.metallib"
-        name: BuildCohereMetallib
-        basedOnDependencyAnalysis: false
-        shell: /bin/bash
-        showEnvVars: false
 
 schemes:
   OppiUnitTests:

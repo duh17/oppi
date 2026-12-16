@@ -1443,3 +1443,20 @@ struct CohereWeightStoreTests {
         #expect(afterRelease == expectedD)
     }
 }
+
+@Suite("Cohere metallib in the app")
+struct CohereAppMetallibTests {
+    /// The kit's prebuilt shaders reach the app bundle and load: a packaging slip here makes
+    /// every Cohere model load fail with `metalLibraryNotFound` on device.
+    @Test func appBundleShipsThisPlatformsMetallibAndItLoads() throws {
+        let url = try CohereKit.metallibURL()
+        let bundle = Bundle.main.bundleURL.standardizedFileURL.path
+        #expect(url.standardizedFileURL.path.hasPrefix(bundle + "/YuwpKit_CohereKit.bundle/"))
+
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let library = try device.makeLibrary(URL: url)
+        for name in ["cohere_enc_gemm_m8", "cohere_dec_self_attention", "cohere_dec_norm_matvec_argmax_q8"] {
+            #expect(library.functionNames.contains(name), "missing kernel \(name)")
+        }
+    }
+}

@@ -47,7 +47,7 @@ Cohere Transcribe 2 On-Device Engine — Third-Party Notices
 
 - Upstream: https://github.com/duh17/yuwp
 - Reference revision: 4b3190e5d6a3337ea5bfe8b01eddabaffd0fd517
-- What Oppi ships: its Cohere Transcribe 2 engine (`Packages/CohereKit/Sources/CohereKit/`), ported from Yuwp's `Sources/CohereTranscribe` (Metal kernels, front end, encoder and decoder graph layout, per-row int8 decoder step and prompt prefill, chunking, live re-decoding session, text agreement, and word timing) and adapted to run directly on Metal and Accelerate without MLX.
+- What Oppi ships: its Cohere Transcribe 2 engine (CohereKit, `Sources/CohereKit/` in https://github.com/duh17/yuwp-kit), ported from Yuwp's `Sources/CohereTranscribe` (Metal kernels, front end, encoder and decoder graph layout, per-row int8 decoder step and prompt prefill, chunking, live re-decoding session, text agreement, and word timing) and adapted to run directly on Metal and Accelerate without MLX.
 
 # swift-transformers (Apache License 2.0)
 
@@ -72,7 +72,7 @@ Cohere Transcribe 2 and Cohere Transcribe 2 Nano model weights are developed and
 
 - Original model: https://github.com/snakers4/silero-vad, MIT, Copyright (c) 2020-present Silero Team
 - Apple-platform Core ML conversion: https://huggingface.co/FluidInference/silero-vad-coreml, MIT, converted by FluidAudio; model card: "Developed by: Silero Team (original), converted by FluidAudio"
-- What Oppi ships: `Packages/CohereKit/Sources/CohereKit/Resources/silero_vad.mlmodelc`, the compiled Core ML form of that converted model (not the original PyTorch release), loaded by `CohereSileroVAD.swift` (ported from Yuwp's `SileroVAD.swift`) for the live session's pause decision.
+- What Oppi ships: CohereKit's `Sources/CohereKit/Resources/silero_vad.mlmodelc`, the compiled Core ML form of that converted model (not the original PyTorch release), loaded by `CohereSileroVAD.swift` (ported from Yuwp's `SileroVAD.swift`) for the live session's pause decision.
 - License: MIT, as follows.
 
   MIT License

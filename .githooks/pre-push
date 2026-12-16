@@ -29,6 +29,8 @@ if [[ -z "${OPPI_PRE_PUSH_DELEGATED:-}" && -f "$0" && -f "$CHECKOUT_HOOK" ]] \
   export OPPI_PRE_PUSH_DELEGATED=1
   exec bash "$CHECKOUT_HOOK" "$@"
 fi
+# The gate proves what is pushed: the YuwpKit tag in project.yml, never a local kit checkout.
+unset YUWPKIT_PATH
 SIM_POOL="$REPO_ROOT/clients/apple/scripts/sim-pool.sh"
 HEAVY="$REPO_ROOT/scripts/heavy.sh"
 PLANNER="$REPO_ROOT/scripts/pre-push-plan.ts"

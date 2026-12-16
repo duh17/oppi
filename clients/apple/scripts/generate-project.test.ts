@@ -21,7 +21,10 @@ describe("generate-project.sh", () => {
     mkdirSync(join(apple, "scripts"), { recursive: true });
     copyFileSync(script, join(apple, "scripts", "generate-project.sh"));
     writeFileSync(join(apple, "scripts", "xcodegen-version.txt"), "2.46.0\n");
-    writeFileSync(join(apple, "project.yml"), "name: Oppi\n");
+    writeFileSync(
+      join(apple, "project.yml"),
+      "name: Oppi\npackages:\n  YuwpKit:\n    url: https://github.com/duh17/yuwp-kit\n    exactVersion: \"0.1.0\"\n  Other:\n    path: Packages/Other\n",
+    );
     writeFileSync(join(apple, "Package.resolved"), "pins-v1\n");
     const bin = join(root, "bin");
     mkdirSync(bin);
@@ -30,15 +33,16 @@ describe("generate-project.sh", () => {
       `#!/bin/bash
 if [[ "$1" == "--version" ]]; then echo "Version: ${fakeVersion}"; exit 0; fi
 echo "$*" >> "${root}/xcodegen.calls"
+while [[ $# -gt 0 ]]; do [[ "$1" == --spec ]] && cp "$2" "${root}/spec.used"; shift; done
 mkdir -p "${apple}/Oppi.xcodeproj"
 echo generated > "${apple}/Oppi.xcodeproj/project.pbxproj"
 `,
       { mode: 0o755 },
     );
-    const run = () =>
+    const run = (env: Record<string, string> = {}) =>
       spawnSync("/bin/bash", [join(apple, "scripts", "generate-project.sh")], {
         encoding: "utf8",
-        env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+        env: { ...process.env, YUWPKIT_PATH: "", PATH: `${bin}:/usr/bin:/bin`, ...env },
       });
     const tracked = join(apple, "Package.resolved");
     const copy = join(apple, "Oppi.xcodeproj", "project.xcworkspace", "xcshareddata", "swiftpm", "Package.resolved");
@@ -85,6 +89,33 @@ echo generated > "${apple}/Oppi.xcodeproj/project.pbxproj"
     expect(fx.run().status).toBe(0);
     expect(readFileSync(fx.tracked, "utf8")).toBe("pins-v2\n");
     expect(readFileSync(fx.copy, "utf8")).toBe("pins-v2\n");
+  });
+
+  test("YUWPKIT_PATH builds against the local kit and never writes its pins back", () => {
+    const fx = checkout();
+    const kit = join(fx.root, "yuwp-kit");
+    mkdirSync(kit);
+    writeFileSync(join(kit, "Package.swift"), "");
+    expect(fx.run().status).toBe(0);
+
+    expect(fx.run({ YUWPKIT_PATH: kit }).status).toBe(0);
+    expect(readFileSync(join(fx.root, "spec.used"), "utf8")).toBe(
+      `name: Oppi\npackages:\n  YuwpKit:\n    path: "${kit}"\n  Other:\n    path: Packages/Other\n`,
+    );
+    // Resolution against the local kit rewrites the project's pins; they stay out of the tracked file.
+    writeFileSync(fx.copy, "pins-local\n");
+    const local = fx.run({ YUWPKIT_PATH: kit });
+    expect(local.status).toBe(0);
+    expect(readFileSync(fx.tracked, "utf8")).toBe("pins-v1\n");
+
+    // Back on the tagged URL, the tracked pins replace the local ones.
+    writeFileSync(fx.copy, "pins-local\n");
+    const tagged = fx.run();
+    expect(tagged.status).toBe(0);
+    expect(tagged.stderr).toBe("");
+    expect(readFileSync(join(fx.root, "spec.used"), "utf8")).toContain("url: https://github.com/duh17/yuwp-kit");
+    expect(readFileSync(fx.tracked, "utf8")).toBe("pins-v1\n");
+    expect(readFileSync(fx.copy, "utf8")).toBe("pins-v1\n");
   });
 
   test("pins changed on both sides fail and overwrite neither", () => {

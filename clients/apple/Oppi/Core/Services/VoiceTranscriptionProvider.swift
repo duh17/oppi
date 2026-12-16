@@ -40,8 +40,7 @@ struct VoiceProviderContext {
 }
 
 /// Dictionary phrases for a take that does not wait for them: Cohere starts with the cached
-/// selection, and a fetch that finishes before stop replaces it for its final pass and its
-/// Apple fallback.
+/// selection, and a fetch that finishes before stop replaces it for its Apple fallback.
 final class DictationLateHints: Sendable {
     private let phrases: Mutex<[String]>
 

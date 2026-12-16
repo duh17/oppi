@@ -22,7 +22,15 @@ const repositoryRoot = resolve(import.meta.dir, "../../..");
 async function run(
   ...args: string[]
 ): Promise<{ exitCode: number; output: string }> {
+  return runWith(process.env, ...args);
+}
+
+async function runWith(
+  env: NodeJS.ProcessEnv,
+  ...args: string[]
+): Promise<{ exitCode: number; output: string }> {
   const proc = Bun.spawn(["bun", script, ...args], {
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -47,6 +55,17 @@ describe("TestFlight release policy", () => {
     const result = await run("sync-followup", "44");
     expect(result.exitCode).not.toBe(0);
     expect(result.output).toContain("was removed");
+  });
+
+  test("refuses to build while YUWPKIT_PATH points at a local kit", async () => {
+    const result = await runWith(
+      { ...process.env, YUWPKIT_PATH: "/tmp/yuwp-kit" },
+      "--build-only",
+      "--build-number",
+      "1",
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("unset YUWPKIT_PATH; releases build the tagged kit");
   });
 
   test("requires an explicit external group", async () => {

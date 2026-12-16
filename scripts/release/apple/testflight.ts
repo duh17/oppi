@@ -832,6 +832,11 @@ async function cmdBuild(opts: {
 }): Promise<void> {
   const { bump, buildOnly, explicitBuild } = opts;
 
+  // generate-project.sh would put that checkout in the archive, and -onlyUsePackageVersionsFromResolvedFile
+  // does not check path packages.
+  if (process.env.YUWPKIT_PATH)
+    die("YUWPKIT_PATH is set: unset YUWPKIT_PATH; releases build the tagged kit.");
+
   // Validate credentials for App Store Connect upload/export signing.
   const { issuerId: credentialIssuerId, keyPath: credentialKeyPath } = creds();
   if (!credentialIssuerId)

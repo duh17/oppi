@@ -10,6 +10,11 @@
 #   generation. When package resolution (Xcode, a bare xcodebuild) changed the project's copy since
 #   the last copy-in, that copy is written back to the tracked file, which then shows in git diff.
 #   When both changed, this fails instead of picking one.
+# - YUWPKIT_PATH=<yuwp-kit checkout> generates the project with that checkout as the YuwpKit
+#   package instead of the tagged URL in project.yml. Pins resolved meanwhile describe the local
+#   kit, so they are never copied back; the next run without it replaces them with the tracked pins.
+#   Pins an Xcode window still on the local-kit project writes after that run are copied back, so
+#   close Xcode before unsetting it. Releases refuse it (testflight.ts); the pre-push gate unsets it.
 #
 # Concurrent calls in one checkout (gate lanes) are serialized on a lock inside the project.
 set -euo pipefail
@@ -47,10 +52,30 @@ sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
 
 # The cache says nothing about a project someone deleted from under it.
 [[ -f "$PROJECT/project.pbxproj" ]] || rm -f "$cache"
-xcodegen generate --quiet --use-cache --cache-path "$cache" --spec "$APPLE_DIR/project.yml"
+spec="$APPLE_DIR/project.yml"
+local_kit="$PROJECT/.yuwpkit-path"
+if [[ -n "${YUWPKIT_PATH:-}" ]]; then
+  kit="$(cd "$YUWPKIT_PATH" && pwd)"
+  if [[ ! -f "$kit/Package.swift" ]]; then
+    echo "error: YUWPKIT_PATH=$YUWPKIT_PATH has no Package.swift; point it at a yuwp-kit checkout." >&2
+    exit 1
+  fi
+  # project.yml with the YuwpKit package's url and version replaced by the local path.
+  spec="$PROJECT/project.yuwpkit.yml"
+  awk -v kit="$kit" '
+    skip && /^    / { next }
+    { skip = 0; print }
+    $0 == "  YuwpKit:" { print "    path: \"" kit "\""; skip = 1 }
+  ' "$APPLE_DIR/project.yml" > "$spec"
+  printf '%s\n' "$kit" > "$local_kit"
+elif [[ -f "$local_kit" ]]; then
+  rm -f "$copy" "$local_kit" "$PROJECT/project.yuwpkit.yml"
+  rm -rf "$PROJECT/.yuwpkit-spm"
+fi
+xcodegen generate --quiet --use-cache --cache-path "$cache" --spec "$spec" --project-root "$APPLE_DIR" --project "$APPLE_DIR"
 
 tracked_sha="$(sha "$tracked")"
-if [[ -f "$copy" && -f "$stamp" ]]; then
+if [[ -z "${YUWPKIT_PATH:-}" && -f "$copy" && -f "$stamp" ]]; then
   copied_sha="$(<"$stamp")"
   copy_sha="$(sha "$copy")"
   if [[ "$copy_sha" != "$copied_sha" && "$copy_sha" != "$tracked_sha" ]]; then

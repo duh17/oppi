@@ -161,6 +161,9 @@ export function slotlessBuildSettings(argv: string[]): string[] {
  * A build root (build-root.ts: OPPI_BUILD_ROOT mounted, or the one `.build` already links into) holds the CAS and
  * module cache at `<root>/xcode-cache`; the SwiftPM clone stays under the on-disk parent, so a build after the
  * root's contents are lost needs no network.
+ * A project generated against a local YuwpKit checkout (YUWPKIT_PATH, marked by `.yuwpkit-path`)
+ * resolves that package as a path, which would rewrite the shared clone's state under tag builds in
+ * other checkouts, so it gets a clone of its own inside the project.
  */
 export type CompilationCache = { root: string; args: string[]; settings: string[]; packages?: string };
 
@@ -197,10 +200,12 @@ export function compilationCache(
   const mappings = [...mapped(derivedData, "/^dd"), ...mapped(appleDir, "/^checkout")];
   const args: string[] = [];
   let packages: string | undefined;
-  const resolved = join(appleDir, "Oppi.xcodeproj", "project.xcworkspace", "xcshareddata", "swiftpm", "Package.resolved");
+  const project = join(appleDir, "Oppi.xcodeproj");
+  const resolved = join(project, "project.xcworkspace", "xcshareddata", "swiftpm", "Package.resolved");
   if (existsSync(resolved) && !argv.includes("-clonedSourcePackagesDirPath")) {
     const hash = createHash("sha256").update(readFileSync(resolved)).digest("hex").slice(0, 16);
-    packages = join(diskRoot, "spm", hash);
+    const localKit = existsSync(join(project, ".yuwpkit-path"));
+    packages = join(localKit ? join(project, ".yuwpkit-spm") : join(diskRoot, "spm"), hash);
     args.push("-clonedSourcePackagesDirPath", packages, "-disableAutomaticPackageResolution", "-skipPackageUpdates");
     mappings.push(...mapped(packages, "/^spm"));
   }

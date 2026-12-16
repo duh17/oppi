@@ -594,8 +594,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private let languageSplit: CohereLanguageSplit
     private let contextualStrings: [String]
     /// Dictionary phrases the take did not wait for: the device's cached selection, replaced
-    /// by a fetch that finishes before stop. The final pass corrects with them, and the Apple
-    /// fallback takes them as hints.
+    /// by a fetch that finishes before stop. The Apple fallback takes them as hints.
     private let lateContextualStrings: DictationLateHints?
     private let liveConfig: CohereLiveConfig
     private let engineProvider: @MainActor () async throws -> any CohereTranscribing
@@ -909,9 +908,7 @@ final class CohereSession: VoiceTranscriptionSession {
                 samples: samples,
                 liveHeardTake: liveHeardTake,
                 engine: engine,
-                mode: Self.transcriptMode,
-                dictionary: dictionaryPhrases,
-                speechRMSThreshold: liveConfig.speechRMSThreshold
+                mode: Self.transcriptMode
             )
         }
         guard let transcript else {

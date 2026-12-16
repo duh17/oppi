@@ -316,28 +316,6 @@ private func makeTinySpec(configData: Data, weightsData: Data) -> CohereModelSpe
     )
 }
 
-// MARK: - Dictionary Real Words
-
-@Suite("Dictionary correction real words")
-@MainActor
-struct DictationKnownWordsTests {
-    /// A real word of a non-English take is never sent past the CTC check by the English
-    /// spell checker (Italian `oppio` near the phrase `Oppi`).
-    @Test func aNonEnglishRealWordCountsAsReal() {
-        let text = "Ieri sera abbiamo parlato dell'oppio con gli amici al bar."
-        #expect(DictationKnownWords.known(["oppio", "amici"], in: text) == ["oppio", "amici"])
-    }
-
-    /// An English proper noun counts as real, so its near matches still need the CTC check.
-    @Test func englishProperNounsCountAsReal() {
-        let text = "I flew to London and opened Xcode on the plane."
-        // The spell checker knows `London` and `Xcode` but not `london` and `xcode`.
-        let known = DictationKnownWords.known(["London", "Xcode", "Opi"], in: text)
-        #expect(known.isSuperset(of: ["London", "Xcode"]))
-        #expect(!known.contains("Opi"))
-    }
-}
-
 // MARK: - 1. Routing & Fallback Rules
 
 @Suite("Cohere routing and fallback rules")
@@ -2237,60 +2215,13 @@ struct CohereSessionTests {
         }
     }
 
-    @Test("Cohere final pass corrects its text with the take's dictionary phrases")
-    func finalPassCorrectsWithTheTakesDictionary() async throws {
-        let dir = try makeTempDir(prefix: "cohere-sess-dict")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try makeReadyStore(dir: dir)
-        let fakeEngine = FakeCohereEngine(result: .success("push the Opi build"))
-        let speech = [Float](repeating: 0.1, count: 16_000)
-        let provider = CohereVoiceProvider(
-            modelStore: store,
-            factory: CohereEngineFactory(
-                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
-                load: { _ in fakeEngine },
-                convert: { _, _, _ in }
-            ),
-            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
-            thermalState: { .nominal },
-            isAppActive: { true },
-            waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in "apple" },
-            captureFactory: { buffer, _ in
-                FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: speech)
-            }
-        )
-
-        // The device's copy of the dictionary, which the take started with.
-        let context = VoiceProviderContext(
-            locale: Locale(identifier: "en-US"), source: "test", lateContextualStrings: DictationLateHints(["Oppi"])
-        )
-        let prep = try await provider.prepareSession(context: context)
-        let session = try provider.makeSession(context: context, preparation: prep)
-        _ = try await session.start()
-        let collectTask = Task<[VoiceSessionEvent], Error> {
-            var collected: [VoiceSessionEvent] = []
-            for try await event in session.events { collected.append(event) }
-            return collected
-        }
-        await session.stop()
-        let events = try await collectTask.value
-        if case .replaceFinalTranscript(let text, let snap, _, _) = events.last {
-            #expect(text == "push the Oppi build")
-            #expect(snap)
-        } else {
-            Issue.record("Expected the final pass's replaceFinalTranscript")
-        }
-    }
-
     @Test("Cohere transcribe error falls back to Apple offline over kept PCM without losing take")
     func sessionErrorFallsBackToAppleOffline() async throws {
         let dir = try makeTempDir(prefix: "cohere-sess-err")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
         let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("simulated GPU failure")))
-        // Enough for the final pass to decode (a hop or more), too little for a live step.
-        let expectedSamples = (0 ..< 800).map { [Float(0.25), 0.5, -0.5][$0 % 3] }
+        let expectedSamples: [Float] = [0.25, 0.5, -0.5]
         let fallbackSamples = Mutex<[Float]>([])
         let fallbackHints = Mutex<[String]>([])
 
@@ -2341,10 +2272,8 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected fallback replaceFinalTranscript")
         }
-        // Failed while active: no retry, Apple's pass straight away. With the dictionary the
-        // final pass decodes its window itself.
-        #expect(await fakeEngine.recordedCalls.count == 0)
-        #expect(await fakeEngine.recordedWindowCalls.count == 1)
+        // Failed while active: no retry, Apple's pass straight away.
+        #expect(await fakeEngine.recordedCalls.count == 1)
         #expect(session.liveMetrics?.finalPass == .batchError)
         #expect(session.liveMetrics?.batchRetried == false)
     }

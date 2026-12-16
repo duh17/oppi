@@ -10,6 +10,7 @@ import {
   buildIsCurrent,
   buildKey,
   cloneProducts,
+  compilationCache,
   completionArgvForXctestrun,
   findXctestrun,
   forgetBuild,
@@ -362,6 +363,14 @@ describe("sharedCacheArguments", () => {
     const after = sharedCacheArguments(env, appleDir, derived);
     expect(clone(after)).toBe(hashDir);
     expect(after).toContain("-disableAutomaticPackageResolution");
+  });
+
+  test("a project built against a local YuwpKit keeps its package clone out of the shared cache", () => {
+    const { appleDir, env, derived } = fixture();
+    writeFileSync(join(appleDir, "Oppi.xcodeproj", ".yuwpkit-path"), "/k\n");
+    const packages = compilationCache(env, appleDir, derived, [])?.packages;
+    expect(packages?.startsWith(join(appleDir, "Oppi.xcodeproj"))).toBe(true);
+    expect(packages?.startsWith(env.OPPI_XCODE_CACHE_DIR)).toBe(false);
   });
 
   test("a build opted out of the cache gets no arguments", () => {
