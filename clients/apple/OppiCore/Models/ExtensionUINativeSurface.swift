@@ -246,10 +246,6 @@ enum ExtensionUINativeBlock: Sendable, Equatable, Decodable, Identifiable {
         }
     }
 
-    var isNativeDisplayable: Bool {
-        nativeDisplayBlock != nil
-    }
-
     var nonDisplayableFallbackIdentities: [String] {
         switch self {
         case .section(_, let title, let subtitle, let blocks):

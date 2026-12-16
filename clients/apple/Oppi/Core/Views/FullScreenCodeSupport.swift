@@ -382,7 +382,6 @@ enum NavigationSwipeGesturePolicy {
 /// Scroll-edge gating lives on the UIKit installer path
 /// (``HorizontalBackSwipeGestureInstaller``).
 enum HorizontalBackSwipeGesturePolicy {
-    static let minimumHorizontalDistance = NavigationSwipeGesturePolicy.minimumDistance
     static let leadingEdgeWidth: CGFloat = 20
 
     @MainActor

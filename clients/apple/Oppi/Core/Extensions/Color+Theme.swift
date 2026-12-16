@@ -29,7 +29,6 @@ extension UIColor {
     static var themeRed: UIColor { ThemeRuntimeState.currentUIKitPalette().red }
     static var themeYellow: UIColor { ThemeRuntimeState.currentUIKitPalette().yellow }
 
-    static var themeToolSuccessBg: UIColor { ThemeRuntimeState.currentUIKitPalette().toolSuccessBg }
     static var themeToolTitle: UIColor { ThemeRuntimeState.currentUIKitPalette().toolTitle }
     static var themeToolOutput: UIColor { ThemeRuntimeState.currentUIKitPalette().toolOutput }
 
@@ -49,7 +48,6 @@ extension UIColor {
 
     static var themeDiffAdded: UIColor { ThemeRuntimeState.currentUIKitPalette().diffAdded }
     static var themeDiffRemoved: UIColor { ThemeRuntimeState.currentUIKitPalette().diffRemoved }
-    static var themeDiffContext: UIColor { ThemeRuntimeState.currentUIKitPalette().diffContext }
 
     /// Role fill for a themed surface. Mirrors `ThemeSurfaceStyle.resolve(_:palette:)`,
     /// which remains the only owner of surface opacity.

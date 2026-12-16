@@ -39,26 +39,6 @@ struct ServerInfoDecodingTests {
         #expect(info.uptimeLabel == "0s")
     }
 
-    @Test func platformLabelMapsDarwin() {
-        let info = makeServerInfo(os: "darwin", arch: "arm64")
-        #expect(info.platformLabel == "macOS arm64")
-    }
-
-    @Test func platformLabelMapsLinux() {
-        let info = makeServerInfo(os: "linux", arch: "x64")
-        #expect(info.platformLabel == "Linux x64")
-    }
-
-    @Test func platformLabelMapsWindows() {
-        let info = makeServerInfo(os: "win32", arch: "x64")
-        #expect(info.platformLabel == "Windows x64")
-    }
-
-    @Test func platformLabelPassesUnknownOSThrough() {
-        let info = makeServerInfo(os: "freebsd", arch: "riscv64")
-        #expect(info.platformLabel == "freebsd riscv64")
-    }
-
     // MARK: - ServerInfo Full Decoding
 
     @Test func decodesServerInfoFull() throws {

@@ -26,7 +26,6 @@ final class TimelineTextLinkDelegate: NSObject, UITextViewDelegate {
         classifyLink: @escaping LinkClassifier,
         requestForTap: LinkClassifier? = nil,
         offersLinkMenu: Bool = true,
-        linkOpenHandler: ((URL) -> Bool)? = nil,
         shareWebLink: @escaping WebLinkSharer = { url, sourceView in
             FileSharePresenter.share(url, sourceView: sourceView)
         },
@@ -35,7 +34,6 @@ final class TimelineTextLinkDelegate: NSObject, UITextViewDelegate {
         self.classify = classifyLink
         self.requestForTap = requestForTap ?? classifyLink
         self.offersLinkMenu = offersLinkMenu
-        self.linkOpenHandler = linkOpenHandler
         self.shareWebLink = shareWebLink
         self.editMenu = editMenu
     }

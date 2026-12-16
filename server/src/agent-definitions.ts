@@ -490,7 +490,7 @@ export class AgentDefinitionStore {
     );
     let migrated = 0;
     const notes: Array<{ id: string; notes: string[] }> = [];
-    const rewritten = (id: string, rawJson: string): string | undefined => {
+    const rewritten = (rawJson: string): string | undefined => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(rawJson);
@@ -517,7 +517,7 @@ export class AgentDefinitionStore {
     this.db.transaction(() => {
       for (const row of currentRows) {
         const before = notes.length;
-        const next = rewritten(row.id, row.definition_json);
+        const next = rewritten(row.definition_json);
         const last = notes[notes.length - 1];
         if (notes.length > before && last) last.id = row.id;
         if (next !== undefined && next !== row.definition_json) {
@@ -526,7 +526,7 @@ export class AgentDefinitionStore {
       }
       for (const row of versionRows) {
         const before = notes.length;
-        const next = rewritten(`${row.id}@v${row.version}`, row.definition_json);
+        const next = rewritten(row.definition_json);
         const last = notes[notes.length - 1];
         if (notes.length > before && last) last.id = `${row.id}@v${row.version}`;
         if (next !== undefined && next !== row.definition_json) {

@@ -580,8 +580,6 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
     /// The row's buttons, in reading order: for a test, and VoiceOver.
     var rowElement: UIView { rowButton }
     var disclosureElement: UIView { disclosure }
-    /// The session's ⊕ New Pane, when the list offers one.
-    var newPaneElement: UIView { newPaneButton }
     /// The session's ⋯ menu (rename, close), when the list offers one.
     var actionsElement: UIView { actionsButton }
 

@@ -639,15 +639,6 @@ enum AgentScheduleAction: Sendable, Equatable {
             return prompt
         }
     }
-
-    var summaryType: AgentScheduleActionKind {
-        switch self {
-        case .newSession:
-            return .newSession
-        case .existingSession:
-            return .existingSession
-        }
-    }
 }
 
 enum AgentScheduleActionKind: String, Codable, Sendable, Equatable {

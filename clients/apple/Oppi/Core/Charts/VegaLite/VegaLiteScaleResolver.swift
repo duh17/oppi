@@ -67,7 +67,6 @@ struct VegaLiteScales {
     }
 
     static let colorChannels: Set<Spec.Channel> = [.color, .fill, .stroke]
-    static let numberChannels: Set<Spec.Channel> = [.opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth]
 
     // MARK: Building
 

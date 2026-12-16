@@ -147,13 +147,6 @@ struct SessionRowPresentation: Equatable, Sendable {
         }
         return SessionModelSummaryBuilder.summaries(primaryModel: session.model)
     }
-
-    var contextPercent: Double? {
-        guard let used = session.contextTokens,
-              let window = session.contextWindow,
-              window > 0 else { return nil }
-        return min(max(Double(used) / Double(window), 0), 1)
-    }
 }
 
 enum SessionRowPresentationBuilder {

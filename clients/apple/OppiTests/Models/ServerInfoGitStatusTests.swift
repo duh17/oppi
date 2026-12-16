@@ -18,13 +18,6 @@ struct ServerInfoTests {
         #expect(secondSample.uptimeLabel == "42s")
     }
 
-    @Test func platformLabelMapsKnownPlatformsAndFallsBack() {
-        #expect(makeServerInfo(os: "darwin", arch: "arm64").platformLabel == "macOS arm64")
-        #expect(makeServerInfo(os: "linux", arch: "x64").platformLabel == "Linux x64")
-        #expect(makeServerInfo(os: "win32", arch: "x64").platformLabel == "Windows x64")
-        #expect(makeServerInfo(os: "freebsd", arch: "arm64").platformLabel == "freebsd arm64")
-    }
-
     @Test func decodeServerInfoWithOptionalSections() throws {
         let json = Data("""
         {
@@ -187,13 +180,6 @@ struct ServerInfoTests {
         #expect(ServerInfo.Capabilities.missingRequiredSplitStreamCapabilities(in: nil) == [
             "sessionStream",
         ])
-    }
-
-    @Test func providerQuotaSectionPresentationRequiresAuthUsageOrError() {
-        #expect(makeProviderQuota().shouldPresentSection == false)
-        #expect(makeProviderQuota(authenticated: true).shouldPresentSection)
-        #expect(makeProviderQuota(error: "network timeout").shouldPresentSection)
-        #expect(makeProviderQuota(windows: [makeQuotaWindow(remainingPercent: 75)]).shouldPresentSection)
     }
 
     @Test func providerQuotaBadgesOnlyAppearForAuthenticatedMatchingProvider() {

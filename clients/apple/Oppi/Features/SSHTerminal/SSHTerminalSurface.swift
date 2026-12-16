@@ -77,8 +77,6 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     let requestPaste: (String?) -> Void
     let followChanged: (Bool) -> Void
     var needsPaint = true
-    var keyboardRequest = 0
-    var resignRequest = 0
     /// A password prompt appeared (true) or ended (false) on the live screen.
     var secureInputChanged: (Bool) -> Void = { _ in }
     /// The Fill Password key on the keyboard bar was tapped.

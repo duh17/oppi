@@ -148,10 +148,8 @@ final class PinArtworkView: UIView {
 }
 
 /// One place as a tile: its artwork over its name and a line of detail. A
-/// folder's tile lists its first items under the folder glyph. The Pinned
-/// screen's cells (`PinTileCell`) and the place tiles of a plugin page's
-/// tiles section (`PlaceTile`) draw it, so a place reads the same
-/// in each.
+/// folder's tile lists its first items under the folder glyph. Place tiles of
+/// a plugin page's tiles section (`PlaceTile`) draw it.
 ///
 /// The view draws only: its host owns the tap, the accessibility element,
 /// and the frame (the artwork's height is `artworkAspect` of the width, and
@@ -335,66 +333,6 @@ final class PinTileView: UIView {
         row.spacing = 6
         row.alignment = .center
         return row
-    }
-}
-
-/// One pin as a tile on the Pinned screen (`PinTileView`). In Edit, a
-/// remove button sits on the artwork's corner.
-///
-/// The cell is its own accessibility element (`pinned.pin.<key>`); the
-/// remove button is the second one while editing (`pinned.pin.remove.<key>`).
-final class PinTileCell: UICollectionViewCell {
-    /// Edit's remove button; set by the screen.
-    var remove: (() -> Void)?
-
-    private let tile = PinTileView()
-    private lazy var removeButton: UIButton = {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "minus.circle.fill")
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold)
-            .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
-        configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.remove?() })
-        button.accessibilityLabel = String(localized: "Remove")
-        return button
-    }()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        for view in [tile, removeButton] as [UIView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            contentView.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            tile.topAnchor.constraint(equalTo: contentView.topAnchor),
-            tile.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            tile.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            tile.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            removeButton.centerXAnchor.constraint(equalTo: tile.artworkView.leadingAnchor, constant: 6),
-            removeButton.centerYAnchor.constraint(equalTo: tile.artworkView.topAnchor, constant: 6),
-            removeButton.widthAnchor.constraint(equalToConstant: 44),
-            removeButton.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        contentView.clipsToBounds = false
-        clipsToBounds = false
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    func show(_ content: PinTileView.Content, isEditing: Bool, palette: ThemePalette, identifier: String, removeIdentifier: String) {
-        tile.show(content, palette: palette)
-        removeButton.isHidden = !isEditing
-        removeButton.accessibilityIdentifier = removeIdentifier
-        accessibilityIdentifier = identifier
-        accessibilityElements = isEditing ? [removeButton] : nil
-        isAccessibilityElement = !isEditing
-    }
-
-    override var isHighlighted: Bool {
-        didSet { tile.isPressed = isHighlighted }
     }
 }
 

@@ -82,7 +82,6 @@ struct UserTimelineBubbleContent {
     let inlineImagePathPills: [UserMessagePathPill]
 
     var showsTextRow: Bool { !displayText.isEmpty }
-    var showsBadgeRow: Bool { !visibleBadges.isEmpty }
 
     @MainActor
     static func resolve(text: String, images: [ImageAttachment]) -> Self {

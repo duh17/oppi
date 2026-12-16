@@ -79,12 +79,6 @@ struct LocalSession: Identifiable, Sendable, Equatable {
 
     var id: String { path }
 
-    /// Short model name for display (e.g. "claude-sonnet-4-5" from "anthropic/claude-sonnet-4-5").
-    var modelShort: String? {
-        guard let model, !model.isEmpty else { return nil }
-        return model.split(separator: "/").last.map(String.init) ?? model
-    }
-
     /// Display title: name, first message preview, or session ID prefix.
     var displayTitle: String {
         if let name, !name.isEmpty { return name }

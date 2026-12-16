@@ -115,7 +115,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var isRestarting: Bool { status == "restarting" }
         var isFailed: Bool { status == "failed" }
         var isRestartNeeded: Bool { status == "restart-needed" }
-        var needsManualRestart: Bool { restartMode == "manual" }
     }
 
     /// One server-level warning reported by `GET /server/info`. Kept generic so
@@ -354,10 +353,6 @@ struct ProviderQuotasInfo: Codable, Sendable, Equatable {
     let providers: [ProviderQuota]
     let fetchedAt: Int
 
-    var presentableProviders: [ProviderQuota] {
-        providers.filter(\.shouldPresentSection)
-    }
-
     func quota(forProviderId providerId: String) -> ProviderQuota? {
         let needle = providerId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return providers.first {
@@ -587,10 +582,6 @@ struct ProviderQuota: Codable, Sendable, Hashable, Identifiable {
         let hasElapsed: Bool
     }
 
-    var shouldPresentSection: Bool {
-        authenticated || error != nil || !windows.isEmpty
-    }
-
     /// All windows, shortest period first. Null durations sort last; original order breaks ties.
     var detailWindows: [Window] {
         windows(for: .detail)
@@ -797,17 +788,5 @@ extension ServerInfo {
         } else {
             return "\(seconds)s"
         }
-    }
-
-    /// Human-readable OS + architecture (e.g. "macOS arm64").
-    var platformLabel: String {
-        let osName: String
-        switch os {
-        case "darwin": osName = "macOS"
-        case "linux": osName = "Linux"
-        case "win32": osName = "Windows"
-        default: osName = os
-        }
-        return "\(osName) \(arch)"
     }
 }

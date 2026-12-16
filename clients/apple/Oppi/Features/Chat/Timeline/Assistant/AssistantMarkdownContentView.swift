@@ -301,7 +301,8 @@ final class AssistantMarkdownContentView: UIView {
     /// opener. Unclassified links keep UIKit's default action either way, and
     /// links the handler declines still reach the opener.
     var linkOpenHandler: ((URL) -> Bool)? {
-        didSet { textLinkDelegate.linkOpenHandler = linkOpenHandler }
+        get { textLinkDelegate.linkOpenHandler }
+        set { textLinkDelegate.linkOpenHandler = newValue }
     }
     var preparedBlocks: [MarkdownBlock]?
     var imagePreparationContext: TimelineImagePreparationContext? {
@@ -726,8 +727,6 @@ enum MarkdownLinkInteractionSupport {
     }
 }
 
-// MARK: - Link URL normalization
-
 extension AssistantMarkdownContentView: VegaLiteSelectionScope {}
 
 extension AssistantMarkdownContentView: LiveDocumentHost {
@@ -744,6 +743,8 @@ extension AssistantMarkdownContentView: LiveDocumentHost {
         apply(configuration: given)
     }
 }
+
+// MARK: - Link URL normalization
 
 extension AssistantMarkdownContentView {
     private static let trailingLinkDelimiters: Set<Character> = ["`", "'", "\"", "\u{2018}", "\u{201C}"]

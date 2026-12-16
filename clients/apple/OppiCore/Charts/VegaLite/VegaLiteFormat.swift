@@ -371,10 +371,6 @@ struct VegaLiteTimeUnit: Equatable, Sendable {
         self.utc = utc
     }
 
-    private var hasYear: Bool { name.hasPrefix("year") }
-    private var hasMonth: Bool { name.contains("month") }
-    private var hasDate: Bool { name.hasSuffix("date") }
-
     func truncate(_ milliseconds: Double) -> Double? {
         guard milliseconds.isFinite else { return nil }
         let calendar = VegaLiteTimeFormat.calendar(utc: utc)

@@ -13,8 +13,6 @@ enum SessionInboxComposeChrome {
     /// Trailing folder capsule plus bar gutters. The leading Message capsule
     /// uses the rest of the screen so it covers the session-row title.
     static let messageCapsuleFolderReserve: CGFloat = 120
-    /// Bar gutters only, for a bottom bar with no trailing folder capsule.
-    static let messageCapsuleSoloReserve: CGFloat = 40
     /// Narrowest expanded Message capsule on compact splits.
     static let messageCapsuleMinWidthFloor: CGFloat = 180
 

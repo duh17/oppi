@@ -327,14 +327,6 @@ final class ServerSettingsModel {
 
 #if DEBUG
 extension ServerSettingsModel {
-    /// Fixture for the screenshot harness: a server whose first load never answers,
-    /// so the page shows its summary and loading rows.
-    static func screenshotLoading(coordinator: ConnectionCoordinator, serverId: String) -> ServerSettingsModel {
-        let model = ServerSettingsModel(coordinator: coordinator, serverId: serverId)
-        model.isFixture = true
-        return model
-    }
-
     /// Fixture for the screenshot harness: `load()` leaves it untouched, so pages
     /// render without a server.
     static func screenshotFixture(

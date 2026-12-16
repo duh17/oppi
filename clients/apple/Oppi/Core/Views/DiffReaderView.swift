@@ -83,8 +83,6 @@ final class DiffReaderView: UIView {
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 
-    var backSwipeHostView: UIView { collectionView }
-
     func installBackSwipe(action: (@MainActor @Sendable () -> Void)?) {
         backSwipeCoordinator.install(action: action, on: collectionView)
     }

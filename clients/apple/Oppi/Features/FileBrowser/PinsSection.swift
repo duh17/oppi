@@ -293,9 +293,6 @@ class PinsSection {
         cell.accessibilityElements = header.isCollapsed ? [toggle] : [toggle, editButton]
     }
 
-    /// The Edit button, as the header's second accessibility element.
-    var editElement: UIView { editButton }
-
     static func background(_ palette: ThemePalette) -> UIBackgroundConfiguration {
         var background = UIBackgroundConfiguration.listCell()
         background.backgroundColor = palette.ui.bg

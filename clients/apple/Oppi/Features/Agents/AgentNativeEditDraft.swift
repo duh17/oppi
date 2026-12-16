@@ -181,10 +181,6 @@ final class AgentNativeEditDraft {
         return listed.isEmpty ? Self.fallbackDefaultToolNames : listed
     }
 
-    func selectTool(_ name: String, _ selected: Bool) {
-        if selected { selectedTools.insert(name) } else { selectedTools.remove(name) }
-    }
-
     /// The whole set at once, as the page's Select All, Select None, and its rows write it.
     func selectTools(_ names: Set<String>) {
         selectedTools = names

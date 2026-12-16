@@ -8,15 +8,6 @@ enum ServerScheme: String, Codable, Sendable {
     case http
     case https
 
-    var websocketScheme: String {
-        switch self {
-        case .http:
-            "ws"
-        case .https:
-            "wss"
-        }
-    }
-
     func baseURL(host: String, port: Int) -> URL? {
         guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
         let formattedHost = if host.contains(":"), !(host.hasPrefix("[") && host.hasSuffix("]")) {
