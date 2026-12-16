@@ -290,6 +290,9 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         activeSessionCount += 1
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
+        // The weights drop from GPU memory after a few idle seconds: bring them back while the
+        // mic starts, so the first live step does not wait for them.
+        loadedEngine?.refreshResidency()
 
         // Cohere auto-detects the spoken language (`language: nil`), ignoring keyboard
         // and device locale; `context.locale` is kept only for the Apple offline fallback.
