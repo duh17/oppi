@@ -1,0 +1,14 @@
+{
+  "text": "👍 Great work on the linker next",
+  "committed_text": "👍 Great work on the linker",
+  "active_text": "next",
+  "update_kind": "segment_commit",
+  "is_final": false,
+  "batch_corrected": true,
+  "pause_pass": {
+    "live_text": "Great work on the blinker",
+    "revised_text": "Great work on the linker",
+    "start_utf16": 3,
+    "settled_prefix_utf16": 27
+  }
+}

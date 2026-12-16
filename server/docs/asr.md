@@ -77,11 +77,16 @@ Restart the Oppi server after changing `asr`.
 
 A Yuwp-compatible HTTP backend must implement this session API. xAI uses its own streaming API instead of this contract.
 
-| Method   | Path                                  | Purpose                                       |
-| -------- | ------------------------------------- | --------------------------------------------- |
-| `POST`   | `/v1/audio/transcriptions/stream`     | Create streaming session                      |
-| `POST`   | `/v1/audio/transcriptions/stream/:id` | Send audio chunk (`application/octet-stream`) |
-| `DELETE` | `/v1/audio/transcriptions/stream/:id` | End session and return final text             |
+| Method   | Path                                               | Purpose                                               |
+| -------- | -------------------------------------------------- | ----------------------------------------------------- |
+| `POST`   | `/v1/audio/transcriptions/stream`                  | Create streaming session                              |
+| `POST`   | `/v1/audio/transcriptions/stream/:id`              | Send audio chunk (`application/octet-stream`)         |
+| `DELETE` | `/v1/audio/transcriptions/stream/:id`              | End session and return final text                     |
+| `DELETE` | `/v1/audio/transcriptions/stream/:id?discard=true` | Cancel session without a final pass (abandoned takes) |
+
+The wire schema and fixtures pinned from yuwp-kit `v0.3.0` live in
+`server/tests/fixtures/yuwp-asr-stream/` and are refreshed with
+`server/scripts/sync-yuwp-asr-stream-fixtures.ts`.
 
 Session creation body:
 

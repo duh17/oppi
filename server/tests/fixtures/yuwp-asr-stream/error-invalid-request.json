@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "stream_config.endpointing_ms must be an integer from 0 to 5000.",
+    "type": "invalid_request_error",
+    "param": "stream_config.endpointing_ms"
+  }
+}

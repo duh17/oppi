@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yuwp-kit.local/schemas/wire/asr-stream.schema.json",
+  "title": "yuwp-asr HTTP Stream Wire Format",
+  "description": "JSON request and response payloads for the yuwp-asr HTTP streaming endpoint (/v1/audio/transcriptions/stream). Endpoints: POST /v1/audio/transcriptions/stream[?language=<hint>] (optional JSON CreateRequest -> CreateResponse), POST /v1/audio/transcriptions/stream/:session_id (raw PCM audio body -> Update), DELETE /v1/audio/transcriptions/stream/:session_id (finalize -> Update), DELETE /v1/audio/transcriptions/stream/:session_id?discard=true (cancel without final pass -> DiscardResponse). Audio units: raw signed 16-bit little-endian (s16le) PCM, 16 kHz (16000 Hz), mono (2 bytes per sample, 32000 bytes/s). Offset units: all text offsets (pause_pass.start_utf16, pause_pass.settled_prefix_utf16) are in UTF-16 code units indexing Update.text. Word timestamps (words[].start, words[].end) are in seconds from session start; words appear only on POST audio-append responses and are a delta of words newly committed since the previous response. Durations endpointing_ms and trailing_silence_ms are whole milliseconds. Compatibility: there is no wire-version field; additive fields are optional and readers must ignore unknown properties.",
+  "$defs": {
+    "StreamConfig": {
+      "type": "object",
+      "description": "Optional per-session stream configuration inside CreateRequest.stream_config.",
+      "additionalProperties": true,
+      "properties": {
+        "contextual_strings": {
+          "type": "array",
+          "description": "Per-take vocabulary hints. Server limits: at most 100 phrases, each at most 256 raw UTF-8 bytes, aggregate at most 8192 raw UTF-8 bytes, no empty/blank phrases (Unicode White_Space, U+200B, U+FEFF) and no control characters (Unicode Cc).",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "endpointing_ms": {
+          "type": "integer",
+          "description": "Trailing silence threshold in whole milliseconds (0..5000) to enable server-side speech_active / speech_final / trailing_silence_ms hints when live VAD is loaded.",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "default_hints": {
+          "type": "boolean",
+          "description": "When false, skips merging the server's local default dictionary after contextual_strings. Defaults to true when omitted."
+        }
+      }
+    },
+    "CreateRequest": {
+      "type": "object",
+      "description": "Optional JSON body for POST /v1/audio/transcriptions/stream[?language=<hint>]. An empty or whitespace-only HTTP body is also valid and equivalent to {}.",
+      "additionalProperties": true,
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Optional model identifier. On yuwp-asr, selects a per-session stop-pass model if it matches an installed Yuwp catalog model ID; otherwise ignored."
+        },
+        "stream_config": {
+          "$ref": "#/$defs/StreamConfig"
+        }
+      }
+    },
+    "CreateResponse": {
+      "type": "object",
+      "description": "HTTP 200 JSON body returned by POST /v1/audio/transcriptions/stream.",
+      "additionalProperties": true,
+      "required": ["session_id", "context_applied", "endpointing_applied"],
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque server-assigned session identifier used in subsequent POST and DELETE /:session_id requests."
+        },
+        "context_applied": {
+          "type": "boolean",
+          "description": "True when non-empty vocabulary hints reached every model reading the session."
+        },
+        "endpointing_applied": {
+          "type": "boolean",
+          "description": "True when stream_config.endpointing_ms was requested and the server has a live VAD loaded."
+        }
+      }
+    },
+    "UpdateKind": {
+      "type": "string",
+      "description": "Lifecycle stage of a transcript update. Known values are partial, segment_commit, and final.",
+      "enum": ["partial", "segment_commit", "final"]
+    },
+    "Word": {
+      "type": "object",
+      "description": "One timed committed word. Timestamps are seconds from the session's audio start (16 kHz s16le mono).",
+      "additionalProperties": true,
+      "required": ["word", "start", "end"],
+      "properties": {
+        "word": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Word start time in seconds from session start."
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Word end time in seconds from session start."
+        }
+      }
+    },
+    "PausePass": {
+      "type": "object",
+      "description": "Additive optional pause-pass revision describing an in-place revision of a finished segment. All offsets are UTF-16 code units indexing Update.text.",
+      "additionalProperties": true,
+      "required": ["live_text", "revised_text", "start_utf16", "settled_prefix_utf16"],
+      "properties": {
+        "live_text": {
+          "type": "string",
+          "description": "The segment's live text prior to the pause-pass batch decode."
+        },
+        "revised_text": {
+          "type": "string",
+          "description": "The segment's revised text now present in Update.text starting at start_utf16."
+        },
+        "start_utf16": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "UTF-16 code-unit offset in Update.text where revised_text begins."
+        },
+        "settled_prefix_utf16": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "UTF-16 code-unit length of Update.text's settled prefix after this revision."
+        }
+      }
+    },
+    "Update": {
+      "type": "object",
+      "description": "HTTP 200 JSON body returned by POST /v1/audio/transcriptions/stream/:session_id (audio append, body is raw s16le 16 kHz mono PCM) and DELETE /v1/audio/transcriptions/stream/:session_id (stop/final). text, committed_text, active_text, update_kind and is_final are always present.",
+      "additionalProperties": true,
+      "required": ["text", "committed_text", "active_text", "update_kind", "is_final"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Full visible transcript (committed prefix plus active tail)."
+        },
+        "committed_text": {
+          "type": "string",
+          "description": "Settled prefix that will not be rewritten by subsequent live partials."
+        },
+        "active_text": {
+          "type": "string",
+          "description": "Uncommitted volatile tail; empty string when is_final is true."
+        },
+        "update_kind": {
+          "$ref": "#/$defs/UpdateKind"
+        },
+        "is_final": {
+          "type": "boolean",
+          "description": "False on POST audio appends; true on DELETE finalize."
+        },
+        "batch_corrected": {
+          "type": "boolean",
+          "description": "True when a pause-triggered batch correction committed a segment in this response; false during first-partial preview; omitted otherwise."
+        },
+        "words": {
+          "type": "array",
+          "description": "Timed words. Appears only on POST audio appends: a delta containing only words committed since the previous response (omitted when none were newly committed). Absent on DELETE responses.",
+          "items": {
+            "$ref": "#/$defs/Word"
+          }
+        },
+        "speech_active": {
+          "type": "boolean",
+          "description": "Present only when endpointing_applied is true: whether live VAD currently detects speech."
+        },
+        "speech_final": {
+          "type": "boolean",
+          "description": "Present only when endpointing_applied is true: true once per utterance when trailing silence reaches endpointing_ms."
+        },
+        "trailing_silence_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Present only when endpointing_applied is true and speech has been heard: whole milliseconds of silence since speech last ended (0 while speaking)."
+        },
+        "batch_model": {
+          "type": "string",
+          "description": "Present on DELETE final only when a stop-pass model ran and its transcript was adopted."
+        },
+        "pause_pass": {
+          "$ref": "#/$defs/PausePass"
+        }
+      }
+    },
+    "DiscardResponse": {
+      "type": "object",
+      "description": "HTTP 200 JSON body returned by DELETE /v1/audio/transcriptions/stream/:session_id?discard=true.",
+      "additionalProperties": true,
+      "required": ["session_id", "discarded"],
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "discarded": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "description": "OpenAI-shaped validation error object returned on 400 stream-create body errors.",
+      "additionalProperties": true,
+      "required": ["message", "type"],
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "description": "Error JSON body returned on non-2xx responses. Routing/session errors (400 query/path, 404, 405, 413) use a plain string; create-body validation errors (400) use ErrorDetail.",
+      "additionalProperties": true,
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "oneOf": [
+            { "type": "string" },
+            { "$ref": "#/$defs/ErrorDetail" }
+          ]
+        }
+      }
+    }
+  }
+}

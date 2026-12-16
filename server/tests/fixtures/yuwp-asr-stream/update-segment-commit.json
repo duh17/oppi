@@ -1,0 +1,20 @@
+{
+  "text": "And so my fellow Americans, ask not what your country can do for you.",
+  "committed_text": "And so my fellow Americans, ask not what your country can do for you.",
+  "active_text": "",
+  "update_kind": "segment_commit",
+  "is_final": false,
+  "batch_corrected": true,
+  "words": [
+    {
+      "word": "ask",
+      "start": 2.4,
+      "end": 2.72
+    },
+    {
+      "word": "not",
+      "start": 2.72,
+      "end": 3.04
+    }
+  ]
+}

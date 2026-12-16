@@ -253,7 +253,9 @@ describe("StreamingSttProvider", () => {
     await provider.start();
     await flush();
 
-    expect(calls.some((c) => isDelete(c.url, c.method) && c.url === `${STREAM_URL}/s1`)).toBe(true);
+    expect(
+      calls.some((c) => isDelete(c.url, c.method) && c.url === `${STREAM_URL}/s1?discard=true`),
+    ).toBe(true);
     await provider.stop();
   });
 
@@ -327,17 +329,19 @@ describe("StreamingSttProvider", () => {
     });
   });
 
-  it("dispose deletes the active session", async () => {
+  it("dispose discards the active session without a final pass", async () => {
     const { fetchFn, calls } = createMockFetch([
       { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
-      { match: isDelete, response: jsonResponse({ text: "" }) },
+      { match: isDelete, response: jsonResponse({ session_id: "s1", discarded: true }) },
     ]);
 
     const provider = makeProvider(fetchFn);
     await provider.start();
     await provider.dispose();
 
-    expect(calls.some((c) => isDelete(c.url, c.method) && c.url === `${STREAM_URL}/s1`)).toBe(true);
+    expect(
+      calls.some((c) => isDelete(c.url, c.method) && c.url === `${STREAM_URL}/s1?discard=true`),
+    ).toBe(true);
   });
 
   it("dispose with no active session does not fetch", async () => {
@@ -368,7 +372,7 @@ describe("StreamingSttProvider", () => {
           },
         },
         {
-          match: (url, method) => isDelete(url, method) && url === `${STREAM_URL}/s1`,
+          match: (url, method) => isDelete(url, method) && url === `${STREAM_URL}/s1?discard=true`,
           response: () =>
             new Promise<Response>((resolve) => {
               heldDeletes.push(() => resolve(new Response("")));
@@ -399,7 +403,7 @@ describe("StreamingSttProvider", () => {
 
       expect(await provider.stop()).toEqual({ text: "next final" });
       expect(calls.filter((c) => isDelete(c.url, c.method)).map((c) => c.url)).toEqual([
-        `${STREAM_URL}/s1`,
+        `${STREAM_URL}/s1?discard=true`,
         `${STREAM_URL}/s2`,
       ]);
     });
@@ -590,7 +594,7 @@ describe("StreamingSttProvider", () => {
     await flush();
 
     expect(calls.filter((c) => isDelete(c.url, c.method)).map((c) => c.url)).toEqual([
-      `${STREAM_URL}/s1`,
+      `${STREAM_URL}/s1?discard=true`,
     ]);
     expect(calls.some((c) => isFeed(c.url, c.method))).toBe(false);
   });
@@ -816,9 +820,11 @@ describe("StreamingSttProvider", () => {
         text: "hello wor",
         incomplete: "stt_final_incomplete",
       });
-      // The hung upload was released and the upstream session is still asked to close.
+      // The hung upload was released and the upstream session is discarded without a final pass.
       expect(engine.open.size).toBe(0);
-      expect(engine.seen.filter((s) => s.startsWith("DELETE"))).toEqual(["DELETE /s1"]);
+      expect(engine.seen.filter((s) => s.startsWith("DELETE"))).toEqual([
+        "DELETE /s1?discard=true",
+      ]);
     });
 
     it("ends within 3 s with the text so far, marked incomplete, when the final hangs", async () => {

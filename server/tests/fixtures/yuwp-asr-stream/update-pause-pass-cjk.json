@@ -1,0 +1,14 @@
+{
+  "text": "我们今天去调试接口然后继续",
+  "committed_text": "我们今天去调试接口",
+  "active_text": "然后继续",
+  "update_kind": "segment_commit",
+  "is_final": false,
+  "batch_corrected": true,
+  "pause_pass": {
+    "live_text": "去测试接口",
+    "revised_text": "去调试接口",
+    "start_utf16": 4,
+    "settled_prefix_utf16": 9
+  }
+}

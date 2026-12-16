@@ -1,0 +1,10 @@
+{
+  "text": "Ask what you can do for your country.",
+  "committed_text": "Ask what you can do for your country.",
+  "active_text": "",
+  "update_kind": "partial",
+  "is_final": false,
+  "speech_active": false,
+  "speech_final": true,
+  "trailing_silence_ms": 720
+}

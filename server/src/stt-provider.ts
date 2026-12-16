@@ -147,6 +147,7 @@ export class SttSessionCreateError extends Error {
  *   POST   {endpoint}/v1/audio/transcriptions/stream       → create session
  *   POST   {endpoint}/v1/audio/transcriptions/stream/:id   → feed audio chunk
  *   DELETE  {endpoint}/v1/audio/transcriptions/stream/:id   → stop, get final text
+ *   DELETE  {endpoint}/v1/audio/transcriptions/stream/:id?discard=true → abandon without final pass
  *
  * Uses encoder window caching + decoder KV reuse for O(1) per-chunk latency.
  * Compatible with any streaming STT endpoint that implements the session API.
@@ -556,10 +557,10 @@ export class StreamingSttProvider implements SttProvider {
     return `${this.endpoint}/v1/audio/transcriptions/stream`;
   }
 
-  /** DELETE a session. Best-effort, logs errors. */
+  /** DELETE a session without a final pass (`?discard=true`). Best-effort, logs errors. */
   private async deleteSession(id: string): Promise<void> {
     try {
-      await this.fetchFn(`${this.basePath}/${id}`, {
+      await this.fetchFn(`${this.basePath}/${id}?discard=true`, {
         method: "DELETE",
         signal: AbortSignal.timeout(5_000),
       });

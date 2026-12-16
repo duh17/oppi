@@ -1,0 +1,12 @@
+{
+  "model": "qwen3-asr-0.6b",
+  "stream_config": {
+    "contextual_strings": [
+      "Yuwp",
+      "Qwen3-ASR",
+      "file name.swift"
+    ],
+    "endpointing_ms": 700,
+    "default_hints": false
+  }
+}
