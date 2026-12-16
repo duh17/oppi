@@ -15,6 +15,9 @@ import { networkInterfaces } from "node:os";
 import type { Duplex } from "node:stream";
 
 import { createLogger } from "./logger.js";
+import { allowsTrustedPrivateHttpBind } from "./proxy-config.js";
+import { isLoopbackHostname } from "./request-trust.js";
+import { tlsSchemeForConfig } from "./tls.js";
 import type { ServerConfig } from "./types.js";
 
 export type TransportServer = HttpServer | HttpsServer;
@@ -29,6 +32,82 @@ export function listenerHostLabel(config: Pick<ServerConfig, "host">): string {
   return config.host ?? "loopback and Tailscale addresses";
 }
 
+export function normalizeBindHost(host: string): string {
+  const trimmed = host.trim().toLowerCase();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export function isWildcardBindHost(host: string): boolean {
+  return host === "0.0.0.0" || host === "::";
+}
+
+/**
+ * Startup-only warnings for insecure server bind + transport posture.
+ *
+ * These warnings are advisory. Startup validation separately blocks unsafe
+ * non-loopback HTTP unless the operator explicitly opts into that posture.
+ */
+function allowInsecureNetworkHttp(config: ServerConfig): boolean {
+  return config.tls?.mode === "disabled" && config.tls.allowInsecureNetworkHttp === true;
+}
+
+/** An unset host adds the Tailscale addresses, so it is checked like any network bind. */
+export function bindsLoopbackOnly(config: ServerConfig): boolean {
+  return config.host !== undefined && isLoopbackHostname(normalizeBindHost(config.host));
+}
+
+export function validateStartupSecurityConfig(config: ServerConfig): string | null {
+  const loopbackOnly = bindsLoopbackOnly(config);
+  const bindLabel = listenerHostLabel(config);
+
+  if (!loopbackOnly && !config.token) {
+    return `Cannot bind to ${bindLabel} without a token configured. Set token in config or use --host 127.0.0.1`;
+  }
+
+  if (
+    !loopbackOnly &&
+    tlsSchemeForConfig(config) === "http" &&
+    !allowInsecureNetworkHttp(config) &&
+    !allowsTrustedPrivateHttpBind(config)
+  ) {
+    return `Cannot bind to ${bindLabel} with TLS disabled. Use tls.mode=self-signed|tailscale|manual, bind to 127.0.0.1, set publicUrl plus proxy.trustedPeers, or explicitly set tls.allowInsecureNetworkHttp=true.`;
+  }
+
+  return null;
+}
+
+export function formatStartupSecurityWarnings(config: ServerConfig): string[] {
+  const warnings: string[] = [];
+  const loopbackOnly = bindsLoopbackOnly(config);
+  const bindLabel = listenerHostLabel(config);
+
+  if (config.host !== undefined && isWildcardBindHost(normalizeBindHost(config.host))) {
+    warnings.push(
+      `host=${config.host} listens on all interfaces; ensure access is constrained by firewall rules.`,
+    );
+  }
+
+  if (!loopbackOnly && tlsSchemeForConfig(config) === "http") {
+    if (allowsTrustedPrivateHttpBind(config)) {
+      warnings.push(
+        `TLS is disabled while binding to ${bindLabel}; trusted-proxy HTTP is in effect (publicUrl + proxy.trustedPeers). Traffic between Oppi and the proxy is unencrypted.`,
+      );
+    } else {
+      const suffix = allowInsecureNetworkHttp(config)
+        ? " tls.allowInsecureNetworkHttp=true permits this insecure network bind."
+        : " Startup will refuse this unless tls.allowInsecureNetworkHttp=true is set.";
+      warnings.push(
+        `TLS is disabled while binding to ${bindLabel}; traffic is unencrypted.${suffix}`,
+      );
+    }
+  }
+
+  return warnings;
+}
+
 /**
  * Whether an interface of this machine has the address now. Asked before binding because
  * the bind error cannot tell: Bun reports every failed listen as EADDRINUSE.
@@ -39,8 +118,8 @@ function addressIsLocal(address: string): boolean {
   );
 }
 
-function closeServer(server: TransportServer): Promise<void> {
-  if (!server.listening) return Promise.resolve();
+export function closeListeningServer(server: TransportServer | undefined): Promise<void> {
+  if (!server?.listening) return Promise.resolve();
   server.closeIdleConnections?.();
   return new Promise((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
@@ -98,7 +177,7 @@ export class NetworkListeners {
     this.closed = true;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    const results = await Promise.allSettled([...this.servers.values()].map(closeServer));
+    const results = await Promise.allSettled([...this.servers.values()].map(closeListeningServer));
     const failure = results.find(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
@@ -118,7 +197,7 @@ export class NetworkListeners {
     });
     if (this.closed) {
       // stop() ran while this bind was in flight (a Tailscale retry).
-      await closeServer(server);
+      await closeListeningServer(server);
       return;
     }
     this.servers.set(address, server);

@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Storage } from "../src/storage.js";
-import { Server, validateStartupSecurityConfig } from "../src/server.js";
+import { validateStartupSecurityConfig } from "../src/network-listeners.js";
+import { Server } from "../src/server.js";
 
 describe("startup security validation", () => {
   it("fails non-loopback bind when token is missing", () => {

@@ -11,7 +11,6 @@ import { type Socket } from "node:net";
 import { type Duplex } from "node:stream";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { resolveExecutableOnPath } from "./host-env.js";
@@ -104,28 +103,27 @@ import { ServerDrain } from "./server-drain.js";
 
 import { PushSender } from "./push/push-sender.js";
 
-import type { Session, Workspace, ServerMessage, ClientMessage, ServerConfig } from "./types.js";
+import type { Session, Workspace, ServerMessage, ClientMessage } from "./types.js";
 import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { registerE2EFauxProvider } from "./e2e-faux-provider.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
 import { applySetting, onSettingApplied, readConfigSetting } from "./settings/config-settings.js";
+import { BonjourAdvertisement } from "./bonjour-dns-sd.js";
 import {
-  BonjourAdvertiser,
-  buildBonjourServiceName,
-  buildBonjourTxtRecord,
-  isBonjourEnabled,
-  OPPI_BONJOUR_SERVICE_TYPE,
-} from "./bonjour-advertiser.js";
-import { DnsSdBonjourPublisher, isDnsSdAvailable } from "./bonjour-dns-sd.js";
-import {
-  readCertificateFingerprint,
   TailscaleRemoteUnavailableError,
   tlsSchemeForConfig,
   type ResolvedTlsConfig,
 } from "./tls.js";
 import { prepareTlsForServerOffMainThread } from "./tls-preparation.js";
-import { listenerHostLabel, NetworkListeners, type TransportServer } from "./network-listeners.js";
+import {
+  bindsLoopbackOnly,
+  closeListeningServer,
+  formatStartupSecurityWarnings,
+  NetworkListeners,
+  validateStartupSecurityConfig,
+  type TransportServer,
+} from "./network-listeners.js";
 import { tailscaleSelfAddresses } from "./tailscale-whois.js";
 import {
   listenOnLocalApiSocket,
@@ -133,10 +131,9 @@ import {
   type LocalApiSocketBinding,
 } from "./local-api-socket.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "./request-principal.js";
-import { allowsTrustedPrivateHttpBind, trustConfigFromServerConfig } from "./proxy-config.js";
+import { trustConfigFromServerConfig } from "./proxy-config.js";
 import {
   isAllowedRequestOrigin,
-  isLoopbackHostname,
   markLocalRequest,
   parseHttpRequestTarget,
 } from "./request-trust.js";
@@ -189,11 +186,7 @@ import {
 import { serveSessionStreamsToPlugins, SessionStreams } from "./live-streams/session-streams.js";
 import { PinsService, pinsHost, servePinsToPlugins } from "./pins-service.js";
 import { ProviderQuotaService } from "./provider-quota/service.js";
-import {
-  garbageCollectUploadStore,
-  resolveUploadStoreConfig,
-  type UploadStoreConfigResolved,
-} from "./uploads/local-upload-store.js";
+import { UploadGcLoop } from "./uploads/upload-gc-loop.js";
 
 const WS_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 const WS_CLOSE_GOING_AWAY = 1001;
@@ -206,18 +199,8 @@ const LIVE_ACTIVITY_REVOKE_END_MS = 3_000;
 const RESTART_RESUME_DRAIN_MS = 10_000;
 /** Longest shutdown waits for a model catalog refresh and Pi's credential writes to finish. */
 const MODEL_WRITES_DRAIN_MS = 10_000;
-const MIN_UPLOAD_GC_INTERVAL_MS = 5 * 60 * 1000;
-const MAX_UPLOAD_GC_INTERVAL_MS = 60 * 60 * 1000;
 
 const log = createLogger({ base: { component: "server" } });
-
-function closeListeningServer(server: TransportServer | undefined): Promise<void> {
-  if (!server?.listening) return Promise.resolve();
-  server.closeIdleConnections?.();
-  return new Promise((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
-}
 
 function writeUpgradeErrorResponse(
   socket: Duplex,
@@ -227,117 +210,6 @@ function writeUpgradeErrorResponse(
   const lines = [statusLine, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), "", ""];
   socket.write(lines.join("\r\n"));
   socket.destroy();
-}
-
-function normalizeBindHost(host: string): string {
-  const trimmed = host.trim().toLowerCase();
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function isWildcardBindHost(host: string): boolean {
-  return host === "0.0.0.0" || host === "::";
-}
-
-function isIPv4Address(host: string): boolean {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-}
-
-function firstLanIPv4Address(
-  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
-): string | null {
-  for (const entries of Object.values(interfaces)) {
-    if (!entries) continue;
-    for (const entry of entries) {
-      if (entry.family !== "IPv4") continue;
-      if (entry.internal) continue;
-      if (entry.address.startsWith("169.254.")) continue;
-      return entry.address;
-    }
-  }
-  return null;
-}
-
-export function resolveBonjourLanHost(
-  bindHost: string,
-  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
-): string | null {
-  const normalizedHost = normalizeBindHost(bindHost);
-  if (!normalizedHost || isLoopbackHostname(normalizedHost)) {
-    return null;
-  }
-
-  if (!isWildcardBindHost(normalizedHost) && isIPv4Address(normalizedHost)) {
-    return normalizedHost;
-  }
-
-  return firstLanIPv4Address(interfaces);
-}
-
-/**
- * Startup-only warnings for insecure server bind + transport posture.
- *
- * These warnings are advisory. Startup validation separately blocks unsafe
- * non-loopback HTTP unless the operator explicitly opts into that posture.
- */
-function allowInsecureNetworkHttp(config: ServerConfig): boolean {
-  return config.tls?.mode === "disabled" && config.tls.allowInsecureNetworkHttp === true;
-}
-
-/** An unset host adds the Tailscale addresses, so it is checked like any network bind. */
-function bindsLoopbackOnly(config: ServerConfig): boolean {
-  return config.host !== undefined && isLoopbackHostname(normalizeBindHost(config.host));
-}
-
-export function validateStartupSecurityConfig(config: ServerConfig): string | null {
-  const loopbackOnly = bindsLoopbackOnly(config);
-  const bindLabel = listenerHostLabel(config);
-
-  if (!loopbackOnly && !config.token) {
-    return `Cannot bind to ${bindLabel} without a token configured. Set token in config or use --host 127.0.0.1`;
-  }
-
-  if (
-    !loopbackOnly &&
-    tlsSchemeForConfig(config) === "http" &&
-    !allowInsecureNetworkHttp(config) &&
-    !allowsTrustedPrivateHttpBind(config)
-  ) {
-    return `Cannot bind to ${bindLabel} with TLS disabled. Use tls.mode=self-signed|tailscale|manual, bind to 127.0.0.1, set publicUrl plus proxy.trustedPeers, or explicitly set tls.allowInsecureNetworkHttp=true.`;
-  }
-
-  return null;
-}
-
-export function formatStartupSecurityWarnings(config: ServerConfig): string[] {
-  const warnings: string[] = [];
-  const loopbackOnly = bindsLoopbackOnly(config);
-  const bindLabel = listenerHostLabel(config);
-
-  if (config.host !== undefined && isWildcardBindHost(normalizeBindHost(config.host))) {
-    warnings.push(
-      `host=${config.host} listens on all interfaces; ensure access is constrained by firewall rules.`,
-    );
-  }
-
-  if (!loopbackOnly && tlsSchemeForConfig(config) === "http") {
-    if (allowsTrustedPrivateHttpBind(config)) {
-      warnings.push(
-        `TLS is disabled while binding to ${bindLabel}; trusted-proxy HTTP is in effect (publicUrl + proxy.trustedPeers). Traffic between Oppi and the proxy is unencrypted.`,
-      );
-    } else {
-      const suffix = allowInsecureNetworkHttp(config)
-        ? " tls.allowInsecureNetworkHttp=true permits this insecure network bind."
-        : " Startup will refuse this unless tls.allowInsecureNetworkHttp=true is set.";
-      warnings.push(
-        `TLS is disabled while binding to ${bindLabel}; traffic is unencrypted.${suffix}`,
-      );
-    }
-  }
-
-  return warnings;
 }
 
 function optionalPiCliVersion(detected: string): string | undefined {
@@ -451,7 +323,7 @@ export class Server {
   private readonly identityFingerprint: string;
   /** Base64url raw Ed25519 identity public key; signs push envelopes. */
   private readonly identityPublicKey: string;
-  private bonjourAdvertiser: BonjourAdvertiser | null = null;
+  private readonly bonjourAdvertisement = new BonjourAdvertisement();
   private modelRuntime!: ModelRuntime;
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
@@ -528,9 +400,7 @@ export class Server {
   private readonly hostFacilities = new HostFacilityReader();
   // Dictation pipeline source for ASR streams; set at boot only when dictation is enabled.
   private dictationConfig: DictationConfig | undefined;
-  private uploadGcTimer: ReturnType<typeof setInterval> | null = null;
-  /** The upload GC pass in flight; stop() waits for it so nothing writes after stop(). */
-  private uploadGcInFlight: Promise<void> | undefined;
+  private readonly uploadGc = new UploadGcLoop(() => this.storage.getConfig());
   private scheduleRunner!: AgentScheduleRunner;
   /** Drain-then-restart (server-drain.ts) and delivery of the input it held. */
   private readonly drain: ServerDrain;
@@ -1270,7 +1140,12 @@ export class Server {
     const finishStartup = async (): Promise<void> => {
       if (this.remoteAvailable) {
         try {
-          this.startBonjourAdvertisement();
+          this.bonjourAdvertisement.start({
+            host: this.storage.getConfig().host,
+            port: this.port,
+            identityFingerprint: this.identityFingerprint,
+            transportCertPath: this.transportCertPath,
+          });
         } catch (err: unknown) {
           log.warn("bonjour.advertisement_disabled", { error: safeErrorMessage(err) });
         }
@@ -1283,7 +1158,7 @@ export class Server {
         this.resourceSampler.start();
       }
       this.opsMetrics.start();
-      this.startUploadGcLoop();
+      this.uploadGc.start();
       this.scheduleRunner.start();
       this.liveActivityNotifier.start();
       void this.liveStreams.sync();
@@ -1410,7 +1285,7 @@ export class Server {
 
   async stop(): Promise<void> {
     this.drain.dispose();
-    this.stopUploadGcLoop();
+    this.uploadGc.stop();
     this.voiceCallController.dispose();
     this.pairing.dispose();
     this.renderPreview.dispose();
@@ -1430,7 +1305,7 @@ export class Server {
     this.sessionStreams.close();
     this.opsMetrics.stop();
     this.resourceSampler.stop();
-    this.stopBonjourAdvertisement();
+    this.bonjourAdvertisement.stop();
     this.skillRegistry.stopWatching();
 
     let shutdownError: unknown;
@@ -1471,7 +1346,7 @@ export class Server {
       // stopped Server alive after an update restore replaces it. The cleanup and the
       // GC wait come before mcp.dispose(), whose rejection would skip them.
       this.sockets.clearAccessDeadlines();
-      await this.uploadGcInFlight;
+      await this.uploadGc.drain();
       await this.extensionProviderCatalog?.dispose();
       await this.settleModelWrites();
       await this.mcp?.dispose();
@@ -1514,128 +1389,6 @@ export class Server {
   private releaseLocalApiBinding(): void {
     this.localApiBinding?.release();
     this.localApiBinding = undefined;
-  }
-
-  private uploadGcIntervalMs(config: UploadStoreConfigResolved): number {
-    const ttlFloor = Math.min(config.unusedTtlMs, config.retainedTtlMs);
-    return Math.max(
-      MIN_UPLOAD_GC_INTERVAL_MS,
-      Math.min(MAX_UPLOAD_GC_INTERVAL_MS, Math.max(1, Math.floor(ttlFloor / 2))),
-    );
-  }
-
-  private startUploadGcLoop(): void {
-    const config = resolveUploadStoreConfig(this.storage.getConfig());
-    const pass = async (): Promise<void> => {
-      try {
-        const result = await garbageCollectUploadStore(
-          resolveUploadStoreConfig(this.storage.getConfig()),
-        );
-        if (result.removedRecords || result.removedTmpFiles || result.removedBlobs) {
-          log.info("upload_store.gc.completed", {
-            removedRecords: result.removedRecords,
-            removedTmpFiles: result.removedTmpFiles,
-            removedBlobs: result.removedBlobs,
-          });
-        }
-      } catch (err: unknown) {
-        log.warn("upload_store.gc.failed", {
-          error: safeErrorMessage(err),
-        });
-      }
-    };
-    // One pass at a time, tracked: a pass creates the store's directories, so one that
-    // outlived stop() would write into a data directory the owner is already removing.
-    const run = (): void => {
-      if (this.uploadGcInFlight) return;
-      const inFlight = pass().finally(() => {
-        if (this.uploadGcInFlight === inFlight) this.uploadGcInFlight = undefined;
-      });
-      this.uploadGcInFlight = inFlight;
-    };
-
-    run();
-    this.uploadGcTimer = setInterval(run, this.uploadGcIntervalMs(config));
-    this.uploadGcTimer.unref?.();
-  }
-
-  private stopUploadGcLoop(): void {
-    if (!this.uploadGcTimer) {
-      return;
-    }
-    clearInterval(this.uploadGcTimer);
-    this.uploadGcTimer = null;
-  }
-
-  private startBonjourAdvertisement(): void {
-    if (!isBonjourEnabled()) {
-      return;
-    }
-
-    if (!isDnsSdAvailable()) {
-      log.warn("bonjour.skipped", {
-        reason: "dns_sd_unavailable",
-      });
-      return;
-    }
-
-    const config = this.storage.getConfig();
-    // Bonjour advertises a local-network address, which only an explicit host serves.
-    if (config.host === undefined) {
-      log.info("bonjour.skipped", { reason: "no_lan_listener" });
-      return;
-    }
-    const normalizedBindHost = normalizeBindHost(config.host);
-    if (isLoopbackHostname(normalizedBindHost)) {
-      log.warn("bonjour.skipped", {
-        reason: "loopback_bind_host",
-        host: config.host,
-      });
-      return;
-    }
-
-    const lanHost = resolveBonjourLanHost(config.host);
-    if (!lanHost) {
-      log.warn("bonjour.skipped", {
-        reason: "no_lan_ipv4",
-      });
-      return;
-    }
-
-    const serviceName = buildBonjourServiceName(this.identityFingerprint);
-
-    const tlsCertFingerprint = this.transportCertPath
-      ? readCertificateFingerprint(this.transportCertPath)
-      : undefined;
-
-    const txt = buildBonjourTxtRecord({
-      serverFingerprint: this.identityFingerprint,
-      tlsCertFingerprint,
-      lanHost,
-      port: this.port,
-    });
-
-    if (!this.bonjourAdvertiser) {
-      this.bonjourAdvertiser = new BonjourAdvertiser(new DnsSdBonjourPublisher());
-    }
-
-    this.bonjourAdvertiser.start({
-      serviceType: OPPI_BONJOUR_SERVICE_TYPE,
-      serviceName,
-      port: this.port,
-      txt,
-    });
-
-    log.info("bonjour.advertising", {
-      serviceName,
-      host: lanHost,
-      port: this.port,
-    });
-  }
-
-  private stopBonjourAdvertisement(): void {
-    this.bonjourAdvertiser?.stop();
-    this.bonjourAdvertiser = null;
   }
 
   // ─── Restart Resume ───

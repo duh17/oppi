@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Storage } from "../src/storage.js";
-import { formatStartupSecurityWarnings } from "../src/server.js";
+import { formatStartupSecurityWarnings } from "../src/network-listeners.js";
 
 describe("startup security warnings", () => {
   it("warns only when host is explicitly set to every interface", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveBonjourLanHost } from "../src/server.js";
+import { resolveBonjourLanHost } from "../src/bonjour-dns-sd.js";
 
 type NetworkInterfaces = NodeJS.Dict<import("node:os").NetworkInterfaceInfo[]>;
 
