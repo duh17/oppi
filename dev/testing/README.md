@@ -39,7 +39,7 @@
 - The Node suite (`npm test`) is not a push lane; the release gates (`server-coverage`, `server-tests`) run it in full.
 - The Apple lane builds `-scheme Oppi` when UI or E2E code changed (or `OPPI_PRE_PUSH_UI_LANES=1`), else `OppiUnitTests`; the unit shards reuse that build.
 - Gates export `OPPI_SIM_POOL_GATE=1`: a sim-pool call that finds every slot busy queues up to 30 minutes instead of failing after 60 s (an explicit `OPPI_SIM_POOL_WAIT` wins).
-- A run whose Swift Testing summary says it failed never passes, even when xcodebuild exits 0 (sim-pool exits 65; see `«unknown»` below).
+- A run whose Swift Testing summary failed, or whose test runner crashed or restarted, never passes even on xcodebuild exit 0 (sim-pool exits 65; see `«unknown»` below).
 
 ## Heavy-job slots
 

@@ -1414,25 +1414,48 @@ export type TestCompletion = {
  * prelude; an XCTest-only bundle (UI/E2E lanes) must print exactly one
  * top-level suite result with at least one test, and nothing test-related after it.
  */
+function isParallelTesting(argv: string[]): boolean {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "-parallel-testing-enabled") {
+      if (argv[i + 1] !== "NO") return true;
+    } else if (arg.startsWith("-parallel-testing-enabled=")) {
+      if (arg.slice("-parallel-testing-enabled=".length) !== "NO") return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `argv` is a known-serial, non-repeating test run of this repository's `Oppi` or
+ * `OppiUnitTests` scheme (both keep every test bundle `parallelizable = NO`).
+ */
+export function isKnownSerialTestRun(argv: string[]): boolean {
+  const project = extractFlagValue("-project", argv);
+  const scheme = extractFlagValue("-scheme", argv);
+  return (
+    (project == null || resolve(project) === resolve("Oppi.xcodeproj")) &&
+    (scheme === "Oppi" || scheme === "OppiUnitTests") &&
+    argv.some((arg) => arg === "test" || arg === "test-without-building") &&
+    !argv.some((arg) =>
+      /^(?:-test-iterations|-retry-tests-on-failure|-run-tests-until-failure|-test-repetition-relaunch-enabled|-testPlan|-xctestrun|-testProductsPath|-workspace)(?:=|$)/.test(
+        arg,
+      ),
+    ) &&
+    !isParallelTesting(argv)
+  );
+}
+
 export function finishedTests(argv: string[], rawLog: string): TestCompletion | undefined {
   const logText = untangledRunLines(rawLog);
-  const project = extractFlagValue("-project", argv);
-  if (
-    (project != null && resolve(project) !== resolve("Oppi.xcodeproj")) ||
-    !argv.some((arg) => arg === "test" || arg === "test-without-building") ||
-    argv.some((arg) => /^(?:-test-iterations|-retry-tests-on-failure|-run-tests-until-failure|-test-repetition-relaunch-enabled|-testPlan|-xctestrun|-testProductsPath|-workspace)(?:=|$)/.test(arg)) ||
-    (argv.some((arg) => arg.startsWith("-parallel-testing-enabled=") || arg === "-parallel-testing-enabled") &&
-      extractFlagValue("-parallel-testing-enabled", argv) !== "NO")
-  ) {
+  if (!isKnownSerialTestRun(argv)) {
     return undefined;
   }
   if (extractFlagValue("-scheme", argv) === "OppiUnitTests" && onlyTestingTargetsAre("OppiTests", argv)) {
     return finishedSwiftTesting(logText);
   }
-  // Only these two schemes keep every test bundle parallelizable = NO.
-  const scheme = extractFlagValue("-scheme", argv);
   const bundles = new Set(argv.filter((arg) => arg.startsWith("-only-testing:")).map((arg) => arg.slice(14).split("/")[0]));
-  if ((scheme !== "Oppi" && scheme !== "OppiUnitTests") || bundles.size !== 1 || /^◇ Test run started\./m.test(logText)) {
+  if (bundles.size !== 1 || /^◇ Test run started\./m.test(logText)) {
     return undefined;
   }
   return finishedXCTest(logText);
@@ -1453,7 +1476,7 @@ function finishedXCTest(logText: string): TestCompletion | undefined {
     /^Test (?:Suite|Case) /m.test(after) ||
     extractCompilerLinkerErrors(logText).length > 0 ||
     (outcome === "passed") !== (failures === 0) ||
-    (outcome === "passed" && /^Testing failed:|^\*\* TEST FAILED \*\*/m.test(logText))
+    (outcome === "passed" && (/^Testing failed:|^\*\* TEST FAILED \*\*/m.test(logText) || testRunnerCrashesInLog(logText, { knownSerial: true }).length > 0))
   ) {
     return undefined;
   }
@@ -1474,7 +1497,7 @@ function finishedSwiftTesting(logText: string): TestCompletion | undefined {
     !/^Test Suite '(?:All tests|Selected tests)' passed at .+\r?\n[ \t]+Executed [0-9]+ tests?, with 0 failures \(0 unexpected\) in .+ seconds\r?$/m.test(prelude) ||
     /^Test Suite .+ failed at /m.test(logText) ||
     extractCompilerLinkerErrors(logText).length > 0 ||
-    (end[4] === "passed" && /^Testing failed:|^\*\* TEST FAILED \*\*/m.test(logText)) ||
+    (end[4] === "passed" && (/^Testing failed:|^\*\* TEST FAILED \*\*/m.test(logText) || testRunnerCrashesInLog(logText, { knownSerial: true }).length > 0)) ||
     /^[◇✔✘] (?:Test |Suite )/m.test(logText.slice(end.index! + end[0].length))
   ) {
     return undefined;
@@ -1488,19 +1511,176 @@ function finishedSwiftTesting(logText: string): TestCompletion | undefined {
   return { outcome, tests: Number(end[2]), suites: Number(end[3]), issues, summary: end[0].trim() };
 }
 
+export type TestRunnerCrash = {
+  /** The xcodebuild / XCTest / Swift Testing line showing the crash or restart. */
+  line: string;
+  /** The test named by the crash line or still in flight when the runner died, if any. */
+  test?: string;
+};
+
+const MAX_IN_FLIGHT_TESTS = 5;
+
+function describeInFlightTests(openTests: string[], lastCaseByTest: Map<string, string>): string | undefined {
+  if (openTests.length === 0) return undefined;
+  const shown = openTests.slice(-MAX_IN_FLIGHT_TESTS).map((name) => {
+    const args = lastCaseByTest.get(name);
+    return args ? `${name} (${args})` : name;
+  });
+  const extra = openTests.length > MAX_IN_FLIGHT_TESTS ? ` (+${openTests.length - MAX_IN_FLIGHT_TESTS} more)` : "";
+  return `${shown.join(", ")}${extra}`;
+}
+
+export function formatTestRunnerCrash(crash: TestRunnerCrash): string {
+  if (!crash.test || crash.line.includes(crash.test)) return crash.line;
+  return `${crash.line} (crashed test: ${crash.test})`;
+}
+
 /**
- * The Swift Testing run summary that reports the run failed, with the line that says so, or
- * undefined when the log has none. Counts and every other verdict come from the xcresult; this line
- * is read beside it because it can only fail a run, and the xcresult misses what it reports.
+ * Untangle only Swift Testing run-closing lines glued behind an unfinished stderr chunk; never
+ * split mid-line `◇ Test run started.` text (for example inside an os_log message) onto its own line.
+ */
+function untangleRunClosingLines(log: string): string {
+  return log.replace(/([^\n\u200b])(\u200b*[✔✘] Test run with )/g, "$1\n$2");
+}
+
+function parseSwiftCaseStart(line: string, openTests: string[]): { args: string; testName: string } | undefined {
+  const prefix = /^\u200b*◇ Test case passing [0-9]+ arguments? (.+) started\.$/.exec(line);
+  if (!prefix) return undefined;
+  const body = prefix[1];
+  for (let i = openTests.length - 1; i >= 0; i -= 1) {
+    const suffix = ` to ${openTests[i]}`;
+    if (body.endsWith(suffix) && body.length > suffix.length) {
+      return { args: body.slice(0, -suffix.length), testName: openTests[i] };
+    }
+  }
+  const fallback = /^(.+) to ("(?:[^"\\]|\\.)+"|\S+)$/.exec(body);
+  return fallback ? { args: fallback[1], testName: fallback[2] } : undefined;
+}
+
+/**
+ * Test-runner crashes and restarts reported in an xcodebuild test log, naming the crashed test
+ * when the crash line or the in-flight test before it names one.
  *
- * xcodebuild's exit status follows the test plan, so a run that records an issue after its test
- * returned (a request or detached task that outlived the test) fails its summary while every test
- * case passed and xcodebuild exits 0. Xcode 27.1's xcresult records that run as Passed with no failed
- * test ("No test reporter for test ..." in the log). Sim-pool never reports such a run as a pass.
+ * Xcode 27.1 can restart the test host after a trap (for example an Int overflow in a parameterized
+ * Swift Testing case), run the remaining tests, record xcresult Passed, and exit 0; the only trace
+ * of the crash is the restart line (or, on a known-serial run, an unclosed Swift Testing run before
+ * a new launch) in the pool log. Only anchored xcodebuild/XCTest/Swift Testing lines match so app
+ * logs and test names that mention a crash never trigger a false failure.
+ */
+export function testRunnerCrashesInLog(logText: string, options?: { knownSerial?: boolean }): TestRunnerCrash[] {
+  const lines = untangleRunClosingLines(logText).split("\n").map((line) => line.replace(/\r$/, ""));
+  const crashes: TestRunnerCrash[] = [];
+  const openTests: string[] = [];
+  const lastCaseByTest = new Map<string, string>();
+  let swiftTestingRunOpen = false;
+  let crashInCurrentLaunch = false;
+
+  const removeOpenTest = (name: string) => {
+    const index = openTests.indexOf(name);
+    if (index >= 0) openTests.splice(index, 1);
+    lastCaseByTest.delete(name);
+  };
+  const resetLaunch = () => {
+    openTests.length = 0;
+    lastCaseByTest.clear();
+    crashInCurrentLaunch = false;
+  };
+  const recordCrash = (line: string, namedTest?: string) => {
+    const test = namedTest?.trim() || describeInFlightTests(openTests, lastCaseByTest);
+    crashes.push(test ? { line: line.trim(), test } : { line: line.trim() });
+    crashInCurrentLaunch = true;
+  };
+
+  for (const line of lines) {
+    if (/^\u200b*◇ Test run started\.$/.test(line)) {
+      if (swiftTestingRunOpen && !crashInCurrentLaunch && options?.knownSerial) {
+        recordCrash("Test runner restarted mid-run (previous Swift Testing run never finished)");
+      }
+      resetLaunch();
+      swiftTestingRunOpen = true;
+      continue;
+    }
+    if (/^\u200b*[✔✘] Test run with [0-9]+ tests? in [0-9]+ suites? (?:passed|failed) after [0-9]/.test(line)) {
+      swiftTestingRunOpen = false;
+      openTests.length = 0;
+      lastCaseByTest.clear();
+      continue;
+    }
+    const swiftCaseStart = parseSwiftCaseStart(line, openTests);
+    if (swiftCaseStart) {
+      const { testName, args } = swiftCaseStart;
+      if (!openTests.includes(testName)) openTests.push(testName);
+      lastCaseByTest.set(testName, args);
+      continue;
+    }
+    const swiftTestStart = /^\u200b*◇ Test (.+) started\.$/.exec(line);
+    if (swiftTestStart) {
+      if (!openTests.includes(swiftTestStart[1])) openTests.push(swiftTestStart[1]);
+      continue;
+    }
+    const swiftTestEnd = /^\u200b*[✔✘] Test (.+?)(?: with [0-9]+ test cases?)? (?:passed|failed) after [0-9]/.exec(line);
+    if (swiftTestEnd) {
+      removeOpenTest(swiftTestEnd[1]);
+      continue;
+    }
+    const xcTestStart = /^Test Case '([^']+)' started\.$/.exec(line);
+    if (xcTestStart) {
+      if (!openTests.includes(xcTestStart[1])) openTests.push(xcTestStart[1]);
+      continue;
+    }
+    const xcTestEnd = /^Test Case '([^']+)' (?:passed|failed|skipped) /.exec(line);
+    if (xcTestEnd) {
+      removeOpenTest(xcTestEnd[1]);
+      continue;
+    }
+
+    const restart = /^Restarting after unexpected exit, crash, or test timeout(?: in (.+?))?(?:;.*|\.)?$/.exec(line);
+    if (restart) {
+      recordCrash(line, restart[1]);
+      openTests.length = 0;
+      lastCaseByTest.clear();
+      swiftTestingRunOpen = false;
+      continue;
+    }
+    const signalWithLocation = /^[^:]+:[0-9]+(?::[0-9]+)?: error: ([^\n]+?) : Test crashed with signal [A-Za-z0-9_]+\b.*$/.exec(line);
+    if (signalWithLocation) {
+      recordCrash(line, signalWithLocation[1]);
+      continue;
+    }
+    if (/^\t?Test crashed with signal [A-Za-z0-9_]+\b.*$/.test(line)) {
+      recordCrash(line);
+      continue;
+    }
+    if (/^\t?The test runner (?:crashed\b|exited with code -?[0-9]+\b).*$/.test(line)) {
+      recordCrash(line);
+      continue;
+    }
+  }
+  return crashes;
+}
+
+/**
+ * The log verdicts kept beside the xcresult — they can only fail an exit-0 run, never pass one.
+ *
+ * Counts and every other verdict come from the xcresult, but Xcode 27.1's xcresult and exit status
+ * miss two real failures:
+ * 1. A Swift Testing run that records an issue after its test returned (a request or detached task
+ *    that outlived the test) fails its summary while every test case passed, xcresult says Passed,
+ *    and xcodebuild exits 0 ("No test reporter for test ..." in the log).
+ * 2. A test-runner crash or restart mid-run (e.g. a trap in a parameterized Swift Testing case),
+ *    after which xcodebuild restarts the host, runs the remaining tests, records xcresult Passed,
+ *    and exits 0.
+ * Sim-pool never reports either run as a pass.
  */
 export function failedSwiftTestingRun(logText: string): string | undefined {
   return [...untangledRunLines(logText).matchAll(/^✘ Test run with [1-9][0-9]* tests? in [1-9][0-9]* suites? failed after [0-9]+(?:\.[0-9]+)? seconds(?: with [1-9][0-9]* issues?)?\.\r?$/gm)]
     .at(-1)?.[0].trim();
+}
+
+export function failedTestRunFromLog(logText: string, options?: { knownSerial?: boolean }): string | undefined {
+  const crash = testRunnerCrashesInLog(logText, options)[0];
+  if (crash) return formatTestRunnerCrash(crash);
+  return failedSwiftTestingRun(logText);
 }
 
 /**
@@ -1598,7 +1778,7 @@ const ISSUE_MESSAGE_MAX_CHARS = 400;
  * helpers like TestURLProtocol put the URL and owner only there. Each issue is one entry: its first
  * line plus its leading `↳` lines, each capped, so a runaway message cannot flood the summary.
  */
-export function logTestFailureLines(logText: string): string[] {
+export function logTestFailureLines(logText: string, options?: { knownSerial?: boolean }): string[] {
   const lines = logText.split("\n").map((line) => line.replace(/\r$/, ""));
   const kept = new Set<string>();
   const clip = (text: string) => {
@@ -1617,6 +1797,9 @@ export function logTestFailureLines(logText: string): string[] {
     } else if (/failed\b.*-\[|Test Case .* failed|error:.*assert|#expect.* failed|Issue recorded|Expectation failed/.test(line)) {
       kept.add(line);
     }
+  }
+  for (const crash of testRunnerCrashesInLog(logText, options)) {
+    kept.add(formatTestRunnerCrash(crash));
   }
   return [...kept];
 }
@@ -1644,6 +1827,8 @@ function printSummary(input: {
   hostCrash?: string;
   /** Hang never reached Resolve Package Graph; erase-retry skipped. */
   stalledBeforeProjectOpen?: boolean;
+  /** Whether the test command was a known-serial Oppi run (for log crash extraction). */
+  knownSerial?: boolean;
 }): void {
   const duration = input.endedAt - input.startedAt;
   const totalDuration = input.totalEndedAt - input.totalStartedAt;
@@ -1717,7 +1902,7 @@ function printSummary(input: {
     }
     // The log's issue lines carry what the xcresult cannot: messages of an issue no test owns, and
     // anything at all when the bundle is unreadable.
-    const fromLog = named.length === 0 ? logTestFailureLines(logText) : [];
+    const fromLog = named.length === 0 ? logTestFailureLines(logText, { knownSerial: input.knownSerial }) : [];
     if (fromLog.length > 0) {
       const why = !results ? "" : "unreadable" in results ? "; the xcresult is unreadable" : "; the xcresult names no failed test";
       lines.push(`Test failures (from the log${why}):`, ...fromLog, "");
@@ -1943,9 +2128,12 @@ async function runXcodebuildAttempt(input: {
   // never turns into a pass here, and a result that cannot be read is never read as zero tests.
   const testRun = input.argv.some((arg) => arg === "test" || arg === "test-without-building");
   const testResults = testRun && !input.session.canceled ? attemptResults(input.argv, input.derivedData, attemptStartedMs) : undefined;
-  // The one log verdict kept beside the xcresult, and it can only fail a run: see failedSwiftTestingRun.
-  if (recovered === undefined && code === 0 && !input.session.canceled) {
-    const failedRun = failedSwiftTestingRun(existsSync(input.logFile) ? readFileSync(input.logFile, "utf8") : "");
+  // Log verdicts kept beside the xcresult — they can only fail an exit-0 run: see failedTestRunFromLog.
+  if (testRun && recovered === undefined && code === 0 && !input.session.canceled) {
+    const logText = existsSync(input.logFile) ? readFileSync(input.logFile, "utf8") : "";
+    const failedRun = failedTestRunFromLog(logText, {
+      knownSerial: isKnownSerialTestRun(input.completionArgv ?? input.argv),
+    });
     if (failedRun) {
       log(`[sim-pool] the run failed with xcodebuild's exit 0: ${failedRun}`);
       code = 65;
@@ -2790,6 +2978,7 @@ export async function commandRun(
           testResults,
           hostCrash,
           stalledBeforeProjectOpen,
+          knownSerial: isKnownSerialTestRun(completionArgv ?? testArgv),
         });
       } catch {
         uncertain = true;

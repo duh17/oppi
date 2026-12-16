@@ -13,8 +13,11 @@ import {
   extractBuildTimingSummary,
   extractCompilerLinkerErrors,
   extractPoolFlags,
+  failedTestRunFromLog,
   finishedTests,
+  isKnownSerialTestRun,
   logTestFailureLines,
+  testRunnerCrashesInLog,
   GATE_POOL_WAIT_SECONDS,
   loadConfig,
   normalizeCommandArgs,
@@ -144,6 +147,167 @@ ${Array.from({ length: 40 }, (_, i) => `↳ detail ${i}`).join("\n")}
     );
     expect(lines.join("\n")).not.toContain("Testing Library Version");
     expect(lines.join("\n")).not.toContain("not an issue message");
+  });
+
+  test("test-runner crashes and restarts are classified with the crashed test name without false positives", () => {
+    // Realistic captured Xcode 27.1 Swift Testing log where a parameterized case trapped (Int
+    // overflow), xcodebuild restarted the host, ran the sibling test, and exited 0.
+    const swiftRestartLog = `Test Suite 'Selected tests' started at 2026-12-16 08:12:03.090.
+Test Suite 'OppiTests.xctest' passed at 2026-12-16 08:12:03.090.
+\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:12:03.091.
+\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64-apple-ios17.0-simulator
+◇ Suite "Markdown golden corpus" started.
+◇ Test parserAndRendererMatchTheCorpus(_:) started.
+◇ Test case passing 1 argument entry → m01 fixed to parserAndRendererMatchTheCorpus(_:) started.
+\u200b◇ Test case passing 1 argument entry → p22 ordered list start past the integer range to parserAndRendererMatchTheCorpus(_:) started.
+2026-12-16 08:12:03.216 xcodebuild[85352:13589071] [MT] IDESchemeActionSDKRecord: operatingSystemBuild = <DVTBuildVersion 24A94232>, error = invalidDigitCount(94232).
+
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+
+Test Suite 'Selected tests' started at 2026-12-16 08:12:26.431.
+Test Suite 'OppiTests.xctest' passed at 2026-12-16 08:12:26.432.
+\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:12:26.432.
+\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+◇ Test run started.
+↳ Testing Library Version: 2084
+◇ Suite "Markdown golden corpus" started.
+◇ Test corpusHoldsEveryAuditCase() started.
+✔ Test corpusHoldsEveryAuditCase() passed after 0.007 seconds.
+✔ Suite "Markdown golden corpus" passed after 0.009 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.009 seconds.
+** TEST EXECUTE SUCCEEDED **
+`;
+    expect(testRunnerCrashesInLog(swiftRestartLog)).toEqual([
+      {
+        line: "Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.",
+        test: "parserAndRendererMatchTheCorpus(_:) (entry → p22 ordered list start past the integer range)",
+      },
+    ]);
+    expect(failedTestRunFromLog(swiftRestartLog)).toBe(
+      "Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches. (crashed test: parserAndRendererMatchTheCorpus(_:) (entry → p22 ordered list start past the integer range))",
+    );
+    expect(logTestFailureLines(swiftRestartLog)).toContain(
+      "Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches. (crashed test: parserAndRendererMatchTheCorpus(_:) (entry → p22 ordered list start past the integer range))",
+    );
+
+    // XCTest restart line already names the crashed test: keep it once without duplicating.
+    const xcRestartLog = `Test Case '-[OppiUITests.ChatUITests testSend]' started.
+Test Case '-[OppiUITests.ChatUITests testSend]' passed (1.200 seconds).
+Test Case '-[OppiUITests.ChatUITests testCrash]' started.
+
+Restarting after unexpected exit, crash, or test timeout in -[OppiUITests.ChatUITests testCrash]; summary will include totals from previous launches.
+`;
+    expect(testRunnerCrashesInLog(xcRestartLog)).toEqual([
+      {
+        line: "Restarting after unexpected exit, crash, or test timeout in -[OppiUITests.ChatUITests testCrash]; summary will include totals from previous launches.",
+        test: "-[OppiUITests.ChatUITests testCrash]",
+      },
+    ]);
+    expect(failedTestRunFromLog(xcRestartLog)).toBe(
+      "Restarting after unexpected exit, crash, or test timeout in -[OppiUITests.ChatUITests testCrash]; summary will include totals from previous launches.",
+    );
+
+    // Signal crash (including real lowercase sys_signame values) and XCTHarness runner-exit lines.
+    const signalLog = "FooTests.swift:42: error: -[OppiTests.FooTests testTrap] : Test crashed with signal trap\n";
+    expect(testRunnerCrashesInLog(signalLog)).toEqual([
+      { line: signalLog.trim(), test: "-[OppiTests.FooTests testTrap]" },
+    ]);
+    for (const sig of ["trap", "abrt", "kill", "SIGTRAP"]) {
+      const bareSignal = `◇ Test run started.\n◇ Test crash_${sig}() started.\nTest crashed with signal ${sig}\n`;
+      expect(failedTestRunFromLog(bareSignal)).toBe(`Test crashed with signal ${sig} (crashed test: crash_${sig}())`);
+    }
+    const runnerExitWithTest = `◇ Test run started.
+◇ Test overflowTraps() started.
+The test runner exited with code 1 before finishing running tests.
+`;
+    expect(failedTestRunFromLog(runnerExitWithTest)).toBe(
+      "The test runner exited with code 1 before finishing running tests. (crashed test: overflowTraps())",
+    );
+    const runnerStartupCrash = "The test runner crashed while preparing to run tests: lost connection\n";
+    expect(testRunnerCrashesInLog(runnerStartupCrash)).toEqual([{ line: runnerStartupCrash.trim() }]);
+    expect(failedTestRunFromLog(runnerStartupCrash)).toBe(runnerStartupCrash.trim());
+
+    // Passing parameterized test ("with N test cases passed") is cleared before a later crash,
+    // quoted display names containing " to " stay intact, and >5 in-flight tests report the tail 5.
+    const paramThenCrash = `◇ Test run started.
+◇ Test passingParam(_:) started.
+◇ Test case passing 1 argument n → 1 to passingParam(_:) started.
+✔ Test passingParam(_:) with 3 test cases passed after 0.005 seconds.
+◇ Test "convert A to B" started.
+◇ Test case passing 1 argument x → 1 to "convert A to B" started.
+
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+`;
+    expect(testRunnerCrashesInLog(paramThenCrash)).toEqual([
+      {
+        line: "Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.",
+        test: '"convert A to B" (x → 1)',
+      },
+    ]);
+    const manyInFlight = `◇ Test run started.
+${Array.from({ length: 7 }, (_, i) => `◇ Test t${i}() started.`).join("\n")}
+
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+`;
+    expect(testRunnerCrashesInLog(manyInFlight)[0]?.test).toBe("t2(), t3(), t4(), t5(), t6() (+2 more)");
+
+    // Silent Swift Testing restart (unclosed run followed by a new run) requires knownSerial: true.
+    const silentRestart = `◇ Test run started.
+◇ Test firstPasses() started.
+✔ Test firstPasses() passed after 0.001 seconds.
+◇ Test flakyTrap() started.
+◇ Test run started.
+◇ Test flakyTrap() started.
+✔ Test flakyTrap() passed after 0.001 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.001 seconds.
+`;
+    expect(testRunnerCrashesInLog(silentRestart)).toEqual([]);
+    expect(logTestFailureLines(silentRestart)).toEqual([]);
+    expect(testRunnerCrashesInLog(silentRestart, { knownSerial: true })).toEqual([
+      {
+        line: "Test runner restarted mid-run (previous Swift Testing run never finished)",
+        test: "flakyTrap()",
+      },
+    ]);
+    expect(logTestFailureLines(silentRestart, { knownSerial: true })).toEqual([
+      "Test runner restarted mid-run (previous Swift Testing run never finished) (crashed test: flakyTrap())",
+    ]);
+
+    // Known-serial predicate matches finishedTests and treats -parallel-testing-enabled=NO as NO.
+    const baseUnit = ["-scheme", "OppiUnitTests", "test", "-only-testing:OppiTests"];
+    expect(isKnownSerialTestRun(baseUnit)).toBe(true);
+    expect(isKnownSerialTestRun([...baseUnit, "-parallel-testing-enabled", "NO"])).toBe(true);
+    expect(isKnownSerialTestRun([...baseUnit, "-parallel-testing-enabled=NO"])).toBe(true);
+    expect(isKnownSerialTestRun([...baseUnit, "-parallel-testing-enabled=YES"])).toBe(false);
+    expect(isKnownSerialTestRun([...baseUnit, "-testPlan", "CI"])).toBe(false);
+    expect(isKnownSerialTestRun([...baseUnit, "-workspace", "Oppi.xcworkspace"])).toBe(false);
+    expect(isKnownSerialTestRun([...baseUnit, "-xctestrun", "run.xctestrun"])).toBe(false);
+    expect(isKnownSerialTestRun(["-scheme", "Other", "test"])).toBe(false);
+
+    // Clean logs, sequential closed runs, Xcode non-crash warnings, os_log lines mentioning
+    // crash/signal/start markers, and test names mentioning crashes never match.
+    const cleanLog = `2026-12-16 08:12:01.643797-0800 Oppi[85415:13589618] Dictation error (fatal=true): STT crashed
+2026-12-16 08:12:01.644000-0800 Oppi[85415:13589618] Restarting after unexpected exit, crash, or test timeout
+2026-12-16 08:12:01.645000-0800 Oppi[85415:13589618] The test runner exited with code 1
+2026-12-16 08:12:01.646000-0800 Oppi[85415:13589618] FooTests.swift:42: error: -[OppiTests.FooTests testTrap] : Test crashed with signal trap
+2026-12-16 08:12:01.647000-0800 Oppi[85415:13589618] simulated log quoting ◇ Test run started.
+Warning: The test runner exited with code 0 while the state machine was in state Finished. This likely means that a simulated crash report was misidentified as a real crash report.
+◇ Test run started.
+◇ Test restartingAfterUnexpectedExit() started.
+✔ Test restartingAfterUnexpectedExit() passed after 0.001 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.001 seconds.
+◇ Test run started.
+\u200b✔ Test run with 0 tests in 0 suites passed after 0.000 seconds.
+Test Case '-[OppiTests.FooTests testCrashedWithSignal]' started.
+Test Case '-[OppiTests.FooTests testCrashedWithSignal]' passed (0.001 seconds).
+`;
+    expect(testRunnerCrashesInLog(cleanLog, { knownSerial: true })).toEqual([]);
+    expect(failedTestRunFromLog(cleanLog, { knownSerial: true })).toBeUndefined();
   });
 
   test("a plain run queues for a ui-suite token as long as a gate run; an explicit OPPI_SIM_POOL_WAIT wins", () => {
@@ -650,6 +814,7 @@ Test Suite 'Selected tests' ${failures ? "failed" : "passed"} at 2026-10-08 20:0
     ["unit with relative Oppi.xcodeproj", [...unitArgs, "-project", "Oppi.xcodeproj"], swiftTestPrelude + swiftPassed, { outcome: "passed", tests: 9, suites: 1, issues: 0 }],
     ["unit with resolved Oppi.xcodeproj", [...unitArgs, "-project", resolve("Oppi.xcodeproj")], swiftTestPrelude + swiftPassed, { outcome: "passed", tests: 9, suites: 1, issues: 0 }],
     ["unit with parallel-testing NO", [...unitArgs, "-parallel-testing-enabled", "NO"], swiftTestPrelude + swiftPassed, { outcome: "passed", tests: 9, suites: 1, issues: 0 }],
+    ["unit with parallel-testing=NO", [...unitArgs, "-parallel-testing-enabled=NO"], swiftTestPrelude + swiftPassed, { outcome: "passed", tests: 9, suites: 1, issues: 0 }],
     ["E2E XCTest", e2eArgs, xctestE2E(0), { outcome: "passed", tests: 1, suites: 1, issues: 0 }],
     ["allowed scheme single XCTest bundle", ["-scheme", "Oppi", "test", "-only-testing:ParallelTests"], xctestE2E(0), { outcome: "passed", tests: 1, suites: 1, issues: 0 }],
   ] as const)("positive control: %s accepts a clean passing log", (_name, argv, text, expected) => {
@@ -674,6 +839,11 @@ Test Suite 'Selected tests' ${failures ? "failed" : "passed"} at 2026-10-08 20:0
     { name: "XCTest activity after the top-level result", text: xctestE2E(0) + "Test Suite 'Selected tests' started at 2026-10-08 20:09:15.000.\n", args: e2eArgs },
     { name: "XCTest run of a parallel scheme", text: xctestE2E(0), args: ["-scheme", "ParallelScheme", "test", "-only-testing:ParallelTests"] },
     { name: "XCTest passed with failures", text: xctestE2E(1).replaceAll("failed at", "passed at"), args: e2eArgs },
+    {
+      name: "XCTest passed after a runner crash restart",
+      text: "Test Case '-[OppiE2ETests.ChatE2ETests testCrash]' started.\n\nRestarting after unexpected exit, crash, or test timeout in -[OppiE2ETests.ChatE2ETests testCrash]; summary will include totals from previous launches.\n\n" + xctestE2E(0),
+      args: e2eArgs,
+    },
   ];
   for (const guard of completionGuards) {
     test(`${guard.name} is rejected as incomplete`, () => {

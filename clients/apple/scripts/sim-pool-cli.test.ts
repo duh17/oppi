@@ -1645,7 +1645,7 @@ sleep 30
     expect(result.attempts).toHaveLength(1);
   });
 
-  // The 17 finishedTests rejection guards live in-process in sim-pool-ops.test.ts (with positive
+  // The 18 finishedTests rejection guards live in-process in sim-pool-ops.test.ts (with positive
   // controls); the hang-retry CLI path is covered by the tests above.
 
   test("real nonzero xcodebuild exit after a passed test summary is not masked", () => {
@@ -1681,6 +1681,67 @@ sleep 30
     expect(result.run.stderr).toContain(`the run failed with xcodebuild's exit 0: ${swiftFailed.trim()}`);
     expect(result.attempts).toHaveLength(1);
     expect(result.calls).not.toMatch(/simctl (shutdown|erase)/);
+  });
+
+  test("a test-runner crash and restart fails the run though the xcresult and xcodebuild call it passed", () => {
+    // Captured Xcode 27.1 false-PASS: a parameterized Swift Testing case traps (Int overflow),
+    // xcodebuild restarts the host, runs the remaining test, writes xcresult Passed, and exits 0.
+    const crashedSwiftLog = `${swiftTestPrelude}↳ Testing Library Version: 2084
+◇ Suite "TemporaryCrashRepro" started.
+◇ Test overflowCase(_:) started.
+◇ Test case passing 1 argument index → 0 to overflowCase(_:) started.
+\u200b◇ Test case passing 1 argument index → 18 to overflowCase(_:) started.
+
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+
+${swiftTestPrelude}◇ Suite "TemporaryCrashRepro" started.
+◇ Test siblingPasses() started.
+✔ Test siblingPasses() passed after 0.001 seconds.
+✔ Suite "TemporaryCrashRepro" passed after 0.001 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.001 seconds.
+** TEST EXECUTE SUCCEEDED **
+`;
+    const withBundle = runCompletionFixture(crashedSwiftLog, {
+      listed: {
+        "TemporaryCrashReproTests/overflowCase(_:)": "Passed",
+        "TemporaryCrashReproTests/siblingPasses()": "Passed",
+      },
+      afterLog: "exit 0",
+    });
+    expect(withBundle.run.status).toBe(65);
+    expect(withBundle.summary.exit_code).toBe(65);
+    expect(withBundle.summary.hang_detected).toBe(false);
+    expect(withBundle.summary.test_results).toMatchObject({ result: "Passed", total: 2, passed: 2, failed: 0 });
+    expect(withBundle.run.stderr).toContain(
+      "the run failed with xcodebuild's exit 0: Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches. (crashed test: overflowCase(_:) (index → 18))",
+    );
+    expect(withBundle.run.stdout).toContain("========== BUILD FAILED ==========");
+    expect(withBundle.run.stdout).toContain("Test failures (from the log; the xcresult names no failed test):");
+    expect(withBundle.run.stdout).toContain("overflowCase(_:) (index → 18)");
+    expect(withBundle.attempts).toHaveLength(1);
+    expect(withBundle.calls).not.toMatch(/simctl (shutdown|erase)/);
+
+    const withoutBundle = runCompletionFixture(crashedSwiftLog, { afterLog: "exit 0" });
+    expect(withoutBundle.run.status).toBe(65);
+    expect(withoutBundle.summary.exit_code).toBe(65);
+    expect(withoutBundle.run.stdout).toContain("========== BUILD FAILED ==========");
+    expect(withoutBundle.run.stdout).toContain("overflowCase(_:) (index → 18)");
+
+    const xcCrashLog = `Test Case '-[OppiE2ETests.ChatE2ETests testCrash]' started.
+
+Restarting after unexpected exit, crash, or test timeout in -[OppiE2ETests.ChatE2ETests testCrash]; summary will include totals from previous launches.
+
+${xctestE2E(0)}`;
+    const xcResult = runCompletionFixture(xcCrashLog, {
+      args: e2eArgs,
+      listed: { "ChatE2ETests/testSend": "Passed" },
+      afterLog: "exit 0",
+    });
+    expect(xcResult.run.status).toBe(65);
+    expect(xcResult.summary.exit_code).toBe(65);
+    expect(xcResult.run.stderr).toContain("Restarting after unexpected exit, crash, or test timeout in -[OppiE2ETests.ChatE2ETests testCrash]");
+    expect(xcResult.run.stdout).toContain("========== BUILD FAILED ==========");
+    expect(xcResult.run.stdout).toContain("-[OppiE2ETests.ChatE2ETests testCrash]");
   });
 
   test("a run summary printed behind the test host's unfinished stderr line still decides the run", () => {
