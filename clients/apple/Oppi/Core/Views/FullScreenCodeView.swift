@@ -50,7 +50,7 @@ indirect enum FullScreenCodeContent {
     /// A Vega-Lite chart with its data already read, opened from its card.
     case vegaLite(VegaLiteChartDocument)
     case graphviz(content: String, filePath: String?)
-    /// CSV/TSV table or GeoJSON/TopoJSON map; `DocumentFamily` owns the per-kind behavior.
+    /// CSV/TSV table or GeoJSON/TopoJSON map; its `NativeDocumentRenderer` owns the per-kind behavior.
     case document(DocumentFamily)
     /// A table from Markdown, opened from its card: the same table view, with
     /// every row and the whole screen (`MarkdownTableReaderBody`).
@@ -61,45 +61,21 @@ indirect enum FullScreenCodeContent {
     /// Notebook cell. The reader wraps the same view.
     case notebook(NotebookCellPlan)
 
-    /// Build content from raw text and a file path by detecting the file type.
-    static func fromText(_ text: String, filePath: String?) -> Self {
-        let fileKind = FileKind.detect(from: filePath, content: text)
-        if let document = DocumentFamily(fileKind: fileKind, text: text, filePath: filePath) {
-            return .document(document)
-        }
-        switch fileKind {
-        case .markdown: return .markdown(content: text, filePath: filePath)
-        case .html: return .html(content: text, filePath: filePath)
-        case .latex: return .latex(content: text, filePath: filePath)
-        case .orgMode: return .orgMode(content: text, filePath: filePath)
-        case .mermaid: return .mermaid(content: text, filePath: filePath)
-        case .graphviz: return .graphviz(content: text, filePath: filePath)
-        case .json:
-            return .code(content: text, language: "json", filePath: filePath, startLine: 1)
-        default:
-            if let language = fileKind.codeLanguage {
-                return .code(content: text, language: language.displayName, filePath: filePath, startLine: 1)
-            }
-            return .plainText(content: text, filePath: filePath)
-        }
-    }
-
-    /// Build content from raw text with resource access for the images, media,
-    /// links, and chart data a Markdown or Org file references. Other file
-    /// types ignore it.
+    /// Content for raw text read from `filePath`, as its format's renderer
+    /// (`RendererRegistry`) reads it. `resourceAccess` is where a Markdown or
+    /// Org file's images, media, links, and chart data are read; other
+    /// formats ignore it.
     static func fromText(
         _ text: String,
         filePath: String?,
-        resourceAccess: MarkdownResourceAccess
+        resourceAccess: MarkdownResourceAccess = .empty
     ) -> Self {
-        let base = fromText(text, filePath: filePath)
-        switch base {
-        case .markdown(let content, let path, _, let rawText, let sidecarSource):
-            return .markdown(content: content, filePath: path, resourceAccess: resourceAccess, rawText: rawText, sidecarSource: sidecarSource)
-        case .orgMode(let content, let path, _):
-            return .orgMode(content: content, filePath: path, resourceAccess: resourceAccess)
-        default:
-            return base
-        }
+        let format = ContentFormat(path: filePath, content: text)
+        return RendererRegistry.renderer(for: format.family).readerContent(
+            text: text,
+            filePath: filePath,
+            format: format,
+            resourceAccess: resourceAccess
+        )
     }
 }

@@ -338,7 +338,13 @@ struct GeoJSONDocumentTests {
         let geo = FullScreenCodeContent.fromText(rainierPoint, filePath: "rainier.geojson")
         let topo = FullScreenCodeContent.fromText(sharedArcTopology, filePath: "pair.topojson")
         let json = FullScreenCodeContent.fromText(#"{"name":"oppi"}"#, filePath: "package.json")
+        // A `.json` file opens as the map its content sniffs as.
+        let sniffed = FullScreenCodeContent.fromText(sharedArcTopology, filePath: "pair.json")
 
+        guard case .document(.geoJSON(_, "pair.json", .topojson)) = sniffed else {
+            Issue.record("A TopoJSON .json file should open as a TopoJSON map, got \(sniffed)")
+            return
+        }
         guard case .document(.geoJSON(let geoText, let geoPath, .geojson)) = geo else {
             Issue.record("GeoJSON still has no map plan, got \(geo)")
             return

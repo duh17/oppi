@@ -3,7 +3,7 @@ import UIKit
 
 /// One file, read from where it lives and shown by type: text in the UIKit
 /// reader (`FullScreenCodeViewController`) or the code editor, everything else
-/// in the `FileRenderer` its preview category names (`FileRendererRegistry`).
+/// in the `FileRenderer` its format's family names (`RendererRegistry`).
 /// Large text files ask before loading.
 ///
 /// `.pushed` is a screen of its own: a file the reader shows (text, a book)
@@ -989,7 +989,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
         let requestedSelection = currentSelection
         let requestedPath = requestedSelection.path
-        let requestedCategory = FileKind.detect(from: requestedPath).previewCategory
+        let requestedFormat = ContentFormat(path: requestedPath)
+        // Nil: the reader shows the file's text.
+        let fileRenderer = RendererRegistry.renderer(for: requestedFormat.family).fileRenderer(for: requestedFormat)
         if !force, case .rendered(let renderer, let path) = content,
            type(of: renderer).retention == .keepOnReshow, path == requestedPath {
             // Keep the player while the file is the version it shows (a `304`);
@@ -1033,7 +1035,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         }
 
         // For text files with known size above threshold, show a warning first.
-        if !force, requestedCategory == .text,
+        if !force, fileRenderer == nil,
            let size = requestedSelection.size, size > Self.sizeWarningThreshold {
             content = .sizeWarning(size)
             return
@@ -1045,7 +1047,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         content = .loading
 
         do {
-            if let renderer = FileRendererRegistry.renderer(for: requestedCategory) {
+            if let renderer = fileRenderer {
                 let input = renderInput(api: api, path: requestedPath)
                 // Read before the load: a file that changes in between then
                 // reloads on the next re-show instead of keeping older bytes.
@@ -1053,7 +1055,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 guard let rendered = try await renderer.load(input) else { return }
                 renderedVersion = version
                 showMeasured(.rendered(rendered, path: requestedPath), bytes: requestedSelection.size) {
-                    "\(requestedCategory)"
+                    "\(requestedFormat.kind.previewCategory)"
                 }
                 await rendered.finishLoading()
                 return
@@ -1075,10 +1077,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                     }
                     return
                 }
-                // Bytes the reader cannot show open as the category their path
-                // names: a host web page as an image, anything else as binary.
-                let category: FilePreviewCategory = showsAsWebString(requestedPath) ? .image : .binary
-                guard let renderer = FileRendererRegistry.renderer(for: category),
+                // Bytes the reader cannot show open as an image when they are a
+                // host web page, anything else as binary.
+                let family: FormatFamily = showsAsWebString(requestedPath) ? .image : .binary
+                guard let renderer = RendererRegistry.renderer(for: family).fileRenderer(for: requestedFormat),
                       let rendered = try await renderer.load(renderInput(api: api, path: requestedPath, preread: data))
                 else { return }
                 content = .rendered(rendered, path: requestedPath)
@@ -1087,7 +1089,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             guard isCurrentFile(requestedPath) else { return }
             // Text over the server's limit for a whole read opens as a file
             // card, which shares or saves it without reading it into memory.
-            if Self.isHTTPError(error, statusCodes: [413]), requestedCategory == .text {
+            if Self.isHTTPError(error, statusCodes: [413]), fileRenderer == nil {
                 let notice = String(localized: "Too large to show here. Share it, save it to Files, or open it in another app.")
                 do {
                     if let card = try await BinaryFileRenderer.load(

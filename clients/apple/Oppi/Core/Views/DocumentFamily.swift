@@ -3,14 +3,14 @@ import UIKit
 /// A file the app renders natively as a document instead of text or Markdown:
 /// a CSV/TSV table or a GeoJSON/TopoJSON map. It carries the file's source text
 /// and optional path, and answers every question the tool row, the full-screen
-/// reader and export ask about those two kinds.
+/// reader and export ask about those two kinds by asking its family's
+/// `NativeDocumentRenderer`.
 ///
-/// This file is the one composition point. Callers hold a `DocumentFamily` (as
-/// `ToolExpandedContent.document` or `FullScreenCodeContent.document`) and ask it
-/// for facts, views or export content; none of them branches on the kind. Adding
-/// a document format means one more case here, and the compiler then points at
-/// every `switch` in this file that needs it. Call sites that only forward a
-/// `.document` value do not change.
+/// Callers hold a `DocumentFamily` (as `ToolExpandedContent.document` or
+/// `FullScreenCodeContent.document`) and ask it for facts, views or export
+/// content; none of them branches on the kind. The renderers
+/// (`TableContentRenderer`, `GeoContentRenderer`) hold the per-kind answers;
+/// `renderer` is the one switch that names them.
 ///
 /// The rendered-fence path (Mermaid, maps, LaTeX in assistant Markdown) does not
 /// go through this type: its segments load, measure and update through their own
@@ -47,13 +47,18 @@ enum DocumentFamily: Equatable {
         }
     }
 
-    /// Stable label for change detection and perf telemetry.
-    var kindName: String {
+    /// This document's renderer, holding its text.
+    private var renderer: any NativeDocumentRenderer {
         switch self {
-        case .delimitedTable: return "delimitedTable"
-        case .geoJSON: return "geoJSON"
+        case .delimitedTable(let text, let filePath):
+            TableContentRenderer(text: text, filePath: filePath)
+        case .geoJSON(let text, let filePath, let kind):
+            GeoContentRenderer(text: text, filePath: filePath, kind: kind)
         }
     }
+
+    /// Stable label for change detection and perf telemetry.
+    var kindName: String { type(of: renderer).kindName }
 
     // MARK: - Tool row traits
 
@@ -66,79 +71,35 @@ enum DocumentFamily: Equatable {
     }
 
     var inline: InlineTraits {
-        switch self {
-        case .delimitedTable:
-            return InlineTraits(minViewportHeight: 1)
-        case .geoJSON:
-            return InlineTraits(minViewportHeight: 180)
-        }
+        InlineTraits(minViewportHeight: type(of: renderer).minInlineViewportHeight)
     }
 
     // MARK: - Full-screen reader traits
 
     /// Content the reader shows when the user toggles to Source.
-    var sourceContent: FullScreenCodeContent {
-        switch self {
-        case .delimitedTable(let text, let filePath):
-            return .plainText(content: text, filePath: filePath)
-        case .geoJSON(let text, let filePath, _):
-            return .code(content: text, language: "json", filePath: filePath, startLine: 1)
-        }
-    }
+    var sourceContent: FullScreenCodeContent { renderer.sourceContent }
 
     func sourceToggleTitle(showingSource: Bool) -> String {
-        switch self {
-        case .delimitedTable:
-            return showingSource ? String(localized: "Table") : String(localized: "Source")
-        case .geoJSON:
-            return showingSource ? String(localized: "Rendered") : String(localized: "Source")
-        }
+        type(of: renderer).sourceToggleTitle(showingSource: showingSource)
     }
 
     /// Reader-preference family; nil when the rendered view ignores preferences.
-    var readerFamily: FullScreenReaderContentFamily? {
-        switch self {
-        case .delimitedTable: return .table
-        case .geoJSON: return nil
-        }
-    }
+    var readerFamily: FullScreenReaderContentFamily? { type(of: renderer).readerFamily }
 
     // MARK: - Export
 
     func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
-        switch self {
-        case .delimitedTable(let text, _): return .plainText(text, fileName: fileName)
-        case .geoJSON(let text, _, _): return .json(text, fileName: fileName)
-        }
+        renderer.shareableContent(fileName: fileName)
     }
 
     // MARK: - iOS factory
 
     /// The view for the tool row's hosted surface, or nil when `existing` already
     /// displays this document (same source, and for tables the same theme), so the
-    /// caller keeps it. The parse plan is resolved once for both the check and
-    /// the new view.
+    /// caller keeps it.
     @MainActor
     func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
-        switch self {
-        case .delimitedTable(let text, let filePath):
-            let plan = DelimitedTableViewerPlan.resolved(path: filePath, text: text)
-            if let table = existing as? DelimitedTableRenderView, table.displays(plan) {
-                return nil
-            }
-            let view = DelimitedTableRenderView(plan: plan)
-            view.accessibilityIdentifier = "chat.timeline.row.\(itemID).delimitedTable"
-            return view
-
-        case .geoJSON(let text, _, let kind):
-            let plan = GeoJSONViewerPlan.parsing(text, as: kind)
-            if let map = existing as? GeoJSONMapView, map.displays(plan) {
-                return nil
-            }
-            let view = GeoJSONMapView(plan: plan)
-            view.accessibilityIdentifier = "chat.timeline.row.\(itemID).geojson"
-            return view
-        }
+        renderer.makeInlineView(itemID: itemID, reusing: existing)
     }
 
     /// The rendered body the full-screen reader installs.
@@ -147,24 +108,148 @@ enum DocumentFamily: Equatable {
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        switch self {
-        case .delimitedTable(let text, let filePath):
-            let view = DelimitedTableRenderView(
-                plan: DelimitedTableViewerPlan.resolved(path: filePath, text: text),
-                palette: palette
-            )
-            view.applyReaderPreferences(readerPreferences)
-            view.allowsCellDetail = true
-            view.bouncesVertically = true
-            view.installFind()
-            view.accessibilityIdentifier = "full-screen.delimited-table.body"
-            return view
+        renderer.makeFullScreenBody(palette: palette, readerPreferences: readerPreferences)
+    }
+}
 
-        case .geoJSON(let text, _, let kind):
-            let view = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(text, as: kind))
-            view.applyReaderPreferences(readerPreferences)
-            view.accessibilityIdentifier = "full-screen.geojson.body"
-            return view
+/// A family whose text renders natively in the tool row, the full-screen
+/// reader and export: a table or a map. An instance holds one document's text.
+protocol NativeDocumentRenderer: ContentRenderer {
+    static var kindName: String { get }
+    /// Smallest height the hosted view may measure to inside the tool row's
+    /// capped viewport.
+    static var minInlineViewportHeight: CGFloat { get }
+    /// Reader-preference family; nil when the rendered view ignores preferences.
+    static var readerFamily: FullScreenReaderContentFamily? { get }
+    static func sourceToggleTitle(showingSource: Bool) -> String
+
+    /// Content the reader shows when the user toggles to Source.
+    var sourceContent: FullScreenCodeContent { get }
+    func shareableContent(fileName: String?) -> FileShareService.ShareableContent
+    /// The tool row's hosted view, or nil when `existing` already displays this
+    /// document. The parse plan is resolved once for both the check and the
+    /// new view.
+    @MainActor func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView?
+    @MainActor func makeFullScreenBody(
+        palette: ThemePalette,
+        readerPreferences: FullScreenReaderPreferences
+    ) -> any ReaderBody
+}
+
+/// CSV and TSV, drawn as a table.
+struct TableContentRenderer: NativeDocumentRenderer {
+    let text: String
+    let filePath: String?
+
+    static func readerContent(
+        text: String,
+        filePath: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FullScreenCodeContent {
+        .document(.delimitedTable(text: text, filePath: filePath))
+    }
+
+    static let kindName = "delimitedTable"
+    static let minInlineViewportHeight: CGFloat = 1
+    static let readerFamily: FullScreenReaderContentFamily? = .table
+
+    static func sourceToggleTitle(showingSource: Bool) -> String {
+        showingSource ? String(localized: "Table") : String(localized: "Source")
+    }
+
+    var sourceContent: FullScreenCodeContent {
+        .plainText(content: text, filePath: filePath)
+    }
+
+    func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
+        .plainText(text, fileName: fileName)
+    }
+
+    @MainActor
+    func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
+        let plan = DelimitedTableViewerPlan.resolved(path: filePath, text: text)
+        if let table = existing as? DelimitedTableRenderView, table.displays(plan) {
+            return nil
         }
+        let view = DelimitedTableRenderView(plan: plan)
+        view.accessibilityIdentifier = "chat.timeline.row.\(itemID).delimitedTable"
+        return view
+    }
+
+    @MainActor
+    func makeFullScreenBody(
+        palette: ThemePalette,
+        readerPreferences: FullScreenReaderPreferences
+    ) -> any ReaderBody {
+        let view = DelimitedTableRenderView(
+            plan: DelimitedTableViewerPlan.resolved(path: filePath, text: text),
+            palette: palette
+        )
+        view.applyReaderPreferences(readerPreferences)
+        view.allowsCellDetail = true
+        view.bouncesVertically = true
+        view.installFind()
+        view.accessibilityIdentifier = "full-screen.delimited-table.body"
+        return view
+    }
+}
+
+/// GeoJSON and TopoJSON, drawn as a map.
+struct GeoContentRenderer: NativeDocumentRenderer {
+    let text: String
+    let filePath: String?
+    let kind: GeoJSONViewerPlan.Kind
+
+    /// A map of the format's kind; text of a geo format this app cannot
+    /// read as GeoJSON or TopoJSON shows as plain text.
+    static func readerContent(
+        text: String,
+        filePath: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FullScreenCodeContent {
+        guard let kind = GeoJSONViewerPlan.Kind(fileKind: format.kind) else {
+            return .plainText(content: text, filePath: filePath)
+        }
+        return .document(.geoJSON(text: text, filePath: filePath, kind: kind))
+    }
+
+    static let kindName = "geoJSON"
+    static let minInlineViewportHeight: CGFloat = 180
+    static let readerFamily: FullScreenReaderContentFamily? = nil
+
+    static func sourceToggleTitle(showingSource: Bool) -> String {
+        showingSource ? String(localized: "Rendered") : String(localized: "Source")
+    }
+
+    var sourceContent: FullScreenCodeContent {
+        .code(content: text, language: "json", filePath: filePath, startLine: 1)
+    }
+
+    func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
+        .json(text, fileName: fileName)
+    }
+
+    @MainActor
+    func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
+        let plan = GeoJSONViewerPlan.parsing(text, as: kind)
+        if let map = existing as? GeoJSONMapView, map.displays(plan) {
+            return nil
+        }
+        let view = GeoJSONMapView(plan: plan)
+        view.accessibilityIdentifier = "chat.timeline.row.\(itemID).geojson"
+        return view
+    }
+
+    @MainActor
+    func makeFullScreenBody(
+        palette: ThemePalette,
+        readerPreferences: FullScreenReaderPreferences
+    ) -> any ReaderBody {
+        let view = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(text, as: kind))
+        view.applyReaderPreferences(readerPreferences)
+        view.accessibilityIdentifier = "full-screen.geojson.body"
+        return view
     }
 }

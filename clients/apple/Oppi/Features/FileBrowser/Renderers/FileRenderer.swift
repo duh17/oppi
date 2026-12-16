@@ -1,11 +1,11 @@
 import UIKit
 
-/// Shows one preview category in the file viewer (`FileViewerViewController`).
+/// Shows a file the viewer (`FileViewerViewController`) does not read as text.
 ///
-/// The viewer picks the renderer for a file's `FileKind.previewCategory`
-/// through `FileRendererRegistry`, calls `load`, keeps the result as its
-/// rendered-file state, and `mount`s it. Text is not a renderer: the viewer's
-/// reader and editor share the file's edit owner.
+/// The viewer asks the file's family renderer (`RendererRegistry`,
+/// `ContentRenderer.fileRenderer(for:)`) for this type, calls `load`, keeps
+/// the result as its rendered-file state, and `mount`s it. Text is not a
+/// renderer: the viewer's reader and editor share the file's edit owner.
 ///
 /// A renderer instance lives as long as the viewer shows its file. Everything
 /// but `load`, `mount`, and `share` has a default; a renderer implements only
@@ -55,24 +55,6 @@ enum FileRendererRetention {
     /// Drop this renderer when the viewer leaves the screen; read the file
     /// again when it comes back.
     case releaseOffScreen
-}
-
-/// The renderer for each preview category the viewer does not show as text.
-/// Adding a format: a `FileKindTable` row for its extensions, and a category
-/// here with its renderer when no existing one draws it.
-enum FileRendererRegistry {
-    static func renderer(for category: FilePreviewCategory) -> (any FileRenderer.Type)? {
-        switch category {
-        case .image: ImageFileRenderer.self
-        case .audio: AudioFileRenderer.self
-        case .video: VideoFileRenderer.self
-        case .pdf: PDFFileRenderer.self
-        case .model3D: USDZFileRenderer.self
-        case .book: BookFileRenderer.self
-        case .binary: BinaryFileRenderer.self
-        case .text: nil
-        }
-    }
 }
 
 /// The file a renderer reads, where it lives, and what it reads with.
