@@ -138,8 +138,6 @@ final class ScheduleCalendarActions {
         let schedule = agenda?.schedules[item.scheduleId]
         let recent = agenda?.recentOutcomes(of: item.scheduleId, before: now) ?? []
         let costs = agenda?.items.filter { $0.scheduleId == item.scheduleId && $0.outcome.isPast }.compactMap(\.cost) ?? []
-        let controller = UIViewController()
-        controller.view.backgroundColor = palette.ui.bgDark
 
         let title = ControlRowViews.label(item.name, style: .headline, color: palette.ui.fg)
         var head: [UIView] = [title, ControlRowViews.spacer()]
@@ -182,25 +180,7 @@ final class ScheduleCalendarActions {
             }
             lines.append(ControlRowViews.stack(row, axis: .horizontal, spacing: 4, alignment: .center))
         }
-        let stack = ControlRowViews.stack(lines, spacing: 8)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: controller.view.topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor, constant: -14),
-        ])
-        // Narrow enough to sit beside its menu on an iPad mini: a wider preview is shrunk
-        // to fit, height with it, and a line is squeezed out.
-        let width = min(width - 32, 340)
-        let height = controller.view.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        controller.preferredContentSize = CGSize(width: width, height: height)
-        return controller
+        return ScheduleCalendarRowViews.previewController(lines: lines, spacing: 8, palette: palette, width: width)
     }
 
     /// The detail page's Run Now: consent, then one run; Starting shows at now meanwhile.

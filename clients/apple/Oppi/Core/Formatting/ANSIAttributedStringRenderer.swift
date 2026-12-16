@@ -52,51 +52,30 @@ extension ANSIParser {
         var i = 0
 
         while i < count {
+            // ESC with [ or ] and its C1 UTF-8 equivalents (CSI 0x9B, OSC 0x9D)
+            // enter the same sequence dispatch.
+            let introducer: UInt8
             if buf[i] == 0x1B {
-                if i + 1 < count, buf[i + 1] == 0x5B || buf[i + 1] == 0x5D {
-                    let sequenceStart = i + 2
-                    if buf[i + 1] == 0x5B {
-                        if let end = Self.csiEnd(in: buf, from: sequenceStart) {
-                            let finalIndex = end - 1
-                            if buf[finalIndex] == 0x6D { // 'm' -> SGR
-                                let runLen16 = utf16Pos - runStart16
-                                if hasSGR && runLen16 > 0 {
-                                    runs.append(AttrRun(
-                                        utf16Start: runStart16,
-                                        utf16Length: runLen16,
-                                        font: fontCache.font(bold: state.bold, italic: state.italic),
-                                        fg: state.effectiveForegroundUIColor,
-                                        bg: state.backgroundUIColor,
-                                        underline: state.underline
-                                    ))
-                                }
-
-                                state.applyFromBuffer(buf, from: sequenceStart, to: finalIndex)
-                                hasSGR = true
-                                runStart16 = utf16Pos
-                            }
-                            i = end
-                        } else {
-                            i = count
-                        }
-                    } else {
-                        i = Self.oscEnd(in: buf, from: sequenceStart) ?? count
-                    }
-                } else {
+                guard i + 1 < count, buf[i + 1] == 0x5B || buf[i + 1] == 0x5D else {
                     // Drop unsupported / standalone ESC byte.
                     i += 1
+                    continue
                 }
-                continue
+                introducer = buf[i + 1]
+            } else if buf[i] == 0xC2,
+                      i + 1 < count,
+                      buf[i + 1] == 0x9B || buf[i + 1] == 0x9D {
+                introducer = buf[i + 1]
+            } else {
+                introducer = 0
             }
 
-            if buf[i] == 0xC2,
-               i + 1 < count,
-               buf[i + 1] == 0x9B || buf[i + 1] == 0x9D {
+            if introducer != 0 {
                 let sequenceStart = i + 2
-                if buf[i + 1] == 0x9B {
+                if introducer == 0x5B || introducer == 0x9B {
                     if let end = Self.csiEnd(in: buf, from: sequenceStart) {
                         let finalIndex = end - 1
-                        if buf[finalIndex] == 0x6D {
+                        if buf[finalIndex] == 0x6D { // 'm' -> SGR
                             let runLen16 = utf16Pos - runStart16
                             if hasSGR && runLen16 > 0 {
                                 runs.append(AttrRun(
@@ -108,6 +87,7 @@ extension ANSIParser {
                                     underline: state.underline
                                 ))
                             }
+
                             state.applyFromBuffer(buf, from: sequenceStart, to: finalIndex)
                             hasSGR = true
                             runStart16 = utf16Pos

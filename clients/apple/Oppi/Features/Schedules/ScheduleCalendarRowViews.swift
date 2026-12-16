@@ -628,6 +628,37 @@ enum ScheduleCalendarRowViews {
         return mark
     }
 
+    /// A context-menu preview: one column of lines sized to fit its menu on an iPad mini,
+    /// shared by the run and calendar-event previews.
+    static func previewController(
+        lines: [UIView],
+        spacing: CGFloat,
+        palette: ThemePalette,
+        width: CGFloat
+    ) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = palette.ui.bgDark
+        let stack = ControlRowViews.stack(lines, spacing: spacing)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: controller.view.topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor, constant: -14),
+        ])
+        // Narrow enough to sit beside its menu on an iPad mini: a wider preview is shrunk
+        // to fit, height with it, and a line is squeezed out.
+        let width = min(width - 32, 340)
+        let height = controller.view.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        controller.preferredContentSize = CGSize(width: width, height: height)
+        return controller
+    }
+
     /// A chip's short model name: the family when the rest is a version ("Opus" for
     /// `claude-opus-5-5`), otherwise the shortened id ("gpt-5-mini").
     static func modelName(_ model: String) -> String {

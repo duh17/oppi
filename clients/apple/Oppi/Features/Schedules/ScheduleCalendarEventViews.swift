@@ -83,8 +83,6 @@ enum ScheduleCalendarEventViews {
     /// The long-press preview: title, the day and time, where, which calendar, and the
     /// start of its notes.
     static func preview(_ event: ScheduleCalendarEvent, calendar: Calendar, palette: ThemePalette, width: CGFloat) -> UIViewController {
-        let controller = UIViewController()
-        controller.view.backgroundColor = palette.ui.bgDark
         let title = ControlRowViews.label(event.title, style: .headline, color: palette.ui.fg, lines: 2)
         let day = event.start.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         var lines: [UIView] = [
@@ -101,24 +99,7 @@ enum ScheduleCalendarEventViews {
             label.lineBreakMode = .byTruncatingTail
             lines.append(label)
         }
-        let stack = ControlRowViews.stack(lines, spacing: 6)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: controller.view.topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor, constant: -14),
-        ])
-        // As the run preview: narrow enough to sit beside its menu on an iPad mini.
-        let width = min(width - 32, 340)
-        let height = controller.view.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        controller.preferredContentSize = CGSize(width: width, height: height)
-        return controller
+        return ScheduleCalendarRowViews.previewController(lines: lines, spacing: 6, palette: palette, width: width)
     }
 }
 

@@ -103,10 +103,15 @@ enum ToolTimelineRowLayoutBuilder {
         minDiffViewportHeight: CGFloat,
         collapsedImagePreviewHeight: CGFloat
     ) -> Constraints {
-        let toolLeading = toolImageView.leadingAnchor.constraint(equalTo: statusImageView.trailingAnchor, constant: 0)
-        let toolWidth = toolImageView.widthAnchor.constraint(equalToConstant: 0)
-        let titleLeadingToStatus = titleLabel.leadingAnchor.constraint(equalTo: statusImageView.trailingAnchor, constant: 5)
-        let titleLeadingToTool = titleLabel.leadingAnchor.constraint(equalTo: toolImageView.trailingAnchor, constant: 5)
+        let chrome = makeCollapsedChromeConstraints(
+            containerView: containerView,
+            borderView: borderView,
+            statusImageView: statusImageView,
+            toolImageView: toolImageView,
+            titleLabel: titleLabel,
+            trailingStack: trailingStack,
+            bodyStack: bodyStack
+        )
 
         let expandedLabelWidth = expandedLabel.widthAnchor.constraint(
             equalTo: expandedScrollView.frameLayoutGuide.widthAnchor,
@@ -127,34 +132,7 @@ enum ToolTimelineRowLayoutBuilder {
         // giant blank cards while the next sizing pass catches up.
         expandedViewportHeight.priority = .defaultHigh
 
-        let all: [NSLayoutConstraint] = [
-            borderView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            borderView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            borderView.topAnchor.constraint(equalTo: containerView.topAnchor),
-            borderView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-
-            statusImageView.leadingAnchor.constraint(equalTo: borderView.leadingAnchor, constant: 8),
-            statusImageView.topAnchor.constraint(equalTo: borderView.topAnchor, constant: 6),
-            statusImageView.widthAnchor.constraint(equalToConstant: 14),
-            statusImageView.heightAnchor.constraint(equalToConstant: 14),
-
-            toolLeading,
-            toolImageView.centerYAnchor.constraint(equalTo: statusImageView.centerYAnchor),
-            toolWidth,
-            toolImageView.heightAnchor.constraint(equalToConstant: 12),
-
-            titleLeadingToStatus,
-            titleLabel.topAnchor.constraint(equalTo: borderView.topAnchor, constant: 6),
-
-            trailingStack.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 6),
-            trailingStack.centerYAnchor.constraint(equalTo: statusImageView.centerYAnchor),
-            trailingStack.trailingAnchor.constraint(equalTo: borderView.trailingAnchor, constant: -8),
-
-            bodyStack.leadingAnchor.constraint(equalTo: borderView.leadingAnchor, constant: bodyHorizontalInset),
-            bodyStack.trailingAnchor.constraint(equalTo: borderView.trailingAnchor, constant: -bodyHorizontalInset),
-            bodyStack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
-            bodyStack.bottomAnchor.constraint(equalTo: borderView.bottomAnchor, constant: -6),
-
+        let all: [NSLayoutConstraint] = chrome.all + [
             expandedScrollView.leadingAnchor.constraint(equalTo: expandedContainer.leadingAnchor),
             expandedScrollView.trailingAnchor.constraint(equalTo: expandedContainer.trailingAnchor),
             expandedScrollView.topAnchor.constraint(equalTo: expandedContainer.topAnchor),
@@ -175,10 +153,10 @@ enum ToolTimelineRowLayoutBuilder {
         ]
 
         return Constraints(
-            toolLeading: toolLeading,
-            toolWidth: toolWidth,
-            titleLeadingToStatus: titleLeadingToStatus,
-            titleLeadingToTool: titleLeadingToTool,
+            toolLeading: chrome.toolLeading,
+            toolWidth: chrome.toolWidth,
+            titleLeadingToStatus: chrome.titleLeadingToStatus,
+            titleLeadingToTool: chrome.titleLeadingToTool,
             expandedLabelWidth: expandedLabelWidth,
             expandedLabelHeightLock: expandedLabelHeightLock,
             imagePreviewHeight: imagePreviewHeight,

@@ -473,26 +473,26 @@ private actor MetricKitUploadQueue {
 // MARK: - Crash context
 
 struct MetricKitCrashContext: Codable, Equatable, Sendable {
-    let recordedAtMs: Int64
-    let sessionId: String?
-    let workspaceId: String?
-    let streamState: String
-    let lastTimelinePayloadRecordedAtMs: Int64?
-    let lastTimelinePayloadBytes: Int?
-    let lastTimelinePayloadEventCount: Int?
-    let lastTimelinePayloadLargestEventBytes: Int?
-    let activeServerId: String?
-    let screen: String?
-    let scenePhase: String?
-    let lifecycleEvent: String?
-    let lifecycleStep: String?
-    let lifecycleRecordedAtMs: Int64?
-    let lastStallRecordedAtMs: Int64?
-    let lastStallRecoveredAtMs: Int64?
-    let lastStallThresholdMs: Int?
-    let lastStallDurationMs: Int?
-    let lastStallFootprintMB: Int?
-    let lastStallSequence: Int?
+    var recordedAtMs: Int64
+    var sessionId: String?
+    var workspaceId: String?
+    var streamState: String
+    var lastTimelinePayloadRecordedAtMs: Int64?
+    var lastTimelinePayloadBytes: Int?
+    var lastTimelinePayloadEventCount: Int?
+    var lastTimelinePayloadLargestEventBytes: Int?
+    var activeServerId: String?
+    var screen: String?
+    var scenePhase: String?
+    var lifecycleEvent: String?
+    var lifecycleStep: String?
+    var lifecycleRecordedAtMs: Int64?
+    var lastStallRecordedAtMs: Int64?
+    var lastStallRecoveredAtMs: Int64?
+    var lastStallThresholdMs: Int?
+    var lastStallDurationMs: Int?
+    var lastStallFootprintMB: Int?
+    var lastStallSequence: Int?
 }
 
 protocol MetricKitCrashContextPersisting: Sendable {
@@ -546,30 +546,43 @@ enum MetricKitCrashContextStore {
         }
     }()
 
+    /// Shared starting point for every crash-context update: carry the previous
+    /// snapshot forward, then let the caller override the fields it owns.
+    private static func baseContext(
+        from previous: MetricKitCrashContext?,
+        recordedAtMs: Int64
+    ) -> MetricKitCrashContext {
+        MetricKitCrashContext(
+            recordedAtMs: recordedAtMs,
+            sessionId: previous?.sessionId,
+            workspaceId: previous?.workspaceId,
+            streamState: previous?.streamState ?? "unknown",
+            lastTimelinePayloadRecordedAtMs: previous?.lastTimelinePayloadRecordedAtMs,
+            lastTimelinePayloadBytes: previous?.lastTimelinePayloadBytes,
+            lastTimelinePayloadEventCount: previous?.lastTimelinePayloadEventCount,
+            lastTimelinePayloadLargestEventBytes: previous?.lastTimelinePayloadLargestEventBytes,
+            activeServerId: previous?.activeServerId,
+            screen: previous?.screen,
+            scenePhase: previous?.scenePhase,
+            lifecycleEvent: previous?.lifecycleEvent,
+            lifecycleStep: previous?.lifecycleStep,
+            lifecycleRecordedAtMs: previous?.lifecycleRecordedAtMs,
+            lastStallRecordedAtMs: previous?.lastStallRecordedAtMs,
+            lastStallRecoveredAtMs: previous?.lastStallRecoveredAtMs,
+            lastStallThresholdMs: previous?.lastStallThresholdMs,
+            lastStallDurationMs: previous?.lastStallDurationMs,
+            lastStallFootprintMB: previous?.lastStallFootprintMB,
+            lastStallSequence: previous?.lastStallSequence
+        )
+    }
+
     static func record(sessionId: String?, workspaceId: String?, streamState: String) {
         update { previous in
-            MetricKitCrashContext(
-                recordedAtMs: Date.nowMs(),
-                sessionId: clean(sessionId),
-                workspaceId: clean(workspaceId),
-                streamState: clean(streamState) ?? "unknown",
-                lastTimelinePayloadRecordedAtMs: previous?.lastTimelinePayloadRecordedAtMs,
-                lastTimelinePayloadBytes: previous?.lastTimelinePayloadBytes,
-                lastTimelinePayloadEventCount: previous?.lastTimelinePayloadEventCount,
-                lastTimelinePayloadLargestEventBytes: previous?.lastTimelinePayloadLargestEventBytes,
-                activeServerId: previous?.activeServerId,
-                screen: previous?.screen,
-                scenePhase: previous?.scenePhase,
-                lifecycleEvent: previous?.lifecycleEvent,
-                lifecycleStep: previous?.lifecycleStep,
-                lifecycleRecordedAtMs: previous?.lifecycleRecordedAtMs,
-                lastStallRecordedAtMs: previous?.lastStallRecordedAtMs,
-                lastStallRecoveredAtMs: previous?.lastStallRecoveredAtMs,
-                lastStallThresholdMs: previous?.lastStallThresholdMs,
-                lastStallDurationMs: previous?.lastStallDurationMs,
-                lastStallFootprintMB: previous?.lastStallFootprintMB,
-                lastStallSequence: previous?.lastStallSequence
-            )
+            var context = baseContext(from: previous, recordedAtMs: Date.nowMs())
+            context.sessionId = clean(sessionId)
+            context.workspaceId = clean(workspaceId)
+            context.streamState = clean(streamState) ?? "unknown"
+            return context
         }
     }
 
@@ -585,28 +598,16 @@ enum MetricKitCrashContextStore {
         let nowMs = Date.nowMs()
         update { previous in
             let hasLifecycleUpdate = lifecycleEvent != nil || lifecycleStep != nil
-            return MetricKitCrashContext(
-                recordedAtMs: nowMs,
-                sessionId: clean(sessionId),
-                workspaceId: clean(workspaceId),
-                streamState: previous?.streamState ?? "unknown",
-                lastTimelinePayloadRecordedAtMs: previous?.lastTimelinePayloadRecordedAtMs,
-                lastTimelinePayloadBytes: previous?.lastTimelinePayloadBytes,
-                lastTimelinePayloadEventCount: previous?.lastTimelinePayloadEventCount,
-                lastTimelinePayloadLargestEventBytes: previous?.lastTimelinePayloadLargestEventBytes,
-                activeServerId: clean(activeServerId),
-                screen: clean(screen),
-                scenePhase: clean(scenePhase),
-                lifecycleEvent: clean(lifecycleEvent) ?? previous?.lifecycleEvent,
-                lifecycleStep: clean(lifecycleStep) ?? previous?.lifecycleStep,
-                lifecycleRecordedAtMs: hasLifecycleUpdate ? nowMs : previous?.lifecycleRecordedAtMs,
-                lastStallRecordedAtMs: previous?.lastStallRecordedAtMs,
-                lastStallRecoveredAtMs: previous?.lastStallRecoveredAtMs,
-                lastStallThresholdMs: previous?.lastStallThresholdMs,
-                lastStallDurationMs: previous?.lastStallDurationMs,
-                lastStallFootprintMB: previous?.lastStallFootprintMB,
-                lastStallSequence: previous?.lastStallSequence
-            )
+            var context = baseContext(from: previous, recordedAtMs: nowMs)
+            context.sessionId = clean(sessionId)
+            context.workspaceId = clean(workspaceId)
+            context.activeServerId = clean(activeServerId)
+            context.screen = clean(screen)
+            context.scenePhase = clean(scenePhase)
+            context.lifecycleEvent = clean(lifecycleEvent) ?? previous?.lifecycleEvent
+            context.lifecycleStep = clean(lifecycleStep) ?? previous?.lifecycleStep
+            context.lifecycleRecordedAtMs = hasLifecycleUpdate ? nowMs : previous?.lifecycleRecordedAtMs
+            return context
         }
     }
 
@@ -614,28 +615,14 @@ enum MetricKitCrashContextStore {
     static func recordMainThreadStall(thresholdMs: Int, footprintMB: Int?, sequence: Int) -> [String: String] {
         let nowMs = Date.nowMs()
         let context = update { previous in
-            MetricKitCrashContext(
-                recordedAtMs: nowMs,
-                sessionId: previous?.sessionId,
-                workspaceId: previous?.workspaceId,
-                streamState: previous?.streamState ?? "unknown",
-                lastTimelinePayloadRecordedAtMs: previous?.lastTimelinePayloadRecordedAtMs,
-                lastTimelinePayloadBytes: previous?.lastTimelinePayloadBytes,
-                lastTimelinePayloadEventCount: previous?.lastTimelinePayloadEventCount,
-                lastTimelinePayloadLargestEventBytes: previous?.lastTimelinePayloadLargestEventBytes,
-                activeServerId: previous?.activeServerId,
-                screen: previous?.screen,
-                scenePhase: previous?.scenePhase,
-                lifecycleEvent: previous?.lifecycleEvent,
-                lifecycleStep: previous?.lifecycleStep,
-                lifecycleRecordedAtMs: previous?.lifecycleRecordedAtMs,
-                lastStallRecordedAtMs: nowMs,
-                lastStallRecoveredAtMs: nil,
-                lastStallThresholdMs: thresholdMs,
-                lastStallDurationMs: nil,
-                lastStallFootprintMB: footprintMB,
-                lastStallSequence: sequence
-            )
+            var context = baseContext(from: previous, recordedAtMs: nowMs)
+            context.lastStallRecordedAtMs = nowMs
+            context.lastStallRecoveredAtMs = nil
+            context.lastStallThresholdMs = thresholdMs
+            context.lastStallDurationMs = nil
+            context.lastStallFootprintMB = footprintMB
+            context.lastStallSequence = sequence
+            return context
         }
         return metadata(from: context)
     }
@@ -644,28 +631,11 @@ enum MetricKitCrashContextStore {
     static func recordMainThreadStallRecovery(sequence: Int, durationMs: Int) -> [String: String] {
         let nowMs = Date.nowMs()
         let context = update { previous in
-            MetricKitCrashContext(
-                recordedAtMs: nowMs,
-                sessionId: previous?.sessionId,
-                workspaceId: previous?.workspaceId,
-                streamState: previous?.streamState ?? "unknown",
-                lastTimelinePayloadRecordedAtMs: previous?.lastTimelinePayloadRecordedAtMs,
-                lastTimelinePayloadBytes: previous?.lastTimelinePayloadBytes,
-                lastTimelinePayloadEventCount: previous?.lastTimelinePayloadEventCount,
-                lastTimelinePayloadLargestEventBytes: previous?.lastTimelinePayloadLargestEventBytes,
-                activeServerId: previous?.activeServerId,
-                screen: previous?.screen,
-                scenePhase: previous?.scenePhase,
-                lifecycleEvent: previous?.lifecycleEvent,
-                lifecycleStep: previous?.lifecycleStep,
-                lifecycleRecordedAtMs: previous?.lifecycleRecordedAtMs,
-                lastStallRecordedAtMs: previous?.lastStallRecordedAtMs,
-                lastStallRecoveredAtMs: nowMs,
-                lastStallThresholdMs: previous?.lastStallThresholdMs,
-                lastStallDurationMs: durationMs,
-                lastStallFootprintMB: previous?.lastStallFootprintMB,
-                lastStallSequence: sequence
-            )
+            var context = baseContext(from: previous, recordedAtMs: nowMs)
+            context.lastStallRecoveredAtMs = nowMs
+            context.lastStallDurationMs = durationMs
+            context.lastStallSequence = sequence
+            return context
         }
         return metadata(from: context)
     }
@@ -677,28 +647,16 @@ enum MetricKitCrashContextStore {
         largestEventBytes: Int
     ) {
         update { previous in
-            MetricKitCrashContext(
-                recordedAtMs: previous?.recordedAtMs ?? Date.nowMs(),
-                sessionId: clean(sessionId) ?? previous?.sessionId,
-                workspaceId: previous?.workspaceId,
-                streamState: previous?.streamState ?? "unknown",
-                lastTimelinePayloadRecordedAtMs: Date.nowMs(),
-                lastTimelinePayloadBytes: bytes,
-                lastTimelinePayloadEventCount: eventCount,
-                lastTimelinePayloadLargestEventBytes: largestEventBytes,
-                activeServerId: previous?.activeServerId,
-                screen: previous?.screen,
-                scenePhase: previous?.scenePhase,
-                lifecycleEvent: previous?.lifecycleEvent,
-                lifecycleStep: previous?.lifecycleStep,
-                lifecycleRecordedAtMs: previous?.lifecycleRecordedAtMs,
-                lastStallRecordedAtMs: previous?.lastStallRecordedAtMs,
-                lastStallRecoveredAtMs: previous?.lastStallRecoveredAtMs,
-                lastStallThresholdMs: previous?.lastStallThresholdMs,
-                lastStallDurationMs: previous?.lastStallDurationMs,
-                lastStallFootprintMB: previous?.lastStallFootprintMB,
-                lastStallSequence: previous?.lastStallSequence
+            var context = baseContext(
+                from: previous,
+                recordedAtMs: previous?.recordedAtMs ?? Date.nowMs()
             )
+            context.sessionId = clean(sessionId) ?? previous?.sessionId
+            context.lastTimelinePayloadRecordedAtMs = Date.nowMs()
+            context.lastTimelinePayloadBytes = bytes
+            context.lastTimelinePayloadEventCount = eventCount
+            context.lastTimelinePayloadLargestEventBytes = largestEventBytes
+            return context
         }
     }
 
