@@ -101,10 +101,21 @@ enum HostFilePreviewPolicy {
 /// Defers `loadHTMLString` until the view has a window AND a non-zero frame.
 /// Checks both `didMoveToWindow` and `layoutSubviews` — whichever fires last
 /// with all conditions met triggers the load.
-final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
+final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBody {
+    private struct HostedSession {
+        let schemeHandler: SandboxWebSchemeHandler
+        let entryRelativePath: String
+        let entryURL: URL
+    }
+
     private let webView: ReviewCommentWKWebView
+    private let hostedSession: HostedSession?
     private let contentTracker = HTMLContentTracker()
     private let pickController: HTMLDOMPickController
+    /// Whether a hosted view's network blocker is in place; it loads nothing before.
+    private var networkBlocker = NetworkBlockerState.missing
+    /// Where this load of a hosted page stands with its open-link confirm.
+    private var linkConfirmState = LinkConfirmState.ready
     /// A change reaches the reader through the picker's `onPickStateChange`:
     /// what can be picked and whether Annotate can snapshot change together.
     private(set) var isRenderReady = false
@@ -114,12 +125,9 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
 
     init(htmlString: String) {
         let wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
-        wv.allowsBackForwardNavigationGestures = false
-        wv.scrollView.contentInsetAdjustmentBehavior = .always
-        wv.isOpaque = false
-        wv.backgroundColor = .clear
-        wv.scrollView.backgroundColor = .clear
+        Self.configureChrome(on: wv)
         self.webView = wv
+        self.hostedSession = nil
         self.pickController = HTMLDOMPickController(webView: wv)
 
         super.init(frame: .zero)
@@ -130,18 +138,45 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
     init(
         htmlString: String,
         reviewCommentRouter: ReviewCommentSelectionRouter?,
-        sourceContext: ReviewCommentSourceContext?
+        sourceContext: ReviewCommentSourceContext?,
+        pageContext: SandboxWebPageContext? = nil
     ) {
-        let wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
-        wv.allowsBackForwardNavigationGestures = false
-        wv.scrollView.contentInsetAdjustmentBehavior = .always
-        wv.isOpaque = false
-        wv.backgroundColor = .clear
-        wv.scrollView.backgroundColor = .clear
+        let hosted: HostedSession?
+        let wv: ReviewCommentWKWebView
+        if let pageContext {
+            let handler = SandboxWebSchemeHandler(
+                pageSource: pageContext.pageSource,
+                entryRelativePath: pageContext.entryRelativePath,
+                entryHTMLOverride: htmlString
+            )
+            if let entryURL = SandboxWebHost.pageURL(
+                viewHost: handler.viewHost,
+                relativePath: pageContext.entryRelativePath
+            ) {
+                hosted = HostedSession(
+                    schemeHandler: handler,
+                    entryRelativePath: pageContext.entryRelativePath,
+                    entryURL: entryURL
+                )
+                wv = SandboxWebHost.makeHostedDocumentWebView(
+                    schemeHandler: handler,
+                    ReviewCommentWKWebView.init(frame:configuration:)
+                )
+            } else {
+                hosted = nil
+                wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
+            }
+        } else {
+            hosted = nil
+            wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
+        }
+
+        Self.configureChrome(on: wv)
         wv.configureReviewCommentRouter(reviewCommentRouter, sourceContext: sourceContext)
         // The reader's page: Find searches it.
         wv.isFindInteractionEnabled = true
         self.webView = wv
+        self.hostedSession = hosted
         self.pickController = HTMLDOMPickController(webView: wv)
 
         super.init(frame: .zero)
@@ -150,8 +185,17 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         pickController.configure(router: reviewCommentRouter, sourceContext: sourceContext)
     }
 
+    private static func configureChrome(on webView: ReviewCommentWKWebView) {
+        webView.allowsBackForwardNavigationGestures = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .always
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+    }
+
     private func configureWebView(htmlString: String) {
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(webView)
 
@@ -163,10 +207,51 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         ])
 
         // Queue for loading — will fire when view is ready.
-        let secured = SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
-        pickController.setLoadedSource(secured)
+        let tracked = trackedSource(for: htmlString)
+        pickController.setLoadedSource(tracked)
         pickController.attach(to: self)
-        contentTracker.setContent(secured)
+        contentTracker.setContent(tracked)
+    }
+
+    private func trackedSource(for htmlString: String) -> String {
+        if hostedSession != nil {
+            return htmlString
+        }
+        return SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
+    }
+
+    private func loadTrackedContent(_ content: String) {
+        setRenderReady(false)
+        linkConfirmState = .ready
+        guard let hostedSession else {
+            webView.loadHTMLString(content, baseURL: nil)
+            return
+        }
+        hostedSession.schemeHandler.updateEntryHTMLOverride(
+            relativePath: hostedSession.entryRelativePath,
+            html: content
+        )
+        switch networkBlocker {
+        case .installed:
+            webView.load(URLRequest(url: hostedSession.entryURL))
+        case .installing:
+            break
+        case .missing:
+            networkBlocker = .installing
+            Task { [weak self] in
+                guard let controller = self?.webView.configuration.userContentController,
+                      await SandboxWebHost.installNetworkBlocker(in: controller),
+                      let self
+                else { return }
+                networkBlocker = .installed
+                // The entry override holds the latest content by now.
+                webView.load(URLRequest(url: hostedSession.entryURL))
+            }
+        }
+    }
+
+    private enum NetworkBlockerState {
+        case missing, installing, installed
     }
 
     @available(*, unavailable)
@@ -192,11 +277,10 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
 
     /// Load new HTML content. Loads immediately if ready, otherwise deferred.
     func load(_ htmlString: String) {
-        let secured = SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
-        pickController.setLoadedSource(secured)
-        if let html = contentTracker.setContent(secured) {
-            setRenderReady(false)
-            webView.loadHTMLString(html, baseURL: nil)
+        let tracked = trackedSource(for: htmlString)
+        pickController.setLoadedSource(tracked)
+        if let html = contentTracker.setContent(tracked) {
+            loadTrackedContent(html)
         }
     }
 
@@ -231,8 +315,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
     private func flushIfReady() {
         guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
         if let html = contentTracker.markReady() {
-            setRenderReady(false)
-            webView.loadHTMLString(html, baseURL: nil)
+            loadTrackedContent(html)
         }
     }
 
@@ -256,17 +339,54 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         switch SandboxWebHost.navigationDecision(
             .document,
             url: navigationAction.request.url,
-            navigationType: navigationAction.navigationType
+            navigationType: navigationAction.navigationType,
+            allowedViewHost: hostedSession?.schemeHandler.viewHost
         ) {
         case .allow:
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)
         case .openExternally(let url):
-            AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
             decisionHandler(.cancel)
+            openWebLink(url)
         }
     }
+
+    /// A hosted page's link reaches the opener only after the person confirms
+    /// its full address: WebKit cannot tell a page script's click from a tap.
+    private func openWebLink(_ url: URL) {
+        guard hostedSession != nil else {
+            AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
+            return
+        }
+        // A page that keeps clicking can't stack confirms, and after Cancel it
+        // gets none until the next load.
+        guard linkConfirmState == .ready, let screen = nearestViewController else { return }
+        linkConfirmState = .asking
+        SandboxWebHost.externalLinkConfirmation(for: url).present(
+            from: screen,
+            anchor: nil,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                linkConfirmState = .ready
+                AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
+            },
+            onCancel: { [weak self] in
+                self?.linkConfirmState = .refused
+            }
+        )
+    }
+
+    private enum LinkConfirmState {
+        /// The next link gets a confirm.
+        case ready
+        /// A confirm is on screen.
+        case asking
+        /// The person cancelled one; no more this load.
+        case refused
+    }
+
+    // MARK: - WKUIDelegate
 
     func webView(
         _ webView: WKWebView,
@@ -274,14 +394,47 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = SandboxWebHost.newWindowLink(for: navigationAction.request.url) {
-            AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
+        let url: URL? = if hostedSession != nil {
+            SandboxWebHost.newWindowLink(
+                for: navigationAction.request.url,
+                navigationType: navigationAction.navigationType
+            )
+        } else {
+            SandboxWebHost.newWindowLink(for: navigationAction.request.url)
+        }
+        if let url {
+            openWebLink(url)
         }
         return nil
     }
 
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.deny)
+    }
+
+    private static func isPolicyCancellation(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return true
+        }
+        // WebKitErrorFrameLoadInterruptedByPolicyChange (102)
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+            return true
+        }
+        return false
+    }
+
     // swiftlint:disable:next no_force_unwrap_production
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        if hostedSession != nil && Self.isPolicyCancellation(error) {
+            return
+        }
         pickController.noteDocumentChange()
         setRenderReady(false)
         contentTracker.markProcessTerminated()
@@ -290,6 +443,9 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
 
     // swiftlint:disable:next no_force_unwrap_production
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if hostedSession != nil && Self.isPolicyCancellation(error) {
+            return
+        }
         pickController.noteDocumentChange()
         setRenderReady(false)
         contentTracker.markProcessTerminated()
@@ -309,4 +465,6 @@ extension HTMLRenderView {
     var htmlDOMPickControllerForTesting: HTMLDOMPickController { pickController }
     var loadedSourceSHA256ForTesting: String { pickController.loadedSourceSHA256 }
     var navigationGenerationForTesting: UInt64 { pickController.navigationGeneration }
+    var hostedViewHostForTesting: String? { hostedSession?.schemeHandler.viewHost }
+    var hostedEntryURLForTesting: URL? { hostedSession?.entryURL }
 }

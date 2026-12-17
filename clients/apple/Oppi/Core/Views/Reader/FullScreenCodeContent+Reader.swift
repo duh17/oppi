@@ -42,7 +42,7 @@ extension FullScreenCodeContent {
         switch self {
         case .code(_, _, let filePath, _),
              .plainText(_, let filePath),
-             .html(_, let filePath),
+             .html(_, let filePath, _),
              .latex(_, let filePath),
              .orgMode(_, let filePath, _),
              .mermaid(_, let filePath, _),
@@ -156,7 +156,7 @@ extension FullScreenCodeContent {
     private var formattableText: String? {
         switch self {
         case .markdown(let text, _, _, let rawText, _): rawText ?? text
-        case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _, _), .html(let text, _),
+        case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _, _), .html(let text, _, _),
              .code(let text, _, _, _):
             text
         case .document(let family): family.isBinary ? nil : family.text
@@ -223,7 +223,7 @@ extension FullScreenCodeContent {
         switch self {
         case .markdown(let text, let filePath, _, let rawText, _):
             return .plainText(content: completeRaw ?? rawText ?? text, filePath: filePath)
-        case .html(let text, let filePath):
+        case .html(let text, let filePath, _):
             return .code(content: text, language: "html", filePath: filePath, startLine: 1)
         case .diff(let document):
             guard Self.isHTMLFilePath(document.filePath) else { return nil }
@@ -279,7 +279,7 @@ extension FullScreenCodeContent {
     @MainActor
     func copyText(showingSource: Bool, completeRaw: String?) -> String {
         switch self {
-        case .code(let text, _, _, _), .plainText(let text, _), .html(let text, _),
+        case .code(let text, _, _, _), .plainText(let text, _), .html(let text, _, _),
              .latex(let text, _), .orgMode(let text, _, _), .mermaid(let text, _, _), .graphviz(let text, _):
             return text
         case .diff(let document):
@@ -329,7 +329,7 @@ extension FullScreenCodeContent {
                 documentPath: filePath,
                 resourceAccess: resourceAccess
             )
-        case .html(let text, let filePath): return .html(text, fileName: filePath)
+        case .html(let text, let filePath, _): return .html(text, fileName: filePath)
         case .graphviz(let text, let filePath): return .code(text, language: "dot", fileName: filePath)
         case .document(let family): return family.shareableContent(fileName: family.filePath)
         case .markdownTable(let document): return .plainText(document.text(.tsv), fileName: "table.tsv")
@@ -372,7 +372,7 @@ extension FullScreenCodeContent {
             firstLine = startLine
         case .plainText(let content, _),
              .markdown(let content, _, _, _, _),
-             .html(let content, _),
+             .html(let content, _, _),
              .latex(let content, _),
              .orgMode(let content, _, _),
              .mermaid(let content, _, _),
@@ -480,8 +480,8 @@ extension FullScreenCodeContent {
             )
             body.accessibilityIdentifier = "full-screen.markdown.body"
             return body
-        case .html(let text, let filePath):
-            return Self.makeHTMLBody(text: text, filePath: filePath, context)
+        case .html(let text, let filePath, let pageContext):
+            return Self.makeHTMLBody(text: text, filePath: filePath, pageContext: pageContext, context)
         case .thinking(let text, let trace):
             let displayedText = trace?.snapshot.text ?? text
             guard let trace, !trace.snapshot.isDone else {
@@ -672,11 +672,17 @@ extension FullScreenCodeContent {
     }
 
     @MainActor
-    private static func makeHTMLBody(text: String, filePath: String?, _ context: ReaderBodyContext) -> HTMLRenderView {
+    private static func makeHTMLBody(
+        text: String,
+        filePath: String?,
+        pageContext: SandboxWebPageContext?,
+        _ context: ReaderBodyContext
+    ) -> HTMLRenderView {
         let view = HTMLRenderView(
             htmlString: text,
             reviewCommentRouter: context.selection?.dispatcher,
-            sourceContext: context.sourceContext(surface: .fullScreenSource, filePath: filePath)
+            sourceContext: context.sourceContext(surface: .fullScreenSource, filePath: filePath),
+            pageContext: pageContext
         )
         view.backgroundColor = context.themeID.palette.ui.bgDark
         view.applyReaderPreferences(Self.html(content: text, filePath: filePath).readerPreferences)
@@ -738,10 +744,10 @@ extension FullScreenCodeContent {
                 )
             }
             return body
-        case .html(let text, let filePath)?:
-            let body = makeHTMLBody(text: text, filePath: filePath, context)
+        case .html(let text, let filePath, let pageContext)?:
+            let body = makeHTMLBody(text: text, filePath: filePath, pageContext: pageContext, context)
             context.follow(trace, from: body, refreshingChrome: true) { [weak body] snapshot, rebuild in
-                guard !snapshot.isDone, case .html(let text, _) = snapshot.readerContent else {
+                guard !snapshot.isDone, case .html(let text, _, _) = snapshot.readerContent else {
                     rebuild(nil)
                     return
                 }
@@ -854,8 +860,8 @@ extension SourceSnapshot {
                 filePath: finalPath ?? filePath,
                 resourceAccess: resourceAccess, rawText: rawText, sidecarSource: sidecarSource
             )
-        case .html(_, let finalPath):
-            return .html(content: text, filePath: finalPath ?? filePath)
+        case .html(_, let finalPath, let pageContext):
+            return .html(content: text, filePath: finalPath ?? filePath, pageContext: pageContext)
         case .notebook:
             return finalContent
         default:

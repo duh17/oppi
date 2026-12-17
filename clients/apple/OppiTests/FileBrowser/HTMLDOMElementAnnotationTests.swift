@@ -864,6 +864,50 @@ struct HTMLDOMElementAnnotationTests {
         #expect(harness.store.stagedComments.map(\.body) == ["Keep this draft."])
     }
 
+    /// A page served from its folder over `oppi-view://`: the pick, the composer and the
+    /// save all go through the same path, and the anchor names the file's own bytes.
+    @Test func hostedFolderPagePickSavesACommentThroughTheStash() async throws {
+        let harness = try makeStashHarness()
+        let html = """
+            <!doctype html><html><head><link rel="stylesheet" href="./style.css"></head>
+            <body><button id="save">Save report</button></body></html>
+            """
+        let context = try #require(SandboxWebPageContext(
+            pageSource: FolderFiles(files: ["style.css": "body{margin:0} #save{display:block;width:200px;height:80px}"]),
+            entryRelativePath: "page.html"
+        ))
+        let fixture = try await makeFixture(html: html, router: harness.router, pageContext: context)
+        defer { fixture.dismiss() }
+        #expect(fixture.view.hostedViewHostForTesting != nil)
+        #expect(fixture.view.webViewForTesting.url?.scheme == SandboxWebHost.viewScheme)
+        let controller = fixture.view.htmlDOMPickControllerForTesting
+        controller.enterPick()
+        // The sibling stylesheet sized the button, so it loaded from the page's folder.
+        let button = try await cssRect(id: "save", in: fixture.view)
+        #expect(button.width == 200)
+        controller.pick(at: try await viewPoint(for: button, in: fixture.view))
+        _ = try #require(await waitForElement(id: "save", controller: controller))
+
+        controller.commentButtonForTesting.sendActions(for: .touchUpInside)
+        let composer = try #require(await waitForView("review-comment.inline-composer", in: fixture.host.view))
+        let input = try #require(find("review-comment.inline-input", in: composer) as? UITextView)
+        input.text = "Rename this button."
+        input.delegate?.textViewDidChange?(input)
+        let save = try #require(find("review-comment.inline-save", in: composer) as? UIButton)
+        save.sendActions(for: .touchUpInside)
+        #expect(await waitUntil { harness.store.stagedCount == 1 })
+
+        let staged = try #require(harness.store.stagedComments.first)
+        #expect(staged.body == "Rename this button.")
+        #expect(staged.reference.path == "page.html")
+        let anchor = try #require(staged.reference.htmlDOMAnchor)
+        // The hosted view hashes the file's bytes, not a copy with an injected CSP.
+        #expect(anchor.sourceSHA256 == HTMLDOMSourceIdentity.sha256Hex(html))
+        #expect(anchor.readableLabel.contains("Save report") || staged.reference.selectedText?.contains("Save report") == true)
+        #expect(harness.saves.count == 1)
+        #expect(harness.dispatches.isEmpty)
+    }
+
     @Test func commentSavesSanitizedReferenceThroughTheExistingStashThenBrowseRestores() async throws {
         let harness = try makeStashHarness()
         let fixture = try await makeFixture(html: Self.nestedFixture, router: harness.router)
@@ -1487,10 +1531,14 @@ struct HTMLDOMElementAnnotationTests {
         return previous
     }
 
-    private func makeFixture(html: String, router: ReviewCommentSelectionRouter? = nil) async throws -> HostedHTML {
+    private func makeFixture(
+        html: String,
+        router: ReviewCommentSelectionRouter? = nil,
+        pageContext: SandboxWebPageContext? = nil
+    ) async throws -> HostedHTML {
         let router = router ?? ReviewCommentSelectionRouter(dispatch: { _ in })
         let source = ReviewCommentSourceContext(sessionId: "session-html", surface: .fullScreenSource, filePath: "page.html")
-        let view = HTMLRenderView(htmlString: html, reviewCommentRouter: router, sourceContext: source)
+        let view = HTMLRenderView(htmlString: html, reviewCommentRouter: router, sourceContext: source, pageContext: pageContext)
         let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
@@ -1759,6 +1807,16 @@ struct HTMLDOMElementAnnotationTests {
             preconditionFailure("expected sanitized element")
         }
         return element
+    }
+}
+
+/// A page's folder held in memory: its sibling files by relative path.
+private struct FolderFiles: PageSource {
+    let files: [String: String]
+
+    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
+        guard let text = files[relativePath] else { throw PageSourceError.notFound }
+        return (Data(text.utf8), SandboxWebMIME.mimeType(forPath: relativePath))
     }
 }
 

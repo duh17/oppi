@@ -26,7 +26,7 @@ indirect enum FullScreenCodeContent {
     case plainText(content: String, filePath: String?)
     case diff(ToolDiffDocument)
     case markdown(content: String, filePath: String?, resourceAccess: MarkdownResourceAccess = .empty, rawText: String? = nil, sidecarSource: ToolOutputSidecarWindowSource? = nil)
-    case html(content: String, filePath: String?)
+    case html(content: String, filePath: String?, pageContext: SandboxWebPageContext? = nil)
     case thinking(content: String, trace: ReaderTrace<ThinkingSnapshot>? = nil)
     case terminal(
         content: String,

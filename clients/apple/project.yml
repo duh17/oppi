@@ -177,6 +177,11 @@ targets:
         group: Installer
         type: file
         buildPhase: resources
+      # Bundled library manifest for `SandboxWebHost` (`lib/` routes and import map).
+      - path: ../../protocol/libraries.json
+        group: Protocol
+        type: file
+        buildPhase: resources
       - path: OppiCore
         type: group
       - path: Shared

@@ -572,7 +572,7 @@ struct ToolTimelineRowFullScreenActivationTests {
         }
         #expect(openedTrace === sourceTrace)
         let snapshot = openedTrace.snapshot
-        guard case .html(let content, let filePath)? = snapshot.finalContent else {
+        guard case .html(let content, let filePath, _)? = snapshot.finalContent else {
             Issue.record("Expected streaming HTML to carry an HTML render hint")
             return
         }

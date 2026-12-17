@@ -1061,7 +1061,7 @@ struct FullScreenReviewCommentSelectionTests {
         controller.view.layoutIfNeeded()
 
         #expect(controller.installedBodyViewForTesting is HTMLRenderView)
-        guard case .html(let html, let filePath) = controller.presentationBodyContentForTesting else {
+        guard case .html(let html, let filePath, _) = controller.presentationBodyContentForTesting else {
             Issue.record("Expected HTML render body from reconstructed new-side text")
             return
         }

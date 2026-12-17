@@ -145,27 +145,93 @@ struct FileViewerFileAccess {
     }
 
     /// Reader content with this file's origin, so relative images, media, 3D
-    /// scenes, and captions resolve where the file lives. `sourcePath` is the
-    /// resolved host path when the server reported one.
+    /// scenes, HTML sibling assets, and captions resolve where the file lives.
+    /// `sourcePath` is the resolved host path when the server reported one.
     func fullScreenContent(
         text: String,
         sourcePath: String,
         api: APIClient?,
-        audioPlayer: AudioPlayerService?
+        audioPlayer: AudioPlayerService?,
+        localWorkspaceRootURL: URL? = nil
     ) -> FullScreenCodeContent {
-        guard let api else {
-            return .fromText(text, filePath: sourcePath)
+        let base: FullScreenCodeContent
+        if let api {
+            if case .sessionTouched(let origin) = source {
+                base = origin.fullScreenContent(
+                    text: text,
+                    filePath: sourcePath,
+                    workspaceId: workspaceId,
+                    api: api,
+                    audioPlayer: audioPlayer
+                )
+            } else {
+                base = .fromText(text, filePath: sourcePath, resourceAccess: markdownResourceAccess(api: api, audioPlayer: audioPlayer))
+            }
+        } else {
+            base = .fromText(text, filePath: sourcePath)
         }
-        if case .sessionTouched(let origin) = source {
-            return origin.fullScreenContent(
-                text: text,
-                filePath: sourcePath,
-                workspaceId: workspaceId,
-                api: api,
-                audioPlayer: audioPlayer
+
+        if case .html(let content, let filePath, nil) = base,
+           let pageContext = makeHTMLPageContext(
+               sourcePath: sourcePath,
+               api: api,
+               localWorkspaceRootURL: localWorkspaceRootURL
+           ) {
+            return .html(content: content, filePath: filePath, pageContext: pageContext)
+        }
+        return base
+    }
+
+    /// Builds the `oppi-view://` page context for an HTML file, using a confined
+    /// `LocalFolderPageSource` for This iPhone workspaces or `ServerWorkspacePageSource`
+    /// for a workspace, revision or session file on a paired server.
+    ///
+    /// Host and session-touched files get none: their folder is any folder on the
+    /// host, so they keep the single-document `loadHTMLString` view.
+    func makeHTMLPageContext(
+        sourcePath: String,
+        api: APIClient?,
+        localWorkspaceRootURL: URL?
+    ) -> SandboxWebPageContext? {
+        let (directory, fileName) = SandboxWebPathConfinement.splitDirectoryAndFileName(for: sourcePath)
+        guard !fileName.isEmpty else { return nil }
+
+        // On-device "This iPhone" workspace: serve sibling assets directly from the confined local folder.
+        if let localWorkspaceRootURL,
+           revision == nil,
+           case .workspaceFile = source,
+           let pageFolderURL = try? LocalFolderPageSource.confinedDirectoryURL(
+               relativeDirectory: directory,
+               within: localWorkspaceRootURL
+           ) {
+            return SandboxWebPageContext(
+                pageSource: LocalFolderPageSource(rootURL: pageFolderURL),
+                entryRelativePath: fileName
             )
         }
-        return .fromText(text, filePath: sourcePath, resourceAccess: markdownResourceAccess(api: api, audioPlayer: audioPlayer))
+
+        // Paired server: read sibling assets through the server's workspace or session file API.
+        guard let api else { return nil }
+        let pageSource: ServerWorkspacePageSource?
+        if let revision {
+            let wsID = workspaceId
+            let wtID = worktreeId
+            pageSource = ServerWorkspacePageSource(baseDirectory: directory) { path in
+                try await api.getGitBlob(workspaceId: wsID, revision: revision, path: path, worktreeId: wtID)
+            }
+        } else {
+            switch source {
+            case .hostFile, .sessionTouched:
+                return nil
+            case .workspaceFile, .sessionFile:
+                let origin = currentFileOrigin
+                pageSource = ServerWorkspacePageSource(baseDirectory: directory) { path in
+                    try await api.currentFileData(origin, path: path)
+                }
+            }
+        }
+        guard let pageSource else { return nil }
+        return SandboxWebPageContext(pageSource: pageSource, entryRelativePath: fileName)
     }
 
     /// The reads a Markdown document from this origin makes: its data, images, media, 3D
