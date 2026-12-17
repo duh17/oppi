@@ -1301,10 +1301,10 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                     guard nextRows[item] == nil else { continue }
                     let name = (result.path as NSString).lastPathComponent
                     let directory = (result.path as NSString).deletingLastPathComponent
-                    nextRows[item] = .result(ResultRow(
+                    nextRows[item] = .result(FileBrowserResultRow(
                         name: name,
                         directory: directory.isEmpty ? nil : directory + "/",
-                        highlights: Self.fileNameHighlights(fileName: name, fullPath: result.path, positions: result.positions),
+                        highlights: FileBrowserRowStyle.fileNameHighlights(fileName: name, fullPath: result.path, positions: result.positions),
                         mark: changeMarks.mark(forFile: result.path),
                         column: column,
                         isSelected: selectedPath == result.path
@@ -1341,7 +1341,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                             let path = directoryPath(for: entry, relativeTo: currentDirectoryPath)
                             let item = Item.directory(path)
                             guard nextRows[item] == nil else { continue }
-                            nextRows[item] = .directory(DirectoryRow(
+                            nextRows[item] = .directory(FileBrowserDirectoryRow(
                                 name: entry.name,
                                 hasChanges: changeMarks.folderHasChanges(path),
                                 showsChevron: column || routesThroughShell,
@@ -1353,7 +1353,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                             let path = filePath(for: entry, relativeTo: currentDirectoryPath)
                             let item = Item.file(path)
                             guard nextRows[item] == nil else { continue }
-                            nextRows[item] = .file(FileRow(
+                            nextRows[item] = .file(FileBrowserFileRow(
                                 name: entry.name,
                                 size: entry.formattedSize,
                                 modified: entry.relativeModifiedTime,
@@ -1501,13 +1501,17 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             applyPlainBackground(to: cell)
         case .directory(let directory):
             let name = directory.name
-            let folderDot = directory.hasChanges ? Self.changeDot(comment.withAlphaComponent(0.7), diameter: 6) : nil
+            let folderDot = directory.hasChanges ? FileBrowserRowStyle.changeDot(comment.withAlphaComponent(0.7), diameter: 6) : nil
             if directory.column {
-                configureTreeRow(
+                FileBrowserRowStyle.configureTreeRow(
                     cell,
-                    image: Self.treeSymbol("folder.fill"),
+                    palette: palette,
+                    image: FileBrowserRowStyle.treeSymbol("folder.fill"),
                     tint: palette.ui.blue,
-                    title: NSAttributedString(string: name, attributes: [.font: Self.font(.callout, .regular), .foregroundColor: fg]),
+                    title: NSAttributedString(
+                        string: name,
+                        attributes: [.font: FileBrowserBreadcrumbCell.font(.callout, .regular), .foregroundColor: fg]
+                    ),
                     subtitle: nil,
                     trailingText: nil,
                     trailingColor: comment,
@@ -1537,17 +1541,21 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         case .file(let file):
             let icon = FileIcon.forPath(file.name)
             let trailingColor = file.isRecent ? palette.ui.green : comment
-            let dot = file.mark.map { Self.changeDot(Self.markColor($0.kind, palette: palette), diameter: 7) }
-            let detail = Self.detailLine(size: file.size, mark: file.mark, palette: palette, font: file.column
+            let dot = file.mark.map { FileBrowserRowStyle.changeDot(FileBrowserRowStyle.markColor($0.kind, palette: palette), diameter: 7) }
+            let detail = FileBrowserRowStyle.detailLine(size: file.size, mark: file.mark, palette: palette, font: file.column
                 ? UIFont.scaledMonospaced(.caption2) : UIFont.preferredFont(forTextStyle: .caption2))
             if file.column {
-                configureTreeRow(
+                FileBrowserRowStyle.configureTreeRow(
                     cell,
-                    image: Self.treeSymbol(icon.symbolName),
+                    palette: palette,
+                    image: FileBrowserRowStyle.treeSymbol(icon.symbolName),
                     tint: comment,
                     title: NSAttributedString(
                         string: file.name,
-                        attributes: [.font: Self.font(.callout, file.isSelected ? .semibold : .regular), .foregroundColor: fg]
+                        attributes: [
+                            .font: FileBrowserBreadcrumbCell.font(.callout, file.isSelected ? .semibold : .regular),
+                            .foregroundColor: fg,
+                        ]
                     ),
                     subtitle: detail,
                     trailingText: file.modified,
@@ -1558,7 +1566,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                 )
             } else {
                 var content = UIListContentConfiguration.subtitleCell()
-                Self.setListIcon(icon, on: &content)
+                FileBrowserRowStyle.setListIcon(icon, on: &content)
                 content.text = file.name
                 content.textProperties.font = UIFont.preferredFont(forTextStyle: .body)
                 content.textProperties.color = fg
@@ -1580,12 +1588,13 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             )
         case .result(let result):
             let icon = FileIcon.forPath(result.name)
-            let title = Self.highlightedName(result, palette: palette)
-            let dot = result.mark.map { Self.changeDot(Self.markColor($0.kind, palette: palette), diameter: 7) }
+            let title = FileBrowserRowStyle.highlightedName(result, palette: palette)
+            let dot = result.mark.map { FileBrowserRowStyle.changeDot(FileBrowserRowStyle.markColor($0.kind, palette: palette), diameter: 7) }
             if result.column {
-                configureTreeRow(
+                FileBrowserRowStyle.configureTreeRow(
                     cell,
-                    image: Self.treeSymbol(icon.symbolName),
+                    palette: palette,
+                    image: FileBrowserRowStyle.treeSymbol(icon.symbolName),
                     tint: comment,
                     title: title,
                     subtitle: result.directory.map { NSAttributedString(string: $0) },
@@ -1597,7 +1606,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                 )
             } else {
                 var content = UIListContentConfiguration.subtitleCell()
-                Self.setListIcon(icon, on: &content)
+                FileBrowserRowStyle.setListIcon(icon, on: &content)
                 content.attributedText = title
                 content.textProperties.numberOfLines = 1
                 content.secondaryText = result.directory
@@ -1645,78 +1654,6 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         cell.accessibilityElements = [content]
     }
 
-    /// A file's icon as a listing row draws it (a pin row too).
-    static func setListIcon(_ icon: FileIcon, on content: inout UIListContentConfiguration) {
-        content.image = icon.uiImage(pointSize: 12)
-        content.imageProperties.tintColor = icon.color
-        content.imageProperties.maximumSize = CGSize(width: 20, height: 20)
-        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
-    }
-
-    /// A row of the tree column: icon, name over its detail, trailing time,
-    /// and the selected file's rounded wash.
-    private func configureTreeRow(
-        _ cell: UICollectionViewListCell,
-        image: UIImage?,
-        tint: UIColor,
-        title: NSAttributedString,
-        subtitle: NSAttributedString?,
-        trailingText: String?,
-        trailingColor: UIColor,
-        changeDot: UICellAccessory? = nil,
-        showsChevron: Bool,
-        isSelected: Bool
-    ) {
-        let palette = palette
-        let blue = palette.ui.blue
-        let comment = palette.ui.comment
-        var content = UIListContentConfiguration.subtitleCell()
-        content.image = image
-        content.imageProperties.tintColor = isSelected ? blue : tint
-        content.imageProperties.reservedLayoutSize = CGSize(width: 22, height: 22)
-        content.imageToTextPadding = 10
-        content.attributedText = title
-        content.textProperties.numberOfLines = 1
-        content.textProperties.lineBreakMode = .byTruncatingMiddle
-        content.secondaryAttributedText = subtitle
-        content.secondaryTextProperties.font = UIFont.scaledMonospaced(.caption2)
-        content.secondaryTextProperties.color = comment
-        content.secondaryTextProperties.numberOfLines = 1
-        content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
-        content.textToSecondaryTextVerticalPadding = 2
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
-        cell.contentConfiguration = content
-        var accessories: [UICellAccessory] = changeDot.map { [$0] } ?? []
-        if let trailingText {
-            accessories.append(.label(
-                text: trailingText,
-                options: .init(tintColor: trailingColor, font: UIFont.preferredFont(forTextStyle: .caption2))
-            ))
-        }
-        if showsChevron {
-            let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
-            chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: Self.font(.caption2, .bold))
-            chevron.tintColor = comment.withAlphaComponent(0.7)
-            accessories.append(.customView(configuration: .init(customView: chevron, placement: .trailing())))
-        }
-        cell.accessories = accessories
-        let fill = blue.withAlphaComponent(0.16)
-        let stroke = blue.withAlphaComponent(0.36)
-        let pressed = palette.ui.fg.withAlphaComponent(0.06)
-        cell.configurationUpdateHandler = { cell, cellState in
-            var background = UIBackgroundConfiguration.clear()
-            background.cornerRadius = 14
-            if isSelected {
-                background.backgroundColor = fill
-                background.strokeColor = stroke
-                background.strokeWidth = 1
-            } else if cellState.isHighlighted {
-                background.backgroundColor = pressed
-            }
-            cell.backgroundConfiguration = background
-        }
-    }
-
     /// A pin drawn as the listing draws its folders and files: the tree's
     /// row in the column, the pin list row (`PinsSection.configureRow`) otherwise.
     private func configurePin(_ cell: UICollectionViewListCell, row: FileBrowserPinsSection.Row) {
@@ -1728,11 +1665,15 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         }
         let tint = row.isGone || !row.isDirectory ? palette.ui.comment : palette.ui.blue
         let color = row.isGone ? palette.ui.comment : palette.ui.fg
-        configureTreeRow(
+        FileBrowserRowStyle.configureTreeRow(
             cell,
-            image: Self.treeSymbol(row.icon?.symbolName ?? row.symbol),
+            palette: palette,
+            image: FileBrowserRowStyle.treeSymbol(row.icon?.symbolName ?? row.symbol),
             tint: tint,
-            title: NSAttributedString(string: row.title, attributes: [.font: Self.font(.callout, .regular), .foregroundColor: color]),
+            title: NSAttributedString(
+                string: row.title,
+                attributes: [.font: FileBrowserBreadcrumbCell.font(.callout, .regular), .foregroundColor: color]
+            ),
             subtitle: row.detail.map { NSAttributedString(string: $0) },
             trailingText: nil,
             trailingColor: palette.ui.comment,
@@ -1757,102 +1698,6 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         cell.configurationUpdateHandler = { cell, _ in
             cell.backgroundConfiguration = .clear()
         }
-    }
-
-    private static func highlightedName(_ result: ResultRow, palette: ThemePalette) -> NSAttributedString {
-        let text = NSMutableAttributedString()
-        let plain: [NSAttributedString.Key: Any] = [
-            .font: UIFont.preferredFont(forTextStyle: .body),
-            .foregroundColor: palette.ui.fg,
-        ]
-        let matched: [NSAttributedString.Key: Any] = [
-            .font: font(.body, .bold),
-            .foregroundColor: palette.ui.yellow,
-        ]
-        for run in result.highlights {
-            text.append(NSAttributedString(string: run.text, attributes: run.isMatch ? matched : plain))
-        }
-        return text
-    }
-
-    /// The file name split into matched and unmatched runs. Match positions
-    /// index the full path's unicode scalars; only the name's are shown.
-    private static func fileNameHighlights(fileName: String, fullPath: String, positions: [Int]) -> [HighlightRun] {
-        let nameScalars = Array(fileName.unicodeScalars)
-        let nameStart = fullPath.unicodeScalars.count - nameScalars.count
-        let matches = Set(positions.filter { $0 >= nameStart }.map { $0 - nameStart })
-        var runs: [HighlightRun] = []
-        var index = 0
-        while index < nameScalars.count {
-            let isMatch = matches.contains(index)
-            var end = index
-            while end + 1 < nameScalars.count, matches.contains(end + 1) == isMatch {
-                end += 1
-            }
-            runs.append(HighlightRun(
-                text: String(String.UnicodeScalarView(nameScalars[index...end])),
-                isMatch: isMatch
-            ))
-            index = end + 1
-        }
-        return runs
-    }
-
-    /// A changed file's dot, by how Git changed it; a folder's dimmer one.
-    private static func changeDot(_ color: UIColor, diameter: CGFloat) -> UICellAccessory {
-        // A cell accessory's custom view is sized by its frame: UIKit
-        // refuses one that sizes itself with constraints.
-        let dot = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
-        dot.backgroundColor = color
-        dot.layer.cornerRadius = diameter / 2
-        dot.isAccessibilityElement = false
-        return .customView(configuration: .init(
-            customView: dot,
-            placement: .trailing(),
-            reservedLayoutWidth: .custom(diameter),
-            maintainsFixedSize: true
-        ))
-    }
-
-    private static func markColor(_ kind: FileBrowserChangeMark.Kind, palette: ThemePalette) -> UIColor {
-        switch kind {
-        case .added: palette.ui.diffAdded
-        case .modified: palette.ui.orange
-        case .deleted, .conflicted: palette.ui.diffRemoved
-        case .renamed: palette.ui.purple
-        }
-    }
-
-    /// The size, then Git's line counts in their diff colors.
-    private static func detailLine(
-        size: String,
-        mark: FileBrowserChangeMark?,
-        palette: ThemePalette,
-        font: UIFont
-    ) -> NSAttributedString? {
-        let comment = palette.ui.comment
-        let text = NSMutableAttributedString(string: size, attributes: [.font: font, .foregroundColor: comment])
-        func append(_ string: String, _ color: UIColor) {
-            if text.length > 0 { text.append(NSAttributedString(string: "  ", attributes: [.font: font])) }
-            text.append(NSAttributedString(string: string, attributes: [
-                .font: UIFont.scaled(.caption2, monospacedDigits: true),
-                .foregroundColor: color,
-            ]))
-        }
-        if let added = mark?.addedLines, added > 0 { append("+\(added)", palette.ui.diffAdded) }
-        if let removed = mark?.removedLines, removed > 0 { append("\u{2212}\(removed)", palette.ui.diffRemoved) }
-        return text.length > 0 ? text : nil
-    }
-
-    private static func treeSymbol(_ name: String) -> UIImage? {
-        UIImage(
-            systemName: name,
-            withConfiguration: UIImage.SymbolConfiguration(font: font(.body, .semibold))
-        )
-    }
-
-    private static func font(_ style: UIFont.TextStyle, _ weight: UIFont.Weight) -> UIFont {
-        FileBrowserBreadcrumbCell.font(style, weight)
     }
 
     // MARK: Selection
@@ -2164,38 +2009,6 @@ private extension FileBrowserViewController {
         }
     }
 
-    struct DirectoryRow: Equatable {
-        let name: String
-        /// Git reports a change somewhere below it.
-        let hasChanges: Bool
-        let showsChevron: Bool
-        let column: Bool
-    }
-
-    struct FileRow: Equatable {
-        let name: String
-        let size: String
-        let modified: String
-        let isRecent: Bool
-        let mark: FileBrowserChangeMark?
-        let column: Bool
-        let isSelected: Bool
-    }
-
-    struct HighlightRun: Equatable {
-        let text: String
-        let isMatch: Bool
-    }
-
-    struct ResultRow: Equatable {
-        let name: String
-        let directory: String?
-        let highlights: [HighlightRun]
-        let mark: FileBrowserChangeMark?
-        let column: Bool
-        let isSelected: Bool
-    }
-
     /// What a search ran over: a new index, scope, or scope folder runs it again.
     struct SearchKey: Equatable {
         let index: [String]?
@@ -2207,9 +2020,9 @@ private extension FileBrowserViewController {
     enum Row: Equatable {
         case breadcrumb(segments: [FileBrowserBreadcrumbCell.Segment], depth: Int, column: Bool)
         case searchCount(String)
-        case directory(DirectoryRow)
-        case file(FileRow)
-        case result(ResultRow)
+        case directory(FileBrowserDirectoryRow)
+        case file(FileBrowserFileRow)
+        case result(FileBrowserResultRow)
         case emptyDirectory
         /// The entries so far, and whether more pages are on their way.
         case truncated(Int, loadingMore: Bool)

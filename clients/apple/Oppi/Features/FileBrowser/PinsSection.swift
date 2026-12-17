@@ -235,7 +235,7 @@ class PinsSection {
         let dimmed = row.isGone
         var content = UIListContentConfiguration.subtitleCell()
         if let icon = row.icon, !row.isGone {
-            FileBrowserViewController.setListIcon(icon, on: &content)
+            FileBrowserRowStyle.setListIcon(icon, on: &content)
         } else {
             content.image = UIImage(systemName: row.icon?.symbolName ?? row.symbol)
             content.imageProperties.tintColor = dimmed || row.icon != nil ? palette.ui.comment : palette.ui.blue
