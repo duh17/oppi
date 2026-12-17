@@ -3,9 +3,45 @@ import OSLog
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "APIClient")
 
+/// Response returned by socket-only `POST /auth/local-enroll`.
+///
+/// On a first-time enrollment, `accessToken` and `expiresAt` are populated.
+/// On an idempotent re-enroll of an already active local key, the server omits
+/// `accessToken`/`expiresAt` and returns only `deviceId` + `refreshChallenge`
+/// so the client must prove private-key possession via `POST /auth/refresh`.
+struct LocalEnrollResponse: Decodable, Sendable, Equatable {
+    let deviceId: String
+    let accessToken: String?
+    let expiresAt: Int?
+    let refreshChallenge: DeviceAuthChallenge
+    let serverFingerprint: String
+    let serverName: String
+}
+
 // MARK: - Pairing and paired devices
 
 extension APIClient {
+    /// Enroll this Mac app over the owner Unix socket using the one-time owner
+    /// bearer token read from `config.json`. Never persists `ownerToken`.
+    func localEnroll(
+        ownerToken: String,
+        deviceName: String?,
+        devicePublicKey: DevicePublicKey
+    ) async throws -> LocalEnrollResponse {
+        struct Body: Encodable {
+            let devicePublicKey: DevicePublicKey
+            let deviceName: String?
+        }
+        var req = try URLRequest(url: makeURL(path: "/auth/local-enroll"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ServerAuthorization.apply(token: ownerToken, to: &req)
+        req.httpBody = try JSONEncoder().encode(Body(devicePublicKey: devicePublicKey, deviceName: deviceName))
+        let (data, response) = try await performData(for: req)
+        try checkStatus(response, data: data)
+        return try JSONDecoder().decode(LocalEnrollResponse.self, from: data)
+    }
+
     /// Exchange a one-time pairing token for a device-key credential.
     /// The server registers `devicePublicKey` and returns a short-lived access
     /// token, not a long-lived bearer. A 202 means another device must approve.

@@ -208,8 +208,18 @@ final class OppiApp {
         FeatureEducationTips.configure()
         LocalHTTPCache.disableDiskCacheAndPurgeLeftovers()
         FileBrowserViewOptionsStore.removeRetiredKeys()
+        let serverStore: ServerStore
+        #if DEBUG
+        if LocalServerSocketPath.debugDataDirOverride() != nil {
+            serverStore = ServerStore(inMemoryOnlyForLocalQA: true)
+        } else {
+            serverStore = ServerStore()
+        }
+        #else
+        serverStore = ServerStore()
+        #endif
         let coordinator = ConnectionCoordinator(
-            serverStore: ServerStore(),
+            serverStore: serverStore,
             seenStorage: SessionSeenLedgerStorage(defaults: .standard)
         )
         // One AppState for the app; the window's navigation reads it as `app`.
@@ -466,6 +476,12 @@ final class OppiApp {
         await composerDraftStore.load()
         // Everything below reads paired servers or the timeline cache.
         await loadPairedServers()
+        if PlatformCapabilities.localUnixSocketPairing {
+            await LocalServerPairingService.shared.discoverAndEnrollIfNeeded(
+                coordinator: coordinator,
+                navigation: navigation
+            )
+        }
         coordinator.startLANDiscovery()
         coordinator.startNetworkPathMonitor()
         TailnetNodeController.shared.onRouteChange = { [coordinator] in
@@ -679,6 +695,15 @@ final class OppiApp {
             SSHTerminalRegistry.shared.appDidBecomeActive()
             AppIconBadgeService.shared.appDidBecomeActive()
             AttentionNotificationService.shared.removeFallbackNotifications()
+
+            if PlatformCapabilities.localUnixSocketPairing {
+                Task { @MainActor in
+                    await LocalServerPairingService.shared.discoverAndEnrollIfNeeded(
+                        coordinator: coordinator,
+                        navigation: navigation
+                    )
+                }
+            }
 
             if shouldReconnect {
                 let reconnectInterval = lifecycleSignposter.beginInterval("foreground.reconnect")

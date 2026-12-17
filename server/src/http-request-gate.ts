@@ -142,18 +142,25 @@ export class HttpRequestGate {
     const candidate = auth.slice(7);
     if (!candidate) return { ok: false, reason: "malformed" };
     const owner = this.deps.storage.getToken();
+    const isLocal = isLocalRequest(req);
     if (owner && secureTokenEquals(owner, candidate)) {
-      return isLocalRequest(req)
+      return isLocal
         ? { ok: true, principal: { kind: "owner" } }
         : { ok: false, reason: "owner_on_network" };
     }
 
-    if (!isSecureNetworkRequest(req, trustConfigFromServerConfig(this.deps.storage.getConfig()))) {
+    if (
+      !isLocal &&
+      !isSecureNetworkRequest(req, trustConfigFromServerConfig(this.deps.storage.getConfig()))
+    ) {
       return { ok: false, reason: "insecure" };
     }
 
     const access = this.deps.storage.validateAccessToken(candidate);
     if (access.ok) {
+      if (access.pairingMethod === "local" && !isLocal) {
+        return { ok: false, reason: "local_device_on_network", deviceId: access.deviceId };
+      }
       return {
         ok: true,
         principal: {
@@ -241,24 +248,34 @@ export class HttpRequestGate {
       return undefined;
     }
 
-    // Pairing and device-auth bootstrap are supported only on the remote TLS
-    // listener. Plain HTTP cannot enroll, challenge, or refresh
-    // HTTPS/WSS device credentials.
+    // Same-Mac enrollment is socket-only: network listeners refuse it regardless of token.
+    if (path === "/auth/local-enroll" && method === "POST" && !isLocalRequest(req)) {
+      writeJsonError(res, 403, "Local socket only");
+      return undefined;
+    }
+
+    // Pairing bootstrap stays on the secure network listener (`/pair*` is refused on the socket).
+    // Device-key challenge and refresh are admitted on both the secure network listener and the
+    // owner Unix socket so a same-Mac local device refreshes its short-lived `at_` over the socket.
     const isTailscalePairInvite = path === "/pair/tailscale" && method === "POST";
     if (isTailscalePairInvite && (isLocalRequest(req) || this.isOwnerBearer(req))) {
       writeJsonError(res, 404, "Not found");
       return undefined;
     }
-    const isDeviceAuthBootstrap =
+    const isPairingBootstrap =
       (path === "/pair" && method === "POST") ||
       (path === "/pair/code" && method === "POST") ||
       (path === "/pair/approval-status" && method === "POST") ||
-      isTailscalePairInvite ||
+      isTailscalePairInvite;
+    const isDeviceRefreshBootstrap =
       (path === "/auth/challenge" && method === "POST") ||
       (path === "/auth/refresh" && method === "POST");
-    if (isDeviceAuthBootstrap) {
+    if (isPairingBootstrap || isDeviceRefreshBootstrap) {
       const trust = trustConfigFromServerConfig(this.deps.storage.getConfig());
-      if (!isSecureNetworkRequest(req, trust)) {
+      const allowedTransport = isDeviceRefreshBootstrap
+        ? isLocalRequest(req) || isSecureNetworkRequest(req, trust)
+        : isSecureNetworkRequest(req, trust);
+      if (!allowedTransport) {
         writeJsonError(res, 403, "HTTPS required");
         return undefined;
       }

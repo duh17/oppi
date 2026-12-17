@@ -12,10 +12,21 @@ protocol DeviceKeySealedStorage: Sendable {
 /// Keychain-backed sealed storage for the device key. The account is shared
 /// with the other Oppi keychain items so app extensions can reach it.
 struct KeychainDeviceKeyStorage: DeviceKeySealedStorage {
-    private static let account = "oppi.device-key.v1"
+    static let defaultAccount = "oppi.device-key.v1"
+    /// Per-server Secure Enclave / Keychain slot for same-Mac local Unix-socket pairing
+    /// so rotating after a local revoke never disturbs remote servers' keys.
+    static func localAccount(for serverFingerprint: String) -> String {
+        "oppi.device-key.local.\(serverFingerprint)"
+    }
+
+    private let account: String
+
+    init(account: String = Self.defaultAccount) {
+        self.account = account
+    }
 
     func load() throws -> Data? {
-        var query = Self.query()
+        var query = self.query()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
@@ -38,7 +49,7 @@ struct KeychainDeviceKeyStorage: DeviceKeySealedStorage {
         // Update atomically in place. Never delete-before-add: if the add half
         // fails after a delete, the only copy of the private key is lost.
         let updateStatus = SecItemUpdate(
-            Self.query() as CFDictionary,
+            self.query() as CFDictionary,
             [
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
@@ -46,7 +57,7 @@ struct KeychainDeviceKeyStorage: DeviceKeySealedStorage {
         )
         if updateStatus == errSecSuccess { return }
         if updateStatus == errSecItemNotFound {
-            var add = Self.query()
+            var add = self.query()
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             let addStatus = SecItemAdd(add as CFDictionary, nil)
@@ -58,7 +69,7 @@ struct KeychainDeviceKeyStorage: DeviceKeySealedStorage {
         throw DeviceKeyStoreError.keychain(updateStatus)
     }
 
-    private static func query() -> [String: Any] {
+    private func query() -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedConstants.keychainService,
@@ -86,13 +97,58 @@ enum DeviceKeyStore {
     static func loadOrCreateShared(
         storage: any DeviceKeySealedStorage,
         useEnclave: @Sendable () -> Bool,
-        lockContainer: URL
+        lockContainer: URL,
+        lockId: String = "device-key-v1"
     ) throws -> any DeviceKey {
         try CrossProcessFileLock.withLock(
-            serverId: "device-key-v1",
+            serverId: lockId,
             container: lockContainer
         ) {
             try loadOrCreate(storage: storage, useEnclave: useEnclave)
+        }
+    }
+
+    /// An uncommitted candidate key created in memory/Enclave before persisting
+    /// to storage, so a failed enrollment never overwrites a working Keychain key.
+    struct PendingDeviceKey: Sendable {
+        let key: any DeviceKey
+        let sealedData: Data
+    }
+
+    /// Generate a fresh key without writing it to `storage` yet.
+    static func generateCandidate(useEnclave: @Sendable () -> Bool) -> PendingDeviceKey {
+        if useEnclave(), let key = try? SecureEnclave.P256.Signing.PrivateKey() {
+            return PendingDeviceKey(
+                key: EnclaveP256DeviceKey(privateKey: key),
+                sealedData: key.dataRepresentation
+            )
+        }
+        let key = P256.Signing.PrivateKey()
+        return PendingDeviceKey(
+            key: FallbackP256DeviceKey(privateKey: key),
+            sealedData: key.rawRepresentation
+        )
+    }
+
+    /// Atomically persist a previously generated candidate key into `storage`.
+    static func commitCandidate(
+        _ candidate: PendingDeviceKey,
+        storage: any DeviceKeySealedStorage
+    ) throws {
+        try storage.save(candidate.sealedData)
+    }
+
+    static func commitCandidateShared(
+        _ candidate: PendingDeviceKey,
+        storage: any DeviceKeySealedStorage,
+        lockContainer: URL,
+        lockId: String
+    ) throws {
+        try CrossProcessFileLock.withLock(
+            serverId: lockId,
+            container: lockContainer
+        ) {
+            try storage.save(candidate.sealedData)
         }
     }
 

@@ -369,7 +369,10 @@ final class PushRegistration {
             relay: relay.absoluteString,
             issuedAt: issuedAt
         )
-        let deviceKey = try DeviceKeyProvider.shared.loadOrCreate()
+        let deviceKey = try DeviceKeyProvider.shared.loadOrCreate(
+            serverId: serverId,
+            isLocalUnix: UnixSocketURL.isUnixURL(api.baseURL)
+        )
         let response = try await api.putPushRegistration(PushRegistrationRequest(
             keyId: key.keyId,
             publicKey: key.publicKey.base64URLEncodedString,

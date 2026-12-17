@@ -286,7 +286,7 @@ public actor DeviceAuthSession {
 
     /// Sign the challenge input `audience.nonce` (SHA-256 via CryptoKit), returning
     /// the raw 64-byte signature as unpadded base64url.
-    static func sign(challenge: DeviceAuthChallenge, key: DeviceKey) throws -> String {
+    public static func sign(challenge: DeviceAuthChallenge, key: DeviceKey) throws -> String {
         let input = Data("\(challenge.audience).\(challenge.nonce)".utf8)
         return try key.sign(input).base64URLEncodedString
     }

@@ -239,7 +239,7 @@ actor APIClient: ClientLogUploading {
     /// suspends it, so such an upload waits for Oppi to come back. A blocked
     /// route (a tunnel named, no proxy) is not direct either.
     nonisolated var fileUploadsContinueInBackground: Bool {
-        backgroundUploadsAllowed && tunnelRoute.provider == nil
+        backgroundUploadsAllowed && tunnelRoute.provider == nil && !UnixSocketURL.isUnixURL(baseURL)
     }
 
     private func uploadTransport(for body: AttachmentUploadBody) -> AttachmentUploadTransport {

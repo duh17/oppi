@@ -148,7 +148,13 @@ extension ServerConnection {
 
     func approvePairingApproval(_ approval: PendingPairingApproval) async throws {
         guard let apiClient else { throw APIError.invalidResponse }
-        let key = try DeviceKeyProvider.shared.loadOrCreate()
+        let key: any DeviceKey
+        if credentials?.resolvedScheme == .unix {
+            let fingerprint = credentials?.normalizedServerFingerprint ?? currentServerId ?? ""
+            key = try loadLocalDeviceKey(fingerprint)
+        } else {
+            key = try loadDeviceKey()
+        }
         let signature = try PairingApprovalSigning.signatureBase64URL(
             key: key,
             approvalId: approval.id,

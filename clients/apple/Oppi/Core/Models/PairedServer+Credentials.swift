@@ -36,6 +36,9 @@ extension PairedServer {
         self.port = credentials.port
         self.scheme = credentials.scheme
         self.tlsCertFingerprint = credentials.tlsCertFingerprint
+        if credentials.resolvedScheme == .unix {
+            self.wireGuardProfileId = nil
+        }
         if let incoming = credentials.deviceCredential {
             let merged = incoming.freshestMerge(with: deviceCredential ?? incoming)
             self.deviceCredential = merged

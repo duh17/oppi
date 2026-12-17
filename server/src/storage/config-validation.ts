@@ -70,7 +70,7 @@ function normalizeDevicePublicKey(value: unknown): DevicePublicKey | undefined {
   return { kty: "EC", crv: "P-256", x: value.x, y: value.y };
 }
 
-const PAIRING_METHODS = new Set<string>(["invite", "tailscale", "code", "custom"]);
+const PAIRING_METHODS = new Set<string>(["invite", "tailscale", "code", "custom", "local"]);
 
 /** A saved setting's revision: absent reads as 0 (undefined); anything else must be a count. */
 function readSettingRevision(value: unknown, path: string, errors: string[]): number | undefined {

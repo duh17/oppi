@@ -426,6 +426,10 @@ final class PluginScreenStream {
         if let webSocketFactory {
             return (webSocketFactory(request), nil)
         }
+        if PlatformCapabilities.localUnixSocketPairing,
+           let socketPath = UnixSocketURL.socketPath(from: request.url) {
+            return (UnixSocketWebSocketTransport.makeTransport(socketPath: socketPath, request: request), nil)
+        }
         let session = URLSession(
             configuration: TunnelRoute.defaultSessionConfiguration(route: endpoint.tunnelRoute),
             delegate: PinnedServerTrustDelegate(

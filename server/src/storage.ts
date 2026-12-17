@@ -22,6 +22,7 @@ import {
   type AccessTokenValidation,
   type Challenge,
   type EnrollResult,
+  type LocalEnrollResult,
   type PairingTokenConsumption,
   type RefreshResult,
 } from "./storage/device-auth.js";
@@ -305,6 +306,10 @@ export class Storage {
     pairing: DevicePairingInfo;
   }): EnrollResult {
     return this.deviceAuthStore.enrollDevice(input);
+  }
+
+  enrollLocalDevice(input: { publicKey: DevicePublicKey; name: string }): LocalEnrollResult {
+    return this.deviceAuthStore.enrollLocalDevice(input);
   }
 
   issueChallenge(deviceId: string): Challenge | null {

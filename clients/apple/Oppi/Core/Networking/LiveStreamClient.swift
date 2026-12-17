@@ -67,9 +67,11 @@ final class LiveStreamClient {
         )
         self.session = session
         self.webSocketFactory = webSocketFactory ?? { request in
-            let task = session.webSocketTask(with: request)
-            task.maximumMessageSize = Self.maximumMessageSize
-            return PersistentWebSocketTransport(task: task)
+            PersistentWebSocketTransport.make(
+                request: request,
+                urlSession: session,
+                maximumMessageSize: Self.maximumMessageSize
+            )
         }
     }
 

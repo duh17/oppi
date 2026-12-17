@@ -395,6 +395,19 @@ final class ServerRouteController {
                         prepared.client,
                         candidate.transportPath == .lan ? lanBootstrapDeadline() : httpBootstrapDeadline()
                     )
+                    if candidate.transportPath == .unix {
+                        let expectedFingerprint = credentials.normalizedServerFingerprint
+                        let actualFingerprint = info.identity?.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let expectedFingerprint,
+                              let actualFingerprint,
+                              !actualFingerprint.isEmpty,
+                              actualFingerprint == expectedFingerprint else {
+                            throw APIError.server(
+                                status: 403,
+                                message: "Local server identity fingerprint mismatch"
+                            )
+                        }
+                    }
                     let handshakeMs = Double((ContinuousClock.now - handshakeStarted) / .milliseconds(1))
                     NetworkPathTelemetry.recordHandshake(
                         selection: candidate,

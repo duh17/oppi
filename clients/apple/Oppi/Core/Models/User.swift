@@ -183,7 +183,7 @@ struct ServerCredentials: Codable, Sendable, Equatable {
         let hasPairingToken = !(v3.pairingToken?.isEmpty ?? true)
         guard !v3.host.isEmpty, (1...65_535).contains(v3.port), hasDirectToken || hasPairingToken else { return nil }
         let rawScheme = v3.scheme?.lowercased() ?? ServerScheme.https.rawValue
-        guard let scheme = ServerScheme(rawValue: rawScheme) else { return nil }
+        guard let scheme = ServerScheme(rawValue: rawScheme), scheme != .unix else { return nil }
         return Self(host: v3.host, port: v3.port, token: v3.token, name: v3.name,
                     scheme: scheme, pairingToken: v3.pairingToken,
                     serverFingerprint: v3.fingerprint, tlsCertFingerprint: v3.tlsCertFingerprint)

@@ -32,6 +32,7 @@ Managed SDK sessions, mirrored terminal sessions, and local JSONL imports are ad
 | Lane | Transport | Carries |
 | --- | --- | --- |
 | Local CLI | HTTP over Unix socket | CLI routes, no host, port, TLS, DNS, or Tailscale |
+| Mac app on the same Mac | HTTP + WebSocket over owner Unix socket | device tokens over the owner socket |
 | Sessions inbox, workspace catalog, workspace recent list, archive buckets | HTTP | summaries, counts, attention, compact Git summary, importable local rows |
 | Files and media, host files | HTTP GET/HEAD | listings, bytes, uploads, attachments, byte ranges |
 | Quick actions, review comments, Agents, schedules | HTTP | definitions, launches, runs |
@@ -46,8 +47,8 @@ Prompt to pixel: `ClientMessage` → `ws-message-handler.ts` → `SessionRuntime
 ## Cross-system invariants
 
 - The local CLI uses bearer-authenticated HTTP over the owner Unix socket and never discovers or falls back to a network listener.
-- The socket also takes live WebSocket upgrades for a same-machine client, which never sends `sk_` over HTTPS/WSS; unauthenticated `GET /health` may use localhost HTTPS.
-- Remote access is HTTPS/WSS, independent of the CLI socket; remote failures fail closed without disabling local routes. Device credentials bind a per-device P-256 key and a short-lived token.
+- The socket also takes live WebSocket upgrades for a same-machine client, which never sends `sk_` over HTTPS/WSS; the Mac app enrolls once on the socket (`/auth/local-enroll`) and uses socket-only device tokens (`at_`) thereafter; unauthenticated `GET /health` may use localhost HTTPS.
+- Remote access is HTTPS/WSS, independent of the CLI socket; remote failures fail closed without disabling local routes. Device credentials bind a per-device P-256 key and a short-lived token; `/pair*` stays network-only.
 - Workspace navigation is HTTP-first. The app-event stream is store-level only: never timeline deltas, full state, queue state, command results, audio, or raw `GitStatus`; compact Git state comes from the catalog snapshot. An app-event reconnect replays the events it missed when the server still holds them all (same boot, within the replay ring) and otherwise repairs from HTTP snapshots. Replay never stands in for state no event announces: pins, live-stream viewers, Git status of tracked checkouts, and the catalog's freshness window are still read over HTTP after every handshake.
 - The Workspaces root is a server-scoped active-session inbox. The hot recent list is time-bounded; older history is in archive buckets. Session-list endpoints return summaries, not full `Session` payloads.
 - Hot workspace endpoints never reread `~/.pi/agent/sessions/*.jsonl`; importable TUI metadata comes from the cached local-session catalog and SQLite read models. Imported sessions stay resumable without mutating their JSONL.

@@ -79,9 +79,10 @@ export interface DevicePublicKey {
 
 /**
  * How a device got its pairing approved: a `pt_` invite, a same-user Tailscale invite, a typed
- * pairing code (`oppi pair --code`), or `auth.module`.
+ * pairing code (`oppi pair --code`), `auth.module`, or same-Mac local enrollment over the owner
+ * Unix socket.
  */
-export type PairingMethod = "invite" | "tailscale" | "code" | "custom";
+export type PairingMethod = "invite" | "tailscale" | "code" | "custom" | "local";
 
 /** Enrollment facts kept with the device record. Absent on devices paired before they existed. */
 export interface DevicePairingInfo {

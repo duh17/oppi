@@ -73,7 +73,7 @@ final class DictationStreamClient: DictationTransport {
             delegateQueue: nil
         )
         self.webSocketFactory = webSocketFactory ?? { [urlSession] request in
-            PersistentWebSocketTransport(task: urlSession.webSocketTask(with: request))
+            PersistentWebSocketTransport.make(request: request, urlSession: urlSession)
         }
     }
 

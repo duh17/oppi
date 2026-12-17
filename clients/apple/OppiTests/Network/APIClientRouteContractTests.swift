@@ -269,6 +269,13 @@ extension APIClientEndpoint {
         APIClientEndpoint("refresh") {
             _ = try? await $0.refresh(deviceId: "d1", nonce: "n1", signature: "sig1")
         },
+        APIClientEndpoint("localEnroll") {
+            _ = try? await $0.localEnroll(
+                ownerToken: "sk_test",
+                deviceName: "Mac",
+                devicePublicKey: Placeholder.devicePublicKey
+            )
+        },
         APIClientEndpoint("listModels") { _ = try? await $0.listModels() },
         APIClientEndpoint("listProviderAuthStatus") { _ = try? await $0.listProviderAuthStatus() },
         APIClientEndpoint("startProviderAuthFlow") {

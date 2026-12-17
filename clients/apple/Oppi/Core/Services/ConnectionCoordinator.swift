@@ -1297,6 +1297,9 @@ final class ConnectionCoordinator {
     func removeServer(id: String) async {
         // Revoke pending activation even when an inactive pairing is removed.
         selectionRevision += 1
+        if serverStore.server(for: id)?.resolvedScheme == .unix {
+            LocalServerPairingService.shared.markDeclined(id)
+        }
         serverStore.remove(id: id)
         deviceCredentialRefreshSaver.discard(serverId: id)
         serverSettings[id] = nil

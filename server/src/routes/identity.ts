@@ -810,6 +810,65 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
 
   // ─── Device-key auth routes ───
 
+  function isLocalOnlyDevice(deviceId: string): boolean {
+    const device = ctx.storage.listDevices().find((item) => item.id === deviceId);
+    return device?.pairing?.method === "local";
+  }
+
+  async function handleLocalEnroll(
+    req: IncomingMessage,
+    res: ServerResponse,
+    principal: RequestPrincipal | undefined,
+  ): Promise<void> {
+    if (!isLocalRequest(req) || principal?.kind !== "owner") {
+      helpers.error(res, 403, "Local owner credentials required");
+      return;
+    }
+    const parsed = await parseBootstrapBody<{
+      devicePublicKey?: unknown;
+      deviceName?: string;
+    }>(req);
+    if (!parsed.ok) {
+      helpers.error(res, parsed.status, parsed.error);
+      return;
+    }
+    const body = parsed.body;
+    if (body.devicePublicKey === undefined) {
+      helpers.error(res, 400, "devicePublicKey required");
+      return;
+    }
+    const publicKey = parseDevicePublicKey(body.devicePublicKey);
+    if (!publicKey) {
+      helpers.error(res, 400, "Invalid devicePublicKey");
+      return;
+    }
+    const name = normalizeDeviceName(body.deviceName);
+    const outcome = ctx.pairing.enrollLocal({ publicKey, name });
+    if (outcome.kind === "conflict") {
+      helpers.error(res, 409, "key_enrolled_other_method");
+      return;
+    }
+    if (outcome.kind === "revoked") {
+      helpers.error(res, 403, "revoked");
+      return;
+    }
+    const identity = ensureIdentityMaterial(identityConfigForDataDir(ctx.storage.getDataDir()));
+    if (outcome.kind === "reused") {
+      helpers.json(res, {
+        deviceId: outcome.deviceId,
+        refreshChallenge: outcome.refreshChallenge,
+        serverFingerprint: identity.fingerprint,
+        serverName: hostname(),
+      });
+      return;
+    }
+    helpers.json(res, {
+      ...outcome.result,
+      serverFingerprint: identity.fingerprint,
+      serverName: hostname(),
+    });
+  }
+
   async function handleAuthChallenge(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const source = pairingSourceKey(req);
     const now = Date.now();
@@ -829,6 +888,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     // block that device's own refresh.
     if (challengeLimiter.tooMany(`ip:${source}`, now)) {
       helpers.error(res, 429, "Too many challenge requests");
+      return;
+    }
+    if (!isLocalRequest(req) && isLocalOnlyDevice(deviceId)) {
+      helpers.error(res, 403, "local_only");
       return;
     }
 
@@ -857,6 +920,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const nonce = typeof body.nonce === "string" ? body.nonce.trim() : "";
     if (!deviceId || !nonce || typeof body.signature !== "string" || body.signature.length === 0) {
       helpers.error(res, 400, "deviceId, nonce, and signature required");
+      return;
+    }
+    if (!isLocalRequest(req) && isLocalOnlyDevice(deviceId)) {
+      helpers.error(res, 403, "local_only");
       return;
     }
 
@@ -933,8 +1000,12 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     helpers.json(res, { ok: true, ...codeRevoked });
   }
 
-  function handleAuthRotate(req: IncomingMessage, res: ServerResponse): void {
-    if (!isLocalRequest(req)) {
+  function handleAuthRotate(
+    req: IncomingMessage,
+    res: ServerResponse,
+    principal: RequestPrincipal | undefined,
+  ): void {
+    if (!isLocalRequest(req) || principal?.kind !== "owner") {
       helpers.error(res, 403, "Local admin only");
       return;
     }
@@ -991,6 +1062,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       );
       return true;
     }
+    if (path === "/auth/local-enroll" && method === "POST") {
+      await handleLocalEnroll(req, res, principal);
+      return true;
+    }
     if (path === "/auth/challenge" && method === "POST") {
       await handleAuthChallenge(req, res);
       return true;
@@ -1009,7 +1084,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       return true;
     }
     if (path === "/auth/rotate" && method === "POST") {
-      handleAuthRotate(req, res);
+      handleAuthRotate(req, res, principal);
       return true;
     }
     if (path === "/me" && method === "GET") {

@@ -60,6 +60,10 @@ enum PlatformCapabilities {
     /// (`arm64`). Uploads from the Mac then never mix with the iPad's.
     static let reportsAsMac = isMacCatalyst
 
+    /// Automatic same-Mac pairing and transport over the owner Unix socket
+    /// (`~/.config/oppi/run/oppi.sock`). Mac Catalyst only; iOS stays HTTPS/WSS.
+    static let localUnixSocketPairing = isMacCatalyst
+
     /// The smallest window: the sidebar's minimum (320 pt, `WorkspaceShellController`)
     /// beside one chat pane at its minimum (375 pt, `PaneMinimumSize.chat`); a
     /// companion beside it needs a wider window, else it opens over the chat

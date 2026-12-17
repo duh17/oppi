@@ -145,14 +145,16 @@ final class WebSocketClient {
         )
         self.urlSession = urlSession
         self.webSocketFactory = webSocketFactory ?? { request in
-            let task = urlSession.webSocketTask(with: request)
             // URLSession's default is 1 MiB, and a durable conversation snapshot of 100 entries
             // can be larger (images leave as attachment references, text does not). A frame
             // over the limit fails the socket with EMSGSIZE and the reconnect would get the same
             // snapshot again; `closedForOversizedMessage` stops that. Match the server's own
             // payload limit (`WS_MAX_PAYLOAD_BYTES`).
-            task.maximumMessageSize = Self.maximumMessageSize
-            return PersistentWebSocketTransport(task: task)
+            PersistentWebSocketTransport.make(
+                request: request,
+                urlSession: urlSession,
+                maximumMessageSize: Self.maximumMessageSize
+            )
         }
     }
 

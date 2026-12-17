@@ -40,6 +40,9 @@ final class ServerStore {
     @ObservationIgnored private var unreadableServerIds: [String] = []
     @ObservationIgnored private let loadServers: () throws -> PairedServerKeychain.Read<PairedServer>
     @ObservationIgnored private let saveServer: (PairedServer, _ replacingStoredDeviceCredential: Bool) throws -> Void
+    #if DEBUG
+    @ObservationIgnored private let inMemoryOnly: Bool
+    #endif
     /// Called after the servers' WireGuard bindings change: a server added or
     /// removed with one, or bound elsewhere. Its argument is the servers that
     /// stayed paired but whose route changed: bound differently, or sharing a
@@ -54,7 +57,20 @@ final class ServerStore {
     ) {
         self.loadServers = loadServers
         self.saveServer = saveServer
+        #if DEBUG
+        self.inMemoryOnly = false
+        #endif
     }
+
+    #if DEBUG
+    /// Isolated in-memory store for DEBUG QA runs targeting a throwaway
+    /// `OPPI_LOCAL_DATA_DIR`, so live Keychain and UserDefaults are never touched.
+    init(inMemoryOnlyForLocalQA: Bool) {
+        self.inMemoryOnly = inMemoryOnlyForLocalQA
+        self.loadServers = { PairedServerKeychain.Read(records: [], unreadableIds: []) }
+        self.saveServer = { _, _ in }
+    }
+    #endif
 
     #if DEBUG
     /// Screenshot previews only: an in-memory server list that never touches the Keychain.
@@ -126,7 +142,16 @@ final class ServerStore {
         try saveServer(toSave, replacingStoredDeviceCredential)
         // Adopt Keychain's merged credential so a stale writer cannot restore
         // older auth in memory. An explicit re-pair may replace the stored identity.
-        let persisted = try KeychainService.loadServer(id: toSave.id) ?? toSave
+        let persisted: PairedServer
+        #if DEBUG
+        if inMemoryOnly {
+            persisted = toSave
+        } else {
+            persisted = try KeychainService.loadServer(id: toSave.id) ?? toSave
+        }
+        #else
+        persisted = try KeychainService.loadServer(id: toSave.id) ?? toSave
+        #endif
 
         if let idx = servers.firstIndex(where: { $0.id == persisted.id }) {
             servers[idx] = persisted
@@ -157,8 +182,15 @@ final class ServerStore {
         }
         servers.removeAll { $0.id == id }
         unreadableServerIds.removeAll { $0 == id }
+        #if DEBUG
+        if !inMemoryOnly {
+            KeychainService.deleteServer(id: id)
+            saveIndex()
+        }
+        #else
         KeychainService.deleteServer(id: id)
         saveIndex()
+        #endif
         logger.warning("Removed server \(id.prefix(16), privacy: .public)")
     }
 
@@ -194,9 +226,22 @@ final class ServerStore {
         result: DeviceAuthRefreshResult
     ) throws -> DeviceCredential {
         try requireLoaded()
-        guard servers.contains(where: { $0.id == id }) else {
+        guard let idx = servers.firstIndex(where: { $0.id == id }) else {
             throw KeychainCredentialMergeError.itemNotFound
         }
+        #if DEBUG
+        if inMemoryOnly {
+            let incoming = DeviceCredential(
+                deviceId: expectedDeviceId,
+                accessToken: result.accessToken,
+                expiresAt: Int64(result.expiresAt),
+                refreshChallenge: result.refreshChallenge
+            )
+            let merged = servers[idx].deviceCredential.map { incoming.freshestMerge(with: $0) } ?? incoming
+            servers[idx].deviceCredential = merged
+            return merged
+        }
+        #endif
         let merged = try KeychainDeviceCredentialMerger.mergeRefresh(
             serverId: id,
             expectedDeviceId: expectedDeviceId,
@@ -204,8 +249,8 @@ final class ServerStore {
             expiresAt: Int64(result.expiresAt),
             refreshChallenge: result.refreshChallenge
         )
-        if let idx = servers.firstIndex(where: { $0.id == id }) {
-            servers[idx].deviceCredential = merged
+        if let currentIdx = servers.firstIndex(where: { $0.id == id }) {
+            servers[currentIdx].deviceCredential = merged
         }
         saveIndex()
         return merged
@@ -279,6 +324,9 @@ final class ServerStore {
     /// server that preceded it, so readers that take the index order see the
     /// same order once its record reads again.
     private func saveIndex() {
+        #if DEBUG
+        if inMemoryOnly { return }
+        #endif
         guard loadState == .loaded else { return }
         let key = SharedConstants.pairedServerIdsKey
         let previous = SharedConstants.sharedDefaults.stringArray(forKey: key)

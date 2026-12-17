@@ -260,7 +260,9 @@ describe("identity module", () => {
       audience: "oppi:refresh:v1",
       expiresAt: 123,
     }));
-    const ctx = { storage: { issueChallenge } } as unknown as RouteContext;
+    const ctx = {
+      storage: { issueChallenge, listDevices: () => [] },
+    } as unknown as RouteContext;
     const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
     const res = makeResponse();
     const handled = await dispatch({
@@ -282,7 +284,9 @@ describe("identity module", () => {
 
   it("refuses a challenge for an unknown or revoked device with the unknown_device code", async () => {
     const issueChallenge = vi.fn(() => null);
-    const ctx = { storage: { issueChallenge } } as unknown as RouteContext;
+    const ctx = {
+      storage: { issueChallenge, listDevices: () => [] },
+    } as unknown as RouteContext;
     const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
     const res = makeResponse();
     const handled = await dispatch({
@@ -304,7 +308,9 @@ describe("identity module", () => {
       audience: "oppi:refresh:v1",
       expiresAt: 1,
     }));
-    const ctx = { storage: { issueChallenge } } as unknown as RouteContext;
+    const ctx = {
+      storage: { issueChallenge, listDevices: () => [] },
+    } as unknown as RouteContext;
     const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
     let last = makeResponse();
     for (let i = 0; i < 9; i += 1) {
@@ -321,9 +327,48 @@ describe("identity module", () => {
     expect(issueChallenge.mock.calls.length).toBeLessThan(9);
   });
 
+  it("enforces challenge rate limit before checking local_only device status", async () => {
+    const listDevices = vi.fn(() => [
+      {
+        id: "dev_local",
+        name: "Mac (this Mac)",
+        scope: "device",
+        createdAt: 1,
+        lastUsedAt: 1,
+        publicKey: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+        pairing: { method: "local" as const },
+      },
+    ]);
+    const issueChallenge = vi.fn();
+    const ctx = {
+      storage: { issueChallenge, listDevices },
+    } as unknown as RouteContext;
+    const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      const res = makeResponse();
+      await dispatch({
+        method: "POST",
+        path: "/auth/challenge",
+        url: new URL("https://paired.example/auth/challenge"),
+        req: makeRequest({ deviceId: "dev_local" }) as never,
+        res: res as never,
+      });
+      statuses.push(res.statusCode);
+    }
+
+    expect(statuses[0]).toBe(403);
+    expect(statuses[statuses.length - 1]).toBe(429);
+    expect(listDevices.mock.calls.length).toBeLessThan(9);
+    expect(issueChallenge).not.toHaveBeenCalled();
+  });
+
   it("rejects oversized bootstrap bodies before challenge issuance", async () => {
     const issueChallenge = vi.fn();
-    const ctx = { storage: { issueChallenge } } as unknown as RouteContext;
+    const ctx = {
+      storage: { issueChallenge, listDevices: () => [] },
+    } as unknown as RouteContext;
     const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
     const res = makeResponse();
     const handled = await dispatch({
@@ -479,6 +524,7 @@ describe("identity module", () => {
       url: new URL("http://localhost/auth/rotate"),
       req: req as never,
       res: res as never,
+      principal: { kind: "owner" },
     });
     // Answered without waiting for the ends; both ends started before the rotation.
     expect(res.statusCode).toBe(200);

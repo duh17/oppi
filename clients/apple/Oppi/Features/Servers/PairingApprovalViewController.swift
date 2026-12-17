@@ -386,6 +386,7 @@ enum PairingApprovalPromptFormatting {
         case "invite": "Invite"
         case "tailscale": "Tailscale"
         case "custom": "Custom"
+        case "local": "Local"
         default: raw
         }
     }

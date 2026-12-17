@@ -114,15 +114,25 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
 
     // MARK: - Snapshot
 
+    private var showsMacServerRow: Bool {
+        BundledServerAgent.current != nil || PlatformCapabilities.localUnixSocketPairing
+    }
+
     override func sections() -> [ListSection<Section, Item>] {
         let pages = ListSection<Section, Item>(.pages, items: Self.pageItems(isLocal: isLocal, showsPanes: showsPanes))
-        guard !isLocal else { return [pages] }
+        guard !isLocal else {
+            guard showsMacServerRow else { return [pages] }
+            return [
+                ListSection(.servers, header: String(localized: "Servers"), items: [.macServer]),
+                pages,
+            ]
+        }
         return [
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
                 items: serverStore.servers.map { .server($0.id) } + [.addServer]
-                    + (BundledServerAgent.current == nil ? [] : [.macServer])
+                    + (showsMacServerRow ? [.macServer] : [])
             ),
             pages,
         ]
@@ -365,7 +375,13 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     }
 
     private var macServerSummary: String {
-        BundledServerAgent.current.map { MacServerSettingsViewController.statusLabel($0.state) } ?? ""
+        if let agent = BundledServerAgent.current {
+            return MacServerSettingsViewController.statusLabel(agent.state)
+        }
+        guard PlatformCapabilities.localUnixSocketPairing else { return "" }
+        return MacServerSettingsViewController.localStatusLabel(
+            LocalServerPairingService.shared.status(in: coordinator)
+        )
     }
 
     private var experimentsSummary: String {
@@ -381,8 +397,28 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .addServer:
             presentAddServer()
         case .macServer:
-            if let agent = BundledServerAgent.current {
-                Router.push(MacServerSettingsViewController(agent: agent), from: self)
+            if showsMacServerRow {
+                let localConnection: MacServerSettingsViewController.LocalConnection? =
+                    PlatformCapabilities.localUnixSocketPairing
+                    ? MacServerSettingsViewController.LocalConnection(
+                        status: { [coordinator] in
+                            LocalServerPairingService.shared.status(in: coordinator)
+                        },
+                        connect: { [coordinator, navigation] in
+                            _ = try await LocalServerPairingService.shared.connectManually(
+                                coordinator: coordinator,
+                                navigation: navigation
+                            )
+                        }
+                    )
+                    : nil
+                Router.push(
+                    MacServerSettingsViewController(
+                        agent: BundledServerAgent.current,
+                        localConnection: localConnection
+                    ),
+                    from: self
+                )
             }
         case .general:
             Router.push(SettingsGeneralViewController(root: root), from: self)

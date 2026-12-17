@@ -69,6 +69,14 @@ const rawApiRouteSpecs = [
     auth: "none",
   },
   {
+    method: "POST",
+    path: "/auth/local-enroll",
+    operationId: "enrollLocalDevice",
+    surface: "admin",
+    auth: "owner",
+    description: "Enroll a same-Mac client over the owner Unix socket using owner credentials.",
+  },
+  {
     method: "GET",
     path: "/auth/pairing-approvals",
     operationId: "listPairingApprovals",

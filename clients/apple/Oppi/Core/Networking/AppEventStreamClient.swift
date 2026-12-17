@@ -149,7 +149,7 @@ final class AppEventStreamClient {
         let urlSession = URLSession(configuration: config, delegate: trustDelegate, delegateQueue: nil)
         self.urlSession = urlSession
         self.webSocketFactory = webSocketFactory ?? { request in
-            PersistentWebSocketTransport(task: urlSession.webSocketTask(with: request))
+            PersistentWebSocketTransport.make(request: request, urlSession: urlSession)
         }
     }
 

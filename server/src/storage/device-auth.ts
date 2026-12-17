@@ -12,6 +12,7 @@ import type {
   DevicePairingInfo,
   DevicePublicKey,
   DeviceRecord,
+  PairingMethod,
   PairingTokenOrigin,
 } from "../types.js";
 import { MAX_PAIRING_TOKEN_TTL_MS } from "./auth-store.js";
@@ -47,7 +48,14 @@ const DEVICE_LAST_USED_WRITE_INTERVAL_MS = 60_000;
 type ChallengeNonceState = { deviceId: string; expiresAt: number; used: boolean };
 
 export type AccessTokenValidation =
-  | { ok: true; deviceId: string; scope: DeviceRecord["scope"]; expiresAt: number }
+  | {
+      ok: true;
+      deviceId: string;
+      scope: DeviceRecord["scope"];
+      expiresAt: number;
+      /** How the device was paired (`"local"` devices are refused on network listeners). */
+      pairingMethod?: PairingMethod;
+    }
   | {
       ok: false;
       code: "unknown_token" | "expired" | "revoked" | "evicted";
@@ -81,6 +89,12 @@ export type EnrollResult = {
   expiresAt: number;
   refreshChallenge: Challenge;
 };
+
+export type LocalEnrollResult =
+  | { kind: "enrolled"; result: EnrollResult }
+  | { kind: "reused"; deviceId: string; refreshChallenge: Challenge }
+  | { kind: "conflict" }
+  | { kind: "revoked" };
 
 function secureTokenEquals(left: string, right: string): boolean {
   const leftBytes = Buffer.from(left, "utf8");
@@ -363,6 +377,101 @@ export class DeviceAuthStore {
     };
   }
 
+  /**
+   * Enroll a device over the local owner Unix socket (`POST /auth/local-enroll`).
+   *
+   * - Any device with the same key enrolled by another method: returns `{ kind: "conflict" }` (409).
+   * - Active device with the same key and `pairing.method === "local"`: returns
+   *   `{ kind: "reused", deviceId, refreshChallenge }` with NO access token so the caller
+   *   must still prove possession of the private key via `POST /auth/refresh`.
+   * - Revoked local device with the same key: returns `{ kind: "revoked" }` (403).
+   * - Fresh key: creates a new `"local"` device and returns `{ kind: "enrolled", result }`.
+   */
+  enrollLocalDevice(input: { publicKey: DevicePublicKey; name: string }): LocalEnrollResult {
+    const now = Date.now();
+    const accessToken = DeviceAuthStore.generateAccessToken();
+    let outcome: "enrolled" | "reused" | "conflict" | "revoked" = "enrolled";
+    let deviceId = "";
+    let expiresAt = now + accessTokenTtlMs();
+
+    this.configStore.mutate((config) => {
+      const devices = config.authDevices ?? [];
+      const matchingKey = devices.filter(
+        (device) =>
+          device.publicKey.x === input.publicKey.x && device.publicKey.y === input.publicKey.y,
+      );
+
+      if (matchingKey.some((device) => device.pairing?.method !== "local")) {
+        outcome = "conflict";
+        return {};
+      }
+
+      const matchingActiveLocal = matchingKey.find(
+        (device) => device.revokedAt === undefined && device.pairing?.method === "local",
+      );
+      if (matchingActiveLocal) {
+        deviceId = matchingActiveLocal.id;
+        outcome = "reused";
+        return {};
+      }
+
+      if (matchingKey.some((device) => device.revokedAt !== undefined)) {
+        outcome = "revoked";
+        return {};
+      }
+
+      const device: DeviceRecord = {
+        id: DeviceAuthStore.generateDeviceId(),
+        name: input.name,
+        publicKey: input.publicKey,
+        scope: "device",
+        createdAt: now,
+        lastUsedAt: now,
+        pairing: { method: "local" },
+      };
+      deviceId = device.id;
+      expiresAt = now + accessTokenTtlMs();
+      const access: AccessTokenRecord = {
+        id: `tok_${generateId(16)}`,
+        tokenHash: tokenHash(accessToken),
+        deviceId: device.id,
+        scope: device.scope,
+        createdAt: now,
+        expiresAt,
+        lastUsedAt: now,
+      };
+      return {
+        authDevices: [...devices, device],
+        authAccessTokens: this.unexpiredAccessTokens(
+          [...(config.authAccessTokens ?? []), access],
+          now,
+        ),
+      };
+    });
+
+    const resolvedOutcome = outcome as "enrolled" | "reused" | "conflict" | "revoked";
+    if (resolvedOutcome === "conflict") {
+      return { kind: "conflict" };
+    }
+    if (resolvedOutcome === "revoked") {
+      return { kind: "revoked" };
+    }
+    const refreshChallenge = this.issueChallenge(deviceId);
+    if (!refreshChallenge) throw new Error("failed to issue refresh challenge");
+    if (resolvedOutcome === "reused") {
+      return { kind: "reused", deviceId, refreshChallenge };
+    }
+    return {
+      kind: "enrolled",
+      result: {
+        deviceId,
+        accessToken,
+        expiresAt,
+        refreshChallenge,
+      },
+    };
+  }
+
   issueChallenge(deviceId: string): Challenge | null {
     const device = (this.configStore.getConfig().authDevices ?? []).find(
       (item) => item.id === deviceId,
@@ -481,6 +590,7 @@ export class DeviceAuthStore {
       deviceId: device.id,
       scope: device.scope,
       expiresAt: access.expiresAt,
+      ...(device.pairing?.method ? { pairingMethod: device.pairing.method } : {}),
     };
   }
 

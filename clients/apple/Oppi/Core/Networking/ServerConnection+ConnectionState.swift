@@ -182,14 +182,22 @@ extension ServerConnection {
         // Pairing again replaces the credential. The same device's retry cannot:
         // only a refresh the server accepts clears the refusal (`onRefresh`).
         if let rejectedDeviceId, rejectedDeviceId != credential.deviceId {
-            self.rejectedDeviceId = nil
-            devicePairing = .paired
+            clearDevicePairingRejection()
         }
         let attachment = AuthSessionAttachment()
+        let credentialScheme = credentials.resolvedScheme
+        let credentialServerFingerprint = credentials.normalizedServerFingerprint
         do {
+            let key: any DeviceKey
+            if credentialScheme == .unix {
+                let fingerprint = credentialServerFingerprint ?? currentServerId ?? ""
+                key = try loadLocalDeviceKey(fingerprint)
+            } else {
+                key = try loadDeviceKey()
+            }
             let session = DeviceAuthSession(
                 credential: credential,
-                key: try loadDeviceKey(),
+                key: key,
                 transport: client,
                 // The session lives on this connection (`httpAuthSession`, and the client's
                 // auth box): its callbacks hold the connection weakly, or neither is freed.
@@ -203,7 +211,11 @@ extension ServerConnection {
                 onRejected: { [weak self] code in
                     Task { @MainActor in
                         guard let self, self.authSessionAttachment === attachment else { return }
-                        self.devicePairingWasRejected(code: code)
+                        self.devicePairingWasRejected(
+                            code: code,
+                            scheme: credentialScheme,
+                            serverId: credentialServerFingerprint
+                        )
                     }
                 }
             )
@@ -226,10 +238,23 @@ extension ServerConnection {
 
     /// The server refused this device's pairing (`DeviceAuthError.pairingRefused`):
     /// every screen shows the unpaired state and nothing retries behind its back.
-    private func devicePairingWasRejected(code: String) {
+    func devicePairingWasRejected(
+        code: String,
+        scheme: ServerScheme? = nil,
+        serverId: String? = nil,
+        declinedStore: LocalServerDeclinedStore = .shared
+    ) {
         guard devicePairing == .paired else { return }
         devicePairing = .rejected
+        rejectedCode = code
         rejectedDeviceId = attachedDeviceId
+        let resolvedScheme = scheme ?? credentials?.resolvedScheme
+        if resolvedScheme == .unix,
+           code == "revoked",
+           let resolvedServerId = serverId ?? currentServerId ?? unpairedServerId {
+            declinedStore.markDeclined(resolvedServerId)
+            LocalServerPairingService.shared.clearNotice()
+        }
         logger.error("Device pairing refused by the server; pairing again is the only way back (\(code, privacy: .public))")
         // Every retry of this route would be refused the same way: stop them.
         route.invalidateTransportAfterTerminalFailure(DeviceAuthError.pairingRefused(code: code))
@@ -237,6 +262,7 @@ extension ServerConnection {
 
     private func clearDevicePairingRejection() {
         devicePairing = .paired
+        rejectedCode = nil
         rejectedDeviceId = nil
     }
 
