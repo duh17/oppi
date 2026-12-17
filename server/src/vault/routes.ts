@@ -539,7 +539,16 @@ export function approvableRequest(
 }
 
 export function approvalCommandFor(input: RefusedRequest): string {
-  const provider = input.providerId ?? "<provider>";
+  const provider = input.providerId;
+  const method = input.method?.toUpperCase();
+  const path = input.path?.split("?")[0];
+  const credentialHeader = input.credentialHeader;
+  if (!provider || !method || !path || path === "/" || !credentialHeader) {
+    const target = provider
+      ? `provider ${provider} to ${input.origin}`
+      : `the credential provider to ${input.origin}`;
+    return `No command suggested without guessing: approve a route for ${target} naming the exact request path, method and credential header the request uses.`;
+  }
   return vaultAdminCommand([
     "route",
     "add",
@@ -548,12 +557,12 @@ export function approvalCommandFor(input: RefusedRequest): string {
     "--origin",
     input.origin,
     "--path",
-    input.path?.split("?")[0] || "/",
+    path,
     "--methods",
-    (input.method ?? "POST").toUpperCase(),
+    method,
     // The approved route takes its credential only in this header.
     "--credential-header",
-    input.credentialHeader ?? "authorization",
+    credentialHeader,
     "--reason",
     `approved for ${provider}`,
   ]);

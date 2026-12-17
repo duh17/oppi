@@ -1,10 +1,11 @@
 import { createConnection, type Socket } from "node:net";
+import { resolve as resolvePath } from "node:path";
 import type { AuthInteraction, AuthType, Credential } from "@earendil-works/pi-ai";
 import type { VaultPendingApprovalSummary } from "./approvals.js";
 import type { VaultBrokerKeyInfo } from "./approvers.js";
 import { VaultError, VaultUnavailableError } from "./errors.js";
 import type { VaultPaths } from "./paths.js";
-import { peerUidOfSocket } from "./peer-credentials.js";
+import { peerUidOfSocket, verifyVaultSocketPath } from "./peer-credentials.js";
 import type {
   VaultApproveResult,
   VaultBrokerStatus,
@@ -50,13 +51,28 @@ export class VaultBrokerClient {
   }
 
   private async connectSocket(): Promise<Socket> {
-    if (this.options.paths?.mode === "production" && this.options.expectedPeerUid === undefined) {
+    const { paths, expectedPeerUid, socketPath } = this.options;
+    if (paths?.mode === "production" && expectedPeerUid === undefined) {
       throw new VaultUnavailableError(
         "Credential vault unavailable: expected broker peer uid is unknown",
       );
     }
+    const resolvedSocketPath = resolvePath(socketPath);
+    const requirePeerCheck = paths?.mode === "production" || expectedPeerUid !== undefined;
+    if (requirePeerCheck && expectedPeerUid !== undefined) {
+      const pathCheck = verifyVaultSocketPath(paths, resolvedSocketPath, expectedPeerUid);
+      if (!pathCheck.trusted) {
+        if (pathCheck.missing) {
+          throw new VaultUnavailableError();
+        }
+        throw new VaultError(
+          "forbidden",
+          `Vault broker socket ownership check failed: ${pathCheck.reason}`,
+        );
+      }
+    }
     return new Promise((resolve, reject) => {
-      const socket = createConnection(this.options.socketPath);
+      const socket = createConnection(resolvedSocketPath);
       const timer = setTimeout(() => {
         socket.destroy();
         reject(new VaultUnavailableError());
@@ -64,14 +80,17 @@ export class VaultBrokerClient {
       timer.unref();
       socket.once("connect", () => {
         clearTimeout(timer);
-        void peerUidOfSocket(socket, this.options.paths, {
+        if (!requirePeerCheck) {
+          resolve(socket);
+          return;
+        }
+        void peerUidOfSocket(socket, paths, {
           testMode: this.options.testMode === true,
         })
           .then((uid) => {
-            const requirePeerCheck =
-              this.options.paths?.mode === "production" ||
-              this.options.expectedPeerUid !== undefined;
-            if (requirePeerCheck && (uid === undefined || uid !== this.options.expectedPeerUid)) {
+            // The path ownership chain was verified before connect (Node has no getpeereid);
+            // a wrong peer uid still fails closed where the runtime can read it (Bun, tests).
+            if (uid !== undefined && uid !== expectedPeerUid) {
               socket.destroy();
               reject(
                 new VaultError("forbidden", "Vault broker peer uid does not match the role user"),

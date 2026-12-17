@@ -90,13 +90,21 @@ function waitingKeyFor(entry: RefusedRequest): string {
   return createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 24);
 }
 
+function isPhoneApprovableWaitingRoute(entry: RefusedRequest): boolean {
+  const exactPath = entry.path?.split("?")[0];
+  return Boolean(
+    entry.providerId && entry.method && exactPath && exactPath !== "/" && entry.credentialHeader,
+  );
+}
+
 function waitingRoute(
   entry: RefusedRequest,
   waitingKey = waitingKeyFor(entry),
   pendingApprovalId?: string,
 ): VaultWaitingRoute {
   return {
-    ...(entry.providerId ? { waitingKey, providerId: entry.providerId } : {}),
+    ...(isPhoneApprovableWaitingRoute(entry) ? { waitingKey } : {}),
+    ...(entry.providerId ? { providerId: entry.providerId } : {}),
     ...(pendingApprovalId ? { pendingApprovalId } : {}),
     origin: entry.origin,
     ...(entry.method ? { method: entry.method } : {}),
@@ -620,6 +628,13 @@ export class VaultBroker {
             "Waiting route has no provider id; approve with the admin CLI",
           );
         }
+        const exactPath = entry.path?.split("?")[0];
+        if (!entry.method || !exactPath || exactPath === "/" || !entry.credentialHeader) {
+          throw new VaultError(
+            "refused",
+            "Waiting route has no exact request method, path or credential header; approve it with the admin CLI",
+          );
+        }
         const pending = this.pendingApprovals.create({
           brokerKeyId: this.store.brokerKey().brokerKeyId,
           operation: {
@@ -628,8 +643,8 @@ export class VaultBroker {
             route: {
               providerId: entry.providerId,
               origin: entry.origin,
-              pathPrefix: entry.path?.split("?")[0] || "/",
-              methods: [(entry.method ?? "POST").toUpperCase()],
+              pathPrefix: exactPath,
+              methods: [entry.method.toUpperCase()],
               reason: `Approved on phone for ${entry.providerId}`,
               credentialHeaders: normalizeRouteCredentialHeaders(entry.credentialHeader),
             },

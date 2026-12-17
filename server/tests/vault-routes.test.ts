@@ -348,13 +348,50 @@ describe("vault routes", () => {
     // A path that is a valid route prefix but full of shell syntax stays one literal word.
     const path = `/v1/$(id>${marker})/\`id>${marker}\`;'"`;
     const request = approvableRequest(
-      { providerId: "anthropic", origin: "https://gateway.example.com", method: "POST", path },
+      {
+        providerId: "anthropic",
+        origin: "https://gateway.example.com",
+        method: "POST",
+        path,
+        credentialHeader: "x-api-key",
+      },
       new Set(["anthropic"]),
     );
     expect(request?.path).toBe(path);
     const words = wordsOf(approvalCommandFor(request!));
     expect(words[words.indexOf("--path") + 1]).toBe(path);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("never guesses a wildcard path or credential header in an approval command", () => {
+    for (const request of [
+      { origin: "https://gateway.example.com" },
+      { providerId: "anthropic", origin: "https://gateway.example.com", method: "POST" },
+      {
+        providerId: "anthropic",
+        origin: "https://gateway.example.com",
+        method: "POST",
+        path: "/v1/messages",
+      },
+      {
+        providerId: "anthropic",
+        origin: "https://gateway.example.com",
+        credentialHeader: "x-api-key",
+      },
+      {
+        providerId: "anthropic",
+        origin: "https://gateway.example.com",
+        method: "POST",
+        path: "/",
+        credentialHeader: "x-api-key",
+      },
+    ]) {
+      const command = approvalCommandFor(request);
+      expect(command).not.toContain("route add");
+      expect(command).not.toContain("--path /");
+      expect(command).not.toContain("--credential-header");
+      expect(command).toContain("No command suggested without guessing");
+    }
   });
 
   it("keeps only what an approval may name from a refused request", () => {

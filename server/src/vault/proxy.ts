@@ -271,9 +271,15 @@ function writeRawHttpError(socket: Socket | TLSSocket, status: number, message: 
 }
 
 function routeNotApprovedMessage(waiting: VaultWaitingRoute | undefined): string {
-  return waiting
+  if (!waiting) return "Route not approved, and this request cannot be approved";
+  return waiting.approvalCommand.startsWith("/usr/bin/sudo ")
     ? `Route not approved. Approve with: ${waiting.approvalCommand}`
-    : "Route not approved, and this request cannot be approved";
+    : `Route not approved. ${waiting.approvalCommand}`;
+}
+
+function singleConnectHeader(headers: readonly HttpHeader[], name: string): string | undefined {
+  const matches = headers.filter((header) => header.name.toLowerCase() === name);
+  return matches.length === 1 ? matches[0]?.value : undefined;
 }
 
 function isUpgradeRequest(head: ReturnType<typeof parseRequestHead>): boolean {
@@ -554,6 +560,28 @@ export class VaultProxy {
     return uid !== undefined && uid === this.options.ownerUid;
   }
 
+  /**
+   * Request facts for a refused CONNECT to an unlisted origin. Uses only explicit request hints
+   * sent by the gateway; a hint-less CONNECT records only the origin (and provider hint, if
+   * present) without guessing a path, method or credential header.
+   */
+  private requestForUnlistedConnect(
+    origin: string,
+    providerHint: string | undefined,
+    headers: readonly HttpHeader[],
+  ): RefusedRequest {
+    const pathHint = singleConnectHeader(headers, "x-oppi-vault-path");
+    const methodHint = singleConnectHeader(headers, "x-oppi-vault-method");
+    const headerHint = singleConnectHeader(headers, "x-oppi-vault-credential-header");
+    return {
+      ...(providerHint ? { providerId: providerHint } : {}),
+      origin,
+      ...(methodHint ? { method: methodHint } : {}),
+      ...(pathHint ? { path: pathHint } : {}),
+      ...(headerHint ? { credentialHeader: headerHint } : {}),
+    };
+  }
+
   private async accept(socket: Socket): Promise<void> {
     if (!(await this.verifyPeer(socket))) {
       writeRawHttpError(socket, 403, "Forbidden");
@@ -593,18 +621,13 @@ export class VaultProxy {
       writeRawHttpError(socket, 400, "Invalid CONNECT host");
       return;
     }
-    const providerHint = connectHead.headers.find(
-      (header) => header.name.toLowerCase() === "x-oppi-vault-provider",
-    )?.value;
+    const providerHint = singleConnectHeader(connectHead.headers, "x-oppi-vault-provider");
     const routes = this.options.routes();
     const listed = routes.some((route) => route.origin.toLowerCase() === origin);
     if (!listed) {
-      const waiting = this.options.onWaitingRoute({
-        ...(providerHint ? { providerId: providerHint } : {}),
-        origin,
-        method: "POST",
-        path: "/",
-      });
+      const waiting = this.options.onWaitingRoute(
+        this.requestForUnlistedConnect(origin, providerHint, connectHead.headers),
+      );
       writeRawHttpError(socket, 403, routeNotApprovedMessage(waiting));
       return;
     }

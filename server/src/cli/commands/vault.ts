@@ -59,8 +59,9 @@ function renderVaultStatus(status: VaultStatus): void {
     writeHumanLine("");
     writeHumanLine(`  ${c.bold("Waiting for approval")}`);
     for (const waiting of status.waitingRoutes) {
+      const method = waiting.method ? ` ${waiting.method}` : "";
       writeHumanLine(
-        `  ${waiting.providerId ?? "unknown"} ${waiting.method ?? "POST"} ${waiting.origin}${waiting.path ?? "/"}`,
+        `  ${waiting.providerId ?? "unknown"}${method} ${waiting.origin}${waiting.path ?? ""}`,
       );
       writeHumanLine(`    ${c.dim(waiting.approvalCommand)}`);
     }

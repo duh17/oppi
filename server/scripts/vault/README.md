@@ -23,7 +23,7 @@ Known limit when turned on: the terminal `pi` CLI no longer finds keys the vault
 - `/private/var/oppi-vault-run` — `root:wheel 0755`, persistent across reboots (macOS empties `/var/run` at boot, and the role user could not recreate a folder there); `run/` is `_oppi-vault:oppi-vault 0750` (group includes the owner). Sockets are `0660` and the public CA cert is read from `run/ca.pem`; the owner can connect but cannot unlink or replace them.
 - `/Library/LaunchDaemons/com.oppi.vault.plist` — `UserName` `_oppi-vault`, `GroupName` `oppi-vault`, `Umask` `63` (`0077`), `KeepAlive`, runs `broker-main.js` with the packaged standalone Bun runtime.
 
-Both directions of every Unix socket check `LOCAL_PEERCRED` (`getpeereid` via `bun:ffi` against `/usr/lib/libSystem.B.dylib`): the broker accepts only the configured `ownerUid`, and the server checks the peer is `roleUid`.
+The broker (packaged Bun) accepts only the configured `ownerUid` on every Unix socket via `LOCAL_PEERCRED` (`getpeereid` through `bun:ffi` against `/usr/lib/libSystem.B.dylib`). The server, which runs on Node by default or on Bun, verifies the peer before connecting without a native addon: every parent of `run/` is root-owned and not group/other-writable, `run/` is owned by `roleUid` and not group/other-writable (only owner write, group `r-x`), and the socket is a real socket owned by `roleUid` (`lstat`, symlinks refused). Only the role user or root can then have bound it, and the owner cannot unlink or replace it between the check and connect; on Bun the server also checks the connected peer's uid with `getpeereid`.
 
 ## Install / update
 
@@ -33,7 +33,7 @@ The package postinstall creates the role user, root-owned folders, root-owned `o
 
 ## Routes and opt-out
 
-Always use the root-owned admin entrypoint through `/usr/bin/sudo` (never `sudo oppi`). The approval commands the app, `oppi vault status` and a refused request show are already in this form, with every argument quoted. `--credential-header` names the one header the route accepts the credential in, taken from the refused request; the proxy refuses the credential in any other header on that route:
+Always use the root-owned admin entrypoint through `/usr/bin/sudo` (never `sudo oppi`). The approval commands the app, `oppi vault status` and a refused request show are already in this form, with every argument quoted. `--credential-header` names the one header the route accepts the credential in, taken from the refused request; the proxy refuses the credential in any other header on that route. A refusal's first suggested command names the request's exact path, method and credential header (from the server gateway's request hints); when those cannot be known without guessing, the refusal says what to approve and emits no command instead of a `/` wildcard or a default header:
 
 ```bash
 /usr/bin/sudo '/Library/Application Support/OppiVault/bin/oppi-vault-admin' route add \

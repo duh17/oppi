@@ -14,6 +14,7 @@ import { VaultBrokerClient } from "../src/vault/client.js";
 import { VaultError } from "../src/vault/errors.js";
 import { testVaultPaths, type VaultPaths } from "../src/vault/paths.js";
 import { addVaultAdminRoute } from "../src/vault/admin.js";
+import { runVaultAdminCli } from "../src/vault/admin-main.js";
 import { isPrivateAddress, relayWebSocketFrames } from "../src/vault/proxy.js";
 import { validateAdminRoute, writeAdminRoutes } from "../src/vault/routes.js";
 import { SecretScrubber } from "../src/vault/secret-scrubber.js";
@@ -202,13 +203,17 @@ async function rawConnect(
   return Buffer.concat(chunks).toString("latin1");
 }
 
-async function openTunnel(paths: VaultPaths, host: string): Promise<TLSSocket | { raw: string }> {
+async function openTunnel(
+  paths: VaultPaths,
+  host: string,
+  extraHeaders = "",
+): Promise<TLSSocket | { raw: string }> {
   const socket = createConnection(paths.proxySocketPath);
   await new Promise<void>((resolve, reject) => {
     socket.once("connect", resolve);
     socket.once("error", reject);
   });
-  socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+  socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n${extraHeaders}\r\n`);
   const { head, rest } = await readHead(socket);
   if (!head.startsWith("HTTP/1.1 200")) {
     const tail = await readAll(socket);
@@ -243,9 +248,10 @@ async function requestThroughProxy(
     headers?: Record<string, string>;
     body?: string;
     hostHeader?: string;
+    extraConnectHeaders?: string;
   },
 ): Promise<string> {
-  const tunnel = await openTunnel(paths, host);
+  const tunnel = await openTunnel(paths, host, request.extraConnectHeaders);
   if ("raw" in tunnel) return tunnel.raw;
   const body = request.body ?? "";
   const headers = {
@@ -260,6 +266,16 @@ async function requestThroughProxy(
   const response = await readAll(tunnel);
   tunnel.destroy();
   return response.toString("latin1");
+}
+
+async function applyApprovalCommand(paths: VaultPaths, command: string): Promise<void> {
+  expect(command.startsWith("/usr/bin/sudo ")).toBe(true);
+  const listed = command.replace(/^\/usr\/bin\/sudo /, "printf '%s\\0' ");
+  const words = execFileSync("/bin/bash", ["-c", listed], { encoding: "utf8" })
+    .split("\0")
+    .slice(0, -1);
+  const result = await runVaultAdminCli(words.slice(1), { paths, allowNonRoot: true });
+  expect(result.exitCode, result.stderr).toBe(0);
 }
 
 describe("vault control socket and proxy", () => {
@@ -480,6 +496,141 @@ describe("vault control socket and proxy", () => {
     ).toBe(true);
   });
 
+  it("records only provider and origin on a hint-less CONNECT without guessing a route or waitingKey", async () => {
+    const paths = makePaths();
+    const upstream = await startUpstream();
+    const broker = await startBroker(paths, {
+      overrides: {
+        "fake-provider.test": { host: "127.0.0.1", port: upstream.port },
+        "oauth-provider.test": { host: "127.0.0.1", port: upstream.port },
+      },
+    });
+    const client = clientFor(paths);
+    await client.put("anthropic", { type: "api_key", key: "sk-ant-api03-FAKEORIGINKEY0123456789" });
+
+    // Raw CONNECT with only X-Oppi-Vault-Provider (no path/method/credential-header hints)
+    // must not guess /v1/messages, POST, or x-api-key and must not expose a phone waitingKey.
+    const refusedApiKey = await rawConnect(
+      paths,
+      "fake-provider.test:443",
+      undefined,
+      "X-Oppi-Vault-Provider: anthropic\r\n",
+    );
+    expect(refusedApiKey).toContain("HTTP/1.1 403");
+    expect(refusedApiKey).toContain("No command suggested without guessing");
+    expect(refusedApiKey).not.toContain("route add");
+    expect(refusedApiKey).not.toContain("--path");
+    expect(refusedApiKey).not.toContain("--methods");
+    expect(refusedApiKey).not.toContain("--credential-header");
+    expect(refusedApiKey).not.toContain("/v1/messages");
+    expect(refusedApiKey).not.toContain("x-api-key");
+
+    const waitingApiKey = (await broker.status()).waitingRoutes.find(
+      (entry) => entry.origin === "https://fake-provider.test",
+    );
+    expect(waitingApiKey).toEqual({
+      providerId: "anthropic",
+      origin: "https://fake-provider.test",
+      approvalCommand:
+        "No command suggested without guessing: approve a route for provider anthropic to https://fake-provider.test naming the exact request path, method and credential header the request uses.",
+    });
+    expect(waitingApiKey?.waitingKey).toBeUndefined();
+    expect(waitingApiKey?.path).toBeUndefined();
+    expect(waitingApiKey?.method).toBeUndefined();
+
+    // Same for an OAuth / sk-ant-oat credential: no credential sniffing, no guessed suggestion.
+    await client.put("anthropic", {
+      type: "oauth",
+      access: "sk-ant-oat01-FAKEORIGINOAUTHTOKEN0123456789",
+      refresh: "fake-origin-refresh-token-0123456789",
+      expires: Date.now() + 3_600_000,
+    });
+    const refusedOAuth = await rawConnect(
+      paths,
+      "oauth-provider.test:443",
+      undefined,
+      "X-Oppi-Vault-Provider: anthropic\r\n",
+    );
+    expect(refusedOAuth).toContain("HTTP/1.1 403");
+    expect(refusedOAuth).toContain("No command suggested without guessing");
+    expect(refusedOAuth).not.toContain("route add");
+    expect(refusedOAuth).not.toContain("/v1/messages");
+    expect(refusedOAuth).not.toContain("authorization");
+    const waitingOAuth = (await broker.status()).waitingRoutes.find(
+      (entry) => entry.origin === "https://oauth-provider.test",
+    );
+    expect(waitingOAuth?.waitingKey).toBeUndefined();
+    expect(waitingOAuth?.path).toBeUndefined();
+    expect(waitingOAuth?.method).toBeUndefined();
+  });
+
+  it("suggests an exact route from explicit CONNECT hints and never lets hints widen allowed requests", async () => {
+    const paths = makePaths();
+    const upstream = await startUpstream();
+    const broker = await startBroker(paths, {
+      overrides: { "hinted-gateway.test": { host: "127.0.0.1", port: upstream.port } },
+    });
+    const client = clientFor(paths);
+    const secret = "sk-ant-api03-HINTEDGATEWAYKEY0123456789";
+    await client.put("anthropic", { type: "api_key", key: secret });
+    const credential = await client.ensureFresh("anthropic");
+    const placeholder = credential?.type === "api_key" ? credential.key! : "";
+    expect(placeholder).not.toBe(secret);
+
+    const refused = await rawConnect(
+      paths,
+      "hinted-gateway.test:443",
+      undefined,
+      [
+        "X-Oppi-Vault-Provider: anthropic",
+        "X-Oppi-Vault-Path: /custom/v1/messages",
+        "X-Oppi-Vault-Method: POST",
+        "X-Oppi-Vault-Credential-Header: x-api-key",
+        "",
+      ].join("\r\n"),
+    );
+    expect(refused).toContain("HTTP/1.1 403");
+    expect(refused).toContain(
+      "--path /custom/v1/messages --methods POST --credential-header x-api-key",
+    );
+    const waiting = (await broker.status()).waitingRoutes.find(
+      (entry) => entry.origin === "https://hinted-gateway.test",
+    );
+    expect(waiting).toMatchObject({
+      providerId: "anthropic",
+      origin: "https://hinted-gateway.test",
+      method: "POST",
+      path: "/custom/v1/messages",
+    });
+    expect(waiting?.waitingKey).toBeTruthy();
+    await applyApprovalCommand(paths, waiting!.approvalCommand);
+
+    const passed = await requestThroughProxy(paths, "hinted-gateway.test", {
+      method: "POST",
+      path: "/custom/v1/messages?beta=true",
+      headers: { "x-api-key": placeholder },
+      body: "{}",
+    });
+    expect(passed).toContain("HTTP/1.1 200 OK");
+    expect(upstream.requests.at(-1)?.headers["x-api-key"]).toBe(secret);
+
+    // Hints on CONNECT to an already-approved origin never bypass enforcement inside TLS.
+    const spoofed = await requestThroughProxy(paths, "hinted-gateway.test", {
+      method: "GET",
+      path: "/custom/v1/secret-other",
+      headers: { "x-api-key": placeholder },
+      extraConnectHeaders: [
+        "X-Oppi-Vault-Provider: anthropic",
+        "X-Oppi-Vault-Path: /custom/v1/messages",
+        "X-Oppi-Vault-Method: POST",
+        "X-Oppi-Vault-Credential-Header: x-api-key",
+        "",
+      ].join("\r\n"),
+    });
+    expect(spoofed).toContain("HTTP/1.1 403");
+    expect(upstream.requests).toHaveLength(1);
+  });
+
   it("keeps only approvable refused requests, quoted, capped and expiring", async () => {
     const paths = makePaths();
     let now = 1_800_000_000_000;
@@ -501,10 +652,8 @@ describe("vault control socket and proxy", () => {
     expect(status.waitingRoutes).toEqual([
       {
         origin: "https://evil.example.com",
-        method: "POST",
-        path: "/",
         approvalCommand:
-          "/usr/bin/sudo '/Library/Application Support/OppiVault/bin/oppi-vault-admin' route add --provider '<provider>' --origin https://evil.example.com --path / --methods POST --credential-header authorization --reason 'approved for <provider>'",
+          "No command suggested without guessing: approve a route for the credential provider to https://evil.example.com naming the exact request path, method and credential header the request uses.",
       },
     ]);
 

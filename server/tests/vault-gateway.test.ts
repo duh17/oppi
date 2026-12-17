@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { fetchCodexProviderQuota } from "../src/provider-quota/adapters/codex.js";
 import { fetchOpenAIProviderQuota } from "../src/provider-quota/adapters/openai.js";
 import { fetchOpenCodeGoProviderQuota } from "../src/provider-quota/adapters/opencode-go.js";
+import { runVaultAdminCli } from "../src/vault/admin-main.js";
 import { VaultBroker } from "../src/vault/broker.js";
 import { installVaultGateway, vaultHttpsAgentForHeaders } from "../src/vault/gateway.js";
 import { testVaultPaths, type VaultPaths } from "../src/vault/paths.js";
@@ -172,12 +173,19 @@ describe("vault server HTTP gateway", () => {
     await expect(request()).rejects.toThrow();
     expect(upstream.requests).toHaveLength(0);
     const waiting = await broker.status();
-    expect(
-      waiting.waitingRoutes.some(
-        (entry) =>
-          entry.origin === "https://override.example.com" && entry.providerId === "anthropic",
-      ),
-    ).toBe(true);
+    const waitingEntry = waiting.waitingRoutes.find(
+      (entry) =>
+        entry.origin === "https://override.example.com" && entry.providerId === "anthropic",
+    );
+    expect(waitingEntry).toBeDefined();
+    // The gateway sends the real request path and credential header on CONNECT, so the first
+    // refusal names this request's header (authorization), not a guessed default or wildcard.
+    expect(waitingEntry?.path).toBe("/v1/messages");
+    expect(waitingEntry?.method).toBe("POST");
+    expect(waitingEntry?.approvalCommand).toContain(
+      "--path /v1/messages --methods POST --credential-header authorization",
+    );
+    expect(waitingEntry?.approvalCommand).not.toContain("--path / ");
 
     writeAdminRoutes(paths, [
       validateAdminRoute({
@@ -211,6 +219,54 @@ describe("vault server HTTP gateway", () => {
           entry.path === "/v1/other",
       ),
     ).toBe(true);
+  });
+
+  it("suggests x-api-key and /v1/messages on the first fetch refusal and approves in one step", async () => {
+    const upstream = await startUpstream();
+    const { broker, vault, paths } = await startVault({
+      "xapikey-override.example.com": { host: "127.0.0.1", port: upstream.port },
+    });
+    const secret = "sk-ant-api03-XAPIKEYOVERRIDE0123456789";
+    await vault.client.put("anthropic", { type: "api_key", key: secret });
+    const placeholderCredential = await vault.credentials.read("anthropic");
+    const placeholder = placeholderCredential?.type === "api_key" ? placeholderCredential.key! : "";
+    expect(placeholder).not.toBe(secret);
+
+    const request = () =>
+      fetch("https://xapikey-override.example.com/v1/messages?beta=true", {
+        method: "POST",
+        headers: {
+          "x-api-key": placeholder,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      });
+
+    await expect(request()).rejects.toThrow();
+    expect(upstream.requests).toHaveLength(0);
+    const waiting = (await broker.status()).waitingRoutes.find(
+      (entry) =>
+        entry.origin === "https://xapikey-override.example.com" && entry.providerId === "anthropic",
+    );
+    expect(waiting).toMatchObject({ method: "POST", path: "/v1/messages" });
+    expect(waiting?.approvalCommand).toContain(
+      "--path /v1/messages --methods POST --credential-header x-api-key",
+    );
+    expect(waiting?.approvalCommand).not.toContain("--path / ");
+    expect(waiting?.approvalCommand).not.toContain("--credential-header authorization");
+
+    // Applying the exact suggested command makes the same request pass in one step.
+    const listed = waiting!.approvalCommand.replace(/^\/usr\/bin\/sudo /, "printf '%s\\0' ");
+    const words = execFileSync("/bin/bash", ["-c", listed], { encoding: "utf8" })
+      .split("\0")
+      .slice(0, -1);
+    const applied = await runVaultAdminCli(words.slice(1), { paths, allowNonRoot: true });
+    expect(applied.exitCode, applied.stderr).toBe(0);
+
+    const ok = await request();
+    expect(ok.status).toBe(200);
+    expect(upstream.requests).toHaveLength(1);
+    expect(upstream.requests[0]!.headers["x-api-key"]).toBe(secret);
   });
 
   it("serves MCP auth.provider requests only after the MCP route is approved", async () => {
@@ -506,6 +562,163 @@ describe("vault server HTTP gateway", () => {
     });
     expect(wsMessages).toEqual(["ack:ws-one", "ack:ws-two"]);
     expect(seenAuth).toEqual([`Bearer ${secret}`, `Bearer ${secret}`]);
+  });
+
+  it("sends exact path, method and credential header hints from VaultHttpsAgent for ws and https requests", async () => {
+    const cert = upstreamCertificate();
+    const seenAuth: string[] = [];
+    const httpsServer = createHttpsServer(cert, (_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    const wss = new WebSocketServer({ server: httpsServer });
+    wss.on("connection", (ws, req) => {
+      seenAuth.push(String(req.headers.authorization ?? ""));
+      ws.on("message", (data) => ws.send(`ack:${data.toString()}`));
+    });
+    await new Promise<void>((resolve) => httpsServer.listen(0, "127.0.0.1", resolve));
+    cleanups.push(
+      () => new Promise<void>((resolve) => wss.close(() => httpsServer.close(() => resolve()))),
+    );
+    const wsAddr = httpsServer.address();
+    if (!wsAddr || typeof wsAddr === "string") throw new Error("ws server did not bind");
+
+    const upstream = await startUpstream();
+    const { broker, vault, paths } = await startVault({
+      "voice-override.example.com": { host: "127.0.0.1", port: wsAddr.port },
+      "https-agent.example.com": { host: "127.0.0.1", port: upstream.port },
+    });
+
+    // 1. ws WebSocket via vaultHttpsAgentForHeaders to an unlisted origin sends GET + path + authorization
+    const xaiSecret = "xai-WSAGENTHINTSSECRET0123456789";
+    await vault.client.put("xai", { type: "api_key", key: xaiSecret });
+    const xaiCred = await vault.credentials.read("xai");
+    const xaiPlaceholder = xaiCred?.type === "api_key" ? (xaiCred.key ?? "") : "";
+    const wsHeaders = { Authorization: `Bearer ${xaiPlaceholder}` };
+    const wsAgent = vaultHttpsAgentForHeaders(wsHeaders);
+    expect(wsAgent).toBeDefined();
+
+    await expect(
+      new Promise<void>((resolve, reject) => {
+        const ws = new WsWebSocket("wss://voice-override.example.com/v1/realtime?model=grok", {
+          headers: wsHeaders,
+          ...(wsAgent ? { agent: wsAgent } : {}),
+        });
+        ws.once("open", () => {
+          ws.close();
+          resolve();
+        });
+        ws.once("error", reject);
+      }),
+    ).rejects.toThrow();
+
+    const wsWaiting = (await broker.status()).waitingRoutes.find(
+      (entry) =>
+        entry.origin === "https://voice-override.example.com" && entry.providerId === "xai",
+    );
+    expect(wsWaiting).toMatchObject({
+      providerId: "xai",
+      origin: "https://voice-override.example.com",
+      method: "GET",
+      path: "/v1/realtime",
+    });
+    expect(wsWaiting?.waitingKey).toBeTruthy();
+    expect(wsWaiting?.approvalCommand).toContain(
+      "--path /v1/realtime --methods GET --credential-header authorization",
+    );
+    expect(wsWaiting?.approvalCommand).not.toContain("?model=");
+
+    const wsListed = wsWaiting!.approvalCommand.replace(/^\/usr\/bin\/sudo /, "printf '%s\\0' ");
+    const wsWords = execFileSync("/bin/bash", ["-c", wsListed], { encoding: "utf8" })
+      .split("\0")
+      .slice(0, -1);
+    const wsApplied = await runVaultAdminCli(wsWords.slice(1), { paths, allowNonRoot: true });
+    expect(wsApplied.exitCode, wsApplied.stderr).toBe(0);
+
+    const reply = await new Promise<string>((resolve, reject) => {
+      const ws = new WsWebSocket("wss://voice-override.example.com/v1/realtime?model=grok", {
+        headers: wsHeaders,
+        ...(wsAgent ? { agent: wsAgent } : {}),
+      });
+      ws.once("open", () => ws.send("ping"));
+      ws.once("message", (data) => {
+        ws.close();
+        resolve(data.toString());
+      });
+      ws.once("error", reject);
+    });
+    expect(reply).toBe("ack:ping");
+    expect(seenAuth).toEqual([`Bearer ${xaiSecret}`]);
+
+    // 2. node:https request via vaultHttpsAgentForHeaders sends POST + custom path + x-api-key
+    const antSecret = "sk-ant-api03-HTTPSAGENTHINTSKEY0123456789";
+    await vault.client.put("anthropic", { type: "api_key", key: antSecret });
+    const antCred = await vault.credentials.read("anthropic");
+    const antPlaceholder = antCred?.type === "api_key" ? (antCred.key ?? "") : "";
+    const httpsHeaders = { "x-api-key": antPlaceholder };
+    const httpsAgent = vaultHttpsAgentForHeaders(httpsHeaders);
+    expect(httpsAgent).toBeDefined();
+
+    await expect(
+      new Promise<void>((resolve, reject) => {
+        const req = httpsRequest(
+          "https://https-agent.example.com/gw/anthropic/v1/messages?beta=true",
+          { method: "POST", headers: httpsHeaders, agent: httpsAgent },
+          () => resolve(),
+        );
+        req.once("error", reject);
+        req.end("{}");
+      }),
+    ).rejects.toThrow();
+
+    const httpsWaiting = (await broker.status()).waitingRoutes.find(
+      (entry) =>
+        entry.origin === "https://https-agent.example.com" && entry.providerId === "anthropic",
+    );
+    expect(httpsWaiting).toMatchObject({
+      providerId: "anthropic",
+      origin: "https://https-agent.example.com",
+      method: "POST",
+      path: "/gw/anthropic/v1/messages",
+    });
+    expect(httpsWaiting?.waitingKey).toBeTruthy();
+    expect(httpsWaiting?.approvalCommand).toContain(
+      "--path /gw/anthropic/v1/messages --methods POST --credential-header x-api-key",
+    );
+
+    // 3. Direct createConnection(options) with request options also forwards hints
+    await expect(
+      new Promise<void>((resolve, reject) => {
+        httpsAgent!.createConnection(
+          {
+            hostname: "direct-agent.example.com",
+            port: 443,
+            path: "/custom/direct?foo=1",
+            method: "PUT",
+            headers: httpsHeaders,
+          },
+          (error, socket) => {
+            socket?.destroy();
+            if (error) reject(error);
+            else resolve();
+          },
+        );
+      }),
+    ).rejects.toThrow();
+
+    const directWaiting = (await broker.status()).waitingRoutes.find(
+      (entry) =>
+        entry.origin === "https://direct-agent.example.com" && entry.providerId === "anthropic",
+    );
+    expect(directWaiting).toMatchObject({
+      providerId: "anthropic",
+      origin: "https://direct-agent.example.com",
+      method: "PUT",
+      path: "/custom/direct",
+    });
+    expect(directWaiting?.approvalCommand).toContain(
+      "--path /custom/direct --methods PUT --credential-header x-api-key",
+    );
   });
 
   it("serves provider quota adapters from the vault store (including Codex accountId) over VaultProxy", async () => {

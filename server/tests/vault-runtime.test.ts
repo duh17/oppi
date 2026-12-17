@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,8 +18,9 @@ import { VaultBrokerClient } from "../src/vault/client.js";
 import { VaultCredentialStore } from "../src/vault/combined-store.js";
 import { AuthJsonCredentialStore } from "../src/vault/auth-json-store.js";
 import { VaultError, VaultUnavailableError } from "../src/vault/errors.js";
+import { connectViaVaultProxy } from "../src/vault/gateway.js";
 import { testVaultPaths, type VaultPaths } from "../src/vault/paths.js";
-import { peerUidOfSocket } from "../src/vault/peer-credentials.js";
+import { peerUidOfSocket, verifyVaultSocketPath } from "../src/vault/peer-credentials.js";
 import { resolveModelRuntimeOptions } from "../src/vault/runtime.js";
 import { readVaultStatus } from "../src/vault/status.js";
 import type { VaultBrokerStatus } from "../src/vault/types.js";
@@ -501,6 +510,126 @@ describe("vault mode factory and combined store", () => {
     });
     await expect(client.status()).rejects.toBeInstanceOf(VaultUnavailableError);
     await expect(client.health()).resolves.toBe(false);
+  });
+
+  it("verifies broker control socket path ownership and refuses squatted sockets under Node and Bun", async () => {
+    const { paths } = makeRoot();
+    const broker = await startBroker(paths);
+    if (typeof process.getuid !== "function") return;
+    const uid = process.getuid();
+    const client = new VaultBrokerClient({
+      socketPath: paths.controlSocketPath,
+      paths,
+      expectedPeerUid: uid,
+      testMode: true,
+    });
+    expect((await client.status()).knownProviders.length).toBeGreaterThan(0);
+    expect(verifyVaultSocketPath(paths, paths.controlSocketPath, uid)).toEqual({
+      trusted: true,
+    });
+
+    // A socket owned by a uid other than the expected role user is refused.
+    const wrongOwner = new VaultBrokerClient({
+      socketPath: paths.controlSocketPath,
+      paths,
+      expectedPeerUid: uid + 1,
+      testMode: true,
+    });
+    await expect(wrongOwner.status()).rejects.toMatchObject({ code: "forbidden" });
+    const wrongOwnerCheck = verifyVaultSocketPath(paths, paths.controlSocketPath, uid + 1);
+    expect(wrongOwnerCheck.trusted).toBe(false);
+
+    // A symlinked socket path is refused without following the link.
+    const linkPath = join(paths.runDir, "control-link.sock");
+    symlinkSync(paths.controlSocketPath, linkPath);
+    const symlinkClient = new VaultBrokerClient({
+      socketPath: linkPath,
+      paths,
+      expectedPeerUid: uid,
+      testMode: true,
+    });
+    await expect(symlinkClient.status()).rejects.toMatchObject({ code: "forbidden" });
+    expect(verifyVaultSocketPath(paths, linkPath, uid)).toMatchObject({
+      trusted: false,
+    });
+
+    // A run directory writable by group/others is refused.
+    chmodSync(paths.runDir, 0o770);
+    try {
+      await expect(client.status()).rejects.toMatchObject({ code: "forbidden" });
+    } finally {
+      chmodSync(paths.runDir, 0o700);
+    }
+
+    // A symlinked run directory is refused without traversing it.
+    const symlinkRunDir = join(dirname(paths.runDir), "run-link");
+    symlinkSync(paths.runDir, symlinkRunDir);
+    const symlinkRunPaths: VaultPaths = {
+      ...paths,
+      runDir: symlinkRunDir,
+      controlSocketPath: join(symlinkRunDir, "control.sock"),
+      proxySocketPath: join(symlinkRunDir, "proxy.sock"),
+    };
+    const symlinkRunClient = new VaultBrokerClient({
+      socketPath: symlinkRunPaths.controlSocketPath,
+      paths: symlinkRunPaths,
+      expectedPeerUid: uid,
+      testMode: true,
+    });
+    await expect(symlinkRunClient.status()).rejects.toMatchObject({ code: "forbidden" });
+    expect(
+      verifyVaultSocketPath(symlinkRunPaths, symlinkRunPaths.controlSocketPath, uid),
+    ).toMatchObject({ trusted: false, missing: false });
+
+    // A missing socket fails closed as unavailable without connecting.
+    const missingClient = new VaultBrokerClient({
+      socketPath: join(paths.runDir, "missing.sock"),
+      paths,
+      expectedPeerUid: uid,
+      testMode: true,
+    });
+    await expect(missingClient.status()).rejects.toBeInstanceOf(VaultUnavailableError);
+
+    // Proxy socket ownership checks refuse wrong owner, symlink, and group-writable runDir too.
+    const connectProxy = (targetPaths: VaultPaths, expectedPeerUid: number): Promise<void> =>
+      new Promise((resolve, reject) => {
+        connectViaVaultProxy(
+          { paths: targetPaths, expectedPeerUid, testMode: true },
+          "anthropic",
+          { hostname: "api.anthropic.com", port: "443", protocol: "https:" },
+          (error, socket) => {
+            socket?.destroy();
+            if (error) reject(error);
+            else resolve();
+          },
+        );
+      });
+    await expect(connectProxy(paths, uid + 1)).rejects.toThrow(/ownership check failed/);
+    const proxyLink = join(paths.runDir, "proxy-link.sock");
+    symlinkSync(paths.proxySocketPath, proxyLink);
+    await expect(connectProxy({ ...paths, proxySocketPath: proxyLink }, uid)).rejects.toThrow(
+      /ownership check failed/,
+    );
+    chmodSync(paths.runDir, 0o770);
+    try {
+      await expect(connectProxy(paths, uid)).rejects.toThrow(/ownership check failed/);
+    } finally {
+      chmodSync(paths.runDir, 0o700);
+    }
+    await broker.status();
+  });
+
+  it("production socket path verification rejects a non-root-owned writable parent chain", () => {
+    const { paths } = makeRoot();
+    if (typeof process.getuid !== "function") return;
+    const productionPaths: VaultPaths = { ...paths, mode: "production" };
+    const check = verifyVaultSocketPath(
+      productionPaths,
+      productionPaths.controlSocketPath,
+      process.getuid(),
+    );
+    expect(check.trusted).toBe(false);
+    if (!check.trusted) expect(check.missing).toBe(false);
   });
 
   it("verifies real getpeereid peer UID on Bun with testMode: false", async () => {
