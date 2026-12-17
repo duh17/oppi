@@ -142,7 +142,7 @@ private final class MarkdownChunkSettleAnimator {
                 color: color
             ))
         }
-        guard let textRange = Self.textRange(range, in: layoutManager) else { return }
+        guard let textRange = textKitRange(range, in: layoutManager) else { return }
 
         layoutManager.addRenderingAttribute(.foregroundColor, value: UIColor.clear, for: textRange)
         activeTextView = textView
@@ -189,7 +189,7 @@ private final class MarkdownChunkSettleAnimator {
     private func paintActiveRuns(progress: CGFloat, in textView: UITextView) {
         guard let layoutManager = textView.textLayoutManager else { return }
         for run in activeColorRuns {
-            guard let runRange = Self.textRange(run.range, in: layoutManager) else { continue }
+            guard let runRange = textKitRange(run.range, in: layoutManager) else { continue }
             let color = run.color.withAlphaComponent(run.color.cgColor.alpha * progress)
             layoutManager.addRenderingAttribute(.foregroundColor, value: color, for: runRange)
         }
@@ -199,7 +199,7 @@ private final class MarkdownChunkSettleAnimator {
         guard let layoutManager = textView.textLayoutManager else { return }
         // Rendering attributes only apply on the next fragment layout. Removing
         // the overlay without invalidating leaves the last faded glyphs on screen.
-        let textRange = Self.textRange(range, in: layoutManager) ?? layoutManager.documentRange
+        let textRange = textKitRange(range, in: layoutManager) ?? layoutManager.documentRange
         layoutManager.removeRenderingAttribute(.foregroundColor, for: textRange)
         layoutManager.invalidateLayout(for: textRange)
         layoutManager.ensureLayout(for: textRange)
@@ -209,20 +209,6 @@ private final class MarkdownChunkSettleAnimator {
         }
         #endif
         textView.setNeedsDisplay()
-    }
-
-    private static func textRange(
-        _ range: NSRange,
-        in layoutManager: NSTextLayoutManager
-    ) -> NSTextRange? {
-        guard range.location >= 0, range.length >= 0,
-              let contentStorage = layoutManager.textContentManager as? NSTextContentStorage else {
-            return nil
-        }
-        let documentStart = contentStorage.documentRange.location
-        guard let start = contentStorage.location(documentStart, offsetBy: range.location),
-              let end = contentStorage.location(start, offsetBy: range.length) else { return nil }
-        return NSTextRange(location: start, end: end)
     }
 
     #if DEBUG
@@ -244,6 +230,22 @@ private final class MarkdownChunkSettleAnimator {
         return alpha
     }
     #endif
+}
+
+/// The TextKit 2 range of the UTF-16 `range` in `layoutManager`'s text.
+@MainActor
+private func textKitRange(
+    _ range: NSRange,
+    in layoutManager: NSTextLayoutManager
+) -> NSTextRange? {
+    guard range.location >= 0, range.length >= 0,
+          let contentStorage = layoutManager.textContentManager as? NSTextContentStorage else {
+        return nil
+    }
+    let documentStart = contentStorage.documentRange.location
+    guard let start = contentStorage.location(documentStart, offsetBy: range.location),
+          let end = contentStorage.location(start, offsetBy: range.length) else { return nil }
+    return NSTextRange(location: start, end: end)
 }
 
 @MainActor
@@ -619,6 +621,12 @@ final class AssistantMarkdownSegmentApplier {
         palette: ThemePalette,
         hasUnclosedCodeFence: Bool
     ) {
+        let isOpen = isOpenStreamingCodeFence(
+            at: index,
+            segmentCount: segmentCount,
+            isStreaming: config.isStreaming,
+            hasUnclosedCodeFence: hasUnclosedCodeFence
+        )
         switch segment {
         case .text(let attributed):
             let textView = makeTextView(palette: palette)
@@ -634,48 +642,29 @@ final class AssistantMarkdownSegmentApplier {
 
         case .codeBlock(let language, let code):
             let codeView = NativeCodeBlockView()
-            let isOpen = isOpenStreamingCodeFence(
-                at: index,
-                segmentCount: segmentCount,
-                isStreaming: config.isStreaming,
-                hasUnclosedCodeFence: hasUnclosedCodeFence
-            )
-            codeView.configureReviewCommentSelection(
-                router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantCodeBlockSourceContext(
-                    language: language,
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
-                )
-            )
-            codeView.apply(
+            applyCodeBlock(
+                codeView,
                 language: language,
                 code: code,
-                palette: palette,
+                at: index,
                 isOpen: isOpen,
-                themeID: config.themeID,
-                highlightScheduling: highlightScheduling(isOpen: isOpen, config: config),
-                isCompact: config.compactCodeBlocks
+                config: config,
+                palette: palette
             )
-            if config.wrapsCodeBlocks { codeView.startWrapped() }
             stackView.addArrangedSubview(codeView)
             codeBlockViews[index] = codeView
 
         case .table(let headers, let rows, let alignments):
             let tableView = NativeTableBlockView()
-            tableView.configureReviewCommentSelection(
-                router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantTableSourceContext(
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
-                )
+            applyTable(
+                tableView,
+                headers: headers,
+                rows: rows,
+                alignments: alignments,
+                at: index,
+                config: config,
+                palette: palette
             )
-            tableView.configureResourceReferenceScope(
-                serverID: config.resourceAccess.identity.serverID,
-                workspaceID: config.resourceAccess.identity.workspaceID
-            )
-            configureTableChrome(tableView, config: config)
-            tableView.apply(headers: headers, rows: rows, alignments: alignments, palette: palette)
             stackView.addArrangedSubview(tableView)
             tableViews[index] = tableView
 
@@ -684,63 +673,25 @@ final class AssistantMarkdownSegmentApplier {
 
         case .image(let alt, let url, let size):
             let imageView = NativeMarkdownImageView()
-            imageView.onDisplayHeightChange = onImageDisplayHeightChange
-            imageView.onPreparedGeometry = onImagePreparedGeometry
-            imageView.apply(
-                url: url,
-                alt: alt,
-                fetchWorkspaceFile: config.resourceAccess.fetchWorkspaceFile,
-                fetchSessionFile: config.resourceAccess.fetchSessionFile,
-                fetchHostFile: config.resourceAccess.fetchHostFile,
-                displaySize: size,
-                renderingMode: config.renderingMode,
-                preferredDisplayWidth: preparationWidth,
-                preparesForDisplay: preparesImagesForDisplay,
-                resourcePressure: config.resourcePressure,
-                preparationContext: imagePreparationContext
-            )
+            applyImage(imageView, alt: alt, url: url, size: size, config: config)
             stackView.addArrangedSubview(imageView)
             imageViews[index] = imageView
 
         case .video(let embed):
             let videoView = reusableVideoViews.removeValue(forKey: embed.reference) ?? NativeMarkdownVideoView()
-            videoView.onPreparedGeometry = onVideoPreparedGeometry
-            videoView.apply(
-                embed: embed,
-                sourceProvider: config.resourceAccess.makeMarkdownVideoSource,
-                renderingMode: config.renderingMode,
-                preferredDisplayWidth: preparationWidth,
-                sidecarProvider: config.resourceAccess.makeTimedTextSidecar
-            )
-            videoView.setPlaybackVisible(videoPlaybackVisible)
+            applyVideo(videoView, embed: embed, config: config)
             stackView.addArrangedSubview(videoView)
             videoViews[index] = videoView
 
         case .audio(let embed):
             let audioView = NativeMarkdownAudioView()
-            audioView.apply(
-                embed: embed,
-                sourceProvider: config.resourceAccess.makeMarkdownAudioSource,
-                audioPlayer: config.resourceAccess.audioPlayer,
-                renderingMode: config.renderingMode,
-                preferredDisplayWidth: preparationWidth,
-                worktreeID: config.resourceAccess.identity.worktreeId,
-                sidecarProvider: config.resourceAccess.makeTimedTextSidecar,
-                makeSourceTrack: config.resourceAccess.makeSourceTrack,
-                liveData: config.resourceAccess.identity.liveData
-            )
+            applyAudio(audioView, embed: embed, config: config)
             stackView.addArrangedSubview(audioView)
             audioViews[index] = audioView
 
         case .usdz(let embed):
             let usdzView = NativeMarkdownUSDZView()
-            usdzView.onPreparedGeometry = onVideoPreparedGeometry
-            usdzView.apply(
-                embed: embed,
-                fileProvider: config.resourceAccess.makeMarkdownUSDZFile,
-                renderingMode: config.renderingMode,
-                preferredDisplayWidth: preparationWidth
-            )
+            applyUSDZ(usdzView, embed: embed, config: config)
             stackView.addArrangedSubview(usdzView)
             usdzViews[index] = usdzView
 
@@ -752,23 +703,10 @@ final class AssistantMarkdownSegmentApplier {
 
         case .mermaidDiagram(let code):
             let mermaidView = NativeMermaidBlockView()
-            let isOpen = isOpenStreamingCodeFence(
-                at: index,
-                segmentCount: segmentCount,
-                isStreaming: config.isStreaming,
-                hasUnclosedCodeFence: hasUnclosedCodeFence
-            )
-            mermaidView.configureReviewCommentSelection(
-                router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantCodeBlockSourceContext(
-                    language: "mermaid",
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
-                )
-            )
             applyMermaid(
                 mermaidView,
                 code: code,
+                at: index,
                 isOpen: isOpen,
                 config: config,
                 palette: palette
@@ -778,23 +716,10 @@ final class AssistantMarkdownSegmentApplier {
 
         case .geoJSONMap(let data):
             let mapView = NativeGeoJSONBlockView()
-            let isOpen = isOpenStreamingCodeFence(
-                at: index,
-                segmentCount: segmentCount,
-                isStreaming: config.isStreaming,
-                hasUnclosedCodeFence: hasUnclosedCodeFence
-            )
-            mapView.configureReviewCommentSelection(
-                router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantCodeBlockSourceContext(
-                    language: data.kind.rawValue,
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
-                )
-            )
             applyGeoJSON(
                 mapView,
                 data: data,
+                at: index,
                 isOpen: isOpen,
                 config: config,
                 palette: palette
@@ -807,12 +732,7 @@ final class AssistantMarkdownSegmentApplier {
             applyDataTable(
                 tableView,
                 data: data,
-                isOpen: isOpenStreamingCodeFence(
-                    at: index,
-                    segmentCount: segmentCount,
-                    isStreaming: config.isStreaming,
-                    hasUnclosedCodeFence: hasUnclosedCodeFence
-                ),
+                isOpen: isOpen,
                 config: config,
                 palette: palette
             )
@@ -830,7 +750,7 @@ final class AssistantMarkdownSegmentApplier {
             row.apply(
                 layout,
                 config: config,
-                hasUnclosedCodeFence: config.isStreaming && index == segmentCount - 1 && hasUnclosedCodeFence,
+                hasUnclosedCodeFence: isOpen,
                 width: preparationWidth
             )
             stackView.addArrangedSubview(row)
@@ -840,10 +760,11 @@ final class AssistantMarkdownSegmentApplier {
             let chartView = NativeVegaLiteBlockView()
             chartView.configureReviewCommentSelection(
                 router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantCodeBlockSourceContext(
-                    language: syntax.language,
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
+                sourceContext: nestedBlockSourceContext(
+                    at: index,
+                    surface: .assistantCodeBlock,
+                    languageHint: syntax.language,
+                    config: config
                 )
             )
             applyVegaLite(
@@ -851,12 +772,7 @@ final class AssistantMarkdownSegmentApplier {
                 code: code,
                 sourceDirectory: sourceDirectory,
                 syntax: syntax,
-                isOpen: isOpenStreamingCodeFence(
-                    at: index,
-                    segmentCount: segmentCount,
-                    isStreaming: config.isStreaming,
-                    hasUnclosedCodeFence: hasUnclosedCodeFence
-                ),
+                isOpen: isOpen,
                 config: config,
                 palette: palette
             )
@@ -865,23 +781,10 @@ final class AssistantMarkdownSegmentApplier {
 
         case .latexBlock(let code):
             let latexView = NativeLatexBlockView()
-            let isOpen = isOpenStreamingCodeFence(
-                at: index,
-                segmentCount: segmentCount,
-                isStreaming: config.isStreaming,
-                hasUnclosedCodeFence: hasUnclosedCodeFence
-            )
-            latexView.configureReviewCommentSelection(
-                router: config.reviewCommentSelectionRouter,
-                sourceContext: assistantCodeBlockSourceContext(
-                    language: "latex",
-                    config: config,
-                    lineRange: sourceLineRange(at: index)
-                )
-            )
             applyLatex(
                 latexView,
                 code: code,
+                at: index,
                 isOpen: isOpen,
                 config: config,
                 palette: palette
@@ -1050,6 +953,12 @@ final class AssistantMarkdownSegmentApplier {
                 continue
             }
             let isStreamingTail = config.isStreaming && index == lastTextIndex
+            let isOpen = isOpenStreamingCodeFence(
+                at: index,
+                segmentCount: segments.count,
+                isStreaming: config.isStreaming,
+                hasUnclosedCodeFence: hasUnclosedCodeFence
+            )
 
             switch segment {
             case .text(let attributed):
@@ -1087,28 +996,16 @@ final class AssistantMarkdownSegmentApplier {
 
             case .codeBlock(let language, let code):
                 if let codeView = codeBlockViews[index] {
-                    let isOpen = config.isStreaming
-                        && index == segments.count - 1
-                        && hasUnclosedCodeFence
                     if !config.isStreaming || isOpen {
-                        codeView.configureReviewCommentSelection(
-                            router: config.reviewCommentSelectionRouter,
-                            sourceContext: assistantCodeBlockSourceContext(
-                                language: language,
-                                config: config,
-                                lineRange: sourceLineRange(at: index)
-                            )
-                        )
-                        codeView.apply(
+                        applyCodeBlock(
+                            codeView,
                             language: language,
                             code: code,
-                            palette: palette,
+                            at: index,
                             isOpen: isOpen,
-                            themeID: config.themeID,
-                            highlightScheduling: highlightScheduling(isOpen: isOpen, config: config),
-                            isCompact: config.compactCodeBlocks
+                            config: config,
+                            palette: palette
                         )
-                        if config.wrapsCodeBlocks { codeView.startWrapped() }
                         if isOpen {
                             ToolTimelineRowPresentationHelpers.invalidateEnclosingStreamingHeightCache(startingAt: codeView)
                         }
@@ -1120,19 +1017,15 @@ final class AssistantMarkdownSegmentApplier {
                     #if DEBUG
                     debugInPlaceTableApplyCountForTesting += 1
                     #endif
-                    tableView.configureReviewCommentSelection(
-                        router: config.reviewCommentSelectionRouter,
-                        sourceContext: assistantTableSourceContext(
-                            config: config,
-                            lineRange: sourceLineRange(at: index)
-                        )
+                    applyTable(
+                        tableView,
+                        headers: headers,
+                        rows: rows,
+                        alignments: alignments,
+                        at: index,
+                        config: config,
+                        palette: palette
                     )
-                    tableView.configureResourceReferenceScope(
-                        serverID: config.resourceAccess.identity.serverID,
-                        workspaceID: config.resourceAccess.identity.workspaceID
-                    )
-                    configureTableChrome(tableView, config: config)
-                    tableView.apply(headers: headers, rows: rows, alignments: alignments, palette: palette)
                 }
 
             case .thematicBreak:
@@ -1141,75 +1034,33 @@ final class AssistantMarkdownSegmentApplier {
             case .image(let alt, let url, let size):
                 // Image views manage their own load lifecycle — nothing to diff in-place.
                 if let imageView = imageViews[index] {
-                    imageView.onDisplayHeightChange = onImageDisplayHeightChange
-                    imageView.onPreparedGeometry = onImagePreparedGeometry
-                    imageView.apply(
-                        url: url,
-                        alt: alt,
-                        fetchWorkspaceFile: config.resourceAccess.fetchWorkspaceFile,
-                        fetchSessionFile: config.resourceAccess.fetchSessionFile,
-                        fetchHostFile: config.resourceAccess.fetchHostFile,
-                        displaySize: size,
-                        renderingMode: config.renderingMode,
-                        preferredDisplayWidth: preparationWidth,
-                        preparesForDisplay: preparesImagesForDisplay,
-                        resourcePressure: config.resourcePressure,
-                        preparationContext: imagePreparationContext
-                    )
+                    applyImage(imageView, alt: alt, url: url, size: size, config: config)
                 }
 
             case .video(let embed):
-                videoViews[index]?.onPreparedGeometry = onVideoPreparedGeometry
-                videoViews[index]?.apply(
-                    embed: embed,
-                    sourceProvider: config.resourceAccess.makeMarkdownVideoSource,
-                    renderingMode: config.renderingMode,
-                    preferredDisplayWidth: preparationWidth,
-                    sidecarProvider: config.resourceAccess.makeTimedTextSidecar
-                )
-                videoViews[index]?.setPlaybackVisible(videoPlaybackVisible)
+                if let videoView = videoViews[index] {
+                    applyVideo(videoView, embed: embed, config: config)
+                }
 
             case .audio(let embed):
-                audioViews[index]?.apply(
-                    embed: embed,
-                    sourceProvider: config.resourceAccess.makeMarkdownAudioSource,
-                    audioPlayer: config.resourceAccess.audioPlayer,
-                    renderingMode: config.renderingMode,
-                    preferredDisplayWidth: preparationWidth,
-                    worktreeID: config.resourceAccess.identity.worktreeId,
-                    sidecarProvider: config.resourceAccess.makeTimedTextSidecar,
-                    makeSourceTrack: config.resourceAccess.makeSourceTrack,
-                    liveData: config.resourceAccess.identity.liveData
-                )
+                if let audioView = audioViews[index] {
+                    applyAudio(audioView, embed: embed, config: config)
+                }
 
             case .usdz(let embed):
-                usdzViews[index]?.onPreparedGeometry = onVideoPreparedGeometry
-                usdzViews[index]?.apply(
-                    embed: embed,
-                    fileProvider: config.resourceAccess.makeMarkdownUSDZFile,
-                    renderingMode: config.renderingMode,
-                    preferredDisplayWidth: preparationWidth
-                )
+                if let usdzView = usdzViews[index] {
+                    applyUSDZ(usdzView, embed: embed, config: config)
+                }
 
             case .liveStream(let embed):
                 liveStreamViews[index]?.apply(embed: embed, renderingMode: config.renderingMode, preferredDisplayWidth: preparationWidth)
 
             case .geoJSONMap(let data):
                 if let mapView = geoJSONViews[index] {
-                    let isOpen = config.isStreaming
-                        && index == segments.count - 1
-                        && hasUnclosedCodeFence
-                    mapView.configureReviewCommentSelection(
-                        router: config.reviewCommentSelectionRouter,
-                        sourceContext: assistantCodeBlockSourceContext(
-                            language: data.kind.rawValue,
-                            config: config,
-                            lineRange: sourceLineRange(at: index)
-                        )
-                    )
                     applyGeoJSON(
                         mapView,
                         data: data,
+                        at: index,
                         isOpen: isOpen,
                         config: config,
                         palette: palette
@@ -1221,7 +1072,7 @@ final class AssistantMarkdownSegmentApplier {
                     applyDataTable(
                         tableView,
                         data: data,
-                        isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                        isOpen: isOpen,
                         config: config,
                         palette: palette
                     )
@@ -1231,7 +1082,7 @@ final class AssistantMarkdownSegmentApplier {
                 layoutViews[index]?.apply(
                     layout,
                     config: config,
-                    hasUnclosedCodeFence: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                    hasUnclosedCodeFence: isOpen,
                     width: preparationWidth
                 )
 
@@ -1242,7 +1093,7 @@ final class AssistantMarkdownSegmentApplier {
                         code: code,
                         sourceDirectory: sourceDirectory,
                         syntax: syntax,
-                        isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                        isOpen: isOpen,
                         config: config,
                         palette: palette
                     )
@@ -1253,20 +1104,10 @@ final class AssistantMarkdownSegmentApplier {
                     #if DEBUG
                     debugInPlaceMermaidApplyCountForTesting += 1
                     #endif
-                    let isOpen = config.isStreaming
-                        && index == segments.count - 1
-                        && hasUnclosedCodeFence
-                    mermaidView.configureReviewCommentSelection(
-                        router: config.reviewCommentSelectionRouter,
-                        sourceContext: assistantCodeBlockSourceContext(
-                            language: "mermaid",
-                            config: config,
-                            lineRange: sourceLineRange(at: index)
-                        )
-                    )
                     applyMermaid(
                         mermaidView,
                         code: code,
+                        at: index,
                         isOpen: isOpen,
                         config: config,
                         palette: palette,
@@ -1276,20 +1117,10 @@ final class AssistantMarkdownSegmentApplier {
 
             case .latexBlock(let code):
                 if let latexView = latexViews[index] {
-                    let isOpen = config.isStreaming
-                        && index == segments.count - 1
-                        && hasUnclosedCodeFence
-                    latexView.configureReviewCommentSelection(
-                        router: config.reviewCommentSelectionRouter,
-                        sourceContext: assistantCodeBlockSourceContext(
-                            language: "latex",
-                            config: config,
-                            lineRange: sourceLineRange(at: index)
-                        )
-                    )
                     applyLatex(
                         latexView,
                         code: code,
+                        at: index,
                         isOpen: isOpen,
                         config: config,
                         palette: palette,
@@ -1409,7 +1240,7 @@ final class AssistantMarkdownSegmentApplier {
     ) {
         guard let layoutManager = textView.textLayoutManager else { return }
 
-        if let textRange = Self.textKitRange(appendedRange, in: layoutManager) {
+        if let textRange = textKitRange(appendedRange, in: layoutManager) {
             ensureStreamingLayout(layoutManager, for: textRange)
         }
 
@@ -1441,22 +1272,6 @@ final class AssistantMarkdownSegmentApplier {
         #if DEBUG
         debugStreamingPartialLayoutCountForTesting += 1
         #endif
-    }
-
-    private static func textKitRange(
-        _ range: NSRange,
-        in layoutManager: NSTextLayoutManager
-    ) -> NSTextRange? {
-        guard range.location >= 0, range.length >= 0,
-              let contentStorage = layoutManager.textContentManager as? NSTextContentStorage else {
-            return nil
-        }
-        let documentStart = contentStorage.documentRange.location
-        guard let start = contentStorage.location(documentStart, offsetBy: range.location),
-              let end = contentStorage.location(start, offsetBy: range.length) else {
-            return nil
-        }
-        return NSTextRange(location: start, end: end)
     }
 
     private static func visibleRunwayRect(in textView: UITextView) -> CGRect? {
@@ -1555,47 +1370,24 @@ final class AssistantMarkdownSegmentApplier {
         }
     }
 
-    private func nestedBlockSurface(
-        base: ReviewCommentSourceContext,
-        fallback: ReviewCommentSurfaceKind
-    ) -> ReviewCommentSurfaceKind {
-        // Full-screen and expanded readers decide inline composer behavior from
-        // their surface. Keep that surface for nested blocks rendered by the
-        // shared markdown renderer; timeline markdown keeps block-specific tags.
-        base.surface.usesInlineCommentWidget ? base.surface : fallback
-    }
-
-    private func assistantCodeBlockSourceContext(
-        language: String?,
-        config: AssistantMarkdownContentView.Configuration,
-        lineRange: ClosedRange<Int>?
+    /// The review-comment context of the block at `index`, nested in the
+    /// message's context. Full-screen and expanded readers decide inline
+    /// composer behavior from their surface, so a nested block keeps it there;
+    /// timeline markdown tags the block with its own `surface`.
+    private func nestedBlockSourceContext(
+        at index: Int,
+        surface: ReviewCommentSurfaceKind,
+        languageHint: String?,
+        config: AssistantMarkdownContentView.Configuration
     ) -> ReviewCommentSourceContext? {
         guard let base = config.reviewCommentSourceContext else { return nil }
-        let surface = nestedBlockSurface(base: base, fallback: .assistantCodeBlock)
         return ReviewCommentSourceContext(
             sessionId: base.sessionId,
-            surface: surface,
+            surface: base.surface.usesInlineCommentWidget ? base.surface : surface,
             sourceLabel: base.sourceLabel,
             filePath: base.filePath,
-            lineRange: lineRange ?? base.lineRange,
-            languageHint: language,
-            timelineItemId: base.timelineItemId
-        )
-    }
-
-    private func assistantTableSourceContext(
-        config: AssistantMarkdownContentView.Configuration,
-        lineRange: ClosedRange<Int>?
-    ) -> ReviewCommentSourceContext? {
-        guard let base = config.reviewCommentSourceContext else { return nil }
-        let surface = nestedBlockSurface(base: base, fallback: .assistantTable)
-        return ReviewCommentSourceContext(
-            sessionId: base.sessionId,
-            surface: surface,
-            sourceLabel: base.sourceLabel,
-            filePath: base.filePath,
-            lineRange: lineRange ?? base.lineRange,
-            languageHint: base.languageHint,
+            lineRange: sourceLineRange(at: index) ?? base.lineRange,
+            languageHint: languageHint,
             timelineItemId: base.timelineItemId
         )
     }
@@ -1608,13 +1400,151 @@ final class AssistantMarkdownSegmentApplier {
         return hr
     }
 
-    private func applyGeoJSON(
-        _ mapView: NativeGeoJSONBlockView,
-        data: MarkdownDataBlock,
+    private func applyCodeBlock(
+        _ codeView: NativeCodeBlockView,
+        language: String?,
+        code: String,
+        at index: Int,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
     ) {
+        codeView.configureReviewCommentSelection(
+            router: config.reviewCommentSelectionRouter,
+            sourceContext: nestedBlockSourceContext(
+                at: index,
+                surface: .assistantCodeBlock,
+                languageHint: language,
+                config: config
+            )
+        )
+        codeView.apply(
+            language: language,
+            code: code,
+            palette: palette,
+            isOpen: isOpen,
+            themeID: config.themeID,
+            highlightScheduling: highlightScheduling(isOpen: isOpen, config: config),
+            isCompact: config.compactCodeBlocks
+        )
+        if config.wrapsCodeBlocks { codeView.startWrapped() }
+    }
+
+    private func applyTable(
+        _ tableView: NativeTableBlockView,
+        headers: [[MarkdownInline]],
+        rows: [[[MarkdownInline]]],
+        alignments: [MarkdownTableAlignment?],
+        at index: Int,
+        config: AssistantMarkdownContentView.Configuration,
+        palette: ThemePalette
+    ) {
+        tableView.configureReviewCommentSelection(
+            router: config.reviewCommentSelectionRouter,
+            sourceContext: nestedBlockSourceContext(
+                at: index,
+                surface: .assistantTable,
+                languageHint: config.reviewCommentSourceContext?.languageHint,
+                config: config
+            )
+        )
+        tableView.configureResourceReferenceScope(
+            serverID: config.resourceAccess.identity.serverID,
+            workspaceID: config.resourceAccess.identity.workspaceID
+        )
+        configureTableChrome(tableView, config: config)
+        tableView.apply(headers: headers, rows: rows, alignments: alignments, palette: palette)
+    }
+
+    private func applyImage(
+        _ imageView: NativeMarkdownImageView,
+        alt: String,
+        url: URL,
+        size: MarkdownEmbedSize?,
+        config: AssistantMarkdownContentView.Configuration
+    ) {
+        imageView.onDisplayHeightChange = onImageDisplayHeightChange
+        imageView.onPreparedGeometry = onImagePreparedGeometry
+        imageView.apply(
+            url: url,
+            alt: alt,
+            fetchWorkspaceFile: config.resourceAccess.fetchWorkspaceFile,
+            fetchSessionFile: config.resourceAccess.fetchSessionFile,
+            fetchHostFile: config.resourceAccess.fetchHostFile,
+            displaySize: size,
+            renderingMode: config.renderingMode,
+            preferredDisplayWidth: preparationWidth,
+            preparesForDisplay: preparesImagesForDisplay,
+            resourcePressure: config.resourcePressure,
+            preparationContext: imagePreparationContext
+        )
+    }
+
+    private func applyVideo(
+        _ videoView: NativeMarkdownVideoView,
+        embed: MarkdownVideoEmbed,
+        config: AssistantMarkdownContentView.Configuration
+    ) {
+        videoView.onPreparedGeometry = onVideoPreparedGeometry
+        videoView.apply(
+            embed: embed,
+            sourceProvider: config.resourceAccess.makeMarkdownVideoSource,
+            renderingMode: config.renderingMode,
+            preferredDisplayWidth: preparationWidth,
+            sidecarProvider: config.resourceAccess.makeTimedTextSidecar
+        )
+        videoView.setPlaybackVisible(videoPlaybackVisible)
+    }
+
+    private func applyAudio(
+        _ audioView: NativeMarkdownAudioView,
+        embed: MarkdownAudioEmbed,
+        config: AssistantMarkdownContentView.Configuration
+    ) {
+        audioView.apply(
+            embed: embed,
+            sourceProvider: config.resourceAccess.makeMarkdownAudioSource,
+            audioPlayer: config.resourceAccess.audioPlayer,
+            renderingMode: config.renderingMode,
+            preferredDisplayWidth: preparationWidth,
+            worktreeID: config.resourceAccess.identity.worktreeId,
+            sidecarProvider: config.resourceAccess.makeTimedTextSidecar,
+            makeSourceTrack: config.resourceAccess.makeSourceTrack,
+            liveData: config.resourceAccess.identity.liveData
+        )
+    }
+
+    private func applyUSDZ(
+        _ usdzView: NativeMarkdownUSDZView,
+        embed: MarkdownUSDZEmbed,
+        config: AssistantMarkdownContentView.Configuration
+    ) {
+        usdzView.onPreparedGeometry = onVideoPreparedGeometry
+        usdzView.apply(
+            embed: embed,
+            fileProvider: config.resourceAccess.makeMarkdownUSDZFile,
+            renderingMode: config.renderingMode,
+            preferredDisplayWidth: preparationWidth
+        )
+    }
+
+    private func applyGeoJSON(
+        _ mapView: NativeGeoJSONBlockView,
+        data: MarkdownDataBlock,
+        at index: Int,
+        isOpen: Bool,
+        config: AssistantMarkdownContentView.Configuration,
+        palette: ThemePalette
+    ) {
+        mapView.configureReviewCommentSelection(
+            router: config.reviewCommentSelectionRouter,
+            sourceContext: nestedBlockSourceContext(
+                at: index,
+                surface: .assistantCodeBlock,
+                languageHint: data.kind.rawValue,
+                config: config
+            )
+        )
         let categories = VegaLiteChartLoader.linkedColumns(in: config.content).categories
         // An export captures a still of the map it prepared: a live map has no
         // tiles to draw off screen and captures as an empty box.
@@ -1695,11 +1625,21 @@ final class AssistantMarkdownSegmentApplier {
     private func applyMermaid(
         _ mermaidView: NativeMermaidBlockView,
         code: String,
+        at index: Int,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette,
         invalidateStreamingHeightOnCode: Bool = false
     ) {
+        mermaidView.configureReviewCommentSelection(
+            router: config.reviewCommentSelectionRouter,
+            sourceContext: nestedBlockSourceContext(
+                at: index,
+                surface: .assistantCodeBlock,
+                languageHint: "mermaid",
+                config: config
+            )
+        )
         if isOpen {
             mermaidView.applyAsCode(language: "mermaid", code: code, palette: palette, isOpen: true)
             if invalidateStreamingHeightOnCode {
@@ -1726,11 +1666,21 @@ final class AssistantMarkdownSegmentApplier {
     private func applyLatex(
         _ latexView: NativeLatexBlockView,
         code: String,
+        at index: Int,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette,
         invalidateStreamingHeightOnCode: Bool = false
     ) {
+        latexView.configureReviewCommentSelection(
+            router: config.reviewCommentSelectionRouter,
+            sourceContext: nestedBlockSourceContext(
+                at: index,
+                surface: .assistantCodeBlock,
+                languageHint: "latex",
+                config: config
+            )
+        )
         if isOpen {
             latexView.applyAsCode(language: "latex", code: code, palette: palette, isOpen: true)
             if invalidateStreamingHeightOnCode {
