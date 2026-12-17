@@ -9,6 +9,14 @@ import {
   writeJsonEnvelope,
 } from "./output.js";
 import { THINKING_LEVELS } from "../thinking-levels.js";
+import {
+  VAULT_PACKAGE_TEAM_ID,
+  vaultAdminCommand,
+  vaultInstallCommand,
+} from "../vault/admin-command.js";
+
+/** The root-owned vault admin binary as the owner runs it. */
+const VAULT_ADMIN = vaultAdminCommand([]);
 
 export type CliHelpPath = readonly string[];
 
@@ -81,6 +89,10 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "status", summary: "show server, network, and pairing status" },
       { name: "quota", summary: "show plan and remaining quota for configured model providers" },
       { name: "models", summary: "list enabled models grouped by provider, with quota" },
+      {
+        name: "vault",
+        summary: "show, enable, disable, or approve routes for the credential vault",
+      },
       { name: "doctor", summary: "run security and environment diagnostics" },
       { name: "server", summary: "install, restart, stop, or inspect the background service" },
       { name: "config", summary: "show, get, set, or validate server config" },
@@ -2523,6 +2535,146 @@ const HELP_TOPICS: HelpTopic[] = [
       'Writes "oppi": {"elicitation": "<value>"} in the server\'s mcp.json entry, or removes it for off. In durable sessions a server with it on may ask you for input while one of its tools runs: an Ask card, which waits up to the server\'s timeout (60 seconds unless its entry sets timeout). form-and-links also lets it ask you to open a page, shown with its host and opened in your browser only when you tap Open in Browser. New sessions pick the change up.',
     ],
     examples: [{ command: "oppi mcp set gmail --elicitation form" }],
+  },
+  {
+    path: ["vault"],
+    title: "Credential vault",
+    summary:
+      "Show the login vault's mode and coverage, or print the root-owned admin commands to manage it.",
+    usage: "oppi vault <status|enable|disable|route> [flags]",
+    subcommands: [
+      {
+        name: "status",
+        summary: "show the mode, per-provider coverage, approved and waiting routes",
+      },
+      {
+        name: "enable",
+        summary: "print the signed macOS installer command to turn vault mode on",
+      },
+      {
+        name: "disable",
+        summary: "print the root-owned oppi-vault-admin command to disable the vault",
+      },
+      {
+        name: "route list",
+        summary: "list approved admin routes (use root-owned oppi-vault-admin for add/remove)",
+      },
+    ],
+    notes: [
+      "Standard mode (auth.json, no sudo) is the default. Once the vault marker is installed, an unavailable broker fails closed with 'Credential vault unavailable'.",
+      `Never run owner-writable oppi under sudo. Privileged mutations run only through ${VAULT_ADMIN} or /usr/bin/sudo /usr/sbin/installer.`,
+    ],
+    examples: [
+      { command: "oppi vault status" },
+      {
+        command: `${VAULT_ADMIN} route add --provider anthropic --origin https://gateway.example.com --path /v1/messages --methods POST --credential-header x-api-key --reason 'local gateway'`,
+      },
+    ],
+  },
+  {
+    path: ["vault", "status"],
+    title: "Vault status",
+    summary:
+      "Show the mode, per-provider coverage, approved routes and requests waiting for approval.",
+    usage: "oppi vault status [--json]",
+    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "Fetches GET /vault/status from the running server; no secret is included.",
+      "Coverage states: protected, not_protected, managed_elsewhere, waiting_for_approval.",
+    ],
+    examples: [{ command: "oppi vault status" }, { command: "oppi vault status --json" }],
+  },
+  {
+    path: ["vault", "enable"],
+    title: "Enable vault",
+    summary: "Print the signed macOS installer command to install the vault package.",
+    usage: "oppi vault enable [--package <path>] [--json]",
+    flags: [
+      {
+        name: "--package",
+        value: "<path>",
+        summary: "the Developer ID-signed installer package path to include in the printed command",
+      },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      `Never run owner-writable oppi under sudo. The printed command copies the package into a root-owned folder, accepts it only when /usr/sbin/pkgutil shows an Apple distribution signature from a Developer ID Installer certificate of team ${VAULT_PACKAGE_TEAM_ID}, then runs /usr/sbin/installer on that copy.`,
+      "The next server start runs the auth.json migration under Pi's lock and fails closed if the broker is unavailable.",
+    ],
+    examples: [
+      {
+        command: vaultInstallCommand("/path/to/OppiVault.pkg"),
+      },
+    ],
+  },
+  {
+    path: ["vault", "disable"],
+    title: "Disable vault",
+    summary: "Explicit root-only opt-out via the root-owned oppi-vault-admin binary.",
+    usage: `${VAULT_ADMIN} disable [--restore-credentials] [--json]`,
+    flags: [
+      {
+        name: "--restore-credentials",
+        summary: "write stored credentials back to auth.json under Pi's lock first",
+      },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      "Without --restore-credentials keys are not exported; you sign in again. No owner-writable file can turn the vault off or restore keys.",
+      "Owner-writable oppi refuses to perform disable directly and prints the root-owned oppi-vault-admin command.",
+    ],
+    examples: [
+      { command: `${VAULT_ADMIN} disable` },
+      {
+        command: `${VAULT_ADMIN} disable --restore-credentials`,
+      },
+    ],
+  },
+  {
+    path: ["vault", "route"],
+    title: "Vault routes",
+    summary: "List routes with oppi, or add/remove them with root-owned oppi-vault-admin.",
+    usage: `${VAULT_ADMIN} route <add|remove|list> [flags]`,
+    subcommands: [
+      { name: "add", summary: "approve a provider origin, path prefix and methods with a reason" },
+      { name: "remove", summary: "remove matching approved routes (safe direction)" },
+      { name: "list", summary: "list approved admin routes" },
+    ],
+    flags: [
+      { name: "--provider", value: "<id>", summary: "model provider id the credential belongs to" },
+      {
+        name: "--origin",
+        value: "<https://host>",
+        summary: "https origin (host name, no IP or wildcard)",
+      },
+      { name: "--path", value: "</prefix>", summary: "path prefix to allow" },
+      { name: "--methods", value: "<GET,POST>", summary: "comma-separated HTTP methods" },
+      {
+        name: "--credential-header",
+        value: "<header>",
+        summary:
+          "the one header the route takes its credential in: authorization, x-api-key, x-goog-api-key, api-key or cf-aig-authorization (required; the approval command names the refused request's)",
+      },
+      { name: "--reason", value: "<text>", summary: "why this route is needed (shown in the app)" },
+      {
+        name: "--allow-private",
+        summary: "explicitly allow an origin that resolves to a private/loopback address",
+      },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      `Add and remove run only through ${VAULT_ADMIN} and write the root-owned routes file; an owner-writable file is ignored by the broker.`,
+      "Sign-in/token paths can never be approved.",
+    ],
+    examples: [
+      { command: "oppi vault route list" },
+      {
+        command: `${VAULT_ADMIN} route add --provider anthropic --origin https://gateway.example.com --path /v1/messages --methods POST --credential-header x-api-key --reason 'MCP server docs'`,
+      },
+      {
+        command: `${VAULT_ADMIN} route remove --provider anthropic --origin https://gateway.example.com`,
+      },
+    ],
   },
 ];
 

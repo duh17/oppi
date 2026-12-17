@@ -10,6 +10,7 @@ import type {
   McpServerSummary,
 } from "./types/mcp.js";
 import type { ProviderAuthLaunchMode } from "./provider-auth/types.js";
+import type { VaultRuntimeHandle } from "./vault/runtime.js";
 import { McpCli, type McpCliProcess } from "./mcp-cli.js";
 import { McpAuthManager } from "./mcp-auth.js";
 import { isRecord } from "./json-shape.js";
@@ -129,15 +130,21 @@ export class McpService {
       cliTimeoutMs?: number;
       /** Upper bound on waiting for killed children during dispose. */
       disposeDeadlineMs?: number;
+      /** Vault mode: the child gets a placeholder-only agent folder and broker proxy/CA env. */
+      vault?: VaultRuntimeHandle;
     },
   ) {
-    this.cli = new McpCli(options.agentDir, (child) => {
-      this.children.add(child);
-      const settled = (): void => {
-        this.children.delete(child);
-      };
-      void child.done.then(settled, settled);
-    });
+    this.cli = new McpCli(
+      options.agentDir,
+      (child) => {
+        this.children.add(child);
+        const settled = (): void => {
+          this.children.delete(child);
+        };
+        void child.done.then(settled, settled);
+      },
+      options.vault,
+    );
     // A finished sign-in changed the server's status, like any other change.
     this.auth = new McpAuthManager(
       this.cli,

@@ -278,6 +278,7 @@ extension APIClientEndpoint {
         },
         APIClientEndpoint("listModels") { _ = try? await $0.listModels() },
         APIClientEndpoint("listProviderAuthStatus") { _ = try? await $0.listProviderAuthStatus() },
+        APIClientEndpoint("getVaultStatus") { _ = try? await $0.getVaultStatus() },
         APIClientEndpoint("startProviderAuthFlow") {
             _ = try? await $0.startProviderAuthFlow(providerId: Placeholder.name)
         },

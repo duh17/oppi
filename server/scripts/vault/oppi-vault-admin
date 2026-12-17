@@ -1,0 +1,11 @@
+#!/bin/bash
+# Root-owned entrypoint for the vault admin CLI; the owner runs it only through /usr/bin/sudo.
+# Bun reads bunfig.toml (which can preload code) and .env files from the current folder, and
+# the owner's folders are agent-writable. Start from /, with a clean environment and both
+# features off, so root runs only the packaged runtime and code.
+set -euo pipefail
+APP_DIR="/Library/Application Support/OppiVault/app"
+cd /
+exec /usr/bin/env -i HOME=/var/empty PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  "$APP_DIR/runtime/bun" --no-env-file --config=/dev/null \
+  "$APP_DIR/server/dist/src/vault/admin-main.js" "$@"

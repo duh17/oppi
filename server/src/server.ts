@@ -171,6 +171,11 @@ import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtim
 import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
+import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/runtime.js";
+import { installVaultGateway } from "./vault/gateway.js";
+import { migrateAuthJsonToVault } from "./vault/migration.js";
+import { readVaultStatus } from "./vault/status.js";
+import type { VaultStatus } from "./types/vault.js";
 import { McpService } from "./mcp-service.js";
 import { buildAgentMigrationCatalogs } from "./agent-migration-catalogs.js";
 import { createBuiltinPluginFactsReader } from "./agent-capabilities.js";
@@ -325,6 +330,9 @@ export class Server {
   private readonly identityPublicKey: string;
   private readonly bonjourAdvertisement = new BonjourAdvertisement();
   private modelRuntime!: ModelRuntime;
+  private vaultRuntime?: VaultRuntimeHandle;
+  private vaultGateway?: { uninstall(): void };
+  private vaultMigratedProviders: string[] = [];
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
   private extensionProviderCatalog!: ExtensionProviderCatalog;
@@ -333,6 +341,10 @@ export class Server {
     catalog: () => this.extensionProviderCatalog,
     modelRuntime: () => this.modelRuntime,
     openaiUseCodexPlan: () => this.storage.getConfig().providerQuotas?.openaiUseCodexPlan === true,
+    readCredential: () => {
+      const vault = this.vaultRuntime;
+      return vault ? (providerId) => vault.credentials.read(providerId) : undefined;
+    },
   });
   /**
    * How voice features reach a Pi model provider: its credential and base URL. Voice health,
@@ -808,6 +820,47 @@ export class Server {
     };
   }
 
+  /**
+   * First healthy start with vault mode on moves literal known-provider credentials from
+   * auth.json into the broker under pi's lock. Broker down leaves auth.json untouched and the
+   * combined store fails closed; the next start retries.
+   */
+  private vaultStatus(): Promise<VaultStatus> {
+    return readVaultStatus({
+      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
+      providerIds: () => this.modelRuntime?.getProviders().map((provider) => provider.id) ?? [],
+      ...(this.vaultMigratedProviders.length > 0
+        ? { migratedProviders: this.vaultMigratedProviders }
+        : {}),
+    });
+  }
+
+  private async migrateVaultCredentials(agentDir: string): Promise<void> {
+    const vault = this.vaultRuntime;
+    if (!vault) return;
+    try {
+      const result = await migrateAuthJsonToVault({
+        authPath: join(agentDir, "auth.json"),
+        broker: vault.client,
+      });
+      if (result.moved.length > 0) {
+        this.vaultMigratedProviders = [
+          ...new Set([...this.vaultMigratedProviders, ...result.moved]),
+        ].sort();
+      }
+      log.info("vault.migrated", {
+        moved: result.moved,
+        managedElsewhere: result.managedElsewhere,
+        unknown: result.unknown,
+        kept: result.kept,
+        notProtected: result.notProtected,
+        failed: result.failed.length,
+      });
+    } catch (error) {
+      log.warn("vault.migration_failed", { error: safeErrorMessage(error) });
+    }
+  }
+
   // ─── Start / Stop ───
 
   private async refreshModelCatalog(options?: { force?: boolean }): Promise<void> {
@@ -820,10 +873,16 @@ export class Server {
 
   private async initializeModelServices(): Promise<void> {
     const agentDir = getAgentDir();
-    this.modelRuntime = await ModelRuntime.create({
+    const runtimeOptions = resolveModelRuntimeOptions({
       authPath: join(agentDir, "auth.json"),
       modelsPath: join(agentDir, "models.json"),
     });
+    this.vaultRuntime = runtimeOptions.vault;
+    this.vaultGateway = runtimeOptions.vault
+      ? installVaultGateway(runtimeOptions.vault)
+      : undefined;
+    if (this.vaultRuntime) await this.migrateVaultCredentials(agentDir);
+    this.modelRuntime = await ModelRuntime.create(runtimeOptions.options);
     await registerE2EFauxProvider(this.modelRuntime);
     this.modelRegistry = new ModelRegistry(this.modelRuntime);
     this.models = new ModelCatalog(
@@ -852,7 +911,11 @@ export class Server {
     // Same object the catalog just registered. Later enable/disable resyncs stay visible
     // to durable streams; a second ModelRuntime would keep Pi's built-in Anthropic provider.
     await this.sessions.bindDurableModels(this.modelRuntime);
-    this.mcp = new McpService({ agentDir, listWorkspaces: () => this.storage.listWorkspaces() });
+    this.mcp = new McpService({
+      agentDir,
+      listWorkspaces: () => this.storage.listWorkspaces(),
+      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
+    });
     // Saved Agents written before capabilities were introduced are rewritten once, from what is
     // stored now: the extension catalog, the plugins' tools, and each scope's MCP servers. It
     // needs those three, which is why it runs here and not when the store opened.
@@ -1044,6 +1107,7 @@ export class Server {
       skillRegistry: this.skillRegistry,
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
+      vaultStatus: () => this.vaultStatus(),
       mcp: this.mcp,
       // Routes show a session startup has not restored yet as `starting`.
       ensureSessionContextWindow: (session) =>
@@ -1284,6 +1348,7 @@ export class Server {
   }
 
   async stop(): Promise<void> {
+    this.vaultGateway?.uninstall();
     this.drain.dispose();
     this.uploadGc.stop();
     this.voiceCallController.dispose();

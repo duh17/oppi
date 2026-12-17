@@ -538,6 +538,240 @@ struct ModelProvidersPageTests {
         #expect(items == [.option("a"), .option("b")], "a repeated option id would trap the diffable list")
     }
 
+    @Test("an older server without /vault/status (404) shows no vault section")
+    func olderServerWithoutVaultRouteShowsNothingNew() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+            vaultStatus: nil
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("anthropic")) && !page.isLoading
+        })
+        let sectionIds = page.sections().map(\.id)
+        #expect(!sectionIds.contains(.vault))
+        #expect(!sectionIds.contains(.vaultWaitingRoutes))
+        #expect(!sectionIds.contains(.vaultApprovedRoutes))
+    }
+
+    @Test("vault mode shows mode, provider coverage, approved routes, and selectable/copyable waiting route commands")
+    func vaultModeRendersReadOnlySectionsAndCopyableCommand() async throws {
+        let approvalCommand = "sudo oppi vault route add --provider openai --origin https://gateway.example.com --path /v1/responses --method POST --reason \"gateway\""
+        let vaultStatus = VaultStatus(
+            mode: .vault,
+            available: true,
+            error: nil,
+            providers: [
+                VaultProviderStatus(
+                    providerId: "anthropic",
+                    state: .protected,
+                    detail: "Credential stored in the vault broker"
+                ),
+            ],
+            routes: [
+                VaultRouteStatus(
+                    providerId: "anthropic",
+                    origin: "https://api.anthropic.com",
+                    pathPrefix: "/v1/messages",
+                    methods: ["POST"],
+                    reason: "Built-in Anthropic API",
+                    channel: .builtIn,
+                    approvedAt: nil,
+                    allowPrivate: nil
+                ),
+            ],
+            waitingRoutes: [
+                VaultWaitingRouteStatus(
+                    providerId: "openai",
+                    origin: "https://gateway.example.com",
+                    method: "POST",
+                    path: "/v1/responses",
+                    approvalCommand: approvalCommand
+                ),
+            ],
+            recentChanges: [
+                VaultCredentialChange(type: .put, providerId: "anthropic", at: 1_794_384_300_000),
+            ],
+            changeCount: 21
+        )
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+            vaultStatus: vaultStatus
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        let expectedModel = VaultStatusSectionModel(status: vaultStatus, providerNames: ["anthropic": "Anthropic"])
+        let waitingRow = try #require(expectedModel.waitingRoutes.first)
+        let approvedRow = try #require(expectedModel.approvedRoutes.first)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultMode)
+                && page.shownItems.contains(.vaultProvider("anthropic"))
+                && page.shownItems.contains(.vaultWaitingRoute(waitingRow.id))
+                && page.shownItems.contains(.vaultApprovedRoute(approvedRow.id))
+                && page.shownItems.contains(.vaultChange(21))
+        })
+
+        let sections = page.sections()
+        #expect(sections.first { $0.id == .vault }?.header == "Credential Vault")
+        #expect(sections.first { $0.id == .vaultWaitingRoutes }?.header == "Waiting for Approval")
+        #expect(sections.first { $0.id == .vaultApprovedRoutes }?.header == "Approved Routes")
+        let changes = try #require(sections.first { $0.id == .vaultChanges })
+        #expect(changes.header == "Recent Credential Changes")
+        #expect(changes.footer == "21 credential changes since the vault started; the latest 1 are listed.")
+        #expect(changes.items == [.vaultChange(21)])
+        #expect(page.copyText(of: .vaultWaitingRoute(waitingRow.id)) == approvalCommand)
+        #expect(page.copyText(of: .vaultApprovedRoute(approvedRow.id)) == "https://api.anthropic.com/v1/messages")
+        #expect(page.copyText(of: .vaultProvider("anthropic")) == nil)
+
+        // Scroll to the waiting route cell so UIKit materializes its selectable command view.
+        if let indexPath = page.indexPath(for: .vaultWaitingRoute(waitingRow.id)) {
+            page.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        }
+        var commandView: UITextView?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            commandView = Self.textView(withIdentifier: waitingRow.commandAccessibilityIdentifier, in: page.view)
+            return commandView != nil
+        })
+        let textView = try #require(commandView)
+        #expect(textView.text == approvalCommand)
+        #expect(textView.isSelectable)
+        #expect(!textView.isEditable)
+    }
+
+    @Test("unavailable vault shows notice and error even when provider-auth status fails closed")
+    func unavailableVaultShowsNoticeWhenProviderStatusFailsClosed() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: false,
+                error: "Broker socket refused",
+                providers: [],
+                routes: [],
+                waitingRoutes: []
+            )
+        )
+        answers.failStatus = true
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultMode) && page.shownItems.contains(.vaultUnavailable)
+        })
+
+        var unavailableCell: UIView?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            unavailableCell = Self.view(withIdentifier: VaultStatusSectionModel.unavailableIdentifier, in: page.view)
+            return unavailableCell != nil
+        })
+        let cell = try #require(unavailableCell)
+        #expect(cell.accessibilityLabel == "Credential vault unavailable")
+        #expect(cell.accessibilityValue == "Broker socket refused")
+    }
+
+    @Test("standard mode shows only the mode row and the enable footer without provider rows")
+    func standardModeShowsModeRowAndFooterOnly() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+            vaultStatus: VaultStatus(
+                mode: .standard,
+                available: true,
+                error: nil,
+                providers: [
+                    VaultProviderStatus(
+                        providerId: "anthropic",
+                        state: .notProtected,
+                        detail: "Standard mode: credentials in auth.json or the environment"
+                    ),
+                ],
+                routes: [],
+                waitingRoutes: []
+            )
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultMode)
+        })
+        let vaultSection = try #require(page.sections().first { $0.id == .vault })
+        #expect(vaultSection.header == "Credential Vault")
+        #expect(vaultSection.items == [.vaultMode])
+        #expect(vaultSection.footer == VaultStatusSectionModel.standardModeFooter)
+    }
+
+    @Test("a host switch from a vault server to an older server clears the vault section")
+    func hostSwitchClearsOldServerVaultStatus() async throws {
+        let vaultStatus = VaultStatus(
+            mode: .vault,
+            available: true,
+            error: nil,
+            providers: [
+                VaultProviderStatus(providerId: "anthropic", state: .protected, detail: "In broker"),
+            ],
+            routes: [],
+            waitingRoutes: []
+        )
+        let routes = Self.useAnswers([
+            "vault-server.test": ProviderHostAnswers(
+                providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+                vaultStatus: vaultStatus
+            ),
+            "legacy-server.test": ProviderHostAnswers(
+                providers: [provider("gemini", name: "Gemini", authenticated: true)],
+                vaultStatus: nil
+            ),
+        ])
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(readyServers: [
+            TestReadyServer(
+                id: "vault-first", name: "Vault Server", host: "vault-server.test",
+                client: makeTestURLProtocolClient(host: "vault-server.test")
+            ),
+            TestReadyServer(
+                id: "legacy-second", name: "Legacy Server", host: "legacy-server.test",
+                client: makeTestURLProtocolClient(host: "legacy-server.test")
+            ),
+        ])
+        let coordinator = root.coordinator
+        let first = try #require(coordinator.serverStore.servers.first)
+        let second = try #require(coordinator.serverStore.servers.dropFirst().first)
+
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: first.id), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultMode)
+        })
+
+        #expect(coordinator.restoreActiveServer(second.id))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("gemini")) && !page.shownItems.contains(.vaultMode)
+        })
+    }
+
     private func show(_ screen: UIViewController) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -600,6 +834,14 @@ struct ModelProvidersPageTests {
         }
         return "animating=\(spinner.isAnimating) chain=[\(chain.prefix(6).joined(separator: " -> "))]"
     }
+
+    private static func textView(withIdentifier identifier: String, in view: UIView) -> UITextView? {
+        if let textView = view as? UITextView, textView.accessibilityIdentifier == identifier { return textView }
+        for subview in view.subviews {
+            if let found = textView(withIdentifier: identifier, in: subview) { return found }
+        }
+        return nil
+    }
 }
 
 /// A sign-in client no test in this file lets a call through.
@@ -632,6 +874,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
 
     private var providers: [ProviderAuthProviderStatus]
     private let quotas: ProviderQuotasInfo
+    private let vaultStatus: VaultStatus?
     private let lock = NSLock()
     private var statusCount = 0
     private var cancelsNextStatus = false
@@ -640,10 +883,12 @@ private final class ProviderHostAnswers: @unchecked Sendable {
 
     init(
         providers: [ProviderAuthProviderStatus],
-        quotas: ProviderQuotasInfo = ProviderQuotasInfo(providers: [], fetchedAt: 0)
+        quotas: ProviderQuotasInfo = ProviderQuotasInfo(providers: [], fetchedAt: 0),
+        vaultStatus: VaultStatus? = nil
     ) {
         self.providers = providers
         self.quotas = quotas
+        self.vaultStatus = vaultStatus
     }
 
     var statusRequests: Int { lock.withLock { statusCount } }
@@ -661,6 +906,9 @@ private final class ProviderHostAnswers: @unchecked Sendable {
         }
         for resume in waiting { resume() }
     }
+
+    /// Fails `/provider-auth/status` with HTTP 500 (e.g. when a vault broker is down).
+    var failStatus = false
 
     /// Fails the next usage reads instead of answering them.
     var failQuotas = false
@@ -719,7 +967,15 @@ private final class ProviderHostAnswers: @unchecked Sendable {
                 return (cancelsNextStatus, providers)
             }
             if cancels { throw URLError(.cancelled) }
+            if failStatus {
+                return try mockJSONResponse(status: 500, json: #"{"error":"Credential vault unavailable"}"#, for: request)
+            }
             return try mockJSONResponse(encoding: Envelope(providers: snapshot), for: request)
+        case let path? where path.hasSuffix("/vault/status"):
+            if let vaultStatus {
+                return try mockJSONResponse(encoding: vaultStatus, for: request)
+            }
+            return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
         case let path? where path.hasSuffix("/server/provider-quotas"):
             // Held reads wait off the URLSession thread, which the status read needs.
             if lock.withLock({ holdsQuotas }) {

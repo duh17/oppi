@@ -218,7 +218,7 @@ export async function fetchXaiProviderQuota(
 ): Promise<ProviderQuota> {
   const { readCredential, fetchImpl, fetchedAt } = resolveQuotaFetchDeps(options);
   const displayName = "xAI";
-  const credential = readCredential(XAI_PROVIDER_ID);
+  const credential = await readCredential(XAI_PROVIDER_ID);
 
   if (!credential) {
     return finalizeProviderQuota(

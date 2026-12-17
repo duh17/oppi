@@ -1330,6 +1330,15 @@ const rawApiRouteSpecs = [
     auth: "owner",
   },
   {
+    method: "GET",
+    path: "/vault/status",
+    operationId: "getVaultStatus",
+    surface: "admin",
+    auth: "owner",
+    description:
+      "Credential vault mode, per-provider coverage, approved routes and refused requests waiting for approval. Never includes secrets.",
+  },
+  {
     method: "POST",
     path: "/provider-auth/flows",
     operationId: "startProviderAuthFlow",

@@ -12,7 +12,9 @@ import UIKit
 /// `extension-detail-builtin` (a built-in plugin the runtime needs),
 /// `agents-pi`, `agent-detail-failed`, `workspace-create`, `workspace-create-configure`,
 /// `model-providers` (the connected and available groups over fixture usage),
-/// `model-providers-failed` (the status request answers 404); `schedules-failed`
+/// `model-providers-failed` (the status request answers 404),
+/// `model-providers-vault-standard`, `model-providers-vault`, and
+/// `model-providers-vault-unavailable` (Credential Vault states); `schedules-failed`
 /// does the same for the schedules list. Terminal: `ssh-hosts` (the tab over two
 /// saved hosts), `ssh-term-settings` (Settings › Terminal, over App Settings, so
 /// Settings → Terminal is one Back away) and `ssh-term-tailnet`
@@ -387,7 +389,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         if ["model-providers", "model-providers-failed",
             "server-settings", "server-settings-warnings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
-            .contains(page) || page.hasPrefix("server-settings-wireguard") {
+            .contains(page) || VaultStatusPreviewFixture.covers(page) || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
             // the Router and Metrics previews build theirs.
@@ -528,8 +530,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 },
                 content: { stack { ServerExtensionsViewController(root: root) } }
             )
-        case "model-providers", "model-providers-failed":
-            // The status request answers 404 (`-failed`).
+        case "model-providers", "model-providers-failed",
+             VaultStatusPreviewFixture.standardPage, VaultStatusPreviewFixture.vaultPage, VaultStatusPreviewFixture.unavailablePage:
+            // The status request answers 404 (`-failed`) or 500 (`-vault-unavailable`).
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
         case "server-settings", "server-settings-warnings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
             return stack { ServerSettingsViewController(server: server, root: root) }
@@ -1010,6 +1013,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         // the pencil, and the editor behind it opens on that default prompt.
         SettingsSweepFixtureURLProtocol.piSystemPromptIsAbsent = page == "agents-pi"
 
+        SettingsSweepFixtureURLProtocol.routeStatusCodes = [:]
         SettingsSweepFixtureURLProtocol.routes = [
             "/themes": json(Themes(themes: [
                 RemoteThemeSummary(name: "Solarized Night", filename: "solarized-night", colorScheme: "dark"),
@@ -1204,6 +1208,13 @@ final class SettingsSweepPreviewController: PreviewRootController {
         if page == "model-providers-failed" {
             SettingsSweepFixtureURLProtocol.routes["/provider-auth/status"] = nil
         }
+        if let vaultStatus = VaultStatusPreviewFixture.status(for: page) {
+            SettingsSweepFixtureURLProtocol.routes["/vault/status"] = json(vaultStatus)
+        }
+        if VaultStatusPreviewFixture.failsProviderAuthStatus(page: page) {
+            SettingsSweepFixtureURLProtocol.routes["/provider-auth/status"] = Data(#"{"error":"Credential vault unavailable"}"#.utf8)
+            SettingsSweepFixtureURLProtocol.routeStatusCodes["/provider-auth/status"] = 500
+        }
         if page == "agent-detail-failed" {
             SettingsSweepFixtureURLProtocol.routes["/agents/\(agent.id)"] = nil
         }
@@ -1246,6 +1257,7 @@ final class SettingsSweepWrites {
 /// `"METHOD /path"` key answers that method first. Anything else is a 404.
 final class SettingsSweepFixtureURLProtocol: URLProtocol {
     nonisolated(unsafe) static var routes: [String: Data] = [:]
+    nonisolated(unsafe) static var routeStatusCodes: [String: Int] = [:]
     /// Answers a record's reads and writes from the state its writes change, so
     /// a save is what the next read shows. Nil falls through to `routes`.
     nonisolated(unsafe) static var recordHandler: ((_ method: String, _ path: String, _ body: Data) -> Data?)?
@@ -1322,9 +1334,11 @@ final class SettingsSweepFixtureURLProtocol: URLProtocol {
             headers[workspaceFileCreatableHeader] = "1"
             body = Data()
         }
+        let matchedStatusCode = Self.routeStatusCodes.first { $0.key.hasPrefix(methodPrefix) && path.hasSuffix($0.key.dropFirst(methodPrefix.count)) }?.value
+            ?? Self.routeStatusCodes.first { $0.key.hasPrefix("/") && path.hasSuffix($0.key) }?.value
         let response = HTTPURLResponse(
             url: request.url ?? URL(fileURLWithPath: "/"),
-            statusCode: body == nil ? 404 : 200,
+            statusCode: body == nil ? 404 : (matchedStatusCode ?? 200),
             httpVersion: "HTTP/1.1",
             headerFields: headers
         )

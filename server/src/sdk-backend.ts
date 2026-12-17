@@ -7,6 +7,7 @@
 
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { safeErrorMessage } from "./log-utils.js";
+import { resolveModelRuntimeOptions } from "./vault/runtime.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
 import { createLogger } from "./logger.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -1212,10 +1213,12 @@ export class SdkBackend implements AgentBackend {
       const hostCwd = sandboxMode ? initialHostCwd : cwd;
       const guestCwd = sandboxMode && workspace ? resolveSandboxGuestCwd(workspace) : cwd;
       const sessionCwd = sandboxMode ? guestCwd : cwd;
-      const modelRuntime = await ModelRuntime.create({
-        authPath: join(runtimeAgentDir, "auth.json"),
-        modelsPath: join(runtimeAgentDir, "models.json"),
-      });
+      const modelRuntime = await ModelRuntime.create(
+        resolveModelRuntimeOptions({
+          authPath: join(runtimeAgentDir, "auth.json"),
+          modelsPath: join(runtimeAgentDir, "models.json"),
+        }).options,
+      );
       const trustManagedProject = managedSession && !sandboxMode;
       const settingsManager = keepPreviousPiDefaults(
         SettingsManager.create(hostCwd, runtimeAgentDir, { projectTrusted: !trustManagedProject }),

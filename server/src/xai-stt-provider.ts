@@ -22,6 +22,7 @@ import {
 } from "./stt-provider.js";
 import { joinTranscriptPieces, normalizedTranscript } from "./transcript-join.js";
 import { createLogger } from "./logger.js";
+import { vaultHttpsAgentForHeaders } from "./vault/gateway.js";
 
 const log = createLogger({ base: { component: "xai_stt_provider" } });
 
@@ -208,7 +209,8 @@ function parseWsEvent(data: unknown): Record<string, unknown> | undefined {
 }
 
 function defaultCreateWebSocket(url: string, headers: Record<string, string>): SttWebSocket {
-  return new WebSocket(url, { headers });
+  const agent = vaultHttpsAgentForHeaders(headers);
+  return new WebSocket(url, { headers, ...(agent ? { agent } : {}) });
 }
 
 export class XaiSttProvider implements SttProvider {

@@ -2,7 +2,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createLogger } from "../logger.js";
 import { ProviderQuotaCache } from "./cache.js";
 import { fetchProviderQuotas, quotaAdaptersForProviders } from "./fetch.js";
-import type { ProviderQuotaAdapter, ProviderQuotasStatus } from "./types.js";
+import type { ProviderQuotaAdapter, ProviderQuotasStatus, QuotaCredentialReader } from "./types.js";
 import type { ProviderRegistrationMetadata } from "./fetch.js";
 
 /** The server's ModelRuntime serves both: auth for the adapters, registration metadata for ownership. */
@@ -31,6 +31,7 @@ export class ProviderQuotaService {
       catalog: () => QuotaProviderCatalog;
       modelRuntime: () => QuotaRuntime;
       openaiUseCodexPlan: () => boolean;
+      readCredential?: () => QuotaCredentialReader | undefined;
     },
   ) {}
 
@@ -42,8 +43,10 @@ export class ProviderQuotaService {
     const catalog = this.deps.catalog();
     const modelRuntime = this.deps.modelRuntime();
     await catalog.sync();
+    const readCredential = this.deps.readCredential?.();
     return fetchProviderQuotas({
       modelRuntime,
+      ...(readCredential ? { readCredential } : {}),
       openaiUseCodexPlan: this.deps.openaiUseCodexPlan(),
       cache: this.cache,
       // Names the slow upstream when the page is slow; cache hits never reach here.

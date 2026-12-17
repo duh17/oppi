@@ -35,7 +35,7 @@ export async function fetchOpenAIProviderQuota(
 ): Promise<ProviderQuota> {
   const { readCredential, fetchedAt } = resolveQuotaFetchDeps(options);
   const displayName = "OpenAI";
-  const credential = readCredential(OPENAI_PROVIDER_ID);
+  const credential = await readCredential(OPENAI_PROVIDER_ID);
 
   // Only a ChatGPT OAuth sign-in is subscription-backed. API keys bill per token and have
   // no subscription window, so they must not surface as subscription quota.
@@ -90,11 +90,11 @@ function relabelPlanWindow(window: ProviderQuotaWindow): ProviderQuotaWindow {
  * unauthenticated, or failed source is surfaced as an error, never as stale or empty-success
  * quota. Rows without a stored official OAuth credential (API key, none, unreadable) pass through untouched.
  */
-export function withLegacyCodexPlanQuota(
+export async function withLegacyCodexPlanQuota(
   providers: readonly ProviderQuota[],
   adapters: readonly ProviderQuotaAdapter[],
   options: FetchProviderQuotasOptions,
-): ProviderQuota[] {
+): Promise<ProviderQuota[]> {
   // A custom `openai` provider owns its own quota; only the built-in adapter is rewritten.
   if (!adapters.includes(openAIProviderQuotaAdapter)) return [...providers];
 
@@ -109,16 +109,18 @@ export function withLegacyCodexPlanQuota(
   // authenticated. Check the stored official credential itself, and keep the official row as
   // fetched when it cannot be read.
   const { readCredential } = resolveQuotaFetchDeps(options);
-  const officialIsOAuth = (): boolean => {
+  // Read only when an OpenAI row is shown, as before the reader could be async.
+  let officialIsOAuth = false;
+  if (providers.some((provider) => provider.providerId === OPENAI_PROVIDER_ID)) {
     try {
-      return credentialType(readCredential(OPENAI_PROVIDER_ID)) === "oauth";
+      officialIsOAuth = credentialType(await readCredential(OPENAI_PROVIDER_ID)) === "oauth";
     } catch {
-      return false;
+      officialIsOAuth = false;
     }
-  };
+  }
 
   return providers.map((provider) => {
-    if (provider.providerId !== OPENAI_PROVIDER_ID || !officialIsOAuth()) return provider;
+    if (provider.providerId !== OPENAI_PROVIDER_ID || !officialIsOAuth) return provider;
 
     if (!codex) return planUnavailable(provider, "the legacy Codex quota source is not available.");
     if (!codex.authenticated) {

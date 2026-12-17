@@ -132,7 +132,7 @@ export async function fetchOpenCodeGoProviderQuota(
 ): Promise<ProviderQuota> {
   const { readCredential, fetchImpl, fetchedAt } = resolveQuotaFetchDeps(options);
   const displayName = "OpenCode Go";
-  const credential = readCredential(OPENCODE_GO_PROVIDER_ID);
+  const credential = await readCredential(OPENCODE_GO_PROVIDER_ID);
 
   if (!credential) {
     return finalizeProviderQuota(

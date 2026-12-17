@@ -127,7 +127,7 @@ export async function fetchProviderQuotas(
   );
 
   const shown = options.openaiUseCodexPlan
-    ? withLegacyCodexPlanQuota(providers, adapters, options)
+    ? await withLegacyCodexPlanQuota(providers, adapters, options)
     : providers;
   return {
     providers: shown,

@@ -1,6 +1,12 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["plugins/*/{server,index,contract}.ts"],
+  "entry": [
+    "plugins/*/{server,index,contract}.ts",
+    "src/vault/broker-main.ts",
+    "src/vault/admin-main.ts",
+    "src/vault/restore-child.ts",
+    "src/vault/mcp-child-preload.ts"
+  ],
   "project": ["src/**/*.ts", "plugins/**/*.ts"],
   "ignoreExportsUsedInFile": true
 }

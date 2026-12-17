@@ -2305,3 +2305,43 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
     ]);
   });
 });
+
+describe("standard-mode credential reads", () => {
+  it("reports an unreadable auth store as the adapter's own fetch failure", async () => {
+    const status = await fetchProviderQuotas({
+      modelRuntime: { getAuth: vi.fn() } as never,
+      readCredential: () => {
+        throw new Error("auth.json is not valid JSON");
+      },
+      fetchImpl: vi.fn() as never,
+      now: () => 1_800_000_000_000,
+      adapters: defaultProviderQuotaAdapters.filter((adapter) =>
+        ["xai", "opencode-go", "openai-codex"].includes(adapter.providerId),
+      ),
+    });
+    expect(status.providers).toHaveLength(3);
+    for (const provider of status.providers) {
+      expect(provider.error).toBe(
+        `${provider.displayName} quota fetch failed: auth.json is not valid JSON`,
+      );
+    }
+  });
+
+  it("sends a Codex account id only when the stored credential names one", async () => {
+    const payload = Buffer.from(
+      JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-from-jwt" } }),
+    ).toString("base64url");
+    const access = `eyJhbGciOiJSUzI1NiJ9.${payload}.signature0123456789`;
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+      Response.json({ plan_type: "plus", rate_limit: null }),
+    );
+    await fetchCodexProviderQuota({
+      modelRuntime: { getAuth: vi.fn(async () => ({ auth: { apiKey: access } })) } as never,
+      readCredential: () => ({ type: "oauth", access, refresh: "r", expires: 1 }),
+      fetchImpl: fetchImpl as never,
+      now: () => 1_800_000_000_000,
+    });
+    const headers = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("ChatGPT-Account-Id")).toBeNull();
+  });
+});

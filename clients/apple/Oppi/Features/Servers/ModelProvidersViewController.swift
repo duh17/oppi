@@ -22,7 +22,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     let target: ModelProvidersNavTarget
 
     enum Section: Hashable, Sendable {
-        case signInAttempt, state, connected, available, signInOff, error
+        case signInAttempt, state, connected, available, signInOff, vault, vaultWaitingRoutes, vaultApprovedRoutes,
+             vaultChanges, error
     }
 
     enum Item: Hashable, Sendable {
@@ -32,6 +33,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case allConnected
         /// Provider Sign-In is off on this server: the one line that says so.
         case signInOff
+        case vaultMode
+        case vaultUnavailable
+        case vaultRekey
+        case vaultProvider(String)
+        case vaultWaitingRoute(String)
+        case vaultApprovedRoute(String)
+        case vaultChange(Int)
         case error
     }
 
@@ -63,6 +71,9 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         didSet { setNeedsUpdateProperties() }
     }
     private var quotas: ProviderQuotasInfo? {
+        didSet { setNeedsUpdateProperties() }
+    }
+    private var vaultStatus: VaultStatus? {
         didSet { setNeedsUpdateProperties() }
     }
     /// The last usage read failed. With usage on screen it stays; without, the
@@ -185,6 +196,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         statuses = []
         setupState = .unknown
         quotas = nil
+        vaultStatus = nil
         quotaReadFailed = false
         quotaTask?.cancel()
         errorMessage = nil
@@ -237,19 +249,45 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         // pull to refresh) ends with the providers. A read that fails keeps the
         // usage already on screen.
         let usage = Task { try? await client.fetchProviderQuotas() }
+        // Vault status is a local read on the server: load it alongside providers so
+        // an older server (404 → nil) shows nothing new, and a down broker still
+        // reports "Credential vault unavailable" even when provider status fails closed.
+        let vault = Task { () -> VaultStatusRead in
+            do {
+                return .loaded(try await client.getVaultStatus())
+            } catch {
+                return .failed
+            }
+        }
         let loaded: [ProviderAuthProviderStatus]
         do {
             loaded = try await client.listProviderAuthStatus()
         } catch {
             usage.cancel()
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                vault.cancel()
+                throw error
+            }
+            if case .loaded(let fetchedVault) = await vault.value, !Task.isCancelled {
+                vaultStatus = fetchedVault
+            }
             throw error
         }
+        guard !Task.isCancelled else {
+            usage.cancel()
+            vault.cancel()
+            return
+        }
+        let vaultRead = await vault.value
         guard !Task.isCancelled else {
             usage.cancel()
             return
         }
         statuses = loaded
         setupState = ProviderSetupState(providerStatuses: loaded)
+        if case .loaded(let fetchedVault) = vaultRead {
+            vaultStatus = fetchedVault
+        }
         errorMessage = nil
         // A retry shows "Loading usage…", not the last failure.
         quotaReadFailed = false
@@ -263,6 +301,17 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             if let fetched { quotas = fetched }
             quotaReadFailed = fetched == nil
         }
+    }
+
+    private enum VaultStatusRead: Sendable {
+        case loaded(VaultStatus?)
+        case failed
+    }
+
+    private var vaultSectionModel: VaultStatusSectionModel? {
+        guard let vaultStatus else { return nil }
+        let names = Dictionary(statuses.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return VaultStatusSectionModel(status: vaultStatus, providerNames: names)
     }
 
     private func reloadIfVisible(serverId: String) {
@@ -327,6 +376,49 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 }
             }
         }
+        if let vaultModel = vaultSectionModel,
+           (loadFailure == nil && ProviderConfigurationPresentation(state: setupState).showsProviderSections)
+           || vaultModel.unavailable != nil {
+            var vaultItems: [Item] = [.vaultMode]
+            if vaultModel.unavailable != nil {
+                vaultItems.append(.vaultUnavailable)
+            }
+            if vaultModel.rekey != nil {
+                vaultItems.append(.vaultRekey)
+            }
+            vaultItems.append(contentsOf: vaultModel.providers.map { .vaultProvider($0.providerId) })
+            sections.append(ListSection(
+                .vault,
+                header: String(localized: "Credential Vault"),
+                footer: vaultModel.sectionFooter,
+                items: vaultItems
+            ))
+
+            if !vaultModel.waitingRoutes.isEmpty {
+                sections.append(ListSection(
+                    .vaultWaitingRoutes,
+                    header: String(localized: "Waiting for Approval"),
+                    items: vaultModel.waitingRoutes.map { .vaultWaitingRoute($0.id) }
+                ))
+            }
+            if !vaultModel.approvedRoutes.isEmpty {
+                sections.append(ListSection(
+                    .vaultApprovedRoutes,
+                    header: String(localized: "Approved Routes"),
+                    items: vaultModel.approvedRoutes.map { .vaultApprovedRoute($0.id) }
+                ))
+            }
+            // Every stored or removed credential, whoever made it: read-only, so the owner sees
+            // a key an agent swapped in.
+            if vaultModel.changesSummary != nil {
+                sections.append(ListSection(
+                    .vaultChanges,
+                    header: String(localized: "Recent Credential Changes"),
+                    footer: vaultModel.changesSummary,
+                    items: vaultModel.changes.map { .vaultChange($0.id) }
+                ))
+            }
+        }
         // A credential change or a sign-in that failed is the page's own error,
         // not the load's: it is a line of its own, with nothing to retry.
         if errorMessage != nil {
@@ -335,10 +427,15 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         return sections
     }
 
-    /// "Connected" and "Available" carry a heading; the sign-in attempt, the
-    /// state and error rows do not.
+    /// "Connected", "Available", and the vault sections carry headings; the
+    /// sign-in attempt, state, sign-in-off, and error rows do not.
     override func showsHeader(for section: Section) -> Bool {
-        section == .connected || section == .available
+        switch section {
+        case .connected, .available, .vault, .vaultWaitingRoutes, .vaultApprovedRoutes, .vaultChanges:
+            true
+        case .signInAttempt, .state, .signInOff, .error:
+            false
+        }
     }
 
     /// The load's own state, in the list: a compact loading row until the
@@ -376,10 +473,40 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
             ])
+        case .vaultMode:
+            return AnyHashable([
+                AnyHashable(vaultSectionModel?.mode),
+                AnyHashable(vaultSectionModel?.modeTitle),
+                AnyHashable(vaultSectionModel?.unavailable == nil),
+            ])
+        case .vaultUnavailable:
+            return AnyHashable(vaultSectionModel?.unavailable)
+        case .vaultRekey:
+            return AnyHashable(vaultSectionModel?.rekey)
+        case .vaultProvider(let id):
+            return AnyHashable(vaultSectionModel?.providerRow(for: id))
+        case .vaultWaitingRoute(let id):
+            return AnyHashable(vaultSectionModel?.waitingRouteRow(for: id))
+        case .vaultApprovedRoute(let id):
+            return AnyHashable(vaultSectionModel?.approvedRouteRow(for: id))
+        case .vaultChange(let id):
+            return AnyHashable(vaultSectionModel?.changeRow(for: id))
         case .error:
             return AnyHashable([AnyHashable(errorMessage)])
         case .onboarding, .allConnected, .signInOff:
             return AnyHashable(0)
+        }
+    }
+
+    override func copyText(of item: Item) -> String? {
+        switch item {
+        case .vaultWaitingRoute(let id):
+            vaultSectionModel?.waitingRouteRow(for: id)?.approvalCommand
+        case .vaultApprovedRoute(let id):
+            vaultSectionModel?.approvedRouteRow(for: id)?.endpoint
+        case .signInAttempt, .onboarding, .provider, .allConnected, .signInOff,
+             .vaultMode, .vaultUnavailable, .vaultRekey, .vaultProvider, .vaultChange, .error:
+            nil
         }
     }
 
@@ -453,6 +580,48 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             content.text = String(localized: "Provider sign-in is off on this server. Its providers are set up outside Oppi.")
             content.textProperties.color = palette.ui.comment
             cell.contentConfiguration = content
+        case .vaultMode:
+            guard let model = vaultSectionModel else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureModeRow(cell, model: model, palette: palette)
+        case .vaultUnavailable:
+            guard let notice = vaultSectionModel?.unavailable else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureUnavailableRow(cell, notice: notice, palette: palette)
+        case .vaultRekey:
+            guard let notice = vaultSectionModel?.rekey else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureRekeyRow(cell, notice: notice, palette: palette)
+        case .vaultProvider(let id):
+            guard let row = vaultSectionModel?.providerRow(for: id) else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureProviderRow(cell, row: row, palette: palette)
+        case .vaultWaitingRoute(let id):
+            guard let row = vaultSectionModel?.waitingRouteRow(for: id) else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureWaitingRouteRow(cell, row: row, palette: palette)
+        case .vaultApprovedRoute(let id):
+            guard let row = vaultSectionModel?.approvedRouteRow(for: id) else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureApprovedRouteRow(cell, row: row, palette: palette)
+        case .vaultChange(let id):
+            guard let row = vaultSectionModel?.changeRow(for: id) else {
+                ListScreen.staticRow(cell)
+                return
+            }
+            ModelProviderVaultRowViews.configureChangeRow(cell, row: row, palette: palette)
         case .error:
             ListScreen.staticRow(cell, identifier: "server.modelProviders.error")
             let message = errorMessage

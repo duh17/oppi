@@ -28,6 +28,7 @@ import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
+import type { VaultStatus } from "../types/vault.js";
 
 /** The resource sampler behind the Server Metrics page. */
 export interface ServerMetricsControl {
@@ -139,6 +140,8 @@ export interface RouteContext {
   renderPreview?: RenderPreviewBroker;
   /** Server-level warnings for `/server/info` (auto-disabled crashed plugins, safe mode). */
   serverWarnings?: () => readonly ServerStatusWarning[] | Promise<readonly ServerStatusWarning[]>;
+  /** GET /vault/status: mode, provider coverage and approved/waiting routes. Optional in route tests. */
+  vaultStatus?: () => Promise<VaultStatus>;
 }
 
 export interface RouteHelpers {

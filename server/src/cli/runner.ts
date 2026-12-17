@@ -12,6 +12,7 @@ import { cmdSchedule } from "./commands/schedule.js";
 import { cmdSession } from "./commands/session.js";
 import { cmdStream } from "./commands/stream.js";
 import { cmdView } from "./commands/view.js";
+import { cmdVault } from "./commands/vault.js";
 import { cmdWait } from "./commands/wait.js";
 import { createAbortError, throwIfAborted } from "./local-api-client.js";
 import { cmdWorkspace } from "./commands/workspace.js";
@@ -222,6 +223,9 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "config":
       cmdConfig(createCliConfigStorage(dataDir), positional[0], positional.slice(1), flags);
+      return;
+    case "vault":
+      await cmdVault(connection, positional[0], positional.slice(1), flags, options.signal);
       return;
     default:
       writeJsonEnvelope({ ok: false, error: { message: `Unknown command: ${command}` } });

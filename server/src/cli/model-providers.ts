@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveHostEnv } from "../host-env.js";
+import { resolveModelRuntimeOptions } from "../vault/runtime.js";
 import type { ServerConfig } from "../types.js";
 
 /**
@@ -46,10 +47,12 @@ export async function listAuthenticatedModelProviders(
   Object.assign(process.env, lookupEnv);
   try {
     const agentDir = getAgentDir();
-    const runtime = await ModelRuntime.create({
-      authPath: join(agentDir, "auth.json"),
-      modelsPath: join(agentDir, "models.json"),
-    });
+    const runtime = await ModelRuntime.create(
+      resolveModelRuntimeOptions({
+        authPath: join(agentDir, "auth.json"),
+        modelsPath: join(agentDir, "models.json"),
+      }).options,
+    );
     return [...new Set(runtime.getAvailableSnapshot().map((model) => model.provider))].sort();
   } finally {
     for (const key of Object.keys(process.env)) delete process.env[key];
