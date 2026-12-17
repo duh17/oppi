@@ -69,7 +69,9 @@ final class WorkspaceSidebarEditViewController: BarCustomizeViewController<Works
         let connection = root.windowConnection
         return WorkspaceSidebarPlaces.offered(
             plugins: connection?.serverCapabilities?.pluginSidebar ?? [],
-            places: connection?.serverCapabilities?.pluginPlaces ?? []
+            places: connection?.serverCapabilities?.pluginPlaces ?? [],
+            offersAgents: connection?.offersAgents ?? true,
+            offersExtensions: connection?.offersExtensions ?? true
         ) { connection?.offers($0) ?? true }
     }
 

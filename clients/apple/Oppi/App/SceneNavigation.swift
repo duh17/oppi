@@ -381,7 +381,7 @@ final class SceneNavigation {
     func activeServerId(in coordinator: ConnectionCoordinator) -> String? {
         guard let chosenServerId else { return coordinator.activeServerId }
         if coordinator.serverStore.server(for: chosenServerId) != nil { return chosenServerId }
-        return coordinator.serverStore.servers.first?.id
+        return coordinator.serverStore.pairedRemoteServers.first?.id
     }
 
     /// Makes the paired `serverId` this window's server now; its transport

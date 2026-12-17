@@ -1209,6 +1209,23 @@ export interface ModelInfo {
   isDefault?: boolean;
 }
 
+// ── Server info capabilities (GET /server/info) ──
+
+/**
+ * Structural surfaces a host serves (`capabilities.surfaces` in `GET /server/info`).
+ * Real Oppi servers report `true` for every surface; an in-process device host reports
+ * `false` for server-only surfaces so clients hide them from capability metadata alone.
+ * A client reads an absent `surfaces` (older servers) as all `true`.
+ */
+export interface ServerSurfacesCapability {
+  version: 1;
+  agents: boolean;
+  extensions: boolean;
+  pairingApprovals: boolean;
+  git: boolean;
+  serverSettings: boolean;
+}
+
 // ── HTTP internal-URL view (GET /…/sessions/{id}/internal-url) ──
 
 /**

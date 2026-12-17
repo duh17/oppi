@@ -135,6 +135,7 @@ extension ServerConnection {
     }
 
     func refreshPairingApprovals() async {
+        guard offersPairingApprovals else { return }
         let fetch: (() async throws -> [PendingPairingApproval])?
         if let testFetch = _listPairingApprovalsForTesting {
             fetch = testFetch

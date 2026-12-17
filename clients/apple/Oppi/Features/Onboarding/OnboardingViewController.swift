@@ -205,6 +205,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private let leaveButton = UIButton(configuration: .plain())
     /// First run only: Oppi without a computer (`AppState.chooseLocalMode`).
     private let localButton = UIButton(configuration: .plain())
+    /// First run on iOS: start sessions on this device with no server paired.
+    private let deviceHostButton = UIButton(configuration: .plain())
 
     /// `canScan` defaults to whether this device can scan; screenshot previews
     /// pass true, since the simulator has no camera.
@@ -287,6 +289,9 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             color: colors.blue
         )
         localButton.configuration = Self.localConfiguration(colors: colors)
+        if let builtIn = root.coordinator.serverStore.builtInServer {
+            deviceHostButton.configuration = Self.deviceHostConfiguration(serverName: builtIn.name, colors: colors)
+        }
         applyLeaveButton(colors: colors)
         applyPhase(colors: colors)
     }
@@ -360,6 +365,14 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             choiceButtons.append((cta, button))
         }
         if mode == .initial {
+            if root.coordinator.serverStore.builtInServer != nil {
+                deviceHostButton.accessibilityIdentifier = "onboarding.deviceHost"
+                deviceHostButton.accessibilityHint = String(
+                    localized: "Opens a local workspace on this device with no computer paired"
+                )
+                deviceHostButton.addAction(UIAction { [weak self] _ in self?.startOnThisDevice() }, for: .primaryActionTriggered)
+                choicesStack.addArrangedSubview(deviceHostButton)
+            }
             localButton.accessibilityIdentifier = "onboarding.local"
             localButton.accessibilityHint = String(
                 localized: "Use dictation on this device now. You can connect a computer later."
@@ -557,6 +570,33 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         return configuration
     }
 
+    private static func deviceHostConfiguration(serverName: String, colors: ComposerThemeColors) -> UIButton.Configuration {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "Use \(serverName)")
+        configuration.subtitle = String(localized: "Local workspace on this device, no server paired")
+        configuration.titleAlignment = .center
+        configuration.titlePadding = 2
+        configuration.baseForegroundColor = colors.blue
+        configuration.buttonSize = .large
+        configuration.titleLineBreakMode = .byWordWrapping
+        configuration.subtitleLineBreakMode = .byWordWrapping
+        let font = UIFont.scaled(.body)
+        let captionFont = UIFont.scaled(.footnote)
+        let captionColor = colors.comment
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = font
+            return outgoing
+        }
+        configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = captionFont
+            outgoing.foregroundColor = captionColor
+            return outgoing
+        }
+        return configuration
+    }
+
     private static func linkConfiguration(_ title: String, color: UIColor) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.plain()
         configuration.title = title
@@ -631,6 +671,20 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         pairingTask?.cancel()
         pairingTask = nil
         root.navigation.app.chooseLocalMode()
+    }
+
+    private func startOnThisDevice() {
+        pairingGeneration &+= 1
+        pairingTask?.cancel()
+        pairingTask = nil
+        guard let server = root.coordinator.serverStore.builtInServer else { return }
+        _ = root.navigation.chooseServer(server.id, coordinator: root.coordinator)
+        root.navigation.app.revealPairedServerShell()
+        let coordinator = root.coordinator
+        Task {
+            await coordinator.prepareSelectedServerShell(for: server)
+            await coordinator.refreshAllServers()
+        }
     }
 
     private func openSetupGuide() {

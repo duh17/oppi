@@ -1,7 +1,9 @@
 {
-	"sha256": "461bda2da1d15c0f2f99f55893e675fcf51df58814e0f2e05f2a02d85927a8fd",
-	"bytes": 747406,
-	"unminifiedBytes": 1903655,
+	"sha256": "42f0768a7c553ba8d55710c5d5ee160df9deed3abd8e5c374b8d429626a5f0ec",
+	"bytes": 752407,
+	"unminifiedBytes": 1913856,
+	"catalogSha256": "8dc1e4235c618e543aeee1e305177e6da7df11eb4a27c2769fea51b7a6f1654d",
+	"catalogBytes": 3649,
 	"esbuild": "0.28.2",
 	"versions": {
 		"@earendil-works/pi-durable": "1.10.0",

@@ -82,6 +82,9 @@ packages:
   # Holds the one deprecated PencilKit call, outside the targets that treat warnings as errors.
   PencilKitLegacy:
     path: Packages/PencilKitLegacy
+  # On-device Pi runtime in JavaScriptCore (the pinned pi-durable/pi-ai bundle).
+  PiDeviceKit:
+    path: PiDeviceKit
 
 options:
   bundleIdPrefix: dev.chenda
@@ -331,6 +334,9 @@ targets:
         # ProMotion: CADisplayLink may request up to 120 Hz while the SSH
         # terminal is scrolling. Idle and typing stay at the normal range.
         CADisableMinimumFrameDurationOnPhone: true
+        # Expose Documents/ in the Files app under On My iPhone › Oppi for on-device workspaces.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     preBuildScripts:
       - script: |
           "$SRCROOT/scripts/stamp-git-commit.sh"
@@ -516,6 +522,8 @@ targets:
         product: DictationAudio
       - package: PencilKitLegacy
         product: PencilKitLegacy
+      - package: PiDeviceKit
+        product: PiDeviceKit
       - package: swift-cmark
         product: cmark-gfm
       - package: swift-cmark
@@ -846,8 +854,12 @@ targets:
       - path: ../../protocol
         type: folder
         buildPhase: resources
+      # Shared local Anthropic SSE stub (avoids duplicating PiDeviceKitTests' stub server).
+      - path: PiDeviceKit/Tests/PiDeviceKitTests/AnthropicStubServer.swift
     dependencies:
       - target: Oppi
+      - package: PiDeviceKit
+        product: PiDeviceKit
       - package: YuwpKit
         product: CohereKit
       - package: YuwpKit

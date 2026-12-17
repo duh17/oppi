@@ -182,10 +182,10 @@ public final class PiRuntime: @unchecked Sendable {
         }
     }
 
-    /// Drops the context at once, as a killed process would: no close, no checkpoint, and the SQLite connection
-    /// stays open in a static list so its WAL survives. Timers stop, requests are cancelled, files close, and
-    /// waiting calls fail with `Failure.tornDown`.
-    public func tearDown() async {
+    /// Drops the context at once. When `retainDatabase` is true (default, simulating an abrupt OS kill),
+    /// any still-open SQLite connection stays open in a static list so its WAL survives; pass `false`
+    /// during normal shutdown/delete cleanup so an unclosed connection closes its file descriptor.
+    public func tearDown(retainDatabase: Bool = true) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
                 self.timers.removeAll()
@@ -196,7 +196,11 @@ public final class PiRuntime: @unchecked Sendable {
                 for descriptor in self.descriptors { close(descriptor) }
                 self.descriptors.removeAll()
                 if let database = self.database {
-                    Self.retainedLock.withLock { Self.retainedDatabases.append(database) }
+                    if retainDatabase {
+                        Self.retainedLock.withLock { Self.retainedDatabases.append(database) }
+                    } else {
+                        database.close()
+                    }
                 }
                 self.database = nil
                 let calls = self.calls

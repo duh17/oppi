@@ -628,9 +628,9 @@ extension ServerConnection {
             refreshTokenProvider = nil
         }
         #if DEBUG
-        let webSocketFactory = _appEventWebSocketFactoryForTesting
+        let webSocketFactory = _appEventWebSocketFactoryForTesting ?? deviceHostWebSocketFactory
         #else
-        let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
+        let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = deviceHostWebSocketFactory
         #endif
         let resumePoint: (@MainActor () -> AppEventResumePoint?)?
         if appEventResumeAvailable {
@@ -755,10 +755,10 @@ extension ServerConnection: ServerRouteHost {
         // WebSocket composition is created only after authenticated bootstrap
         // succeeds and the exact winning API client is installed.
         #if DEBUG
-        let focusedWebSocketFactory = _focusedWebSocketFactoryForTesting
+        let focusedWebSocketFactory = _focusedWebSocketFactoryForTesting ?? deviceHostWebSocketFactory
         let reconnectDelay = _focusedStreamReconnectDelayForTesting ?? WebSocketRecoveryPolicy.reconnectDelay
         #else
-        let focusedWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
+        let focusedWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = deviceHostWebSocketFactory
         let reconnectDelay = WebSocketRecoveryPolicy.reconnectDelay
         #endif
         let wsClient = WebSocketClient(

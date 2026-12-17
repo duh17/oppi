@@ -304,7 +304,10 @@ final class WorkspaceSettingsViewController: ListScreenController<
         var sections = [
             ListSection<Section, Item>(.summary, items: [.summary]),
         ]
-        var pages: [Item] = [.instructions, .skills, .extensions]
+        var pages: [Item] = [.instructions, .skills]
+        if connection?.offersExtensions ?? true {
+            pages.append(.extensions)
+        }
         // MCP Servers only while the server's MCP switch is on. A host workspace's MCP Servers is
         // the server's plugin page, which an older server lacks.
         if connection?.offers(.mcp) ?? true, model.isSandbox || connection?.pluginEntry(for: .mcp, scope: "workspace") != nil {
@@ -316,7 +319,9 @@ final class WorkspaceSettingsViewController: ListScreenController<
         if model.projectTrust != nil {
             sections.append(ListSection(.trust, footer: footerText(.trust), items: [.projectTrust]))
         }
-        sections.append(ListSection(.git, footer: footerText(.git), items: [.gitStatus]))
+        if connection?.offersGit ?? true {
+            sections.append(ListSection(.git, footer: footerText(.git), items: [.gitStatus]))
+        }
         if lockScope != nil {
             sections.append(ListSection(.lock, footer: footerText(.lock), items: [.lock]))
         }

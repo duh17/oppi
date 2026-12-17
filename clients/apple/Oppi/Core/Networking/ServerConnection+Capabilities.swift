@@ -72,6 +72,16 @@ extension ServerConnection {
     func offers(_ feature: ServerFeature) -> Bool {
         serverCapabilities?.offers(feature) ?? true
     }
+    /// Whether this server supports saved Agents (`capabilities.surfaces.agents`).
+    var offersAgents: Bool { serverCapabilities?.offersAgents ?? true }
+    /// Whether this server exposes server-managed Extensions (`capabilities.surfaces.extensions`).
+    var offersExtensions: Bool { serverCapabilities?.offersExtensions ?? true }
+    /// Whether this server supports pairing approvals (`capabilities.surfaces.pairingApprovals`).
+    var offersPairingApprovals: Bool { serverCapabilities?.offersPairingApprovals ?? true }
+    /// Whether this server shows Git status (`capabilities.surfaces.git`).
+    var offersGit: Bool { serverCapabilities?.offersGit ?? true }
+    /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
+    var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? true }
     /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
     /// load, as a feature is, and on every server that does not say.
     var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }

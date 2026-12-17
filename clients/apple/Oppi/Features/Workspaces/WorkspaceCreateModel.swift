@@ -143,6 +143,11 @@ final class WorkspaceCreateModel {
         sandboxMode || coordinator.connectionOrStandIn(for: server.id).sandboxAvailable
     }
 
+    /// The sheet offers Git status (`ServerConnection.offersGit`).
+    var offersGit: Bool {
+        coordinator.connectionOrStandIn(for: server.id).offersGit
+    }
+
     /// Store scoped to the server this sheet creates on; an empty stand-in
     /// until that server has a connection, never another server's list.
     private var targetWorkspaceStore: WorkspaceStore {

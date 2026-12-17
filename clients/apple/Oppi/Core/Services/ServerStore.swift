@@ -43,6 +43,10 @@ final class ServerStore {
     #if DEBUG
     @ObservationIgnored private let inMemoryOnly: Bool
     #endif
+    /// Optional built-in local host (e.g. "This iPhone" on iOS). Present in `servers`
+    /// once loaded, never persisted to Keychain or the shared paired-server index,
+    /// and never removed by `remove(id:)`.
+    private(set) var builtInServer: PairedServer?
     /// Called after the servers' WireGuard bindings change: a server added or
     /// removed with one, or bound elsewhere. Its argument is the servers that
     /// stayed paired but whose route changed: bound differently, or sharing a
@@ -53,22 +57,37 @@ final class ServerStore {
         loadServers: @escaping () throws -> PairedServerKeychain.Read<PairedServer> = KeychainService.loadServers,
         saveServer: @escaping (PairedServer, _ replacingStoredDeviceCredential: Bool) throws -> Void = {
             try KeychainService.saveServer($0, replacingStoredDeviceCredential: $1)
-        }
+        },
+        builtInServer: PairedServer? = nil
     ) {
         self.loadServers = loadServers
         self.saveServer = saveServer
+        self.builtInServer = builtInServer
         #if DEBUG
         self.inMemoryOnly = false
         #endif
     }
 
+    /// Paired servers, excluding any built-in device host. A Mac paired with its
+    /// own local server over the Unix socket is a paired server and stays in.
+    var pairedRemoteServers: [PairedServer] {
+        guard let builtInId = builtInServer?.id else { return servers }
+        return servers.filter { $0.id != builtInId }
+    }
+
+    /// Number of paired remote servers (excluding any built-in device host).
+    var pairedRemoteServerCount: Int {
+        pairedRemoteServers.count
+    }
+
     #if DEBUG
     /// Isolated in-memory store for DEBUG QA runs targeting a throwaway
     /// `OPPI_LOCAL_DATA_DIR`, so live Keychain and UserDefaults are never touched.
-    init(inMemoryOnlyForLocalQA: Bool) {
+    init(inMemoryOnlyForLocalQA: Bool, builtInServer: PairedServer? = nil) {
         self.inMemoryOnly = inMemoryOnlyForLocalQA
         self.loadServers = { PairedServerKeychain.Read(records: [], unreadableIds: []) }
         self.saveServer = { _, _ in }
+        self.builtInServer = builtInServer
     }
     #endif
 
@@ -85,7 +104,11 @@ final class ServerStore {
     func load() {
         do {
             let read = try loadServers()
-            servers = read.records.sorted { $0.sortOrder < $1.sortOrder }
+            var loaded = read.records.sorted { $0.sortOrder < $1.sortOrder }
+            if let builtInServer, !loaded.contains(where: { $0.id == builtInServer.id }) {
+                loaded.append(builtInServer)
+            }
+            servers = loaded
             unreadableServerIds = read.unreadableIds
             loadState = .loaded
         } catch {
@@ -155,6 +178,9 @@ final class ServerStore {
 
         if let idx = servers.firstIndex(where: { $0.id == persisted.id }) {
             servers[idx] = persisted
+        } else if let builtInId = builtInServer?.id,
+                  let builtInIndex = servers.firstIndex(where: { $0.id == builtInId }) {
+            servers.insert(persisted, at: builtInIndex)
         } else {
             servers.append(persisted)
         }
@@ -180,6 +206,9 @@ final class ServerStore {
             logger.error("Refusing to remove server \(id.prefix(16), privacy: .public): paired servers not loaded")
             return
         }
+        if id == builtInServer?.id {
+            return
+        }
         servers.removeAll { $0.id == id }
         unreadableServerIds.removeAll { $0 == id }
         #if DEBUG
@@ -202,6 +231,11 @@ final class ServerStore {
         guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
         var updated = servers[idx]
         updated.badgeIcon = icon
+        if id == builtInServer?.id {
+            builtInServer = updated
+            servers[idx] = updated
+            return
+        }
         try saveServer(updated, false)
         servers[idx] = updated
     }
@@ -332,7 +366,8 @@ final class ServerStore {
         let previous = SharedConstants.sharedDefaults.stringArray(forKey: key)
             ?? UserDefaults.standard.stringArray(forKey: key)
             ?? []
-        var ids = servers.map(\.id)
+        let builtInId = builtInServer?.id
+        var ids = servers.map(\.id).filter { $0 != builtInId }
         for id in unreadableServerIds where !ids.contains(id) {
             guard let position = previous.firstIndex(of: id) else {
                 ids.append(id)

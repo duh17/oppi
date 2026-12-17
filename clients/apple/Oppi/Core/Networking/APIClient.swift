@@ -149,8 +149,7 @@ actor APIClient: ClientLogUploading {
         )
     }
 
-    // periphery:ignore - used by APIClientTests via @testable import
-    /// Test-only init with custom URLSessionConfiguration.
+    /// Init with a custom `URLSessionConfiguration` (used by `DeviceHostTransport` and tests).
     init(
         environment: OppiClientEnvironment,
         configuration: URLSessionConfiguration,

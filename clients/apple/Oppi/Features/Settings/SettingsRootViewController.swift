@@ -131,7 +131,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
-                items: serverStore.servers.map { .server($0.id) } + [.addServer]
+                items: serverStore.pairedRemoteServers.map { .server($0.id) } + [.addServer]
                     + (showsMacServerRow ? [.macServer] : [])
             ),
             pages,
@@ -460,6 +460,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     /// server's settings first makes it the window's, as the host switcher
     /// does. A locked server asks first; cancel stays in Settings.
     private func openServerSettings(_ server: PairedServer) {
+        guard server.id != serverStore.builtInServer?.id else { return }
         let coordinator = coordinator
         let navigation = navigation
         let perform: @MainActor () -> Void = {

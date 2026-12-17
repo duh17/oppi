@@ -137,6 +137,16 @@ func jsonString(_ value: Any) throws -> String {
     String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
 }
 
+func entryTexts(_ entries: [[String: Any]]) -> String {
+    entries.flatMap { ($0["model"] as? [[String: Any]]) ?? [] }.compactMap { message -> String? in
+        if let text = message["content"] as? String { return text }
+        if let blocks = message["content"] as? [[String: Any]] {
+            return blocks.compactMap { $0["text"] as? String }.joined()
+        }
+        return nil
+    }.joined(separator: "\n")
+}
+
 /// The process's physical footprint, the number jetsam judges.
 func physicalFootprint() -> UInt64 {
     var info = task_vm_info_data_t()
@@ -740,8 +750,13 @@ struct PiDeviceKitTests {
         var config = sandbox.configuration
         config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": stubKey]) }
         let recorder = Recorder()
+        let emittedEvents = MutableValue<[(String, String)]>([])
+        let onEvent: PiRuntime.EventHandler = { name, json in
+            emittedEvents.set(emittedEvents.get() + [(name, json)])
+            recorder.onEvent(name, json)
+        }
         let coldStartBegin = ContinuousClock.now
-        let runtime = try await PiRuntime(configuration: config, onLog: recorder.onLog, onEvent: recorder.onEvent)
+        let runtime = try await PiRuntime(configuration: config, onLog: recorder.onLog, onEvent: onEvent)
         _ = try await runtime.call("open", try jsonString([
             "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
             "baseUrl": stub.baseURL,
@@ -796,6 +811,26 @@ struct PiDeviceKitTests {
         let secondBodyString = String(decoding: requests[1].body, as: UTF8.self)
         #expect(secondBodyString.contains("toolu_write_index"))
         #expect(secondBodyString.contains("Successfully wrote to index.html"))
+
+        // The pi-durable conversation watch emits `view` events with entries and docs as state changes.
+        let emitted = emittedEvents.get()
+        let viewEvents = emitted.filter { $0.0 == "view" }
+        #expect(!viewEvents.isEmpty)
+        let viewPayloads = try viewEvents.map { try json($0.1) }
+        #expect(viewPayloads.allSatisfy { $0["conversationId"] != nil })
+        #expect(viewPayloads.contains { payload in
+            let entries = (payload["entries"] as? [[String: Any]]) ?? []
+            return entries.contains { $0["kind"] as? String == "pi.tool-result" }
+        })
+        #expect(viewPayloads.contains { payload in
+            let entries = (payload["entries"] as? [[String: Any]]) ?? []
+            let hasAssistantText = entries.contains { entry in
+                entryTexts([entry]).contains("Wrote index.html.")
+            }
+            let docs = payload["docs"] as? [String: Any]
+            let live = docs?["pi.live"] as? [String: Any]
+            return hasAssistantText && live?["run"] == nil
+        })
 
         _ = try await runtime.call("close")
         await runtime.tearDown()
@@ -1005,11 +1040,197 @@ struct PiDeviceKitTests {
         #expect(integrity == "ok")
     }
 
+    // MARK: 4b. Projected snapshot, incremental views, configure, and catalog
+
+    @Test func snapshotProjectsEntriesStripsDiagnosticsAndEmitsIncrementalViews() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let events = MutableValue<[String]>([])
+        let runtime = try await PiRuntime(
+            configuration: sandbox.configuration,
+            onEvent: { name, json in
+                events.set(events.get() + ["\(name):\(json)"])
+            }
+        )
+        _ = try await runtime.call("open", fauxOpen([
+            toolCall("write", ["path": "hello.txt", "content": "hi"], id: "call-1"),
+            ["type": "text", "text": "Done writing."],
+        ]))
+
+        let submitted = try json(try await runtime.call("submit", "Write hello.txt", "proj-1"))
+        let submissionId = try #require(submitted["submissionId"] as? String)
+        let settled = try json(try await runtime.call("wait", submissionId))
+        #expect(settled["status"] as? String == "done")
+
+        let snap = try json(try await runtime.call("snapshot"))
+        let entries = try #require(snap["entries"] as? [[String: Any]])
+        let docs = try #require(snap["docs"] as? [String: Any])
+        #expect(docs["pi.agent"] != nil)
+        #expect(docs["pi.usage"] != nil)
+        let inbox = try #require(docs["pi.inbox"] as? [String: Any])
+        #expect((inbox["steering"] as? [Any])?.isEmpty == true)
+        #expect((inbox["followUp"] as? [Any])?.isEmpty == true)
+
+        // System entries are trimmed to role/timestamp only (no tool schemas or prompt sections).
+        for entry in entries where (entry["kind"] as? String) == "pi.system" {
+            let model = (entry["model"] as? [[String: Any]]) ?? []
+            for message in model {
+                #expect(message["sections"] == nil)
+                #expect(message["toolsAdded"] == nil)
+            }
+        }
+        // Assistant entries drop provider replay metadata (`api`, `provider`, `usage`).
+        for entry in entries where (entry["kind"] as? String) == "pi.assistant" {
+            let model = (entry["model"] as? [[String: Any]]) ?? []
+            for message in model {
+                #expect(message["api"] == nil)
+                #expect(message["provider"] == nil)
+                #expect(message["usage"] == nil)
+            }
+        }
+        // Tool results strip model-only `<harness>` diagnostic blocks.
+        let toolResults = entries.filter { ($0["kind"] as? String) == "pi.tool-result" }
+        #expect(toolResults.count == 1)
+        #expect(!entryTexts(toolResults).contains("<harness>"))
+
+        // Incremental view events never re-emit the same entry ID unchanged.
+        let viewPayloads = try events.get()
+            .filter { $0.hasPrefix("view:") }
+            .map { try json(String($0.dropFirst("view:".count))) }
+        #expect(!viewPayloads.isEmpty)
+        var emittedEntryIds: [Int] = []
+        for payload in viewPayloads {
+            for entry in (payload["entries"] as? [[String: Any]]) ?? [] {
+                if let id = entry["id"] as? Int { emittedEntryIds.append(id) }
+            }
+        }
+        #expect(emittedEntryIds.count == Set(emittedEntryIds).count, "duplicate entries emitted: \(emittedEntryIds)")
+
+        // Configure updates durable `pi.agent` model and survives reopen.
+        _ = try await runtime.call("configure", try jsonString([
+            "model": ["provider": "anthropic", "modelId": PiDeviceCatalog.defaultAnthropicModelId],
+        ]))
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+
+        let reopenedEvents = MutableValue<[String]>([])
+        let reopened = try await PiRuntime(
+            configuration: sandbox.configuration,
+            onEvent: { name, json in
+                reopenedEvents.set(reopenedEvents.get() + ["\(name):\(json)"])
+            }
+        )
+        _ = try await reopened.call("open", fauxOpen([]))
+        let reopenedSnap = try json(try await reopened.call("snapshot"))
+        let reopenedDocs = try #require(reopenedSnap["docs"] as? [String: Any])
+        let agent = try #require(reopenedDocs["pi.agent"] as? [String: Any])
+        let model = try #require(agent["model"] as? [String: Any])
+        #expect(model["modelId"] as? String == PiDeviceCatalog.defaultAnthropicModelId)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(reopenedEvents.get().isEmpty, "snapshot() on reopen must not emit synthetic view events")
+        _ = try await reopened.call("close")
+        await reopened.tearDown(retainDatabase: false)
+    }
+
+    @Test func bundledAnthropicCatalogMatchesPiAi() throws {
+        let models = try PiDeviceCatalog.anthropicModels()
+        #expect(models.count >= 10)
+        let defaultModel = try #require(models.first { $0.id == PiDeviceCatalog.defaultAnthropicModelId })
+        #expect(defaultModel.provider == "anthropic")
+        #expect(defaultModel.contextWindow >= 200_000)
+        #expect(defaultModel.thinkingLevels?.contains("high") == true)
+    }
+
+    // MARK: 4c. Abort a running session
+
+    @Test func abortStopsAnInFlightTurn() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let stalledSignal = AsyncSignal()
+        let stub = try AnthropicStubServer(responses: [
+            .sse(
+                try AnthropicSSE.partialText(
+                    messageId: "msg_abort_1",
+                    model: LiveAnthropicKey.sonnetModelId,
+                    chunks: ["Working ", "on it..."]
+                ),
+                chunkDelayMs: 2,
+                stallAfterChunks: true,
+                onStalled: { stalledSignal.signal() }
+            ),
+        ])
+        defer { stub.stop() }
+        var config = sandbox.configuration
+        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-abort-key"]) }
+        let runtime = try await PiRuntime(configuration: config)
+        _ = try await runtime.call("open", try jsonString([
+            "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
+            "baseUrl": stub.baseURL,
+            "partialIntervalMs": 1,
+        ]))
+        let submitted = try json(try await runtime.call("submit", "Long task", "abort-1"))
+        #expect(submitted["submissionId"] != nil)
+        #expect(await stalledSignal.wait(timeoutSeconds: 10), "stub never stalled")
+        try await Task.sleep(for: .milliseconds(50))
+        _ = try await runtime.call("abort")
+        let snap = try json(try await runtime.call("snapshot"))
+        let docs = try #require(snap["docs"] as? [String: Any])
+        let live = docs["pi.live"] as? [String: Any]
+        #expect(live?["run"] == nil)
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+    }
+
+    // MARK: 4d. Workspace instructions
+
+    @Test func workspacePromptReachesTheModelAndFollowsChanges() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let stub = try AnthropicStubServer(responses: try (1...3).map { index in
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_prompt_\(index)",
+                model: LiveAnthropicKey.sonnetModelId,
+                chunks: ["Reply \(index)."]
+            ))
+        })
+        defer { stub.stop() }
+        var config = sandbox.configuration
+        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-prompt-key"]) }
+        let runtime = try await PiRuntime(configuration: config)
+        _ = try await runtime.call("open", try jsonString([
+            "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
+            "baseUrl": stub.baseURL,
+            "workspacePrompt": "Answer like a pirate.",
+        ]))
+
+        func turn(_ text: String) async throws {
+            let submitted = try json(try await runtime.call("submit", text, UUID().uuidString))
+            let settled = try json(try await runtime.call("wait", try #require(submitted["submissionId"] as? String)))
+            #expect(settled["status"] as? String == "done", "\(settled)")
+        }
+        try await turn("One")
+        _ = try await runtime.call("setWorkspacePrompt", "Answer in French.")
+        try await turn("Two")
+        _ = try await runtime.call("setWorkspacePrompt", "")
+        try await turn("Three")
+
+        // The first request carries the instructions in the system prompt; later changes reach the
+        // model as system prompt patches, as on a server durable session.
+        let bodies = stub.requests.map { String(decoding: $0.body, as: UTF8.self) }
+        #expect(bodies.count == 3)
+        let firstSystem = String(describing: stub.requests.first?.jsonBody?["system"] ?? "")
+        #expect(firstSystem.contains("Answer like a pirate."), "\(firstSystem)")
+        #expect(bodies[1].contains(#"Updated system prompt section \"workspace-prompt\":\n\nAnswer in French."#), "\(bodies[1])")
+        #expect(bodies[2].contains(#"Removed system prompt section \"workspace-prompt\"."#), "\(bodies[2])")
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+    }
+
     // MARK: 5. Real Anthropic turn (skipped unless PIDEVICE_ANTHROPIC_API_KEY is set)
 
     @Test(.enabled(
         if: LiveAnthropicKey.isConfigured,
-        "Set PIDEVICE_ANTHROPIC_API_KEY (or SIMCTL_CHILD_PIDEVICE_ANTHROPIC_API_KEY for simulator) to run the real Anthropic turn"
+        "Set PIDEVICE_ANTHROPIC_API_KEY (or TEST_RUNNER_PIDEVICE_ANTHROPIC_API_KEY for xcodebuild test on a simulator) to run the real Anthropic turn"
     ))
     func liveAnthropicTurnWritesIndexHTML() async throws {
         let apiKey = try #require(LiveAnthropicKey.value)

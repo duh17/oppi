@@ -34,6 +34,8 @@ enum ServerBadgeIcon: String, Codable, CaseIterable, Identifiable, Sendable, Has
     case macMini = "macmini.fill"
     case macPro = "macpro.gen3.fill"
     case display = "display"
+    case iphone = "iphone"
+    case ipad = "ipad"
 
     // Infrastructure
     case serverRack = "server.rack"

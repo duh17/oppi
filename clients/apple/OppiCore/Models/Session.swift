@@ -618,12 +618,55 @@ private extension KeyedDecodingContainer where Key == SessionWireCodingKeys {
     }
 }
 
-extension SessionSummary: Decodable {
+extension SessionSummary: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: SessionWireCodingKeys.self)
         let fields = try DecodedSessionWireFields(from: container)
         self = fields.makeSummary(
             pendingAskCount: try container.decodeIfPresent(Int.self, forKey: .pendingAskCount)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: SessionWireCodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(workspaceId, forKey: .workspaceId)
+        try c.encodeIfPresent(workspaceName, forKey: .workspaceName)
+        try c.encodeIfPresent(worktreeId, forKey: .worktreeId)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(programStatus, forKey: .programStatus)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encode(messageCount, forKey: .messageCount)
+        try c.encode(tokens, forKey: .tokens)
+        try c.encode(cost, forKey: .cost)
+        try c.encodeIfPresent(changeStats, forKey: .changeStats)
+        try c.encodeIfPresent(contextTokens, forKey: .contextTokens)
+        try c.encodeIfPresent(contextWindow, forKey: .contextWindow)
+        try c.encodeIfPresent(firstMessage, forKey: .firstMessage)
+        try c.encodeIfPresent(lastMessage, forKey: .lastMessage)
+        try c.encodeIfPresent(thinkingLevel, forKey: .thinkingLevel)
+        try c.encodeIfPresent(runtime, forKey: .runtime)
+        try c.encodeIfPresent(mirror, forKey: .mirror)
+        try c.encodeIfPresent(agentId, forKey: .agentId)
+        try c.encodeIfPresent(agentIcon, forKey: .agentIcon)
+        try c.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
+        try c.encodeIfPresent(ephemeral, forKey: .ephemeral)
+        if hasPendingAskCount {
+            try c.encode(pendingAskCount, forKey: .pendingAskCount)
+        }
+        if engine == .durable {
+            try c.encode(engine, forKey: .engine)
+        }
+        try c.encode(createdAt.timeIntervalSince1970 * 1000, forKey: .createdAt)
+        try c.encode(lastActivity.timeIntervalSince1970 * 1000, forKey: .lastActivity)
+        try c.encodeIfPresent(
+            lastAgentReplyAt.map { $0.timeIntervalSince1970 * 1000 },
+            forKey: .lastAgentReplyAt
+        )
+        try c.encodeIfPresent(
+            currentTurnStartedAt.map { $0.timeIntervalSince1970 * 1000 },
+            forKey: .currentTurnStartedAt
         )
     }
 }

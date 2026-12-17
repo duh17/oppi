@@ -114,6 +114,8 @@ extension ServerBadgeIcon {
         case .macMini: String(localized: "Mac mini")
         case .macPro: String(localized: "Mac Pro")
         case .display: String(localized: "Display")
+        case .iphone: String(localized: "iPhone")
+        case .ipad: String(localized: "iPad")
         case .serverRack: String(localized: "Server rack")
         case .cpu: String(localized: "Processor")
         case .memorychip: String(localized: "Memory chip")

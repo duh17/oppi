@@ -121,6 +121,15 @@ enum ServerConnectionLanePresentation {
         // A refused pairing is the whole answer, prepared or not: no attempt on
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
+        if connection?.transportKind == .inProcess {
+            return switch state {
+            case .connected: String(localized: "On this device")
+            case .connecting, .recovering: String(localized: "Starting on this device")
+            case .disconnected: String(localized: "On this device unavailable")
+            case .syncFailed: String(localized: "Update failed on this device")
+            case .unpaired: DevicePairingState.unpairedTitle(serverName: server.name)
+            }
+        }
         if isPreparing, state != .connected {
             if server.wireGuardProfileId != nil { return "Connecting over WireGuard" }
             return TunnelRoute.routes(host: server.host)

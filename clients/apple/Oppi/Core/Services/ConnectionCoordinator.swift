@@ -256,6 +256,8 @@ final class ConnectionCoordinator {
     #endif
 
     private let lanDiscovery: LANDiscovery
+    /// In-process device host transport for `"This iPhone"` (iOS only).
+    @ObservationIgnored let deviceHostTransport: DeviceHostTransport?
     private let deviceCredentialRefreshSaver: DeviceCredentialRefreshSaver
     /// Waits between automatic retries of a first setup that failed retryably.
     /// Tests replace it to run the backoff on their own clock.
@@ -293,7 +295,8 @@ final class ConnectionCoordinator {
         timelineCache: TimelineCache? = nil,
         fileBrowserCache: FileBrowserCache = .shared,
         seenStorage: SessionSeenLedgerStorage? = nil,
-        setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) }
+        setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) },
+        deviceHostTransport: DeviceHostTransport? = nil
     ) {
         self.serverStore = serverStore
         self.wireGuardProfiles = wireGuardProfiles
@@ -303,6 +306,7 @@ final class ConnectionCoordinator {
         self.seenStorage = seenStorage
         self.lanDiscovery = lanDiscovery
         self.setUploadClient = setUploadClient
+        self.deviceHostTransport = deviceHostTransport
         deviceCredentialRefreshSaver = DeviceCredentialRefreshSaver(
             save: { [serverStore] serverId, expectedDeviceId, result in
                 try serverStore.persistDeviceCredentialRefresh(
@@ -591,6 +595,7 @@ final class ConnectionCoordinator {
     }
 
     private func initialLANEndpoint(for server: PairedServer) async -> LANDiscoveredEndpoint? {
+        if DeviceHostIdentity.isDeviceHost(server.id) { return nil }
         let endpoint = bestLANEndpoint(forServerId: server.id)
         #if DEBUG
         if endpoint == nil, let testEndpoint = _initialLANEndpointForTesting {
@@ -676,20 +681,15 @@ final class ConnectionCoordinator {
                 didSave: { [weak connection] merged in connection?.applyPersistedDeviceCredential(merged) }
             ))
         }
+        let defaultBootstrap: ServerConnectionInfoBootstrap = { try await $0.serverInfo(bootstrapDeadline: $1) }
+        let defaultAPIFactory: ServerConnectionAPIClientFactory = { APIClient(environment: $0, availabilityObserver: $1) }
+        let deviceHostAPIFactory = deviceHostTransport?.configure(connection, for: credentials)
         #if DEBUG
-        let bootstrap = _serverInfoBootstrapForTesting ?? { client, deadline in
-            try await client.serverInfo(bootstrapDeadline: deadline)
-        }
-        let apiFactory = _apiClientFactoryForTesting ?? { environment, observer in
-            APIClient(environment: environment, availabilityObserver: observer)
-        }
+        let bootstrap = _serverInfoBootstrapForTesting ?? defaultBootstrap
+        let apiFactory = deviceHostAPIFactory ?? _apiClientFactoryForTesting ?? defaultAPIFactory
         #else
-        let bootstrap: ServerConnectionInfoBootstrap = { client, deadline in
-            try await client.serverInfo(bootstrapDeadline: deadline)
-        }
-        let apiFactory: ServerConnectionAPIClientFactory = { environment, observer in
-            APIClient(environment: environment, availabilityObserver: observer)
-        }
+        let bootstrap = defaultBootstrap
+        let apiFactory = deviceHostAPIFactory ?? defaultAPIFactory
         #endif
         if preservingPersistentStreams {
             return await connection.route.reconfigureForExplicitRetry(
@@ -733,7 +733,7 @@ final class ConnectionCoordinator {
     }
 
     func prepareInactiveConnectionsReady(excluding selectedServerId: String) async {
-        for server in serverStore.servers where server.id != selectedServerId {
+        for server in serverStore.pairedRemoteServers where server.id != selectedServerId {
             _ = stagePairedServerConnection(server)
             _ = await ensureConnectionReady(for: server)
         }
@@ -1295,6 +1295,7 @@ final class ConnectionCoordinator {
 
     /// Remove a server. Cleans up all associated data.
     func removeServer(id: String) async {
+        guard !DeviceHostIdentity.isDeviceHost(id) else { return }
         // Revoke pending activation even when an inactive pairing is removed.
         selectionRevision += 1
         if serverStore.server(for: id)?.resolvedScheme == .unix {
@@ -1351,10 +1352,10 @@ final class ConnectionCoordinator {
         PushDiscovery.forget(serverId: id)
         await purgeLocalData(for: id, connection: removedConnection)
 
-        // If we removed the active server, switch to the first remaining
+        // If we removed the active server, switch to the first remaining paired remote server.
         if id == activeServerId {
             activeServerId = nil
-            if let firstServer = serverStore.servers.first {
+            if let firstServer = serverStore.pairedRemoteServers.first {
                 _ = restoreActiveServer(firstServer.id)
                 await prepareSelectedServerShell(for: firstServer)
             }
@@ -1570,9 +1571,8 @@ final class ConnectionCoordinator {
     }
 
     private func _refreshAllServersImpl() async {
-        // Keep refresh order deterministic. `refreshServer` creates connections
-        // as needed, while selected-server callers avoid this fan-out entirely.
-        for server in serverStore.servers {
+        // Skip the built-in host unless active or already connected.
+        for server in serverStore.servers where server.id != serverStore.builtInServer?.id || server.id == activeServerId || connections[server.id] != nil {
             await refreshServer(server.id, force: true)
         }
     }

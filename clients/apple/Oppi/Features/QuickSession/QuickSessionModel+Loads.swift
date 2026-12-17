@@ -286,6 +286,15 @@ extension QuickSessionModel {
             }
             return
         }
+        guard connection.offersAgents else {
+            if generation == agentLoadGeneration, selectedServerId == targetServerId {
+                availableAgents = []
+                selectedAgentId = nil
+                agentResolution = .resolved
+                isLoadingAgents = false
+            }
+            return
+        }
         do {
             let agents = try await api.listAgents()
                 .filter { $0.status == .active }

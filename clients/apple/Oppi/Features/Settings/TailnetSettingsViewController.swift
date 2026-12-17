@@ -120,7 +120,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
 
     override func updateProperties() {
         // Read the node and the paired servers here so a change redraws.
-        _ = (tailnet.state, tailnet.snapshot, coordinator.serverStore.servers)
+        _ = (tailnet.state, tailnet.snapshot, coordinator.serverStore.pairedRemoteServers)
         startProbesIfNeeded()
         super.updateProperties()
     }
@@ -133,7 +133,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
     }
 
     private func status(of peer: TailnetPeer) -> TailnetPeerStatus {
-        TailnetPeerStatus.derive(peer: peer, pairedHosts: coordinator.serverStore.servers.map(\.host), probe: probes[peer.id])
+        TailnetPeerStatus.derive(peer: peer, pairedHosts: coordinator.serverStore.pairedRemoteServers.map(\.host), probe: probes[peer.id])
     }
 
     /// Peers whose Oppi readiness is unknown. Paired machines need no probe.

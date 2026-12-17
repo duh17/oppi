@@ -198,7 +198,7 @@ final class WorkspaceCreateViewController: ListScreenController<
             add(.appearance, [.icon])
             let skills = model.skills
             add(.skills, skills.isEmpty ? [.noSkills] : Self.unique(skills.map(\.id)).map(Item.skill))
-            add(.options, [.gitStatus])
+            if model.offersGit { add(.options, [.gitStatus]) }
             add(.advanced, [model.showAdvanced ? .description : .showAdvanced])
             if model.error != nil { add(.error, [.error]) }
             add(.submit, [.submit])

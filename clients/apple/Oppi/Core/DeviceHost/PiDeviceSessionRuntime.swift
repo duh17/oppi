@@ -1,0 +1,1062 @@
+import Foundation
+import OSLog
+import PiDeviceKit
+
+private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "PiDeviceRuntime")
+
+/// On-device runtime backed by `PiDeviceKit.PiRuntime`: one per-session SQLite store
+/// (`<sessionsDirectoryURL>/<sessionId>/session.sqlite`) opened lazily on attach, prompt,
+/// configure, or interrupted-turn resume, and closed when idle and detached.
+///
+/// Session list metadata lives in `<sessionsDirectoryURL>/sessions.json` written atomically
+/// (errors propagated, never swallowed). Deleting a session aborts any active turn, stops
+/// its watch, closes its runtime, removes its store directory wholesale (`session.sqlite`,
+/// `-wal`, `-shm`), and removes its index entry.
+actor PiDeviceSessionRuntime: DeviceSessionRuntime {
+    struct Configuration: Sendable {
+        var credentialStore: any DeviceProviderCredentialStoring
+        /// Overrides the Anthropic API endpoint (tests point this at a local stub server).
+        var baseURL: String?
+        var partialIntervalMs: Int?
+        /// Tests only: awaited before a session runtime's `open`, `configure` and `close` calls so a
+        /// test can hold a session mid-open, mid-configure or mid-close and race other calls against it.
+        var beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)?
+
+        init(
+            credentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
+            baseURL: String? = nil,
+            partialIntervalMs: Int? = nil,
+            beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil
+        ) {
+            self.credentialStore = credentialStore
+            self.baseURL = baseURL
+            self.partialIntervalMs = partialIntervalMs
+            self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
+        }
+    }
+
+    private struct ModelRef: Codable, Sendable, Equatable {
+        let provider: String
+        let modelId: String
+
+        var canonical: String { "\(provider)/\(modelId)" }
+    }
+
+    private struct OpenRequest: Codable {
+        let model: ModelRef
+        let thinkingLevel: String?
+        let baseUrl: String?
+        let partialIntervalMs: Int?
+        let workspacePrompt: String?
+    }
+
+    private struct ConfigureRequest: Codable {
+        let model: ModelRef?
+        let thinkingLevel: String?
+    }
+
+    private struct SnapshotPayload: Decodable {
+        let id: Int
+        let head: Int?
+        let entries: [ConversationEntryView]
+        let docs: [String: JSONValue]
+    }
+
+    private struct ViewEventPayload: Decodable {
+        let conversationId: Int?
+        let entries: [ConversationEntryView]?
+        let docs: [String: JSONValue]?
+    }
+
+    private struct PersistedSessionMetadata: Codable, Sendable {
+        var id: String
+        var conversationId: Int
+        var name: String?
+        var model: String?
+        var thinkingLevel: String?
+        var createdAt: Double
+        var lastActivity: Double
+        var messageCount: Int
+        var tokens: TokenUsage
+        var cost: Double
+        var firstMessage: String?
+        var lastMessage: String?
+        /// True while a turn is in flight so an uncheckpointed kill resumes on next launch.
+        var wasRunning: Bool?
+    }
+
+    private struct WorkspaceSessionsFile: Codable, Sendable {
+        var sessions: [PersistedSessionMetadata] = []
+    }
+
+    private struct RawEvent: Sendable {
+        let name: String
+        let json: String
+    }
+
+    private struct WorkspaceState {
+        var config: DeviceRuntimeWorkspaceConfig
+        let indexURL: URL
+        let defaultModel: ModelRef
+    }
+
+    private struct OpenSessionHandle {
+        let runtime: PiRuntime
+        let internalContinuation: AsyncStream<RawEvent>.Continuation
+        let eventConsumer: Task<Void, Never>
+        var conversationId: Int
+        var head: Int
+        var entries: [ConversationEntryView]
+        var liveDoc: JSONValue
+        var inboxDoc: JSONValue
+    }
+
+    static let defaultModelCanonical = "anthropic/\(PiDeviceCatalog.defaultAnthropicModelId)"
+    private static let defaultModel = ModelRef(
+        provider: "anthropic",
+        modelId: PiDeviceCatalog.defaultAnthropicModelId
+    )
+
+    private let configuration: Configuration
+    private let eventHub = DeviceRuntimeEventHub()
+
+    private var workspaces: [String: WorkspaceState] = [:]
+    private var summaries: [String: DeviceRuntimeSessionSummary] = [:]
+    private var sessionWasRunning: [String: Bool] = [:]
+    private var openSessions: [String: OpenSessionHandle] = [:]
+    private var openingSessionTasks: [String: Task<OpenSessionHandle, Error>] = [:]
+    /// Idle closes still checkpointing and closing their store; an open or delete of the same
+    /// session waits for them so two connections never share one `session.sqlite`.
+    private var closingSessionTasks: [String: Task<Void, Never>] = [:]
+    private var attachedSessions: Set<String> = []
+    private var deletedSessions: Set<String> = []
+    private var activeOperations: [String: Int] = [:]
+
+    init(configuration: Configuration = Configuration()) {
+        self.configuration = configuration
+    }
+
+    nonisolated func events() -> AsyncStream<DeviceRuntimeEvent> {
+        eventHub.makeStream()
+    }
+
+    // MARK: - DeviceSessionRuntime
+
+    func openWorkspace(_ config: DeviceRuntimeWorkspaceConfig) async throws {
+        if workspaces[config.workspaceId] != nil { return }
+
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: config.workspaceURL, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: config.sessionsDirectoryURL, withIntermediateDirectories: true)
+
+        let indexURL = config.sessionsDirectoryURL.appendingPathComponent("sessions.json", isDirectory: false)
+        let persisted = try Self.loadWorkspaceSessions(from: indexURL)
+
+        workspaces[config.workspaceId] = WorkspaceState(
+            config: config,
+            indexURL: indexURL,
+            defaultModel: Self.defaultModel
+        )
+
+        var seenIds: Set<String> = []
+        var mutatedIndex = false
+        for item in persisted.sessions {
+            let storeFile = Self.storeFileURL(in: config.sessionsDirectoryURL, sessionId: item.id)
+            // Keep metadata even if the lazy store file has not been created yet (brand-new idle session),
+            // unless its store directory was explicitly deleted outside the app after creation.
+            let summary = DeviceRuntimeSessionSummary(
+                id: item.id,
+                workspaceId: config.workspaceId,
+                conversationId: item.conversationId,
+                name: item.name,
+                status: (item.wasRunning == true && fileManager.fileExists(atPath: storeFile.path)) ? .busy : .ready,
+                model: item.model ?? Self.defaultModel.canonical,
+                thinkingLevel: item.thinkingLevel,
+                createdAt: Date(timeIntervalSince1970: item.createdAt),
+                lastActivity: Date(timeIntervalSince1970: item.lastActivity),
+                messageCount: item.messageCount,
+                tokens: item.tokens,
+                cost: item.cost,
+                firstMessage: item.firstMessage,
+                lastMessage: item.lastMessage
+            )
+            summaries[item.id] = summary
+            sessionWasRunning[item.id] = item.wasRunning == true
+            seenIds.insert(item.id)
+        }
+
+        // Reconcile any store directory present on disk that wasn't recorded in `sessions.json`.
+        if let entries = try? fileManager.contentsOfDirectory(
+            at: config.sessionsDirectoryURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for dirURL in entries {
+                let isDir = (try? dirURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                guard isDir else { continue }
+                let sessionId = dirURL.lastPathComponent
+                guard !seenIds.contains(sessionId) else { continue }
+                let sqliteURL = dirURL.appendingPathComponent("session.sqlite", isDirectory: false)
+                guard fileManager.fileExists(atPath: sqliteURL.path) else { continue }
+                let mtime = (try? dirURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+                summaries[sessionId] = DeviceRuntimeSessionSummary(
+                    id: sessionId,
+                    workspaceId: config.workspaceId,
+                    conversationId: 1,
+                    name: nil,
+                    status: .ready,
+                    model: Self.defaultModel.canonical,
+                    thinkingLevel: nil,
+                    createdAt: mtime,
+                    lastActivity: mtime,
+                    messageCount: 0,
+                    tokens: TokenUsage(input: 0, output: 0),
+                    cost: 0,
+                    firstMessage: nil,
+                    lastMessage: nil
+                )
+                sessionWasRunning[sessionId] = false
+                mutatedIndex = true
+            }
+        }
+
+        if mutatedIndex {
+            try persistWorkspaceIndex(workspaceId: config.workspaceId)
+        }
+    }
+
+    func closeWorkspace(workspaceId: String) async {
+        workspaces.removeValue(forKey: workspaceId)
+        for summary in summaries.values where summary.workspaceId == workspaceId {
+            summaries.removeValue(forKey: summary.id)
+            sessionWasRunning.removeValue(forKey: summary.id)
+        }
+    }
+
+    func setWorkspaceSystemPrompt(workspaceId: String, systemPrompt: String?) async {
+        guard workspaces[workspaceId] != nil else { return }
+        workspaces[workspaceId]?.config.systemPrompt = systemPrompt
+        // An open in flight may have read the old text: let it finish, then update every open session.
+        for (sessionId, opening) in openingSessionTasks where summaries[sessionId]?.workspaceId == workspaceId {
+            _ = try? await opening.value
+        }
+        for (sessionId, handle) in openSessions where summaries[sessionId]?.workspaceId == workspaceId {
+            do {
+                _ = try await handle.runtime.call("setWorkspacePrompt", systemPrompt ?? "")
+            } catch {
+                logger.error(
+                    "Failed to update instructions of session \(sessionId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    func resumeInterruptedSessions(workspaceId: String) async throws {
+        guard workspaces[workspaceId] != nil else { return }
+        let candidates = summaries.values
+            .filter { $0.workspaceId == workspaceId && sessionWasRunning[$0.id] == true }
+            .map(\.id)
+        for sessionId in candidates {
+            pinOperation(sessionId: sessionId)
+            do {
+                let handle = try await ensureOpenSession(sessionId: sessionId)
+                _ = try await handle.runtime.call("resume")
+                // If the turn had already finished before kill, sync idle state and close if detached.
+                let rawSnap = try await handle.runtime.call("snapshot")
+                let snap = try JSONDecoder().decode(SnapshotPayload.self, from: Data(rawSnap.utf8))
+                applySnapshotMetadata(snap, sessionId: sessionId)
+                if summaries[sessionId]?.status.isRunning == false {
+                    sessionWasRunning[sessionId] = false
+                    try? persistWorkspaceIndex(workspaceId: workspaceId)
+                }
+                unpinOperation(sessionId: sessionId)
+                await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            } catch {
+                logger.error(
+                    "Failed to resume interrupted session \(sessionId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                sessionWasRunning[sessionId] = false
+                if var summary = summaries[sessionId], summary.status.isRunning {
+                    summary.status = .ready
+                    summaries[sessionId] = summary
+                }
+                try? persistWorkspaceIndex(workspaceId: workspaceId)
+                unpinOperation(sessionId: sessionId)
+                await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            }
+        }
+    }
+
+    func listSessions(workspaceId: String?) async throws -> [DeviceRuntimeSessionSummary] {
+        summaries.values
+            .filter { workspaceId == nil || $0.workspaceId == workspaceId }
+            .sorted { lhs, rhs in
+                if lhs.lastActivity != rhs.lastActivity { return lhs.lastActivity > rhs.lastActivity }
+                return lhs.id < rhs.id
+            }
+    }
+
+    func sessionSummary(id: String) async throws -> DeviceRuntimeSessionSummary? {
+        summaries[id]
+    }
+
+    func sessionTranscript(id: String) async throws -> DeviceRuntimeSessionTranscript? {
+        guard summaries[id] != nil else { return nil }
+        pinOperation(sessionId: id)
+        do {
+            let handle = try await ensureOpenSession(sessionId: id)
+            guard let summary = summaries[id] else {
+                unpinOperation(sessionId: id)
+                await closeSessionIfIdleAndDetached(sessionId: id)
+                return nil
+            }
+            let transcript = DeviceRuntimeSessionTranscript(
+                summary: summary,
+                head: handle.head,
+                entries: handle.entries,
+                liveDoc: handle.liveDoc,
+                inboxDoc: handle.inboxDoc
+            )
+            unpinOperation(sessionId: id)
+            await closeSessionIfIdleAndDetached(sessionId: id)
+            return transcript
+        } catch {
+            unpinOperation(sessionId: id)
+            await closeSessionIfIdleAndDetached(sessionId: id)
+            throw error
+        }
+    }
+
+    func createSession(
+        workspaceId: String,
+        name: String?,
+        model: String?
+    ) async throws -> DeviceRuntimeSessionSummary {
+        guard let workspace = workspaces[workspaceId] else {
+            throw DeviceRuntimeError.workspaceNotOpen(workspaceId)
+        }
+        let modelRef = Self.parseModel(model, default: workspace.defaultModel)
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (trimmedName?.isEmpty == false) ? trimmedName : nil
+        let sessionId = "\(workspaceId)-\(UUID().uuidString.lowercased().prefix(8))"
+        let now = Date()
+
+        let summary = DeviceRuntimeSessionSummary(
+            id: sessionId,
+            workspaceId: workspaceId,
+            conversationId: 1,
+            name: resolvedName,
+            status: .ready,
+            model: modelRef.canonical,
+            thinkingLevel: nil,
+            createdAt: now,
+            lastActivity: now,
+            messageCount: 0,
+            tokens: TokenUsage(input: 0, output: 0),
+            cost: 0,
+            firstMessage: nil,
+            lastMessage: nil
+        )
+        summaries[sessionId] = summary
+        sessionWasRunning[sessionId] = false
+        deletedSessions.remove(sessionId)
+
+        do {
+            try persistWorkspaceIndex(workspaceId: workspaceId)
+        } catch {
+            summaries.removeValue(forKey: sessionId)
+            sessionWasRunning.removeValue(forKey: sessionId)
+            throw error
+        }
+        return summary
+    }
+
+    func renameSession(id: String, name: String) async throws -> DeviceRuntimeSessionSummary? {
+        guard var summary = summaries[id] else { return nil }
+        let previous = summary
+        summary.name = name
+        summary.lastActivity = Date()
+        summaries[id] = summary
+        do {
+            try persistWorkspaceIndex(workspaceId: summary.workspaceId)
+        } catch {
+            summaries[id] = previous
+            throw error
+        }
+        return summary
+    }
+
+    func setModel(sessionId: String, model: String) async throws -> DeviceRuntimeSessionSummary? {
+        guard let summary = summaries[sessionId],
+              let workspace = workspaces[summary.workspaceId] else { return nil }
+        let modelRef = Self.parseModel(model, default: workspace.defaultModel)
+        try await configurePersistedStoreIfNeeded(
+            sessionId: sessionId,
+            workspace: workspace,
+            request: ConfigureRequest(model: modelRef, thinkingLevel: nil)
+        )
+        guard var current = summaries[sessionId] else { return nil }
+        let previous = current
+        current.model = modelRef.canonical
+        current.lastActivity = Date()
+        summaries[sessionId] = current
+        do {
+            try persistWorkspaceIndex(workspaceId: current.workspaceId)
+        } catch {
+            summaries[sessionId] = previous
+            throw error
+        }
+        return current
+    }
+
+    func setThinkingLevel(sessionId: String, level: String) async throws -> DeviceRuntimeSessionSummary? {
+        guard let summary = summaries[sessionId],
+              let workspace = workspaces[summary.workspaceId] else { return nil }
+        try await configurePersistedStoreIfNeeded(
+            sessionId: sessionId,
+            workspace: workspace,
+            request: ConfigureRequest(model: nil, thinkingLevel: level)
+        )
+        guard var current = summaries[sessionId] else { return nil }
+        let previous = current
+        current.thinkingLevel = level
+        current.lastActivity = Date()
+        summaries[sessionId] = current
+        do {
+            try persistWorkspaceIndex(workspaceId: current.workspaceId)
+        } catch {
+            summaries[sessionId] = previous
+            throw error
+        }
+        return current
+    }
+
+    private func configurePersistedStoreIfNeeded(
+        sessionId: String,
+        workspace: WorkspaceState,
+        request: ConfigureRequest
+    ) async throws {
+        let storeFile = Self.storeFileURL(in: workspace.config.sessionsDirectoryURL, sessionId: sessionId)
+        // A store being opened right now applies stale open settings unless configured too.
+        guard openSessions[sessionId] != nil
+            || openingSessionTasks[sessionId] != nil
+            || FileManager.default.fileExists(atPath: storeFile.path) else {
+            return
+        }
+        pinOperation(sessionId: sessionId)
+        do {
+            let handle = try await ensureOpenSession(sessionId: sessionId)
+            let body = try JSONEncoder().encode(request)
+            await configuration.beforeRuntimeCallForTesting?(sessionId, "configure")
+            _ = try await handle.runtime.call("configure", String(decoding: body, as: UTF8.self))
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+        } catch {
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            throw error
+        }
+    }
+
+    func deleteSession(id: String) async throws -> Bool {
+        guard let summary = summaries[id],
+              let workspace = workspaces[summary.workspaceId] else { return false }
+
+        let previousWasRunning = sessionWasRunning[id]
+
+        // Mark deleted first so any in-flight open or event immediately discards itself.
+        deletedSessions.insert(id)
+        attachedSessions.remove(id)
+
+        // Wait for any in-flight open or idle close to finish before closing cleanly.
+        await awaitClosing(sessionId: id)
+        if let opening = openingSessionTasks.removeValue(forKey: id) {
+            if let handle = try? await opening.value {
+                openSessions.removeValue(forKey: id)
+                await tearDownSessionHandle(handle, sessionId: id, abortFirst: true)
+            }
+        }
+        if let handle = openSessions.removeValue(forKey: id) {
+            await tearDownSessionHandle(handle, sessionId: id, abortFirst: true)
+        }
+
+        // Delete the per-session store directory outright (session.sqlite, -wal, -shm).
+        let storeDir = Self.storeDirectoryURL(in: workspace.config.sessionsDirectoryURL, sessionId: id)
+        if FileManager.default.fileExists(atPath: storeDir.path) {
+            try FileManager.default.removeItem(at: storeDir)
+        }
+
+        summaries.removeValue(forKey: id)
+        sessionWasRunning.removeValue(forKey: id)
+        do {
+            try persistWorkspaceIndex(workspaceId: summary.workspaceId)
+        } catch {
+            // Restore summary so a retry can rewrite sessions.json without waiting for relaunch.
+            summaries[id] = summary
+            if let previousWasRunning {
+                sessionWasRunning[id] = previousWasRunning
+            }
+            deletedSessions.remove(id)
+            throw error
+        }
+        return true
+    }
+
+    func prompt(sessionId: String, text: String, requestId: String, whenBusy: String? = nil) async throws {
+        guard let existing = summaries[sessionId] else {
+            throw DeviceRuntimeError.sessionNotFound(sessionId)
+        }
+        pinOperation(sessionId: sessionId)
+        do {
+            let handle = try await ensureOpenSession(sessionId: sessionId)
+            // Persist `wasRunning = true` before submitting so an immediate mid-turn kill resumes on relaunch.
+            sessionWasRunning[sessionId] = true
+            if var summary = summaries[sessionId] {
+                summary.lastActivity = Date()
+                if summary.firstMessage == nil { summary.firstMessage = text }
+                summaries[sessionId] = summary
+                try persistWorkspaceIndex(workspaceId: existing.workspaceId)
+            }
+            if let whenBusy, !whenBusy.isEmpty {
+                _ = try await handle.runtime.call("submit", text, requestId, whenBusy)
+            } else {
+                _ = try await handle.runtime.call("submit", text, requestId)
+            }
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+        } catch {
+            sessionWasRunning[sessionId] = openSessions[sessionId].map { Self.status(for: $0.liveDoc).isRunning } ?? false
+            try? persistWorkspaceIndex(workspaceId: existing.workspaceId)
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            throw error
+        }
+    }
+
+    func abort(sessionId: String) async throws {
+        guard summaries[sessionId] != nil else {
+            throw DeviceRuntimeError.sessionNotFound(sessionId)
+        }
+        guard let handle = openSessions[sessionId] else { return }
+        _ = try await handle.runtime.call("abort")
+    }
+
+    func attach(sessionId: String) async throws -> DeviceRuntimeSessionTranscript? {
+        guard summaries[sessionId] != nil, !deletedSessions.contains(sessionId) else { return nil }
+        // Attached only once open: a failed attach is never detached by its socket.
+        pinOperation(sessionId: sessionId)
+        let handle: OpenSessionHandle
+        do {
+            handle = try await ensureOpenSession(sessionId: sessionId)
+        } catch {
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            throw error
+        }
+        unpinOperation(sessionId: sessionId)
+        guard let summary = summaries[sessionId], !deletedSessions.contains(sessionId) else {
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            return nil
+        }
+        attachedSessions.insert(sessionId)
+        return DeviceRuntimeSessionTranscript(
+            summary: summary,
+            head: handle.head,
+            entries: handle.entries,
+            liveDoc: handle.liveDoc,
+            inboxDoc: handle.inboxDoc
+        )
+    }
+
+    func detach(sessionId: String) async {
+        attachedSessions.remove(sessionId)
+        await closeSessionIfIdleAndDetached(sessionId: sessionId)
+    }
+
+    /// Cleanly closes every open session runtime and finishes all event streams.
+    func close() async {
+        let opening = openingSessionTasks
+        openingSessionTasks.removeAll()
+        for task in opening.values {
+            task.cancel()
+        }
+        let active = openSessions
+        openSessions.removeAll()
+        attachedSessions.removeAll()
+        for (sessionId, handle) in active {
+            await tearDownSessionHandle(handle, sessionId: sessionId, abortFirst: false)
+        }
+        for closing in closingSessionTasks.values {
+            await closing.value
+        }
+        closingSessionTasks.removeAll()
+        workspaces.removeAll()
+        summaries.removeAll()
+        sessionWasRunning.removeAll()
+        activeOperations.removeAll()
+        eventHub.finish()
+    }
+
+    /// Test helper: ids of sessions whose store is open right now.
+    func openSessionIdsForTesting() -> Set<String> {
+        Set(openSessions.keys)
+    }
+
+    /// Test helper: abruptly tears down open runtimes without calling `close` or checkpointing
+    /// SQLite, simulating an OS kill mid-turn so a fresh runtime can prove durable resume.
+    func simulateProcessKillForTesting() async {
+        let opening = openingSessionTasks
+        openingSessionTasks.removeAll()
+        for task in opening.values {
+            task.cancel()
+        }
+        let active = openSessions
+        openSessions.removeAll()
+        attachedSessions.removeAll()
+        for handle in active.values {
+            handle.eventConsumer.cancel()
+            handle.internalContinuation.finish()
+            await handle.runtime.tearDown()
+        }
+        eventHub.finish()
+    }
+
+    // MARK: - Lazy per-session runtime lifecycle
+
+    private func pinOperation(sessionId: String) {
+        activeOperations[sessionId, default: 0] += 1
+    }
+
+    private func unpinOperation(sessionId: String) {
+        let next = (activeOperations[sessionId] ?? 0) - 1
+        if next <= 0 {
+            activeOperations.removeValue(forKey: sessionId)
+        } else {
+            activeOperations[sessionId] = next
+        }
+    }
+
+    private func ensureOpenSession(sessionId: String) async throws -> OpenSessionHandle {
+        await awaitClosing(sessionId: sessionId)
+        guard !deletedSessions.contains(sessionId) else {
+            throw DeviceRuntimeError.sessionNotFound(sessionId)
+        }
+        if let existing = openSessions[sessionId] {
+            return existing
+        }
+        if let inFlight = openingSessionTasks[sessionId] {
+            return try await inFlight.value
+        }
+        guard let summary = summaries[sessionId],
+              let workspace = workspaces[summary.workspaceId] else {
+            throw DeviceRuntimeError.sessionNotFound(sessionId)
+        }
+
+        let storeURL = Self.storeFileURL(in: workspace.config.sessionsDirectoryURL, sessionId: sessionId)
+        let modelRef = Self.parseModel(summary.model, default: workspace.defaultModel)
+        let thinkingLevel = summary.thinkingLevel
+        let config = configuration
+
+        let task = Task<OpenSessionHandle, Error> {
+            let fileManager = FileManager.default
+            try fileManager.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+            let (internalStream, internalContinuation) = AsyncStream<RawEvent>.makeStream()
+            let credentialProvider = Self.credentialProvider(store: config.credentialStore)
+
+            let runtime = try await PiRuntime(
+                configuration: PiRuntime.Configuration(
+                    workspace: workspace.config.workspaceURL,
+                    store: storeURL,
+                    credentialProvider: credentialProvider
+                ),
+                onLog: Self.logHandler,
+                onEvent: { name, json in
+                    internalContinuation.yield(RawEvent(name: name, json: json))
+                }
+            )
+
+            do {
+                let openRequest = OpenRequest(
+                    model: modelRef,
+                    thinkingLevel: thinkingLevel,
+                    baseUrl: config.baseURL,
+                    partialIntervalMs: config.partialIntervalMs,
+                    workspacePrompt: workspaces[workspace.config.workspaceId]?.config.systemPrompt
+                )
+                let openData = try JSONEncoder().encode(openRequest)
+                await config.beforeRuntimeCallForTesting?(sessionId, "open")
+                _ = try await runtime.call("open", String(decoding: openData, as: UTF8.self))
+
+                let rawSnap = try await runtime.call("snapshot")
+                let snap = try JSONDecoder().decode(SnapshotPayload.self, from: Data(rawSnap.utf8))
+                let projectedEntries = DeviceHostEventMapper.projectEntries(snap.entries).sorted { $0.id < $1.id }
+                // Keep raw `pi.live` so `DeviceHostEventMapper.snapshotFrame` projects `toolCalls`
+                // with committed tool call arguments from `entries`.
+                let liveDoc = snap.docs["pi.live"] ?? .object([:])
+                let inboxDoc = DeviceHostEventMapper.projectInboxDoc(snap.docs["pi.inbox"] ?? .object([:]))
+
+                // A `close()` that cancelled this open has already torn down every handle.
+                guard !Task.isCancelled, !deletedSessions.contains(sessionId), summaries[sessionId] != nil else {
+                    throw DeviceRuntimeError.sessionNotFound(sessionId)
+                }
+
+                // Install `openSessions[sessionId]` and apply snapshot metadata BEFORE starting
+                // `eventConsumer` so buffered runtime events always see an installed handle and
+                // never get overwritten by snapshot state.
+                let consumer = Task { [weak runtimeSelf = self] in
+                    for await event in internalStream {
+                        guard let runtimeSelf else { break }
+                        await runtimeSelf.consumeRuntimeEvent(sessionId: sessionId, name: event.name, json: event.json)
+                    }
+                }
+                let handle = OpenSessionHandle(
+                    runtime: runtime,
+                    internalContinuation: internalContinuation,
+                    eventConsumer: consumer,
+                    conversationId: snap.id,
+                    head: snap.head ?? 0,
+                    entries: projectedEntries,
+                    liveDoc: liveDoc,
+                    inboxDoc: inboxDoc
+                )
+                openSessions[sessionId] = handle
+                applySnapshotMetadata(snap, sessionId: sessionId)
+                return openSessions[sessionId] ?? handle
+            } catch {
+                internalContinuation.finish()
+                _ = try? await runtime.call("close")
+                await runtime.tearDown(retainDatabase: false)
+                throw error
+            }
+        }
+
+        openingSessionTasks[sessionId] = task
+        do {
+            let handle = try await task.value
+            openingSessionTasks.removeValue(forKey: sessionId)
+            return handle
+        } catch {
+            openingSessionTasks.removeValue(forKey: sessionId)
+            throw error
+        }
+    }
+
+    private func closeSessionIfIdleAndDetached(sessionId: String) async {
+        guard !attachedSessions.contains(sessionId) else { return }
+        guard (activeOperations[sessionId] ?? 0) == 0 else { return }
+        guard sessionWasRunning[sessionId] != true else { return }
+        guard let summary = summaries[sessionId], !summary.status.isRunning else { return }
+        guard let handle = openSessions.removeValue(forKey: sessionId) else { return }
+        closingSessionTasks[sessionId] = Task {
+            await self.tearDownSessionHandle(handle, sessionId: sessionId, abortFirst: false)
+        }
+        await awaitClosing(sessionId: sessionId)
+    }
+
+    /// Waits until no idle close of `sessionId` is still tearing down its store connection.
+    private func awaitClosing(sessionId: String) async {
+        while let closing = closingSessionTasks[sessionId] {
+            await closing.value
+            if closingSessionTasks[sessionId] == closing {
+                closingSessionTasks.removeValue(forKey: sessionId)
+            }
+        }
+    }
+
+    private func tearDownSessionHandle(_ handle: OpenSessionHandle, sessionId: String, abortFirst: Bool) async {
+        if abortFirst {
+            _ = try? await handle.runtime.call("abort")
+        }
+        handle.eventConsumer.cancel()
+        handle.internalContinuation.finish()
+        await configuration.beforeRuntimeCallForTesting?(sessionId, "close")
+        _ = try? await handle.runtime.call("close")
+        await handle.runtime.tearDown(retainDatabase: false)
+    }
+
+    // MARK: - Event handling
+
+    private func consumeRuntimeEvent(sessionId: String, name: String, json: String) {
+        guard !deletedSessions.contains(sessionId),
+              var summary = summaries[sessionId] else { return }
+
+        if name == "view", let payload = Self.decodeViewPayload(json) {
+            var transitionedToIdle = false
+            let wasRunning = summary.status.isRunning
+            var hasEntryChanges = false
+
+            if var handle = openSessions[sessionId] {
+                if let incoming = payload.entries, !incoming.isEmpty {
+                    let projected = DeviceHostEventMapper.projectEntries(incoming)
+                    var byId = Dictionary(uniqueKeysWithValues: handle.entries.map { ($0.id, $0) })
+                    for entry in projected {
+                        if byId[entry.id] != entry {
+                            hasEntryChanges = true
+                        }
+                        byId[entry.id] = entry
+                    }
+                    handle.entries = byId.values.sorted { $0.id < $1.id }
+                }
+                if let rawLive = payload.docs?["pi.live"] {
+                    handle.liveDoc = rawLive
+                }
+                if let rawInbox = payload.docs?["pi.inbox"] {
+                    handle.inboxDoc = DeviceHostEventMapper.projectInboxDoc(rawInbox)
+                }
+                openSessions[sessionId] = handle
+
+                summary.status = Self.status(for: handle.liveDoc)
+                summary.messageCount = Self.countConversationMessages(handle.entries)
+                Self.updateMessagePreviews(entries: handle.entries, into: &summary)
+            } else if let rawLive = payload.docs?["pi.live"] {
+                summary.status = Self.status(for: rawLive)
+            }
+
+            if let usage = DeviceHostEventMapper.extractUsage(from: payload.docs) {
+                summary.tokens = usage.tokens
+                summary.cost = usage.cost
+            }
+            if let agentModel = Self.extractAgentModel(from: payload.docs) {
+                summary.model = agentModel
+            }
+
+            let nowRunning = summary.status.isRunning
+            if hasEntryChanges || nowRunning != wasRunning {
+                summary.lastActivity = Date()
+            }
+            summaries[sessionId] = summary
+
+            if nowRunning != (sessionWasRunning[sessionId] == true) {
+                sessionWasRunning[sessionId] = nowRunning
+                try? persistWorkspaceIndex(workspaceId: summary.workspaceId)
+            } else if wasRunning && !nowRunning {
+                try? persistWorkspaceIndex(workspaceId: summary.workspaceId)
+            }
+            if !nowRunning, !attachedSessions.contains(sessionId) {
+                transitionedToIdle = true
+            }
+
+            eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: name, json: json))
+
+            if transitionedToIdle {
+                Task { [weak self] in
+                    await self?.closeSessionIfIdleAndDetached(sessionId: sessionId)
+                }
+            }
+            return
+        }
+
+        eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: name, json: json))
+    }
+
+    private func applySnapshotMetadata(_ snap: SnapshotPayload, sessionId: String) {
+        guard var summary = summaries[sessionId] else { return }
+        let entries = DeviceHostEventMapper.projectEntries(snap.entries).sorted { $0.id < $1.id }
+        let liveDoc = snap.docs["pi.live"] ?? .object([:])
+        if var handle = openSessions[sessionId] {
+            handle.conversationId = snap.id
+            handle.head = snap.head ?? 0
+            handle.entries = entries
+            handle.liveDoc = liveDoc
+            if let rawInbox = snap.docs["pi.inbox"] {
+                handle.inboxDoc = DeviceHostEventMapper.projectInboxDoc(rawInbox)
+            }
+            openSessions[sessionId] = handle
+        }
+        // Prefer durable `pi.agent` model from SQLite over `sessions.json`.
+        if let agentModel = Self.extractAgentModel(from: snap.docs) {
+            summary.model = agentModel
+        }
+        if let thinking = snap.docs["pi.agent"]?.objectValue?["thinkingLevel"]?.stringValue {
+            summary.thinkingLevel = thinking
+        }
+        if let usage = DeviceHostEventMapper.extractUsage(from: snap.docs) {
+            summary.tokens = usage.tokens
+            summary.cost = usage.cost
+        }
+        summary.status = Self.status(for: liveDoc)
+        summary.messageCount = Self.countConversationMessages(entries)
+        if let latest = Self.lastActivity(entries: entries) {
+            summary.lastActivity = max(summary.lastActivity, latest)
+        }
+        Self.updateMessagePreviews(entries: entries, into: &summary)
+        summaries[sessionId] = summary
+    }
+
+    // MARK: - Workspace session index persistence (atomic, errors propagated)
+
+    private func persistWorkspaceIndex(workspaceId: String) throws {
+        guard let workspace = workspaces[workspaceId] else {
+            throw DeviceRuntimeError.workspaceNotOpen(workspaceId)
+        }
+        let items: [PersistedSessionMetadata] = summaries.values
+            .filter { $0.workspaceId == workspaceId }
+            .sorted { $0.createdAt < $1.createdAt }
+            .map { summary in
+                PersistedSessionMetadata(
+                    id: summary.id,
+                    conversationId: summary.conversationId,
+                    name: summary.name,
+                    model: summary.model,
+                    thinkingLevel: summary.thinkingLevel,
+                    createdAt: summary.createdAt.timeIntervalSince1970,
+                    lastActivity: summary.lastActivity.timeIntervalSince1970,
+                    messageCount: summary.messageCount,
+                    tokens: summary.tokens,
+                    cost: summary.cost,
+                    firstMessage: summary.firstMessage,
+                    lastMessage: summary.lastMessage,
+                    wasRunning: sessionWasRunning[summary.id] == true ? true : nil
+                )
+            }
+        let file = WorkspaceSessionsFile(sessions: items)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(file)
+        try FileManager.default.createDirectory(
+            at: workspace.indexURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: workspace.indexURL, options: .atomic)
+    }
+
+    private static func loadWorkspaceSessions(from url: URL) throws -> WorkspaceSessionsFile {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return WorkspaceSessionsFile()
+        }
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(WorkspaceSessionsFile.self, from: data)
+    }
+
+    // MARK: - Helpers
+
+    private static func storeDirectoryURL(in sessionsDirectoryURL: URL, sessionId: String) -> URL {
+        let safe = DeviceHostStorage.sanitizedFolderName(sessionId)
+        return sessionsDirectoryURL.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
+    }
+
+    private static func storeFileURL(in sessionsDirectoryURL: URL, sessionId: String) -> URL {
+        storeDirectoryURL(in: sessionsDirectoryURL, sessionId: sessionId)
+            .appendingPathComponent("session.sqlite", isDirectory: false)
+            .standardizedFileURL
+    }
+
+    private static func credentialProvider(
+        store: any DeviceProviderCredentialStoring
+    ) -> @Sendable (String) async throws -> String? {
+        { providerId in
+            guard let credential = try await store.credential(for: providerId) else { return nil }
+            let data = try JSONEncoder().encode(credential)
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    private static let logHandler: PiRuntime.LogHandler = { level, message in
+        if level >= 3 {
+            logger.error("\(message, privacy: .private)")
+        } else {
+            logger.debug("\(message, privacy: .private)")
+        }
+    }
+
+    private static func parseModel(_ raw: String?, default fallback: ModelRef) -> ModelRef {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return fallback
+        }
+        guard let slash = raw.firstIndex(of: "/") else {
+            return ModelRef(provider: fallback.provider, modelId: raw)
+        }
+        let provider = String(raw[..<slash])
+        let modelId = String(raw[raw.index(after: slash)...])
+        guard !provider.isEmpty, !modelId.isEmpty else { return fallback }
+        return ModelRef(provider: provider, modelId: modelId)
+    }
+
+    private static func extractAgentModel(from docs: [String: JSONValue]?) -> String? {
+        guard let model = docs?["pi.agent"]?.objectValue?["model"]?.objectValue,
+              let provider = model["provider"]?.stringValue, !provider.isEmpty,
+              let modelId = model["modelId"]?.stringValue, !modelId.isEmpty else {
+            return nil
+        }
+        return "\(provider)/\(modelId)"
+    }
+
+    private static func decodeViewPayload(_ json: String) -> ViewEventPayload? {
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(ViewEventPayload.self, from: data)
+    }
+
+    private static func status(for liveDoc: JSONValue) -> SessionStatus {
+        guard let run = liveDoc.objectValue?["run"], run != .null else { return .ready }
+        return .busy
+    }
+
+    private static func countConversationMessages(_ entries: [ConversationEntryView]) -> Int {
+        var count = 0
+        for entry in entries {
+            guard let role = entry.model?.first?.objectValue?["role"]?.stringValue else { continue }
+            if role == "user" || role == "assistant" {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    private static func updateMessagePreviews(
+        entries: [ConversationEntryView],
+        into summary: inout DeviceRuntimeSessionSummary
+    ) {
+        var first: String?
+        var last: String?
+        for entry in entries {
+            guard let message = entry.model?.first?.objectValue,
+                  let role = message["role"]?.stringValue,
+                  role == "user" || role == "assistant",
+                  let text = Self.text(from: message["content"]), !text.isEmpty else { continue }
+            if role == "user", first == nil { first = text }
+            if role == "assistant" { last = text }
+        }
+        if let first { summary.firstMessage = first }
+        if let last { summary.lastMessage = last }
+    }
+
+    private static func text(from content: JSONValue?) -> String? {
+        switch content {
+        case .string(let text):
+            return text
+        case .array(let blocks):
+            let parts = blocks.compactMap { block -> String? in
+                guard let object = block.objectValue,
+                      object["type"]?.stringValue == "text" else { return nil }
+                return object["text"]?.stringValue
+            }
+            return parts.isEmpty ? nil : parts.joined()
+        default:
+            return nil
+        }
+    }
+
+    private static func lastActivity(entries: [ConversationEntryView]) -> Date? {
+        var newest: Double?
+        for entry in entries {
+            guard let message = entry.model?.first?.objectValue,
+                  let timestamp = message["timestamp"]?.numberValue else { continue }
+            newest = max(newest ?? timestamp, timestamp)
+        }
+        guard let newest else { return nil }
+        return Date(timeIntervalSince1970: newest / 1000)
+    }
+}
+
+private enum DeviceRuntimeError: LocalizedError, Sendable {
+    case workspaceNotOpen(String)
+    case sessionNotFound(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .workspaceNotOpen(let id): "Workspace is not open on this device: \(id)"
+        case .sessionNotFound(let id): "Session not found: \(id)"
+        }
+    }
+}

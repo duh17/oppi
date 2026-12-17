@@ -224,6 +224,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `POST /sessions/{id}/dismiss`: clears the error a session stopped on, which the server keeps
         /// until then. Missing means the app offers no Dismiss.
         var sessionDismiss: CapabilityVersion? = nil
+        /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/types/protocol.ts`).
+        /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
+        var surfaces: ServerSurfacesCapability? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -239,6 +242,32 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// the server does not list it.
         func offers(_ feature: ServerFeature) -> Bool {
             features?[feature.rawValue] ?? feature.isOnByDefault
+        }
+
+        /// Whether the server supports saved Agents (`capabilities.surfaces.agents`; defaults on).
+        var offersAgents: Bool {
+            surfaces?.agents ?? true
+        }
+
+        /// Whether the server exposes server-managed Extensions (`capabilities.surfaces.extensions`; defaults on).
+        var offersExtensions: Bool {
+            surfaces?.extensions ?? true
+        }
+
+        /// Whether the server supports multi-device pairing approvals (`capabilities.surfaces.pairingApprovals`; defaults on).
+        var offersPairingApprovals: Bool {
+            surfaces?.pairingApprovals ?? true
+        }
+
+        /// Whether the server can show Git status (`capabilities.surfaces.git`; defaults on).
+        var offersGit: Bool {
+            surfaces?.git ?? true
+        }
+
+        /// Whether this server serves its Server Settings routes (`capabilities.surfaces.serverSettings`;
+        /// defaults on). Off for the in-process device host, which has none of them.
+        var offersServerSettings: Bool {
+            surfaces?.serverSettings ?? true
         }
 
         /// The server's host can boot a sandbox VM (`host.sandbox`); a server that does not say
@@ -312,6 +341,16 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// A login shell on the server's host a device's folder terminal can reach. Nil from a
         /// server from before it, which has one.
         var shell: Bool? = nil
+    }
+
+    /// `capabilities.surfaces`: structural host surfaces (`ServerSurfacesCapability`).
+    struct ServerSurfacesCapability: Codable, Sendable, Equatable {
+        let version: Int
+        let agents: Bool
+        let extensions: Bool
+        let pairingApprovals: Bool
+        let git: Bool
+        let serverSettings: Bool
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

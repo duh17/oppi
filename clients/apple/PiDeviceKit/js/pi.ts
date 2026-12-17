@@ -1,7 +1,8 @@
-// The device's Pi session: one Harness on SQLite storage, the confined workspace as its environment, and the
-// read/write/edit/ls/find/grep tools. Swift calls `globalThis.PiDevice` with JSON strings and gets promises of JSON strings.
+// The device's Pi session: one Harness on one per-session SQLite store, the confined workspace as its environment,
+// and the read/write/edit/ls/find/grep tools. Swift calls `globalThis.PiDevice` with JSON strings and gets promises
+// of JSON strings.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type Credential, type CredentialStore, createModels } from "@earendil-works/pi-ai/models";
+import { type Credential, type CredentialStore, createModels, type Message } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import {
 	type FauxResponseStep,
@@ -11,13 +12,21 @@ import {
 	fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import {
+	AgentDoc,
+	type AgentChange,
 	type Conversation,
+	type ConversationView,
 	createRegistry,
 	defineExtension,
 	type EntryRecord,
 	Harness,
+	InboxDoc,
+	type InboxState,
+	LiveDoc,
+	type LiveState,
 	section,
 	type SubmissionId,
+	UsageDoc,
 } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
@@ -92,6 +101,178 @@ class HostCredentialStore implements CredentialStore {
 	}
 }
 
+// ── Client projection (mirrors server/src/durable-conversation-view.ts & durable-tool-result-content.ts) ──
+
+type ToolDiagnostic = { readonly severity: "info" | "warn" | "error"; readonly message: string };
+
+const CLIENT_MESSAGE_FIELDS = new Map<string, readonly string[]>([
+	["user", ["role", "content", "timestamp"]],
+	["assistant", ["role", "content", "timestamp", "stopReason", "errorMessage"]],
+	["toolResult", ["role", "content", "timestamp", "toolCallId", "toolName", "isError", "details"]],
+	["system", ["role", "timestamp"]],
+]);
+
+const CLIENT_BLOCK_FIELDS = new Map<string, readonly string[]>([
+	["text", ["type", "text"]],
+	["thinking", ["type", "thinking"]],
+	["toolCall", ["type", "id", "name", "arguments"]],
+	["image", ["type", "data", "mimeType", "attachment"]],
+]);
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: undefined;
+}
+
+function pick(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+	const picked: Record<string, unknown> = {};
+	for (const field of fields) if (source[field] !== undefined) picked[field] = source[field];
+	return picked;
+}
+
+function resolveToolArguments(block: Record<string, unknown>): Record<string, unknown> | undefined {
+	if (block.arguments) return asRecord(block.arguments);
+	if (typeof block.partialJson !== "string") return undefined;
+	try {
+		return asRecord(JSON.parse(block.partialJson));
+	} catch {
+		return undefined;
+	}
+}
+
+function storedDiagnostics(data: unknown): ToolDiagnostic[] | undefined {
+	const listed = (data as { diagnostics?: unknown } | null | undefined)?.diagnostics;
+	if (!Array.isArray(listed) || listed.length === 0) return undefined;
+	const diagnostics: ToolDiagnostic[] = [];
+	for (const raw of listed) {
+		const { severity, message } = (raw ?? {}) as { severity?: unknown; message?: unknown };
+		if (severity !== "info" && severity !== "warn" && severity !== "error") return undefined;
+		if (typeof message !== "string") return undefined;
+		diagnostics.push({ severity, message });
+	}
+	return diagnostics;
+}
+
+function renderedDiagnostics(diagnostics: readonly ToolDiagnostic[]): string {
+	const lines = diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n");
+	return `<harness>\n${lines}\n</harness>`;
+}
+
+function joinText(text: string, note: string): string {
+	if (text === "") return note;
+	return text.endsWith("\n") ? `${text}${note}` : `${text}\n${note}`;
+}
+
+function clientToolResult(message: Message, data: unknown): Message {
+	if (message.role !== "toolResult") return message;
+	const diagnostics = storedDiagnostics(data);
+	if (!diagnostics) return message;
+	const content = message.content;
+	if (!Array.isArray(content) || content.length === 0) return message;
+	const appended = content[content.length - 1];
+	if (appended?.type !== "text" || appended.text !== renderedDiagnostics(diagnostics)) return message;
+	const kept = content.slice(0, -1);
+	const note = diagnostics
+		.filter((diagnostic) => diagnostic.severity !== "info")
+		.map((diagnostic) => diagnostic.message)
+		.join("\n");
+	if (note === "") return { ...message, content: kept };
+	const tail = kept[kept.length - 1];
+	if (tail?.type !== "text") return { ...message, content: [...kept, { type: "text", text: note }] };
+	return { ...message, content: [...kept.slice(0, -1), { ...tail, text: joinText(tail.text, note) }] };
+}
+
+function projectBlock(block: unknown): unknown {
+	const record = asRecord(block);
+	const fields = typeof record?.type === "string" ? CLIENT_BLOCK_FIELDS.get(record.type) : undefined;
+	if (!record || !fields) return block;
+	const view = pick(record, fields);
+	if (record.type !== "toolCall") return view;
+	const args = resolveToolArguments(record);
+	if (args === undefined) delete view.arguments;
+	else view.arguments = args;
+	return view;
+}
+
+function projectMessage(message: Message): Record<string, unknown> {
+	const record = message as unknown as Record<string, unknown>;
+	const fields = typeof record.role === "string" ? CLIENT_MESSAGE_FIELDS.get(record.role) : undefined;
+	if (!fields) return record;
+	const view = pick(record, fields);
+	if (Array.isArray(view.content)) {
+		view.content = view.content.map(projectBlock);
+	}
+	return view;
+}
+
+type ProjectedEntry = {
+	id: number;
+	kind: string;
+	model?: Record<string, unknown>[];
+};
+
+function projectEntry(entry: EntryRecord): ProjectedEntry {
+	const view: ProjectedEntry = { id: entry.id, kind: entry.kind };
+	if (entry.model?.length) {
+		view.model = entry.model.map((message) => projectMessage(clientToolResult(message, entry.data)));
+	}
+	return view;
+}
+
+function projectLiveDoc(raw: unknown): Record<string, unknown> {
+	const live = asRecord(raw) as (LiveState & Record<string, unknown>) | undefined;
+	if (!live) return {};
+	const generation = asRecord(live.generation);
+	if (!generation) return live;
+	const message = asRecord(generation.message);
+	if (!message) return live;
+	return {
+		...live,
+		generation: {
+			...generation,
+			message: projectMessage(message as unknown as Message),
+		},
+	};
+}
+
+function projectInboxDoc(raw: unknown): {
+	steering: Array<{ id: string; message: string; createdAt: number }>;
+	followUp: Array<{ id: string; message: string; createdAt: number }>;
+} {
+	const queue: {
+		steering: Array<{ id: string; message: string; createdAt: number }>;
+		followUp: Array<{ id: string; message: string; createdAt: number }>;
+	} = { steering: [], followUp: [] };
+	const items = (asRecord(raw) as InboxState | undefined)?.items ?? [];
+	for (const item of items) {
+		if (item.mode === "write") continue;
+		const content = item.content;
+		const text =
+			typeof content === "string"
+				? content
+				: Array.isArray(content)
+					? content.map((block) => (block.type === "text" ? block.text : "")).join("")
+					: "";
+		const entry = { id: String(item.id), message: text, createdAt: 0 };
+		if (item.mode === "steer") queue.steering.push(entry);
+		else queue.followUp.push(entry);
+	}
+	return queue;
+}
+
+function projectDocs(rawDocs: Record<string, unknown> | undefined): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	if (!rawDocs) return out;
+	if ("pi.live" in rawDocs) out["pi.live"] = projectLiveDoc(rawDocs["pi.live"]);
+	if ("pi.inbox" in rawDocs) out["pi.inbox"] = projectInboxDoc(rawDocs["pi.inbox"]);
+	if ("pi.agent" in rawDocs && rawDocs["pi.agent"] !== undefined) out["pi.agent"] = rawDocs["pi.agent"];
+	if ("pi.usage" in rawDocs && rawDocs["pi.usage"] !== undefined) out["pi.usage"] = rawDocs["pi.usage"];
+	return out;
+}
+
+// ── Runtime state (one Harness + one root conversation per store) ──
+
 /** A scripted model step for offline runs; `hang` reports `faux-hang` to the host and never answers. */
 type FauxStep =
 	| { type: "text"; text: string }
@@ -101,13 +282,27 @@ type FauxStep =
 /** The store and the workspace folder are the host's (`PiRuntime.Configuration`), not the script's. */
 type OpenConfig = {
 	model: { provider: string; modelId: string };
+	thinkingLevel?: AgentChange["thinkingLevel"];
 	faux?: FauxStep[];
 	baseUrl?: string;
 	partialIntervalMs?: number;
+	/** The workspace's instructions, appended to the system prompt as the server appends them. */
+	workspacePrompt?: string;
 };
 
-type Session = { harness: Harness; root: Conversation; firstPartialAt?: number };
-let session: Session | undefined;
+type Session = {
+	conversation: Conversation;
+	watch: Awaited<ReturnType<Conversation["watch"]>>;
+	firstPartialAt?: number;
+	emittedEntries: Map<number, { raw: EntryRecord; json: string }>;
+	lastDocsJson: Map<string, string>;
+};
+
+let harness: Harness | undefined;
+let openConfig: OpenConfig | undefined;
+let rootSession: Session | undefined;
+// Read on every request, so a change reaches the model on its next one.
+let workspacePrompt: string | undefined;
 
 function fauxStep(step: FauxStep): FauxResponseStep {
 	switch (step.type) {
@@ -123,8 +318,97 @@ function fauxStep(step: FauxStep): FauxResponseStep {
 	}
 }
 
-function current(): Session {
-	if (!session) throw new Error("PiDevice.open has not run");
+function requireHarness(): Harness {
+	if (!harness || !openConfig) throw new Error("PiDevice.open has not run");
+	return harness;
+}
+
+function emitIncrementalView(session: Session, value: ConversationView): void {
+	const changedEntries: ProjectedEntry[] = [];
+	for (const entry of value.entries) {
+		const prev = session.emittedEntries.get(entry.id);
+		if (prev && prev.raw === entry) continue;
+		const projected = projectEntry(entry);
+		const json = JSON.stringify(projected);
+		if (prev && prev.json === json) {
+			session.emittedEntries.set(entry.id, { raw: entry, json });
+			continue;
+		}
+		session.emittedEntries.set(entry.id, { raw: entry, json });
+		changedEntries.push(projected);
+	}
+
+	const projectedDocs = projectDocs(value.docs as Record<string, unknown>);
+	const changedDocs: Record<string, unknown> = {};
+	let hasDocChanges = false;
+	for (const [kind, docValue] of Object.entries(projectedDocs)) {
+		const json = JSON.stringify(docValue);
+		if (session.lastDocsJson.get(kind) === json) continue;
+		session.lastDocsJson.set(kind, json);
+		changedDocs[kind] = docValue;
+		hasDocChanges = true;
+	}
+
+	if (changedEntries.length === 0 && !hasDocChanges) return;
+
+	const payload: Record<string, unknown> = {
+		conversationId: session.conversation.id,
+		before: value.before,
+	};
+	if (changedEntries.length > 0) payload.entries = changedEntries;
+	if (hasDocChanges) payload.docs = changedDocs;
+	__native.emit("view", JSON.stringify(payload));
+}
+
+function seedViewState(session: Session, value: ConversationView): void {
+	for (const entry of value.entries) {
+		const projected = projectEntry(entry);
+		session.emittedEntries.set(entry.id, { raw: entry, json: JSON.stringify(projected) });
+	}
+	const projectedDocs = projectDocs(value.docs as Record<string, unknown>);
+	for (const [kind, docValue] of Object.entries(projectedDocs)) {
+		session.lastDocsJson.set(kind, JSON.stringify(docValue));
+	}
+}
+
+function watchValue(session: Session, value: ConversationView): void {
+	if (session.firstPartialAt === undefined) {
+		const partial = (value.docs as { "pi.live"?: { generation?: { message?: { content?: unknown[] } } } })["pi.live"]
+			?.generation?.message;
+		if (partial?.content?.length) {
+			session.firstPartialAt = performance.now();
+			__native.emit("first-partial", JSON.stringify({ conversationId: session.conversation.id, at: session.firstPartialAt }));
+		}
+	}
+	emitIncrementalView(session, value);
+}
+
+async function ensureRoot(): Promise<Session> {
+	if (rootSession) return rootSession;
+	const active = requireHarness();
+	const agentConfig: { model: OpenConfig["model"]; cwd: string; thinkingLevel?: NonNullable<OpenConfig["thinkingLevel"]> } = {
+		model: openConfig!.model,
+		cwd: __native.fsRoot(),
+	};
+	if (openConfig!.thinkingLevel) {
+		agentConfig.thinkingLevel = openConfig!.thinkingLevel;
+	}
+	const conversation = await active.root(context, { agent: agentConfig });
+	const watch = await conversation.watch(context, { min: 100, max: 200 });
+	const session: Session = {
+		conversation,
+		watch,
+		emittedEntries: new Map(),
+		lastDocsJson: new Map(),
+	};
+	rootSession = session;
+	// Seed dedupe state from the initial watch snapshot without emitting a synthetic "view" event;
+	// callers read initial state via `snapshot()`, and only subsequent watch deltas emit "view".
+	seedViewState(session, watch.value);
+	watch.start(async (call) => {
+		if (call.kind !== "value") return;
+		watchValue(session, call.value);
+	});
 	return session;
 }
 
@@ -134,6 +418,7 @@ const Workspace = defineExtension({
 		section("workspace", (input) =>
 			input.env ? `Your files live in ${input.env.cwd}. Use paths relative to it; nothing outside it exists.` : undefined,
 		),
+		section("workspace-prompt", () => workspacePrompt, { tag: false }),
 	],
 	tools: [
 		createReadTool(),
@@ -159,7 +444,7 @@ function configuredAnthropicProvider(baseUrl: string | undefined) {
 }
 
 async function open(json: string): Promise<string> {
-	if (session) throw new Error("PiDevice is already open");
+	if (harness) throw new Error("PiDevice is already open");
 	const config = JSON.parse(json) as OpenConfig;
 	const models = createModels({
 		credentials: new HostCredentialStore(),
@@ -173,10 +458,9 @@ async function open(json: string): Promise<string> {
 	}
 	const registry = createRegistry();
 	registry.install(Workspace);
-	const workspace = __native.fsRoot();
-	const storage = await SqliteStorage.open(new NativeSqliteDatabase());
-	const harness = await Harness.open(
-		storage,
+	const openedStorage = await SqliteStorage.open(new NativeSqliteDatabase());
+	const opened = await Harness.open(
+		openedStorage,
 		{
 			models,
 			registry,
@@ -189,38 +473,85 @@ async function open(json: string): Promise<string> {
 		},
 		context,
 	);
-	const root = await harness.root(context, { agent: { model: config.model, cwd: workspace } });
-	session = { harness, root };
-	const watch = await root.watch(context);
-	watch.start(async (call) => {
-		if (call.kind !== "value" || !session || session.firstPartialAt !== undefined) return;
-		const partial = (call.value.docs as { "pi.live"?: { generation?: { message?: { content?: unknown[] } } } })[
-			"pi.live"
-		]?.generation?.message;
-		if (partial?.content?.length) {
-			session.firstPartialAt = performance.now();
-			__native.emit("first-partial", JSON.stringify({ at: session.firstPartialAt }));
-		}
-	});
+	harness = opened;
+	openConfig = config;
+	rootSession = undefined;
+	workspacePrompt = config.workspacePrompt || undefined;
 	return "{}";
 }
 
-async function submit(text: string, requestId: string): Promise<string> {
-	const active = current();
-	active.firstPartialAt = undefined;
+/** Replaces the workspace's instructions; an empty text removes them. */
+async function setWorkspacePrompt(text: string): Promise<string> {
+	requireHarness();
+	workspacePrompt = text || undefined;
+	return "{}";
+}
+
+async function snapshot(): Promise<string> {
+	const session = await ensureRoot();
+	const active = requireHarness();
+	const ctx = await session.conversation.context(context);
+	const [live, inbox, agent, usage] = await Promise.all([
+		active.snapshot(LiveDoc, session.conversation.id, context),
+		active.snapshot(InboxDoc, session.conversation.id, context),
+		active.snapshot(AgentDoc, session.conversation.id, context),
+		active.snapshot(UsageDoc, session.conversation.id, context),
+	]);
+	const entries = ctx.entries.map((entry) => {
+		const projected = projectEntry(entry);
+		session.emittedEntries.set(entry.id, { raw: entry, json: JSON.stringify(projected) });
+		return projected;
+	});
+	const docs = {
+		"pi.live": projectLiveDoc(live ?? {}),
+		"pi.inbox": projectInboxDoc(inbox ?? { items: [] }),
+		...(agent !== undefined ? { "pi.agent": agent } : {}),
+		...(usage !== undefined ? { "pi.usage": usage } : {}),
+	};
+	for (const [kind, docValue] of Object.entries(docs)) {
+		session.lastDocsJson.set(kind, JSON.stringify(docValue));
+	}
+	return JSON.stringify({
+		id: session.conversation.id,
+		head: ctx.head?.id ?? 0,
+		entries,
+		docs,
+	});
+}
+
+async function submit(text: string, requestId: string, whenBusy?: string): Promise<string> {
+	const session = await ensureRoot();
+	session.firstPartialAt = undefined;
 	const at = performance.now();
-	const submission = await active.root.submit({ type: "input", content: text, requestId }, context);
+	const mode = whenBusy === "steer" || whenBusy === "followUp" || whenBusy === "reject" ? whenBusy : undefined;
+	const submission = await session.conversation.submit(
+		{ type: "input", content: text, requestId, ...(mode ? { whenBusy: mode } : {}) },
+		context,
+	);
 	return JSON.stringify({ submissionId: String(submission.id), at });
 }
 
+async function abort(): Promise<string> {
+	const session = await ensureRoot();
+	await session.conversation.abort(context, { background: true });
+	return "{}";
+}
+
+async function configure(json: string): Promise<string> {
+	const session = await ensureRoot();
+	const change = JSON.parse(json) as AgentChange;
+	await session.conversation.configure(change, context);
+	return "{}";
+}
+
 async function wait(submissionId: string): Promise<string> {
-	const { harness } = current();
-	const submission = await harness.submission(Number(submissionId) as SubmissionId, context);
+	const session = await ensureRoot();
+	const submission = await requireHarness().submission(Number(submissionId) as SubmissionId, context);
 	if (!submission) throw new Error(`no submission ${submissionId}`);
 	const settled = await submission.wait(context);
 	let error: string | undefined;
 	if (settled.status === "unanswered") {
-		const page = await current().root.entries({ order: "descending" }, 20, undefined, context);
+		const page = await session.conversation.entries({ order: "descending" }, 20, undefined, context);
 		for (const entry of page.items) {
 			const message = entry.model?.find((item) => (item as { errorMessage?: string }).errorMessage) as
 				| { errorMessage?: string }
@@ -255,9 +586,10 @@ function entryText(entry: EntryRecord): string {
 
 /** The root transcript, oldest first, as `{ kind, text, isError? }`. */
 async function transcript(): Promise<string> {
-	const page = await current().root.entries({ order: "ascending" }, 1000, undefined, context);
+	const session = await ensureRoot();
+	const ctx = await session.conversation.context(context);
 	return JSON.stringify(
-		page.items.map((entry) => ({
+		ctx.entries.map((entry) => ({
 			kind: entry.kind,
 			text: entryText(entry),
 			isError: entry.model?.some((message) => (message as { isError?: boolean }).isError === true) || undefined,
@@ -266,14 +598,21 @@ async function transcript(): Promise<string> {
 }
 
 async function resume(): Promise<string> {
-	current().harness.resume();
+	await ensureRoot();
+	requireHarness().resume();
 	return "{}";
 }
 
 async function close(): Promise<string> {
-	const { harness } = current();
-	session = undefined;
-	await harness.close(context);
+	const active = requireHarness();
+	if (rootSession) {
+		rootSession.watch.stop();
+		rootSession = undefined;
+	}
+	harness = undefined;
+	openConfig = undefined;
+	workspacePrompt = undefined;
+	await active.close(context);
 	return "{}";
 }
 
@@ -286,4 +625,16 @@ async function anthropicModels(): Promise<string> {
 
 // Internal test API only; not part of PiDevice and not reachable through agent tools.
 (globalThis as Record<string, unknown>).__PiDeviceInternal = { SqliteDatabase: NativeSqliteDatabase };
-globalThis.PiDevice = { open, submit, wait, transcript, resume, close, anthropicModels };
+globalThis.PiDevice = {
+	open,
+	snapshot,
+	submit,
+	abort,
+	configure,
+	setWorkspacePrompt,
+	wait,
+	transcript,
+	resume,
+	close,
+	anthropicModels,
+};

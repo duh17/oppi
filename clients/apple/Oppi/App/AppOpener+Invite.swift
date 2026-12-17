@@ -153,7 +153,7 @@ extension AppOpener {
             guard invitePairingGate.shouldRun(attempt) else { return }
             activeConnection.sessionStore.markSyncFailed()
 #if DEBUG
-            if isE2EInviteLaunch, !serverStore.servers.isEmpty {
+            if isE2EInviteLaunch, serverStore.pairedRemoteServerCount > 0 {
                 navigation.app.showOnboarding = false
                 navigation.app.launchPhase = .ready
                 return
@@ -161,7 +161,7 @@ extension AppOpener {
 #endif
             if AppLaunchPairingPolicy.route(
                 loadState: serverStore.loadState,
-                pairedServerCount: serverStore.servers.count,
+                pairedServerCount: serverStore.pairedRemoteServerCount,
                 localModeChosen: navigation.app.localModeChosen
             ).showsNoServerContent {
                 navigation.app.showOnboarding = true

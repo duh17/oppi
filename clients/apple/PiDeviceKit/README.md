@@ -1,15 +1,30 @@
 # PiDeviceKit
 
-Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-durable`, `@earendil-works/pi-ai`, and `@earendil-works/pi-schema` (pinned to `server/package-lock.json` at `1.10.0`) inside JavaScriptCore on one serial queue, with no Node, no WebView, and no app linkage yet.
+Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-durable`, `@earendil-works/pi-ai`, and `@earendil-works/pi-schema` (pinned to `server/package-lock.json` at `1.10.0`) inside JavaScriptCore on one serial queue, with no Node and no WebView.
 
 ## Layout
 
 - `Sources/PiDeviceKit/PiRuntime.swift` — `JSContext` host bridge (`fetch` over `URLSession`, timers, `crypto.getRandomValues`, SQLite, confined filesystem)
 - `Sources/PiDeviceKit/NativeSQLite.swift` — system `libsqlite3` adapter (WAL mode, statement cache)
 - `Sources/PiDeviceKit/ConfinedFileSystem.swift` — workspace-confined file operations (blocks `..`, outside absolute paths, and escaping/dangling symlinks)
+- `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled Anthropic model catalog (`Resources/anthropic-models.json`)
 - `Sources/PiDeviceKit/Resources/pi-device.js` — checked-in esbuild bundle (`bundle.lock` pins versions and SHA-256)
+- `Sources/PiDeviceKit/Resources/anthropic-models.json` — pinned Anthropic model catalog emitted from `@earendil-works/pi-ai`
 - `js/` — TypeScript runtime shims (`runtime.ts`), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), and Pi session entrypoint (`pi.ts`)
-- `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js` and `bundle.lock` from `server/node_modules`
+- `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js`, `Resources/anthropic-models.json`, and `bundle.lock` from `server/node_modules`
+
+## Host API
+
+Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string arguments; every method returns a promise of a JSON string. Events reach `PiRuntime.Configuration`'s `onEvent` as `(name, json)`.
+
+- `open(configJson)` — opens the per-session SQLite store and Harness.
+- `snapshot()` — ensures the root conversation and watch, returning `{ id, head, entries, docs }` with projected entries and `pi.live`/`pi.inbox`/`pi.agent`/`pi.usage` documents.
+- `submit(text, requestId, whenBusy?)` / `wait(submissionId)` — prompt and wait on the session.
+- `abort()` — aborts the session's active turn (including background tasks).
+- `configure(changeJson)` — updates the session's durable `AgentDoc` (model, thinking level).
+- `resume()` — attaches the root watch and resumes unfinished durable tasks after a kill/reopen.
+- `close()` — stops the watch and cleanly closes the Harness.
+- Events: `view` carries incremental `{ conversationId, entries?, docs? }` updates on every pi-durable conversation watch revision (only newly added/changed entries and changed docs); `first-partial` marks the first streamed partial.
 
 ## Commands
 
@@ -67,12 +82,12 @@ export PIDEVICE_ANTHROPIC_API_KEY
 swift test --filter liveAnthropicTurnWritesIndexHTML
 ```
 
-On iOS Simulator (`xcodebuild`/`simctl` forwards environment variables prefixed with `SIMCTL_CHILD_` into the simulator test process):
+On iOS Simulator (`xcodebuild test` forwards environment variables prefixed with `TEST_RUNNER_` into the test process, prefix stripped; it does not forward `SIMCTL_CHILD_` ones):
 
 ```bash
 cd clients/apple/PiDeviceKit
-read -s PIDEVICE_ANTHROPIC_API_KEY
-export SIMCTL_CHILD_PIDEVICE_ANTHROPIC_API_KEY="$PIDEVICE_ANTHROPIC_API_KEY"
+read -s TEST_RUNNER_PIDEVICE_ANTHROPIC_API_KEY
+export TEST_RUNNER_PIDEVICE_ANTHROPIC_API_KEY
 xcodebuild test \
   -scheme PiDeviceKit \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \

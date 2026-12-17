@@ -9,9 +9,154 @@ import Security
 /// Reads fail closed through `PairedServerKeychain`: only `errSecItemNotFound`
 /// means a server is absent.
 enum KeychainService {
+    /// Namespace and protection policy for a family of generic-password Keychain items.
+    struct GenericPasswordScope {
+        let service: String
+        /// Nil stores items in the app's own default access group rather than a shared group.
+        let accessGroup: String?
+        let accessibility: CFString
+    }
+
+    /// Non-secret metadata read from `kSecReturnAttributes` (never requests `kSecValueData`).
+    struct GenericPasswordMetadataRecord: Sendable, Equatable {
+        let account: String
+        let generic: Data?
+    }
+
     private static let service = SharedConstants.keychainService
     private static let accessGroup = SharedConstants.keychainAccessGroup
     private static let serverAccountPrefix = SharedConstants.serverAccountPrefix
+    private static var pairedServerScope: GenericPasswordScope {
+        GenericPasswordScope(
+            service: SharedConstants.keychainService,
+            accessGroup: SharedConstants.keychainAccessGroup,
+            accessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        )
+    }
+
+    // MARK: - Generic Password Helpers
+
+    /// Update a generic-password item in place, adding it only when absent.
+    ///
+    /// Never uses delete-before-add so concurrent readers never observe a missing
+    /// window and a failed add cannot lose an existing secret.
+    static func upsertGenericPassword(
+        _ data: Data,
+        account: String,
+        genericMetadata: Data? = nil,
+        in scope: GenericPasswordScope
+    ) throws {
+        let query = genericPasswordQuery(account: account, in: scope)
+        var updateAttributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: scope.accessibility,
+        ]
+        if let genericMetadata {
+            updateAttributes[kSecAttrGeneric as String] = genericMetadata
+        }
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+        if updateStatus != errSecItemNotFound {
+            throw KeychainError.saveFailed(updateStatus)
+        }
+
+        var addQuery = query
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = scope.accessibility
+        if let genericMetadata {
+            addQuery[kSecAttrGeneric as String] = genericMetadata
+        }
+
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw KeychainError.saveFailed(addStatus)
+        }
+    }
+
+    /// Read one generic-password item's payload. Fails closed: only `errSecItemNotFound`
+    /// returns `nil`; any other non-success status throws `KeychainError.readFailed`.
+    static func readGenericPassword(
+        account: String,
+        in scope: GenericPasswordScope
+    ) throws -> Data? {
+        var query = genericPasswordQuery(account: account, in: scope)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess else {
+            throw KeychainError.readFailed(status)
+        }
+        guard let data = result as? Data else {
+            throw KeychainError.readFailed(errSecDecode)
+        }
+        return data
+    }
+
+    /// List account names and `kSecAttrGeneric` metadata for all items in `scope`.
+    /// Never sets `kSecReturnData`, so secret payloads never leave the Keychain.
+    static func listGenericPasswordMetadata(
+        in scope: GenericPasswordScope
+    ) throws -> [GenericPasswordMetadataRecord] {
+        var query = genericPasswordBaseQuery(in: scope)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return []
+        }
+        guard status == errSecSuccess else {
+            throw KeychainError.readFailed(status)
+        }
+        guard let items = result as? [[String: Any]] else {
+            throw KeychainError.readFailed(errSecDecode)
+        }
+        return items.compactMap { item in
+            guard let account = item[kSecAttrAccount as String] as? String else { return nil }
+            let generic = item[kSecAttrGeneric as String] as? Data
+            return GenericPasswordMetadataRecord(account: account, generic: generic)
+        }
+    }
+
+    /// Delete one generic-password item. Deleting a missing item succeeds.
+    static func deleteGenericPassword(
+        account: String,
+        in scope: GenericPasswordScope
+    ) throws {
+        let status = SecItemDelete(genericPasswordQuery(account: account, in: scope) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError.deleteFailed(status)
+        }
+    }
+
+    private static func genericPasswordBaseQuery(in scope: GenericPasswordScope) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: scope.service,
+            kSecAttrSynchronizable as String: false,
+        ]
+        if let accessGroup = scope.accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        return query
+    }
+
+    private static func genericPasswordQuery(
+        account: String,
+        in scope: GenericPasswordScope
+    ) -> [String: Any] {
+        var query = genericPasswordBaseQuery(in: scope)
+        query[kSecAttrAccount as String] = account
+        return query
+    }
 
     // MARK: - Save / Delete
 
@@ -68,28 +213,7 @@ enum KeychainService {
         }
 
         let data = try JSONEncoder().encode(toWrite)
-        let updateAttributes: [String: Any] = [
-            kSecValueData as String: data,
-        ]
-        let updateStatus = SecItemUpdate(
-            sharedQuery(account: account) as CFDictionary,
-            updateAttributes as CFDictionary
-        )
-        if updateStatus == errSecSuccess {
-            return
-        }
-        if updateStatus != errSecItemNotFound {
-            throw KeychainError.saveFailed(updateStatus)
-        }
-
-        var addQuery = sharedQuery(account: account)
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw KeychainError.saveFailed(status)
-        }
+        try upsertGenericPassword(data, account: account, in: pairedServerScope)
     }
 
     /// Delete a paired server from Keychain (shared group).
@@ -150,23 +274,21 @@ enum KeychainService {
     }
 
     private static func sharedQuery(account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccessGroup as String: accessGroup,
-            kSecAttrAccount as String: account,
-        ]
+        genericPasswordQuery(account: account, in: pairedServerScope)
     }
 }
 
-enum KeychainError: LocalizedError, Equatable {
+enum KeychainError: LocalizedError, Equatable, Sendable {
     case saveFailed(OSStatus)
+    case readFailed(OSStatus)
     case deleteFailed(OSStatus)
 
     var errorDescription: String? {
         switch self {
         case .saveFailed(let status):
             return "Keychain save failed: \(status)"
+        case .readFailed(let status):
+            return "Keychain read failed: \(status)"
         case .deleteFailed(let status):
             return "Keychain delete failed: \(status)"
         }

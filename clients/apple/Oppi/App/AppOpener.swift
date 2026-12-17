@@ -1386,10 +1386,11 @@ final class AppOpener {
             toast("Server not found for this workspace link")
             return nil
         }
-        if serverStore.servers.count == 1, let server = serverStore.servers.first {
+        let remoteServers = serverStore.pairedRemoteServers
+        if remoteServers.count == 1, let server = remoteServers.first {
             return server
         }
-        if serverStore.servers.isEmpty {
+        if remoteServers.isEmpty {
             toast("Pair a server before opening workspace links")
         } else {
             toast("Workspace link needs a server fingerprint")

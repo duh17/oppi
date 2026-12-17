@@ -295,7 +295,9 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let items = WorkspaceSidebarPlaces.items(
             plugins: plugins,
             places: connection?.serverCapabilities?.pluginPlaces ?? [],
-            layout: defaults.placesLayout
+            layout: defaults.placesLayout,
+            offersAgents: connection?.offersAgents ?? true,
+            offersExtensions: connection?.offersExtensions ?? true
         ) { connection?.offers($0) ?? true }
         for item in items {
             model.places[item.place] = PlaceRow(item: item, isSelected: item.place == currentPlace)

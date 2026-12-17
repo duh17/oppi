@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-// Builds PiDeviceKit's JavaScript bundle: pi-durable, pi-ai (Anthropic and faux providers) and pi-schema at the
-// versions server/package-lock.json pins, plus the device runtime in ../js, as one classic script for JavaScriptCore.
+// Builds PiDeviceKit's JavaScript bundle and Anthropic model catalog JSON: pi-durable, pi-ai (Anthropic and faux
+// providers) and pi-schema at the versions server/package-lock.json pins, plus the device runtime in ../js, as one
+// classic script for JavaScriptCore.
 //
-//   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js
-//                                                                  and ../bundle.lock (versions, sizes, SHA-256)
+//   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js,
+//                                                                  anthropic-models.json, and ../bundle.lock
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check  rebuild in memory; exit 1 when the checked-in
-//                                                                  bundle or its lock differs
+//                                                                  bundle, catalog, or lock differs
 //
 // Run `node server/scripts/ensure-installed-deps.mjs` first: the bundle comes from server/node_modules.
 import { createHash } from "node:crypto";
@@ -18,6 +19,7 @@ const repoRoot = join(packageDir, "..", "..", "..");
 const serverModules = join(repoRoot, "server", "node_modules");
 const resourcesDir = join(packageDir, "Sources", "PiDeviceKit", "Resources");
 const bundlePath = join(resourcesDir, "pi-device.js");
+const catalogPath = join(resourcesDir, "anthropic-models.json");
 const lockPath = join(packageDir, "bundle.lock");
 
 // Packages whose code lands in the bundle; each must match server/package-lock.json.
@@ -52,9 +54,25 @@ for (const name of pinned) {
 }
 
 const esbuild = (await import(join(serverModules, "esbuild", "lib", "main.js"))) as typeof import("esbuild");
+const piAi = (await import(join(serverModules, "@earendil-works", "pi-ai", "dist", "index.js"))) as {
+	getSupportedThinkingLevels: (model: unknown) => string[];
+};
+const piAiAnthropic = (await import(
+	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "anthropic.js")
+)) as {
+	anthropicProvider: () => {
+		getModels: () => Array<{
+			id: string;
+			name: string;
+			provider: string;
+			contextWindow?: number;
+		}>;
+	};
+};
 
 async function build(minify: boolean): Promise<string> {
 	const result = await esbuild.build({
+		absWorkingDir: repoRoot,
 		entryPoints: [join(packageDir, "js", "entry.ts")],
 		bundle: true,
 		write: false,
@@ -76,14 +94,36 @@ async function build(minify: boolean): Promise<string> {
 	return result.outputFiles[0]?.text ?? fail("esbuild produced no output");
 }
 
+function buildCatalog(): string {
+	const models = piAiAnthropic
+		.anthropicProvider()
+		.getModels()
+		.map((model) => {
+			const thinkingLevels = piAi.getSupportedThinkingLevels(model);
+			return {
+				id: model.id,
+				name: model.name,
+				provider: model.provider,
+				contextWindow: model.contextWindow ?? 200_000,
+				...(thinkingLevels.length > 0 ? { thinkingLevels } : {}),
+			};
+		})
+		.sort((a, b) => a.id.localeCompare(b.id));
+	return `${JSON.stringify({ models }, null, "\t")}\n`;
+}
+
 const raw = await build(false);
 const minified = await build(true);
+const catalog = buildCatalog();
 const sha256 = createHash("sha256").update(minified).digest("hex");
+const catalogSha256 = createHash("sha256").update(catalog).digest("hex");
 const lock = `${JSON.stringify(
 	{
 		sha256,
 		bytes: Buffer.byteLength(minified),
 		unminifiedBytes: Buffer.byteLength(raw),
+		catalogSha256,
+		catalogBytes: Buffer.byteLength(catalog),
 		esbuild: esbuild.version,
 		versions,
 	},
@@ -93,13 +133,15 @@ const lock = `${JSON.stringify(
 
 if (process.argv.includes("--check")) {
 	const current = existsSync(bundlePath) ? readFileSync(bundlePath, "utf8") : "";
+	const currentCatalog = existsSync(catalogPath) ? readFileSync(catalogPath, "utf8") : "";
 	const currentLock = existsSync(lockPath) ? readFileSync(lockPath, "utf8") : "";
-	if (current !== minified || currentLock !== lock) {
-		fail("the checked-in bundle is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts");
+	if (current !== minified || currentCatalog !== catalog || currentLock !== lock) {
+		fail("the checked-in bundle or model catalog is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts");
 	}
 	process.stdout.write(`bundle up to date: sha256 ${sha256}\n`);
 } else {
 	writeFileSync(bundlePath, minified);
+	writeFileSync(catalogPath, catalog);
 	writeFileSync(lockPath, lock);
 	process.stdout.write(lock);
 }

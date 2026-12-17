@@ -633,6 +633,14 @@ describe("identity module", () => {
           piFileEditing: { version: number; maxBytes: number };
           sessionDismiss: { version: number };
           agentCapabilities: { version: number };
+          surfaces: {
+            version: number;
+            agents: boolean;
+            extensions: boolean;
+            pairingApprovals: boolean;
+            git: boolean;
+            serverSettings: boolean;
+          };
         };
       };
       expect(body.uploadProtocol).toEqual(expected);
@@ -653,6 +661,14 @@ describe("identity module", () => {
       });
       // v3: Agents carry `sessionDefaults.fallbackModels`, which Edit Agent shows from this version.
       expect(body.capabilities.agentCapabilities).toEqual({ version: 3 });
+      expect(body.capabilities.surfaces).toEqual({
+        version: 1,
+        agents: true,
+        extensions: true,
+        pairingApprovals: true,
+        git: true,
+        serverSettings: true,
+      });
     },
   );
 

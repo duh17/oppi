@@ -208,19 +208,22 @@ final class OppiApp {
         FeatureEducationTips.configure()
         LocalHTTPCache.disableDiskCacheAndPurgeLeftovers()
         FileBrowserViewOptionsStore.removeRetiredKeys()
+        let deviceHostServer = PlatformCapabilities.onDeviceHost ? DeviceHostIdentity.pairedServer() : nil
+        let deviceHostTransport = PlatformCapabilities.onDeviceHost ? DeviceHostTransport.makeAppDefault() : nil
         let serverStore: ServerStore
         #if DEBUG
         if LocalServerSocketPath.debugDataDirOverride() != nil {
-            serverStore = ServerStore(inMemoryOnlyForLocalQA: true)
+            serverStore = ServerStore(inMemoryOnlyForLocalQA: true, builtInServer: deviceHostServer)
         } else {
-            serverStore = ServerStore()
+            serverStore = ServerStore(builtInServer: deviceHostServer)
         }
         #else
-        serverStore = ServerStore()
+        serverStore = ServerStore(builtInServer: deviceHostServer)
         #endif
         let coordinator = ConnectionCoordinator(
             serverStore: serverStore,
-            seenStorage: SessionSeenLedgerStorage(defaults: .standard)
+            seenStorage: SessionSeenLedgerStorage(defaults: .standard),
+            deviceHostTransport: deviceHostTransport
         )
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
@@ -488,7 +491,7 @@ final class OppiApp {
             Task { await coordinator.handleTailnetRouteChange() }
         }
         TailnetNodeController.shared.startAtLaunchIfNeeded(
-            pairedHosts: coordinator.serverStore.servers.map(\.host)
+            pairedHosts: coordinator.serverStore.pairedRemoteServers.map(\.host)
         )
         // Navigation gates know sessions only by id; their workspace and
         // Incognito state come from the loaded stores.
@@ -525,7 +528,7 @@ final class OppiApp {
                 // replaying a consumed pairing token.
                 let inviteCredentials = ServerCredentials.decodeInviteURL(e2eURL)
                 var removed = 0
-                for server in serverStore.servers {
+                for server in serverStore.pairedRemoteServers {
                     let preserve = inviteCredentials.map {
                         E2EAppAuthBootstrap.shouldPreserveServer(server, matching: $0)
                     } ?? false
@@ -966,13 +969,35 @@ final class OppiApp {
 
         // 1. Load credentials — prefer the last active server, then the first
         navigation.app.localModeChosen = AppPreferences.LocalMode.isChosen()
+        let lastActiveId = AppPreferences.LastActiveServer.id()
+        let builtInId = serverStore.builtInServer?.id
+        let wantsBuiltIn: Bool
+        #if DEBUG
+        let launchIntoDeviceHost = UserDefaults.standard.bool(forKey: "oppi.deviceHostLaunch")
+        wantsBuiltIn = builtInId != nil && (launchIntoDeviceHost || lastActiveId == builtInId)
+        #else
+        wantsBuiltIn = builtInId != nil && lastActiveId == builtInId
+        #endif
+        let effectiveServerCount: Int
+        if serverStore.pairedRemoteServerCount > 0 {
+            effectiveServerCount = serverStore.servers.count
+        } else if wantsBuiltIn {
+            effectiveServerCount = serverStore.servers.count
+        } else {
+            effectiveServerCount = 0
+        }
         let route = AppLaunchPairingPolicy.route(
             loadState: serverStore.loadState,
-            pairedServerCount: serverStore.servers.count,
+            pairedServerCount: effectiveServerCount,
             localModeChosen: navigation.app.localModeChosen
         )
+        #if DEBUG
+        let preferredLaunchId = (launchIntoDeviceHost ? builtInId : nil) ?? lastActiveId
+        #else
+        let preferredLaunchId = lastActiveId
+        #endif
         let targetServer = AppLaunchPairingPolicy.launchServer(
-            lastActiveId: AppPreferences.LastActiveServer.id(),
+            lastActiveId: preferredLaunchId,
             servers: serverStore.servers
         )
 

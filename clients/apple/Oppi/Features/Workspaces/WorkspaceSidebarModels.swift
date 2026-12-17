@@ -126,9 +126,20 @@ enum WorkspaceSidebarPlaces {
         plugins: [PluginScreenSidebarEntry],
         places: [PluginScreenSidebarEntry],
         layout: WorkspaceSidebarLayout,
+        offersAgents: Bool = true,
+        offersExtensions: Bool = true,
         offers: (ServerFeature) -> Bool
     ) -> [WorkspaceSidebarPlace] {
-        arranged(offered(plugins: plugins, places: places, offers: offers), by: layout)
+        arranged(
+            offered(
+                plugins: plugins,
+                places: places,
+                offersAgents: offersAgents,
+                offersExtensions: offersExtensions,
+                offers: offers
+            ),
+            by: layout
+        )
     }
 
     /// The places a server offers, in their default order (`order`): the built-in ones this
@@ -140,10 +151,14 @@ enum WorkspaceSidebarPlaces {
     static func offered(
         plugins: [PluginScreenSidebarEntry],
         places: [PluginScreenSidebarEntry],
+        offersAgents: Bool = true,
+        offersExtensions: Bool = true,
         offers: (ServerFeature) -> Bool
     ) -> [WorkspaceSidebarPlace] {
         func isOffered(_ place: NavigationPlace) -> Bool {
             guard case .utility(let utility) = place else { return true }
+            if utility == .agents { return offersAgents }
+            if utility == .extensions { return offersExtensions }
             if let name = utility.appPlace { return places.contains { $0.place == name } }
             return utility.serverFeature.map(offers) ?? true
         }

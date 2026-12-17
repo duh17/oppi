@@ -21,7 +21,11 @@ import { serverFeatures } from "../server-features.js";
 import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { checkPushRegistration } from "../push/registration.js";
-import type { PushRegistrationRequest, WorkspaceFileEditingCapability } from "../types.js";
+import type {
+  PushRegistrationRequest,
+  ServerSurfacesCapability,
+  WorkspaceFileEditingCapability,
+} from "../types.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import {
   aggregateDailyDetail,
@@ -634,6 +638,16 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
                 shell: hostShell,
               } satisfies HostCapabilities)
             : undefined,
+        // Structural host surfaces: every real Oppi server serves all of them; an in-process
+        // device host sets the server-only ones to false so the app hides them generically.
+        surfaces: {
+          version: 1,
+          agents: true,
+          extensions: true,
+          pairingApprovals: true,
+          git: true,
+          serverSettings: true,
+        } satisfies ServerSurfacesCapability,
       },
       // Each voice feature's backend state, for About This Server → Voice.
       voiceBackends,
