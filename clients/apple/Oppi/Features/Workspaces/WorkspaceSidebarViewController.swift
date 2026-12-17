@@ -777,20 +777,24 @@ final class SidebarRowElement: UIButton {
     /// nothing beside. One menu and one set of actions serve every row a cell
     /// is reused for, and both run the same `PaneMenuItem.run`.
     var paneItems: (@MainActor () -> [PaneMenuItem])?
+    private var rowActions: [UIAccessibilityCustomAction] = []
 
     override var isHighlighted: Bool {
         didSet { if isHighlighted != oldValue { onHighlightChange?() } }
+    }
+
+    /// The row's own actions (a plugin page item's Stop) and then its pane items. One getter
+    /// serves both: with UIKit's accessibility bundles loaded (VoiceOver), an
+    /// `accessibilityCustomActionsBlock` would hide the actions a row assigns.
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { rowActions + PaneOpenMenu.accessibilityActions(of: paneItems?() ?? []) }
+        set { rowActions = newValue ?? [] }
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addAction(UIAction { [weak self] _ in self?.onActivate?() }, for: .touchUpInside)
         PaneOpenContextMenu.install(on: self) { [weak self] in self?.paneItems?() ?? [] }
-        accessibilityCustomActionsBlock = { [weak self] in
-            MainActor.assumeIsolated {
-                self.map { PaneOpenMenu.accessibilityActions(of: $0.paneItems?() ?? []) } ?? []
-            }
-        }
     }
 
     @available(*, unavailable)
