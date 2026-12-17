@@ -1,6 +1,6 @@
 import { calculateCost, type KnownProvider, type Usage } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { splitCanonicalModelId } from "./model-resolution.js";
+import { splitCanonicalModelId } from "./canonical-model-id.js";
 import type { PiMessageUsage } from "./pi-events.js";
 import { asRecord } from "./json-shape.js";
 

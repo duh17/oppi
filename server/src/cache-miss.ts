@@ -8,6 +8,14 @@
  * same history.
  */
 
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  CompactionEntry,
+  ResetEntry,
+  type Conversation,
+  type EntryRecord,
+} from "@earendil-works/pi-durable";
+
 /** Anthropic's default prompt-cache TTL, matching Pi's transcript notice. */
 export const CACHE_MISS_TTL_MS = 5 * 60 * 1000;
 const CACHE_MISS_NOISE_FLOOR_TOKENS = 1024;
@@ -274,6 +282,48 @@ export function replayCacheMissHistory(
     if (notice && shouldShowAnswerNotice(message)) notices.push({ index, notice });
   });
   return notices;
+}
+
+/**
+ * Every entry of `conversation`, oldest first, including entries before the active head: the
+ * history `durableCacheMissHistory` reads. No Node imports, so the device bundle runs it too.
+ */
+export async function readDurableHistoryEntries(
+  conversation: Pick<Conversation, "entries">,
+): Promise<EntryRecord[]> {
+  const records: EntryRecord[] = [];
+  let cursor;
+  do {
+    const page = await conversation.entries({}, 500, cursor, BACKGROUND_CONTEXT);
+    records.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return records.reverse();
+}
+
+/**
+ * Entries (oldest first) as `replayCacheMissHistory` reads them: each model message is a
+ * saved message, a compaction or reset is the reset. `owners[i]` is the entry id behind
+ * `history[i]`.
+ */
+export function durableCacheMissHistory(entries: readonly EntryRecord[]): {
+  history: Array<{ type: "message"; message: unknown } | { type: "compaction" }>;
+  owners: number[];
+} {
+  const history: Array<{ type: "message"; message: unknown } | { type: "compaction" }> = [];
+  const owners: number[] = [];
+  for (const entry of entries) {
+    if (CompactionEntry.is(entry) || ResetEntry.is(entry)) {
+      history.push({ type: "compaction" });
+      owners.push(entry.id);
+      continue;
+    }
+    for (const message of entry.model ?? []) {
+      history.push({ type: "message", message });
+      owners.push(entry.id);
+    }
+  }
+  return { history, owners };
 }
 
 /** Full-history cache re-billing, reset at intentional structural context changes. */

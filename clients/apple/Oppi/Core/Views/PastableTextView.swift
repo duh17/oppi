@@ -108,6 +108,9 @@ extension PastableUITextView {
 
 class PastableUITextView: UITextView {
     var onPasteImages: (([UIImage]) -> Void)?
+    /// Whether pasted images go to `onPasteImages`. Off where the composer takes no
+    /// attachments: Paste then offers and inserts text only.
+    var acceptsImagePaste = true
     var onCommandEnter: (() -> Void)?
     var onAlternateEnter: (() -> Void)?
     var onKeyboardRestoreRequest: (() -> Void)?
@@ -505,7 +508,7 @@ class PastableUITextView: UITextView {
 
         // Selection gestures invoke canPerformAction frequently.
         // Cache by pasteboard changeCount to avoid repeated expensive probes.
-        return pasteboardHasImages()
+        return acceptsImagePaste && pasteboardHasImages()
     }
 
     private func pasteboardHasImages() -> Bool {
@@ -522,7 +525,7 @@ class PastableUITextView: UITextView {
         let pb = UIPasteboard.general
 
         // Check for images first
-        if pb.hasImages, let images = pb.images, !images.isEmpty {
+        if acceptsImagePaste, pb.hasImages, let images = pb.images, !images.isEmpty {
             onPasteImages?(images)
             // If clipboard also has text, paste that too
             if pb.hasStrings {

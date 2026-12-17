@@ -1,8 +1,8 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ConversationId, Harness, ToolExecutionApi } from "@earendil-works/pi-durable";
-import { OppiAgentDoc } from "./durable-agent.js";
-import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp.js";
+import { OppiAgentDoc } from "./durable-agent-doc.js";
+import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp-extension.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   oppiHost,

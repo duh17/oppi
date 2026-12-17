@@ -17,6 +17,17 @@ extension ChatViewController {
         }
     }
 
+    /// Whether a drop carrying `payload` lands on this chat: an entry it can
+    /// reference, a session row, or (nil) an item from outside the app, which
+    /// becomes an upload and needs a server that takes them.
+    func takesDrop(_ payload: PaneDragPayload.Content?) -> Bool {
+        switch payload {
+        case .entry(let entry)?: canReference(entry)
+        case .chat?, .pane?: true
+        case nil: connection.uploadsAvailable
+        }
+    }
+
     /// The composer's frame in `view`'s coordinates, while it shows.
     func composerDropArea(in view: UIView) -> CGRect? {
         let bar = composer.bar

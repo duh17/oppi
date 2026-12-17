@@ -21,7 +21,7 @@ import { Storage } from "../src/storage.js";
 import { SessionManager } from "../src/sessions.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import { DurableHarness, DurableRuntime, SessionHost } from "../src/durable-harness.js";
-import { OppiAgentDoc } from "../src/durable-agent.js";
+import { OppiAgentDoc } from "../src/durable-agent-doc.js";
 import { SessionTraceService } from "../src/session-trace-service.js";
 import { SessionStopCoordinator } from "../src/session-stop.js";
 import type { ChatAttachmentRef, Session } from "../src/types.js";

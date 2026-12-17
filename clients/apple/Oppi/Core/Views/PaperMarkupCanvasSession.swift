@@ -511,8 +511,28 @@ extension UIViewController {
 }
 
 final class ComposerCanvasDestinationAnchorController: UIViewController {
+    private var storedSessionId: String?
     private var storedDestination: ComposerCanvasDestination?
     private var storedReviewCommentRouter: ReviewCommentSelectionRouter?
+
+    private var effectiveSessionId: String? {
+        storedSessionId ?? storedDestination?.sessionId
+    }
+
+    /// Owning chat session id for review-comment routing even when `destination`
+    /// is nil (for example, on a host without uploads).
+    var sessionId: String? {
+        get { effectiveSessionId }
+        set {
+            let previousSessionId = effectiveSessionId
+            storedSessionId = newValue
+            let nextSessionId = effectiveSessionId
+            if previousSessionId != nextSessionId {
+                unregisterReviewCommentRouter(sessionId: previousSessionId)
+                publishReviewCommentRouter()
+            }
+        }
+    }
 
     var destination: ComposerCanvasDestination? {
         get { storedDestination }
@@ -527,11 +547,14 @@ final class ComposerCanvasDestinationAnchorController: UIViewController {
                 return
             }
             if storedDestination !== newValue {
+                let previousSessionId = effectiveSessionId
                 if let oldValue = storedDestination {
                     ComposerCanvasActiveDestination.pop(oldValue)
-                    unregisterReviewCommentRouter(sessionId: oldValue.sessionId)
                 }
                 storedDestination = newValue
+                if previousSessionId != effectiveSessionId {
+                    unregisterReviewCommentRouter(sessionId: previousSessionId)
+                }
             }
             install()
             publishIfVisible()
@@ -544,7 +567,7 @@ final class ComposerCanvasDestinationAnchorController: UIViewController {
         set {
             if storedReviewCommentRouter !== newValue {
                 if let oldRouter = storedReviewCommentRouter,
-                   let sessionId = storedDestination?.sessionId {
+                   let sessionId = effectiveSessionId {
                     ReviewCommentSelectionActiveRouter.unregister(oldRouter, sessionId: sessionId)
                 }
                 storedReviewCommentRouter = newValue
@@ -561,7 +584,7 @@ final class ComposerCanvasDestinationAnchorController: UIViewController {
             if let destination {
                 ComposerCanvasActiveDestination.pop(destination)
             }
-            unregisterReviewCommentRouter(sessionId: storedDestination?.sessionId)
+            unregisterReviewCommentRouter(sessionId: effectiveSessionId)
             return
         }
         install()
@@ -587,7 +610,7 @@ final class ComposerCanvasDestinationAnchorController: UIViewController {
     }
 
     private func publishReviewCommentRouter() {
-        guard let sessionId = storedDestination?.sessionId,
+        guard let sessionId = effectiveSessionId,
               let router = storedReviewCommentRouter else { return }
         ReviewCommentSelectionActiveRouter.register(router, sessionId: sessionId)
     }

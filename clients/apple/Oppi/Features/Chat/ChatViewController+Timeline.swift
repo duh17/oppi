@@ -123,14 +123,18 @@ extension ChatViewController {
 
     /// Origin stamp applied by ``openTimelineReader``.
     /// Uses the live composer destination when it belongs to this chat;
-    /// otherwise the source-chat composer destination. Always overwrites any
-    /// incoming payload stamp, including nil.
+    /// otherwise the source-chat composer destination. When `composerDestination`
+    /// is nil (for example, on a host without uploads), always stamps nil.
+    /// Always overwrites any incoming payload stamp, including nil.
     static func stampedTimelineReaderPayload(
         _ payload: ChatReaderPayload,
         sessionId: String,
-        composerDestination: ComposerCanvasDestination,
+        composerDestination: ComposerCanvasDestination?,
         lockOrigin: ScopedLockTarget? = nil
     ) -> ChatReaderPayload {
+        guard let composerDestination else {
+            return payload.stamped(with: nil, lockOrigin: lockOrigin)
+        }
         let destination = ComposerCanvasActiveDestination.current.flatMap { current in
             current.sessionId == sessionId ? current : nil
         } ?? composerDestination
@@ -155,7 +159,7 @@ extension ChatViewController {
         var readerPayload = Self.stampedTimelineReaderPayload(
             payload,
             sessionId: sessionId,
-            composerDestination: canvasDestination,
+            composerDestination: activeCanvasDestination,
             lockOrigin: readerLockOrigin
         )
         if case .document(let content, _) = readerPayload.kind {

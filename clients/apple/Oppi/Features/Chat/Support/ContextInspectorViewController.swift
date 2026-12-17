@@ -139,15 +139,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         })
         close.accessibilityIdentifier = "chat.context.close"
         navigationItem.leftBarButtonItem = close
-        let reload = UIBarButtonItem(
-            image: UIImage(systemName: "arrow.clockwise"),
-            primaryAction: UIAction { [weak self] _ in self?.reloadFromBarButton() }
-        )
-        reload.accessibilityLabel = "Reload"
-        reload.accessibilityHint = "Reloads tools, extensions, skills, and prompts"
-        reload.accessibilityIdentifier = "chat.context.refresh"
-        navigationItem.rightBarButtonItem = reload
-        reloadItem = reload
+        // A host that does not run `/reload` gets no Reload button.
+        if hostReloads { installReloadItem() }
 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.delegate = self
@@ -162,6 +155,18 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         configureDataSource()
         updateReloadButton()
         reloadStats()
+    }
+
+    private func installReloadItem() {
+        let reload = UIBarButtonItem(
+            image: UIImage(systemName: "arrow.clockwise"),
+            primaryAction: UIAction { [weak self] _ in self?.reloadFromBarButton() }
+        )
+        reload.accessibilityLabel = "Reload"
+        reload.accessibilityHint = "Reloads tools, extensions, skills, and prompts"
+        reload.accessibilityIdentifier = "chat.context.refresh"
+        navigationItem.rightBarButtonItem = reload
+        reloadItem = reload
     }
 
     override func updateProperties() {
@@ -271,6 +276,11 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     /// the button does not offer what the server would reject.
     private var sessionCanReload: Bool {
         readSession()?.status == .ready
+    }
+
+    /// Whether the host runs `/reload` at all (`capabilities.sessionCommands`): no Reload button where it does not.
+    private var hostReloads: Bool {
+        connection.runsSessionCommand("reload")
     }
 
     private func updateReloadButton() {

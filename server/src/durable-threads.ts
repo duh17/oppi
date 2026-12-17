@@ -22,8 +22,8 @@ import type {
 import { childDelegationGrant } from "./agent-launch-service.js";
 import type { AgentDefinition, AgentMcpServerFact } from "./agent-definition.js";
 import { BASE_PROMPT_FIELDS, BasePromptDoc } from "../plugins/project-context/contract.js";
+import { OppiAgentDoc } from "./durable-agent-doc.js";
 import {
-  OppiAgentDoc,
   resolveDurableAgent,
   retargetInstructions,
   sessionPiTools,

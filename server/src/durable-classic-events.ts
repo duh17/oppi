@@ -15,8 +15,7 @@
  */
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage, AssistantMessageEvent, Message } from "@earendil-works/pi-ai";
-import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
 import {
   CompactionEntry,
   NestedCallDoc,
@@ -51,6 +50,7 @@ import type { BackendCompactionEnd } from "./agent-backend.js";
 import { continuesAfter } from "./durable-failure-cards.js";
 import { willFallbackSwitch, type ModelFallback } from "./durable-model-switch.js";
 import { compactionSummary, isRecoveredPartial } from "./durable-history.js";
+import { durableContextTokens } from "./durable-session-stats.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
 import { hideStreamFromRows, showStreamOnRow } from "./durable-conversation-stream.js";
@@ -368,7 +368,7 @@ export class DurableClassicEvents {
     for (const status of live.compactions ?? []) {
       this.compacting.set(status.taskId, {
         reason: status.trigger,
-        tokensBefore: this.estimate(this.current.entries),
+        tokensBefore: durableContextTokens(this.current.entries),
       });
       events.push(pi({ type: "compaction_start", reason: status.trigger }));
     }
@@ -487,7 +487,7 @@ export class DurableClassicEvents {
     for (const status of startedCompactions)
       this.compacting.set(status.taskId, {
         reason: status.trigger,
-        tokensBefore: this.estimate(next.entries),
+        tokensBefore: durableContextTokens(next.entries),
       });
     const hidden = new Set<number>();
     for (const entry of appended) {
@@ -1025,31 +1025,6 @@ export class DurableClassicEvents {
       this.compacting.delete(taskId);
     }
     return { placed, unplaced, ended };
-  }
-
-  /**
-   * Public pi-ai estimator over the context from the newest head: the latest applicable
-   * non-error assistant usage plus trailing message estimates.
-   */
-  private estimate(entries: readonly EntryRecord[]): number {
-    const head = [...entries].reverse().find((entry) => entry.head !== undefined);
-    const headId = head?.head ?? Number.NEGATIVE_INFINITY;
-    const active = head
-      ? [
-          head,
-          ...entries.filter(
-            (entry) => entry.id >= headId && entry.id !== head.id && entry.head === undefined,
-          ),
-        ]
-      : entries;
-    return estimateContextTokens(
-      active
-        .flatMap((entry): readonly Message[] => entry.model ?? [])
-        .filter(
-          (message) =>
-            message.role !== "assistant" || !["aborted", "error"].includes(message.stopReason),
-        ),
-    ).tokens;
   }
 }
 

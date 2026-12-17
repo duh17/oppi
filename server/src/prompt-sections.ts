@@ -9,12 +9,11 @@
  * extension reports what it sends through `EXTENSION_PROVIDER_PROMPT_CHANNEL`, and the reported
  * sections stand in for the rows Pi built: they are the prompt the model got, in wire order.
  */
-import { randomUUID } from "node:crypto";
 
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { EventBus, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
-import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp.js";
+import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp-extension.js";
 import { asRecord } from "./json-shape.js";
 import type { OppiAppend } from "./oppi-docs.js";
 
@@ -260,7 +259,7 @@ const reporters = new Map<string, DeclaredProviderPrompt[]>();
 const MAX_DECLARATIONS_PER_PROVIDER = 16;
 
 /** A source no load reuses: one per extension load (a session's runtime, a catalog sync). */
-export function providerPromptSource(id: string = randomUUID()): ProviderPromptSource {
+export function providerPromptSource(id: string = crypto.randomUUID()): ProviderPromptSource {
   return { id };
 }
 

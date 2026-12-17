@@ -16,7 +16,7 @@ import {
   type ProgramStatusChangeListener,
 } from "./program-status.js";
 import { resolveWorkspaceWorktree } from "./worktrees.js";
-import { splitCanonicalModelId } from "./model-resolution.js";
+import { splitCanonicalModelId } from "./canonical-model-id.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import type { EventTags } from "./telemetry/catalog.js";
 import { classifyTurnError } from "./telemetry/turn-error-kind.js";

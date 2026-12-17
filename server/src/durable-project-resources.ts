@@ -10,7 +10,7 @@ import {
   type Skill,
 } from "@earendil-works/pi-coding-agent";
 import type { FileInfo } from "@earendil-works/pi-durable/env";
-import type { DurableAgentResources } from "./durable-agent.js";
+import type { DurableAgentResources } from "./durable-agent-doc.js";
 import type { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import { SANDBOX_CONTEXT_FILE_NAMES, SANDBOX_RESOURCE_MAX_BYTES } from "./gondolin-ops.js";
 import { createLogger } from "./logger.js";

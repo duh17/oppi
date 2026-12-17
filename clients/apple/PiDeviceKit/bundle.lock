@@ -1,7 +1,7 @@
 {
-	"sha256": "9aa4976e93cbc25e80825515452c541c93b68033d4ca93f0b77928c2f86fd40b",
-	"bytes": 1681725,
-	"unminifiedBytes": 3826055,
+	"sha256": "4080a589db602c69bd708af2b688172bbabb008402fe7b4721a4b7db2e4dc480",
+	"bytes": 1693765,
+	"unminifiedBytes": 3851383,
 	"catalogs": {
 		"anthropic": {
 			"sha256": "8dc1e4235c618e543aeee1e305177e6da7df11eb4a27c2769fea51b7a6f1654d",

@@ -176,8 +176,9 @@ extension ExtensionSurfaceStore {
 let testTraceCacheServerId = "sha256:test-trace-cache"
 
 /// `/server/info` of a server that streams sessions: what a test connection's
-/// setup reads in memory instead of over the network.
-func makeTestServerInfo(appEventStream: Bool = false, credentialVault: Bool = false) -> ServerInfo {
+/// setup reads in memory instead of over the network. Like every Oppi server, it takes
+/// uploads unless `uploads` is false.
+func makeTestServerInfo(appEventStream: Bool = false, credentialVault: Bool = false, uploads: Bool = true) -> ServerInfo {
     ServerInfo(
         name: "Test",
         version: "1.0.0",
@@ -189,7 +190,7 @@ func makeTestServerInfo(appEventStream: Bool = false, credentialVault: Bool = fa
         piVersion: "1",
         configVersion: 1,
         identity: nil,
-        uploadProtocol: nil,
+        uploadProtocol: uploads ? .init(version: 1, maxFileBytes: nil, maxTurnBytes: nil) : nil,
         images: nil,
         capabilities: .init(
             sessionStream: .init(version: 1),

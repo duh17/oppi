@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { AgentDoc, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
-import { OppiAgentDoc } from "../src/durable-agent.js";
+import { OppiAgentDoc } from "../src/durable-agent-doc.js";
 import { durableStoreDir } from "../src/durable-store.js";
 import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { AgentLaunchService, DelegationPolicyError } from "../src/agent-launch-service.js";

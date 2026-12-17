@@ -1,0 +1,25 @@
+{
+  "_meta": {
+    "description": "capabilities.sessionCommands (GET /server/info) as the in-process device host (This iPhone) reports it: the client command types its host answers itself plus those its device runtime runs with the server's own handlers. A client hides what an unlisted command does; Oppi servers leave the capability out, which means every command. Built by server/tests/session-commands-fixtures.ts; server/tests/session-commands-fixtures.test.ts fails when the committed bytes differ, and Apple DeviceHostTests requires the device host to report exactly this capability.",
+    "source": "server/src/types/protocol.ts"
+  },
+  "deviceHost": {
+    "version": 1,
+    "commands": [
+      "attach",
+      "detach",
+      "get_commands",
+      "get_prompt_section",
+      "get_queue",
+      "get_session_stats",
+      "get_state",
+      "older",
+      "prompt",
+      "set_model",
+      "set_session_name",
+      "set_thinking_level",
+      "stop",
+      "stop_session"
+    ]
+  }
+}

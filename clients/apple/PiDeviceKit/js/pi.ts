@@ -29,6 +29,7 @@ import {
 import {
 	AgentDoc,
 	type AgentChange,
+	DEFAULT_COMPACTION_POLICY,
 	type Conversation,
 	type ConversationView,
 	createRegistry,
@@ -57,6 +58,15 @@ import {
 	resolveOutputPresentation,
 } from "../../../../server/src/mobile-renderer-facts.ts";
 import { durableNestedCallsWith, liveNestedCallsWith } from "../../../../server/src/tool-nested-calls-core.ts";
+// The server's Context panel code, run here as the server runs it for a durable session.
+import { durableCacheMissHistory, readDurableHistoryEntries } from "../../../../server/src/cache-miss.ts";
+import {
+	buildDurableSessionStats,
+	durableContextTokens,
+	readDurablePromptRows,
+} from "../../../../server/src/durable-session-stats.ts";
+import type { PiMessage } from "../../../../server/src/pi-events.ts";
+import { promptSectionText } from "../../../../server/src/prompt-sections.ts";
 import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
 import { validateFetchURL } from "./runtime.ts";
@@ -505,6 +515,8 @@ type Session = {
 	firstPartialAt?: number;
 	emittedEntries: Map<number, { raw: EntryRecord; json: string }>;
 	lastDocsJson: Map<string, string>;
+	/** The last `context` sent, so a view carries it only when it changed. */
+	lastContextJson?: string;
 };
 
 let harness: Harness | undefined;
@@ -561,7 +573,18 @@ function emitIncrementalView(session: Session, value: ConversationView): void {
 		hasDocChanges = true;
 	}
 
-	if (changedEntries.length === 0 && !hasDocChanges) return;
+	// The context's size moves with entries; its window with the model in `pi.agent`.
+	let changedContext: ContextUsage | undefined;
+	if (changedEntries.length > 0 || "pi.agent" in changedDocs) {
+		const usage = contextUsage(value.entries, value.docs["pi.agent"]);
+		const json = JSON.stringify(usage);
+		if (session.lastContextJson !== json) {
+			session.lastContextJson = json;
+			changedContext = usage;
+		}
+	}
+
+	if (changedEntries.length === 0 && !hasDocChanges && !changedContext) return;
 
 	const payload: Record<string, unknown> = {
 		conversationId: session.conversation.id,
@@ -569,6 +592,7 @@ function emitIncrementalView(session: Session, value: ConversationView): void {
 	};
 	if (changedEntries.length > 0) payload.entries = changedEntries;
 	if (hasDocChanges) payload.docs = changedDocs;
+	if (changedContext) payload.context = changedContext;
 	__native.emit("view", JSON.stringify(payload));
 }
 
@@ -581,6 +605,18 @@ function seedViewState(session: Session, value: ConversationView): void {
 	for (const [kind, docValue] of Object.entries(projectedDocs)) {
 		session.lastDocsJson.set(kind, JSON.stringify(docValue));
 	}
+	session.lastContextJson = JSON.stringify(contextUsage(value.entries, value.docs["pi.agent"]));
+}
+
+/** The session row's context usage: the model's window, and the context's size as the server estimates it. */
+type ContextUsage = { window?: number; tokens: number };
+
+function contextUsage(entries: readonly EntryRecord[], agentDoc: unknown): ContextUsage {
+	const model = asRecord(asRecord(agentDoc)?.model);
+	const provider = typeof model?.provider === "string" ? model.provider : openConfig?.model.provider;
+	const modelId = typeof model?.modelId === "string" ? model.modelId : openConfig?.model.modelId;
+	const window = provider && modelId ? activeModels?.getModel(provider, modelId)?.contextWindow : undefined;
+	return { ...(window ? { window } : {}), tokens: durableContextTokens(entries) };
 }
 
 function watchValue(session: Session, value: ConversationView): void {
@@ -916,11 +952,14 @@ async function snapshot(): Promise<string> {
 	for (const [kind, docValue] of Object.entries(docs)) {
 		session.lastDocsJson.set(kind, JSON.stringify(docValue));
 	}
+	const usageNow = contextUsage(ctx.entries, agent);
+	session.lastContextJson = JSON.stringify(usageNow);
 	return JSON.stringify({
 		id: session.conversation.id,
 		head: ctx.head?.id ?? 0,
 		entries,
 		docs,
+		context: usageNow,
 	});
 }
 
@@ -1032,6 +1071,70 @@ async function close(): Promise<string> {
 	return "{}";
 }
 
+// ── Session commands: the server's handlers for the ones this runtime runs ──
+
+/** What the server's Context panel code reads of a durable session; this device has no Agents, AGENTS files, Skills, appends or MCP. */
+function promptRowsTarget(session: Session) {
+	return {
+		harness: requireHarness(),
+		conversation: session.conversation,
+		// No extension registers a provider that streams itself here, so none reports its prompt.
+		modelRuntime: { getRegisteredProviderConfig: () => undefined },
+		resources: { appends: [], contextFiles: [], skills: [] },
+		addendumParts: () => [],
+	};
+}
+
+type SessionCommand = { type: string; [field: string]: unknown };
+
+/**
+ * The session commands this runtime runs, by client command type, each answering the `data` of the server's
+ * `command_result`. `PiDeviceSessionCommands.forwarded` (Swift) lists the same names.
+ */
+const SESSION_COMMANDS: Record<string, (command: SessionCommand, sessionId: string) => Promise<unknown>> = {
+	get_session_stats: async (_command, sessionId) => {
+		const session = await ensureRoot();
+		const active = requireHarness();
+		const models = activeModels;
+		const entries = (await session.conversation.context(context)).entries;
+		return buildDurableSessionStats({
+			...promptRowsTarget(session),
+			sessionId,
+			entries,
+			messages: entries.flatMap((entry) => entry.model ?? []) as PiMessage[],
+			usage: await active.snapshot(UsageDoc, session.conversation.id, context),
+			registry: { find: (provider, modelId) => models?.getModel(provider, modelId) },
+			cacheMissHistory: durableCacheMissHistory(await readDurableHistoryEntries(session.conversation)).history,
+			// The device's Harness sets no compaction settings, so it compacts by pi-durable's defaults.
+			compaction: {
+				enabled: DEFAULT_COMPACTION_POLICY.enabled,
+				reserveTokens: DEFAULT_COMPACTION_POLICY.reserveTokens,
+			},
+		});
+	},
+	get_prompt_section: async (command) => {
+		if (typeof command.key !== "string" || !command.key.trim()) throw new Error("get_prompt_section needs a key");
+		const session = await ensureRoot();
+		const agent = await session.conversation.agent(context);
+		const entries = (await session.conversation.context(context)).entries;
+		const { rows } = await readDurablePromptRows(promptRowsTarget(session), entries, agent);
+		return promptSectionText(rows, command.key.trim());
+	},
+};
+
+/** Runs one client command frame (JSON) of session `sessionId`; answers its result `data` as JSON. */
+async function command(json: string, sessionId: string): Promise<string> {
+	const frame = JSON.parse(json) as SessionCommand;
+	const handler = Object.hasOwn(SESSION_COMMANDS, frame.type) ? SESSION_COMMANDS[frame.type] : undefined;
+	if (!handler) throw new Error("Command not supported on this device");
+	return JSON.stringify((await handler(frame, sessionId)) ?? null);
+}
+
+/** The command types `command` runs. */
+async function commands(): Promise<string> {
+	return JSON.stringify(Object.keys(SESSION_COMMANDS));
+}
+
 async function providerModels(providerId: string): Promise<string> {
 	const factory = Object.hasOwn(BUILT_IN_PROVIDERS, providerId) ? BUILT_IN_PROVIDERS[providerId] : undefined;
 	if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
@@ -1067,4 +1170,6 @@ globalThis.PiDevice = {
 	anthropicModels,
 	providerModels,
 	codemodeStatus: codemode,
+	command,
+	commands,
 };

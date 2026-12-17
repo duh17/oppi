@@ -28,7 +28,7 @@ extension QuickSessionViewController: ChatComposerSource {
             appliesOuterPadding: true,
             alwaysShowActionRow: true,
             allowsExpansion: true,
-            allowsAttachments: true,
+            allowsAttachments: model.acceptsAttachments,
             attachmentButtonPlacement: .leading,
             actionRowMinimumHeight: 0,
             showsAccessoryRow: true,
@@ -160,7 +160,8 @@ extension QuickSessionViewController: ChatComposerSource {
             onTextBeforeRecordingChange: { [weak model] in model?.textBeforeRecording = $0 },
             onAttachmentsChange: { [weak model] in model?.editAttachments($0) },
             onRepoPointersChange: { [weak model] in model?.editRepoPointers($0) },
-            composerDraftStore: model.composerDraftStore
+            composerDraftStore: model.composerDraftStore,
+            offersAttach: model.acceptsAttachments
         )
         return ExpandedComposerViewController(configuration: configuration, live: expandedComposerLiveState)
     }

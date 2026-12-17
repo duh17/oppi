@@ -402,11 +402,18 @@ final class ChatViewController: UIViewController {
     }
 
     lazy var canvasDestination = ComposerCanvasDestination(sessionId: sessionId) { [weak self] attachment, recognizedText in
-        guard let self else { return false }
+        guard let self, connection.uploadsAvailable else { return false }
         return Self.deliverCanvasToComposer(
             attachment: attachment,
             recognizedText: recognizedText,
             draftController: composerDraftController
         )
+    }
+
+    /// The canvas destination handed to viewers and the chat's anchor: nil on
+    /// hosts without uploads (such as This iPhone), so Annotate cannot stage a
+    /// PNG the host would reject.
+    var activeCanvasDestination: ComposerCanvasDestination? {
+        connection.uploadsAvailable ? canvasDestination : nil
     }
 }

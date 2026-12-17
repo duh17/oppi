@@ -1,6 +1,6 @@
 import * as c from "../../ansi.js";
 import type { ProviderQuota, ProviderQuotasStatus } from "../../provider-quota.js";
-import { splitCanonicalModelId } from "../../model-resolution.js";
+import { splitCanonicalModelId } from "../../canonical-model-id.js";
 import { createLocalApiCommandContext } from "../command-support.js";
 import type { LocalApiConnection } from "../local-api-client.js";
 import { formatQuotaPacing, formatQuotaRemaining, isProviderQuotaPacing } from "../quota.js";

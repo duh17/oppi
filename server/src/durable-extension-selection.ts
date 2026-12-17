@@ -1,7 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, type Conversation, type Extension } from "@earendil-works/pi-durable";
 import { CodingTools, FitImages } from "./coding-tools.js";
-import { toolAllowed, type OppiAgentState } from "./durable-agent.js";
+import { toolAllowed } from "./durable-agent.js";
+import type { OppiAgentState } from "./durable-agent-doc.js";
 import type { SessionHost } from "./durable-harness.js";
 import type { DurableMcp } from "./durable-mcp.js";
 

@@ -34,6 +34,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// DEBUG demos only: scripted model steps (PiDeviceKit's `faux` open config, JSON) that every session runs
         /// on the faux provider instead of its model, so a simulator shows real tool calls with no key or network.
         var fauxStepsJSON: String?
+        /// Simulator demos only: sessions answer with these texts on the faux provider instead of a real one.
+        var fauxReplies: [String]?
 
         init(
             credentials: PiCredentialStore = .app,
@@ -43,7 +45,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             partialIntervalMs: Int? = nil,
             beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil,
             codemodeLimits: CodemodeLimits? = nil,
-            fauxStepsJSON: String? = nil
+            fauxStepsJSON: String? = nil,
+            fauxReplies: [String]? = nil
         ) {
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
@@ -53,6 +56,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
             self.codemodeLimits = codemodeLimits
             self.fauxStepsJSON = fauxStepsJSON
+            self.fauxReplies = fauxReplies
         }
     }
 
@@ -74,6 +78,12 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let faux: JSONValue?
     }
 
+    /// The context's size and the model's window, as `PiDevice` reports them with a snapshot or a view.
+    private struct ContextPayload: Decodable {
+        let window: Int?
+        let tokens: Int?
+    }
+
     private struct ConfigureRequest: Codable {
         let model: ModelRef?
         let thinkingLevel: String?
@@ -84,12 +94,14 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let head: Int?
         let entries: [ConversationEntryView]
         let docs: [String: JSONValue]
+        let context: ContextPayload?
     }
 
     private struct ViewEventPayload: Decodable {
         let conversationId: Int?
         let entries: [ConversationEntryView]?
         let docs: [String: JSONValue]?
+        let context: ContextPayload?
     }
 
     private struct PersistedSessionMetadata: Codable, Sendable {
@@ -103,6 +115,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         var messageCount: Int
         var tokens: TokenUsage
         var cost: Double
+        var contextTokens: Int?
+        var contextWindow: Int?
         var firstMessage: String?
         var lastMessage: String?
         /// True while a turn is in flight so an uncheckpointed kill resumes on next launch.
@@ -166,6 +180,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         eventHub.makeStream()
     }
 
+    nonisolated var runtimeCommands: Set<String> { PiDeviceSessionCommands.forwarded }
+
     // MARK: - DeviceSessionRuntime
 
     func openWorkspace(_ config: DeviceRuntimeWorkspaceConfig) async throws {
@@ -204,6 +220,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 messageCount: item.messageCount,
                 tokens: item.tokens,
                 cost: item.cost,
+                contextTokens: item.contextTokens,
+                contextWindow: item.contextWindow,
                 firstMessage: item.firstMessage,
                 lastMessage: item.lastMessage
             )
@@ -582,6 +600,28 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         }
     }
 
+    func runCommand(sessionId: String, frame: String) async throws -> JSONValue {
+        guard summaries[sessionId] != nil else {
+            throw DeviceRuntimeError.sessionNotFound(sessionId)
+        }
+        pinOperation(sessionId: sessionId)
+        do {
+            let handle = try await ensureOpenSession(sessionId: sessionId)
+            let raw = try await handle.runtime.call("command", frame, sessionId)
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            return try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        } catch {
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            // A handler's own message, without the script's stack.
+            if case let PiRuntime.Failure.script(message) = error {
+                throw DeviceRuntimeError.command(message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? message)
+            }
+            throw error
+        }
+    }
+
     func abort(sessionId: String) async throws {
         guard summaries[sessionId] != nil else {
             throw DeviceRuntimeError.sessionNotFound(sessionId)
@@ -774,7 +814,11 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
             do {
                 let customEndpoints = config.customEndpointsProvider?() ?? []
-                let faux = config.fauxStepsJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+                let faux: JSONValue? = config.fauxStepsJSON.flatMap {
+                    try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
+                } ?? config.fauxReplies.map { replies in
+                    .array(replies.map { .object(["type": .string("text"), "text": .string($0)]) })
+                }
                 let openRequest = OpenRequest(
                     model: faux == nil ? modelRef : ModelRef(provider: "faux", modelId: modelRef.modelId),
                     providers: PiDeviceCatalog.builtInProviderIds,
@@ -918,6 +962,10 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 summary.tokens = usage.tokens
                 summary.cost = usage.cost
             }
+            if let context = payload.context {
+                summary.contextTokens = context.tokens
+                summary.contextWindow = context.window
+            }
             if let agentModel = Self.extractAgentModel(from: payload.docs) {
                 summary.model = agentModel
             }
@@ -976,6 +1024,10 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             summary.tokens = usage.tokens
             summary.cost = usage.cost
         }
+        if let context = snap.context {
+            summary.contextTokens = context.tokens
+            summary.contextWindow = context.window
+        }
         summary.status = Self.status(for: liveDoc)
         summary.messageCount = Self.countConversationMessages(entries)
         if let latest = Self.lastActivity(entries: entries) {
@@ -1006,6 +1058,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     messageCount: summary.messageCount,
                     tokens: summary.tokens,
                     cost: summary.cost,
+                    contextTokens: summary.contextTokens,
+                    contextWindow: summary.contextWindow,
                     firstMessage: summary.firstMessage,
                     lastMessage: summary.lastMessage,
                     wasRunning: sessionWasRunning[summary.id] == true ? true : nil
@@ -1143,11 +1197,13 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 private enum DeviceRuntimeError: LocalizedError, Sendable {
     case workspaceNotOpen(String)
     case sessionNotFound(String)
+    case command(String)
 
     var errorDescription: String? {
         switch self {
         case .workspaceNotOpen(let id): "Workspace is not open on this device: \(id)"
         case .sessionNotFound(let id): "Session not found: \(id)"
+        case .command(let message): message
         }
     }
 }

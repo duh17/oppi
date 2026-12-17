@@ -407,7 +407,7 @@ extension ChatViewController {
                 for: target,
                 workspaceRuntime: connection.workspaceStore.workspaces
                     .first { $0.id == target.workspaceId }?.runtime,
-                addToChatDestination: canvasDestination
+                addToChatDestination: activeCanvasDestination
             )
             configuration.isPaneRoot = true
             let viewer = FileViewerViewController(configuration: configuration, services: .init(connection: connection))
@@ -516,8 +516,10 @@ extension ChatViewController {
         // branch left keeps its history, so a switch summarizes nothing.
         let durable = session?.engine == .durable
         // A fork runs on its source's engine: no fork of a classic session where the server runs
-        // no classic sessions.
-        let canFork = resumesHere
+        // no classic sessions. The host lists the fork points and the tree only where it runs them.
+        let canFork = resumesHere && connection.runsSessionCommand("get_fork_messages")
+        let showsTree = connection.runsSessionCommand("get_session_tree")
+        let navigatesTree = connection.runsSessionCommand("navigate_tree")
         return SessionOutlineViewController(
             items: reducer.items,
             toolArgsStore: reducer.toolArgsStore,
@@ -539,10 +541,10 @@ extension ChatViewController {
                 }
             },
             onFork: canFork ? { [weak self] in self?.forkFromMessage($0) } : nil,
-            onNavigateTreeNode: { [weak self] request in try await self?.navigateFromTree(request) },
+            onNavigateTreeNode: navigatesTree ? { [weak self] request in try await self?.navigateFromTree(request) } : nil,
             allowsBranchSummary: { [weak self] in await self?.requestAISharing() ?? false },
             offersBranchSummary: !durable,
-            loadTree: { filterMode in try await connection.getSessionTree(filterMode: filterMode) },
+            loadTree: showsTree ? { filterMode in try await connection.getSessionTree(filterMode: filterMode) } : nil,
             loadOutline: { [weak self] in
                 guard let self, let routeScope = self.focusedRouteScope else {
                     throw TreeNavigationError.sessionNotReady

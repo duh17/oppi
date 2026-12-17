@@ -70,7 +70,7 @@ import type { PluginImage, PluginRuntime } from "./oppi-v1.js";
 import type { LoadedPlugin, PluginCatalog } from "./plugin-host.js";
 import type { DurableMcp } from "./durable-mcp.js";
 import { DurableAgentController } from "./durable-agent-controller.js";
-import { OppiAgentDoc } from "./durable-agent.js";
+import { OppiAgentDoc } from "./durable-agent-doc.js";
 import {
   attachConversationStream,
   readOlderConversationEntries,

@@ -1,7 +1,10 @@
+// The Context panel's stats for a durable conversation. Free of Node and server-only imports: the
+// device runtime bundle (clients/apple/PiDeviceKit) runs this module too.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { getSystemMessageText } from "@earendil-works/pi-ai";
+import { getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
-import type { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   ProviderDoc,
   type Conversation,
@@ -11,10 +14,10 @@ import {
 } from "@earendil-works/pi-durable";
 import { ProjectContextDoc } from "../plugins/project-context/contract.js";
 import type { AgentBackend } from "./agent-backend.js";
-import { computeCacheWaste } from "./cache-miss.js";
-import { OppiAgentDoc } from "./durable-agent.js";
+import { computeCacheWaste, type CacheMissModelPriceSource } from "./cache-miss.js";
+import { OppiAgentDoc } from "./durable-agent-doc.js";
 import type { PresentedResources } from "./durable-prompt-sections.js";
-import { splitCanonicalModelId } from "./model-resolution.js";
+import { splitCanonicalModelId } from "./canonical-model-id.js";
 import type { PiMessage } from "./pi-events.js";
 import {
   durablePromptSections,
@@ -40,8 +43,8 @@ import {
 interface DurablePromptRowsTarget {
   harness: Harness;
   conversation: Conversation;
-  modelRuntime: ModelRuntime;
-  resources: PresentedResources;
+  modelRuntime: Pick<ModelRuntime, "getRegisteredProviderConfig">;
+  resources: Pick<PresentedResources, "appends" | "contextFiles" | "skills">;
   addendumParts: () => readonly PromptPart[];
 }
 
@@ -51,10 +54,35 @@ interface DurableSessionStatsTarget extends DurablePromptRowsTarget {
   entries: readonly EntryRecord[];
   messages: readonly PiMessage[];
   usage: UsageState | undefined;
-  registry: ModelRegistry;
+  registry: CacheMissModelPriceSource;
   cacheMissHistory: readonly unknown[];
   compaction: { enabled: boolean; reserveTokens: number };
   mcpServerOf?: (toolName: string) => string | undefined;
+}
+
+/**
+ * Public pi-ai estimator over the context from the newest head: the latest applicable
+ * non-error assistant usage plus trailing message estimates.
+ */
+export function durableContextTokens(entries: readonly EntryRecord[]): number {
+  const head = [...entries].reverse().find((entry) => entry.head !== undefined);
+  const headId = head?.head ?? Number.NEGATIVE_INFINITY;
+  const active = head
+    ? [
+        head,
+        ...entries.filter(
+          (entry) => entry.id >= headId && entry.id !== head.id && entry.head === undefined,
+        ),
+      ]
+    : entries;
+  return estimateContextTokens(
+    active
+      .flatMap((entry): readonly Message[] => entry.model ?? [])
+      .filter(
+        (message) =>
+          message.role !== "assistant" || !["aborted", "error"].includes(message.stopReason),
+      ),
+  ).tokens;
 }
 
 /** The panel's prompt rows, with the size of the prompt a provider reported sending. */

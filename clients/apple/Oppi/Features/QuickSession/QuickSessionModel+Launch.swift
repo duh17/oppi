@@ -60,6 +60,11 @@ extension QuickSessionModel {
                 : "Loading your Agent. Try again in a moment."
             return
         }
+        // Files from a Shortcut or the draft, aimed at a server that takes no uploads.
+        if !pendingAttachments.isEmpty, !acceptsAttachments {
+            error = "This server can't receive attachments. Remove them, or choose a workspace on another server."
+            return
+        }
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let transportText = PendingFileReference.appendReferenceBlock(

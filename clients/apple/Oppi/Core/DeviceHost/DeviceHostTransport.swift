@@ -450,7 +450,8 @@ final class DeviceHostTransport {
 
     /// Default in-process host for the app. The DEBUG scripted runtime is kept for the
     /// simulator demo behind an explicit launch argument (`-oppi.deviceHostScriptedRuntime YES`);
-    /// `-oppi.deviceHostFauxSteps <json>` runs real Pi on the faux provider with those model steps.
+    /// `-oppi.deviceHostFauxSteps <json>` runs real Pi on the faux provider with those model steps,
+    /// and `-oppi.deviceHostFauxReply <text>` runs real Pi on the faux provider answering with that text.
     static func makeAppDefault() -> DeviceHostTransport {
         let model = DeviceHostIdentity.currentDeviceModel()
         let name = DeviceHostIdentity.displayName(deviceModel: model)
@@ -469,7 +470,9 @@ final class DeviceHostTransport {
                 customEndpointsProvider: { endpointStore.list() },
                 proxyRouteProvider: proxyProvider,
                 codemodeLimits: codemodeLimits,
-                fauxStepsJSON: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxSteps")
+                fauxStepsJSON: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxSteps"),
+                fauxReplies: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxReply")
+                    .map { Array(repeating: $0, count: 64) }
             ))
         }
         #else

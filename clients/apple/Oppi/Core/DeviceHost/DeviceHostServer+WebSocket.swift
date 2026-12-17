@@ -319,14 +319,30 @@ extension DeviceHostServer {
             }
 
         default:
-            return [Self.commandResultFrame(
-                command: type,
-                requestId: requestId,
-                success: false,
-                error: "Command not supported on this device"
-            )]
+            // Every other command the runtime runs is the server's own handler in the device bundle.
+            guard runtime.runtimeCommands.contains(type) else {
+                return [Self.commandResultFrame(
+                    command: type,
+                    requestId: requestId,
+                    success: false,
+                    error: "Command not supported on this device"
+                )]
+            }
+            do {
+                let data = try await runtime.runCommand(sessionId: sessionId, frame: text)
+                return [Self.commandResultFrame(command: type, requestId: requestId, success: true, data: data)]
+            } catch {
+                return [Self.commandResultFrame(command: type, requestId: requestId, success: false, error: error.localizedDescription)]
+            }
         }
     }
+
+    /// The session commands `processSessionCommand` answers itself; with the runtime's own
+    /// (`DeviceSessionRuntime.runtimeCommands`), what `capabilities.sessionCommands` lists.
+    static let hostSessionCommands: Set<String> = [
+        "attach", "detach", "older", "prompt", "stop", "stop_session", "get_state", "get_queue",
+        "get_commands", "set_session_name", "set_model", "set_thinking_level",
+    ]
 
     // MARK: - Runtime event pump
 

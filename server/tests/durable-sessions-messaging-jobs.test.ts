@@ -20,7 +20,7 @@ import {
 } from "../plugins/subagents/contract.js";
 import { rowDetail, widgetChrome } from "../plugins/subagents/subagents.js";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
-import { OppiAgentDoc } from "../src/durable-agent.js";
+import { OppiAgentDoc } from "../src/durable-agent-doc.js";
 import { DurableRuntime } from "../src/durable-harness.js";
 import { durableStoreDir, durableStoreSqlitePath } from "../src/durable-store.js";
 import { BasePromptDoc, ProjectContextDoc } from "../plugins/project-context/contract.js";

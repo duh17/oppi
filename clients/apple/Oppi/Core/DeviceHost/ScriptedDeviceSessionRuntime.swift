@@ -51,6 +51,17 @@ actor ScriptedDeviceSessionRuntime: DeviceSessionRuntime {
 
     static let defaultModelId = "on-device/pi"
 
+    /// The scripted runtime runs no Pi, so it runs none of the forwarded commands.
+    nonisolated let runtimeCommands: Set<String> = []
+
+    func runCommand(sessionId: String, frame: String) async throws -> JSONValue {
+        throw ScriptedRuntimeCommandError()
+    }
+
+    private struct ScriptedRuntimeCommandError: LocalizedError {
+        var errorDescription: String? { "Command not supported on this device" }
+    }
+
     private struct SessionNode: Sendable {
         var summary: DeviceRuntimeSessionSummary
         var entries: [ConversationEntryView]

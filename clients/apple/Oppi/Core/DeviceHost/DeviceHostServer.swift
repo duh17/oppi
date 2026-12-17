@@ -527,11 +527,16 @@ actor DeviceHostServer {
                 git: false,
                 serverSettings: false,
                 piExtensions: false,
-                reload: false
+                reload: false,
+                sessionSearch: false
             ),
             customEndpoints: .init(
                 version: 1,
                 apis: CustomEndpointApi.allCases.map(\.rawValue)
+            ),
+            sessionCommands: .init(
+                version: 1,
+                commands: Self.hostSessionCommands.union(runtime.runtimeCommands).sorted()
             )
         )
 

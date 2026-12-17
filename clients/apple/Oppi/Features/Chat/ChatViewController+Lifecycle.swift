@@ -340,7 +340,8 @@ extension ChatViewController {
         openPendingPanel()
         followChatViews()
         updateModals()
-        canvasAnchor.destination = canvasDestination
+        canvasAnchor.sessionId = sessionId
+        canvasAnchor.destination = activeCanvasDestination
         canvasAnchor.reviewCommentSelectionRouter = reviewCommentSelectionRouter
     }
 

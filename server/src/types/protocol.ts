@@ -1256,6 +1256,28 @@ export interface ServerSurfacesCapability {
    * reload hint.
    */
   reload?: boolean;
+  /**
+   * `GET /sessions/search` answers full-text queries over session content. `false` on a host
+   * without the search index: the app's session lists match by name only.
+   */
+  sessionSearch?: boolean;
+}
+
+/**
+ * The session commands a host runs (`capabilities.sessionCommands` in `GET /server/info`), by
+ * client command `type`. A client hides what a command it does not list would do, instead of
+ * failing when tapped. Oppi servers leave it out: they run every command. This iPhone lists the
+ * commands its in-process host and device runtime answer (`protocol/session-commands.json`).
+ * @public
+ */
+export interface SessionCommandsCapability {
+  version: 1;
+  commands: (
+    | ClientMessage["type"]
+    | ConversationStreamAttach["type"]
+    | ConversationStreamDetach["type"]
+    | ConversationStreamOlder["type"]
+  )[];
 }
 
 /** Supported model wire APIs for user-configured custom endpoints. */

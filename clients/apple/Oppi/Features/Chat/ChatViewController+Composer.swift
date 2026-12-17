@@ -36,6 +36,16 @@ extension ChatViewController {
         hasReviewComment ? nil : askRequest
     }
 
+    /// Whether the host runs session command `type`; if not, says so for the typed `command`
+    /// and keeps the draft, sending nothing (`capabilities.sessionCommands`).
+    private func hostRuns(_ type: String, typed command: String) -> Bool {
+        guard connection.runsSessionCommand(type) else {
+            reducer.process(.error(sessionId: sessionId, message: "\(command) is not available on this server."))
+            return false
+        }
+        return true
+    }
+
     static func localSlashCommand(for text: String) -> LocalSlashCommand? {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let commands: [(String, LocalSlashCommand)] = [
@@ -44,8 +54,9 @@ extension ChatViewController {
         return commands.first { normalized.caseInsensitiveCompare($0.0) == .orderedSame }?.1
     }
 
-    static func availableSlashCommands(from serverCommands: [SlashCommand]) -> [SlashCommand] {
-        guard !serverCommands.contains(where: {
+    /// The server's commands, and the built-in `/compact` while the host compacts (`hostCompacts`).
+    static func availableSlashCommands(from serverCommands: [SlashCommand], hostCompacts: Bool = true) -> [SlashCommand] {
+        guard hostCompacts, !serverCommands.contains(where: {
             $0.name.caseInsensitiveCompare("compact") == .orderedSame
         }) else {
             return serverCommands
@@ -94,7 +105,10 @@ extension ChatViewController {
     }
 
     var availableSlashCommands: [SlashCommand] {
-        Self.availableSlashCommands(from: chatState.slashCommands)
+        Self.availableSlashCommands(
+            from: chatState.slashCommands,
+            hostCompacts: connection.runsSessionCommand("compact")
+        )
     }
 
     private var messageQueueState: MessageQueueState {
@@ -112,12 +126,14 @@ extension ChatViewController {
     var messageQueueSurfaceConfiguration: MessageQueueSurfaceConfiguration {
         MessageQueueSurfaceConfiguration(
             queue: messageQueueState,
-            onRemove: { [weak self] itemId in
+            onRemove: connection.runsSessionCommand("remove_queued_message") ? { [weak self] itemId in
                 guard let self else { return }
                 self.model.messageQueueError = nil
                 try await self.connection.removeQueuedMessage(itemId: itemId, sessionIdOverride: self.sessionId)
-            },
-            onEditInComposer: { [weak self] in try await self?.restoreQueuedMessagesToComposer() },
+            } : nil,
+            onEditInComposer: connection.runsSessionCommand("take_queue")
+                ? { [weak self] in try await self?.restoreQueuedMessagesToComposer() }
+                : nil,
             error: model.messageQueueError,
             onDismissError: { [weak self] in self?.model.messageQueueError = nil }
         )
@@ -273,9 +289,10 @@ extension ChatViewController {
                     sessionManager: self.sessionManager, sessionId: self.sessionId
                 )
             }
-            // Nothing queued: send a plain Stop. take_queue only exists on newer
-            // servers, so requiring it here would leave Stop dead on an older one.
-            guard self.hasQueuedMessages else {
+            // Nothing queued, or a host that cannot hand the queue back
+            // (`capabilities.sessionCommands`): send a plain Stop. take_queue only exists
+            // on newer servers, so requiring it here would leave Stop dead on an older one.
+            guard self.hasQueuedMessages, self.connection.runsSessionCommand("take_queue") else {
                 await abort()
                 return
             }
@@ -989,6 +1006,7 @@ extension ChatViewController {
         let rawTrimmedInput = composerDraftController.text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch Self.localSlashCommand(for: rawTrimmedInput) {
         case .compact:
+            guard hostRuns("compact", typed: "/compact") else { return }
             guard let submission = beginComposerSubmission(draftClearance: draftClearance) else { return }
             model.composerTextBeforeRecording = nil
             actionHandler.compact(
@@ -1005,6 +1023,7 @@ extension ChatViewController {
             )
             return
         case .reload:
+            guard hostRuns("reload", typed: "/reload") else { return }
             guard let submission = beginComposerSubmission(draftClearance: draftClearance) else { return }
             model.composerTextBeforeRecording = nil
             actionHandler.reloadResources(

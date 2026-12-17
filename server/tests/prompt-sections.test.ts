@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 
-import { DURABLE_MCP_EXTENSION_PREFIX } from "../src/durable-mcp.js";
+import { DURABLE_MCP_EXTENSION_PREFIX } from "../src/durable-mcp-extension.js";
 import {
   addendumParts,
   classicPromptSections,

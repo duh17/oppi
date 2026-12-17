@@ -42,14 +42,13 @@ import { buildDurableSessionStats, readDurablePromptRows } from "./durable-sessi
 import { durableUnsupportedFeature, type AgentDefinition } from "./agent-launch-service.js";
 import {
   effectiveAllowedTools,
-  OppiAgentDoc,
   selectedPiTools,
   piDefaultTools,
   resolveDurableAgent,
   sessionPiTools,
   toolAllowed,
-  type OppiAgentState,
 } from "./durable-agent.js";
+import { OppiAgentDoc, type OppiAgentState } from "./durable-agent-doc.js";
 import { piBaseSystemPrompt, piToolNames, type DurableBasePrompt } from "./pi-global-config.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import type {
@@ -72,8 +71,8 @@ import {
 import type { SessionTreeManager } from "./session-tree.js";
 import { durableSessionConversations } from "./session-runtime-capabilities.js";
 import { exportDurableToHtml } from "./durable-export.js";
+import { durableCacheMissHistory, readDurableHistoryEntries } from "./cache-miss.js";
 import {
-  durableCacheMissHistory,
   isRecoveredPartial,
   readCacheMissSeed,
   readDurableSessionEntries,
@@ -1277,7 +1276,7 @@ export class DurableBackend implements AgentBackend {
     return this.registry;
   }
   async cacheMissHistory(): Promise<readonly unknown[]> {
-    return durableCacheMissHistory(await this.historyEntries()).history;
+    return durableCacheMissHistory(await readDurableHistoryEntries(this.conversation)).history;
   }
   /** Reads back to the newest answer that reported cache use, not the whole conversation. */
   async cacheMissSeed(): Promise<readonly unknown[]> {
@@ -1668,17 +1667,6 @@ export class DurableBackend implements AgentBackend {
     );
     return promptSectionText(rows, key);
   }
-  /** Every entry of this conversation, oldest first, including entries before the active head. */
-  private async historyEntries(): Promise<EntryRecord[]> {
-    const records: EntryRecord[] = [];
-    let cursor;
-    do {
-      const page = await this.conversation.entries({}, 500, cursor, BACKGROUND_CONTEXT);
-      records.push(...page.items);
-      cursor = page.next;
-    } while (cursor !== undefined);
-    return records.reverse();
-  }
   private models(): ReturnType<SessionHost["models"]> {
     this.assertOpen();
     return this.host.models(this.conversation.id);
@@ -1785,7 +1773,7 @@ export class DurableBackend implements AgentBackend {
    */
   async forkMessages(): Promise<Array<{ entryId: string; text: string }>> {
     this.assertOpen();
-    const records = await this.historyEntries();
+    const records = await readDurableHistoryEntries(this.conversation);
     const cards = await readDurableInputCards(
       this.harness,
       records.map((entry) => entry.conversationId),

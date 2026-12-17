@@ -631,7 +631,7 @@ final class SessionInboxViewController: UIViewController {
         searchStore.search(
             query: navigation.search(of: searchKey).searchText,
             workspaceId: nil,
-            apiClient: root.windowConnection?.apiClient
+            apiClient: root.windowConnection?.sessionSearchClient
         )
     }
 

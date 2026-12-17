@@ -273,6 +273,12 @@ final class QuickSessionModel {
         selectedServerConnection()?.chatState ?? coordinator.connectionOrStandIn(for: windowServerId).chatState
     }
 
+    /// The selected server takes attachment uploads (`ServerConnection.uploadsAvailable`); where it
+    /// does not, the composer offers no attach and a launch with files is refused.
+    var acceptsAttachments: Bool {
+        selectedServerConnection()?.uploadsAvailable ?? true
+    }
+
     /// Loads the selected server's Genmoji workspace and Agent icons.
     var selectedServerIconAssetCache: IconAssetCache? {
         selectedServerConnection()?.iconAssetCache

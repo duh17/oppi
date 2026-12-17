@@ -20,14 +20,15 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string arguments; every method returns a promise of a JSON string. Events reach `PiRuntime.Configuration`'s `onEvent` as `(name, json)`.
 
 - `open(configJson)` — opens the per-session SQLite store and Harness.
-- `snapshot()` — ensures the root conversation and watch, returning `{ id, head, entries, docs }` with projected entries and `pi.live`/`pi.inbox`/`pi.agent`/`pi.usage` documents.
+- `snapshot()` — ensures the root conversation and watch, returning `{ id, head, entries, docs, context }` with projected entries, `pi.live`/`pi.inbox`/`pi.agent`/`pi.usage` documents, and `context: { window?, tokens }` (the model's context window and the context's size, by the server's `durableContextTokens`).
+- `command(frameJson, sessionId)` — runs one client session command frame with the server's own handler (`server/src/durable-session-stats.ts`, `prompt-sections.ts`, bundled from the repo) and answers its `command_result` data: `get_session_stats`, `get_prompt_section`. Anything else throws `Command not supported on this device`. `commands()` lists them; `PiDeviceSessionCommands.forwarded` is the Swift copy a test pins to it.
 - `submit(text, requestId, whenBusy?)` / `wait(submissionId)` — prompt and wait on the session.
 - `abort()` — aborts the session's active turn (including background tasks).
 - `configure(changeJson)` — updates the session's durable `AgentDoc` (model, thinking level).
 - `resume()` — attaches the root watch and resumes unfinished durable tasks after a kill/reopen.
 - `close()` — stops the watch and cleanly closes the Harness.
 - `hostOpen(configJson)` / `hostRequest(requestJson)` / `hostSetCustomEndpoints(endpointsJson)` — a host runtime (no session) answering `/provider-auth/*` as `{ status, body }` with the server's provider-auth code; `credential-changed` events name a provider whose credential was saved, renewed or deleted.
-- Events: `view` carries incremental `{ conversationId, entries?, docs? }` updates on every pi-durable conversation watch revision (only newly added/changed entries and changed docs); `first-partial` marks the first streamed partial.
+- Events: `view` carries incremental `{ conversationId, entries?, docs?, context? }` updates on every pi-durable conversation watch revision (only newly added/changed entries and changed docs); `first-partial` marks the first streamed partial.
 
 ## Commands
 
@@ -39,6 +40,8 @@ From the repo root (after `node server/scripts/ensure-installed-deps.mjs`):
 bun clients/apple/PiDeviceKit/scripts/build-bundle.ts
 bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check
 ```
+
+The pre-push gate runs `--check` on every push with a server or Apple change, so an edit to a bundled `server/src` module or to `js/` fails until the rebuilt bundle is committed.
 
 ### Build and test on macOS
 

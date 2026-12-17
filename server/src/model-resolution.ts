@@ -1,5 +1,6 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { splitCanonicalModelId } from "./canonical-model-id.js";
 import { importPiDist } from "./pi-private.js";
 import { isLoopbackBaseUrl } from "./provider-destination.js";
 import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
@@ -108,14 +109,6 @@ type RegistryModel = Model<Api> & { baseUrl?: string };
 type RegistryForResolution = Pick<ModelRegistry, "getAvailable" | "getAll"> & {
   isUsingOAuth?: (model: Model<Api>) => boolean;
 };
-
-export function splitCanonicalModelId(
-  id: string,
-): { provider: string; modelId: string } | undefined {
-  const slash = id.indexOf("/");
-  if (slash <= 0 || slash === id.length - 1) return undefined;
-  return { provider: id.substring(0, slash), modelId: id.substring(slash + 1) };
-}
 
 export function stripModelThinkingLevel(raw: string): {
   model: string;

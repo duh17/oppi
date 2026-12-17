@@ -17,7 +17,7 @@ import {
 } from "../plugins/project-context/contract.js";
 import { AgentDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { SessionHost } from "../src/durable-harness.js";
-import { OppiAgentDoc } from "../src/durable-agent.js";
+import { OppiAgentDoc } from "../src/durable-agent-doc.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
 import { LiveVoiceSpeech, type RunOutcome } from "../src/live-voice-speech.js";
 import { SdkBackend } from "../src/sdk-backend.js";

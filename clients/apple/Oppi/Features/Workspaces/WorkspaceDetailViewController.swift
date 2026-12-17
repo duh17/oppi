@@ -617,7 +617,7 @@ final class WorkspaceDetailViewController: UIViewController {
         searchStore.search(
             query: searchNavigation.searchText,
             workspaceId: SessionInboxSearchScope.workspaceId(scopedTo: workspaceId),
-            apiClient: connection.apiClient
+            apiClient: connection.sessionSearchClient
         )
     }
 

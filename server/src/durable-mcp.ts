@@ -53,6 +53,7 @@ import {
   type ToolNamespace,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp-extension.js";
 import { createLogger } from "./logger.js";
 import { recordMcpConnect } from "./mcp-connect-metrics.js";
 import { McpToolCache, mcpToolCachePath, type McpServerSnapshot } from "./mcp-tool-cache.js";
@@ -84,8 +85,6 @@ const log = createLogger({ base: { component: "durable_mcp" } });
 /** How long the first prompt waits for the servers whose tools it must declare; crash recovery waits the same. */
 export const DURABLE_MCP_STARTUP_WAIT_MS = 10_000;
 export const DURABLE_TOOL_SEARCH_NAME = "tool_search";
-/** Per-session MCP extension names start with this; a child conversation must not keep its parent's. */
-export const DURABLE_MCP_EXTENSION_PREFIX = "oppi.mcp/";
 
 interface Server {
   entry: McpServerEntry;

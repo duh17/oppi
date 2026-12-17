@@ -113,8 +113,12 @@ struct DeviceHostTests {
                 git: false,
                 serverSettings: false,
                 piExtensions: false,
-                reload: false
+                reload: false,
+                sessionSearch: false
             ))
+            // No uploads: the app offers no attach, image paste, or file drop.
+            #expect(info.uploadProtocol == nil)
+            #expect(info.appCapabilities?.offersUploads == false)
             #expect(info.capabilities?.customEndpoints == .init(
                 version: 1,
                 apis: ["openai-completions", "anthropic-messages"]
@@ -1114,6 +1118,49 @@ struct DeviceHostTests {
     }
 
     // MARK: - Capabilities & Built-In Server Isolation
+
+    @Test("Session commands: the host answers every command it lists, refuses others before the runtime, and matches protocol/session-commands.json")
+    func sessionCommandsMatchTheFixture() async throws {
+        let fixture = try Fixture()
+        do {
+            // The Pi runtime's host lists exactly the shared fixture's commands.
+            struct SessionCommandsFixture: Decodable { let deviceHost: ServerInfo.SessionCommandsCapability }
+            let shared = try JSONDecoder().decode(
+                SessionCommandsFixture.self,
+                from: ProtocolFixtures.data("session-commands.json")
+            ).deviceHost
+            #expect(shared.version == 1)
+            #expect(DeviceHostServer.hostSessionCommands.union(PiDeviceSessionCommands.forwarded).sorted() == shared.commands)
+
+            // This host's info lists its own and its runtime's (the scripted runtime runs none).
+            let listed = try #require(try await fixture.apiClient.serverInfo().capabilities?.sessionCommands)
+            #expect(listed.commands == DeviceHostServer.hostSessionCommands.sorted())
+
+            let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+            let sessionId = try await fixture.apiClient.createWorkspaceSession(workspaceId: workspaceId, engine: .durable).session.id
+            func errors(_ type: String) async -> [String] {
+                let frames = await fixture.server.processSessionCommand(
+                    text: #"{"type":"\#(type)","requestId":"r-\#(type)"}"#,
+                    workspaceId: workspaceId,
+                    sessionId: sessionId,
+                    socketId: nil
+                )
+                return frames.compactMap { $0.objectValue?["error"]?.stringValue }
+            }
+            // Each listed command reaches its handler, whatever that handler then says of a bare frame.
+            for type in DeviceHostServer.hostSessionCommands {
+                #expect(!(await errors(type)).contains("Command not supported on this device"), "\(type)")
+            }
+            // An unlisted command, or a runtime command this runtime does not run, is refused.
+            for type in ["compact", "reload", "get_session_stats"] {
+                #expect(await errors(type) == ["Command not supported on this device"], "\(type)")
+            }
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
 
     @Test("Capabilities metadata hides server-only features and ServerStore isolates built-in host from remote servers")
     func capabilitiesHideUnsupportedFeatures() async throws {

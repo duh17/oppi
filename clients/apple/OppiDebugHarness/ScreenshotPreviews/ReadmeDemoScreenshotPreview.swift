@@ -581,7 +581,7 @@ private final class ReadmeDemoURLProtocol: URLProtocol {
             struct ModelsBody: Encodable { let models: [ModelInfo] }
             body = try? encoder.encode(ModelsBody(models: ReadmeDemoFixture.models))
         case ("GET", "/server/info"):
-            body = Data(#"{"name":"dev-mac","version":"0.63.0","uptime":86400,"os":"darwin","arch":"arm64","hostname":"dev-mac","nodeVersion":"22.19.0","piVersion":"1.7.0","configVersion":1,"capabilities":{"sessionStream":{"version":1},"sessionEngines":{"durable":true}},"stats":{"workspaceCount":3,"activeSessionCount":1,"totalSessionCount":12,"skillCount":6,"modelCount":8}}"#.utf8)
+            body = Data(#"{"name":"dev-mac","version":"0.63.0","uptime":86400,"os":"darwin","arch":"arm64","hostname":"dev-mac","nodeVersion":"22.19.0","piVersion":"1.7.0","configVersion":1,"uploadProtocol":{"version":1},"capabilities":{"sessionStream":{"version":1},"sessionEngines":{"durable":true}},"stats":{"workspaceCount":3,"activeSessionCount":1,"totalSessionCount":12,"skillCount":6,"modelCount":8}}"#.utf8)
         case ("GET", "\(ws)/git/status"):
             body = try? encoder.encode(ReadmeDemoFixture.gitStatus)
         case ("GET", "\(ws)/paths"):

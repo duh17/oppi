@@ -103,7 +103,7 @@ extension PaneHostController: UIDropInteractionDelegate {
         // in), never in place of a pane's screen, so it offers the edges only.
         let droppedChat: WorkspaceSessionNavTarget? = if case .chat(let chat)? = payload { chat } else { nil }
         let chat = id == panes.mainLeafID && primary.view.frame.contains(point) ? shownChat : nil
-        let chatTakes = chat.map { chat in entry.map(chat.canReference) ?? true } ?? false
+        let chatTakes = chat?.takesDrop(payload) ?? false
         // The composer always takes a drop: it sits in the chat's bottom
         // quarter, which would otherwise split.
         if chatTakes, let chat, let bar = chat.composerDropArea(in: view), bar.contains(point) {

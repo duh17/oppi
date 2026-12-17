@@ -49,6 +49,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
     var appCapabilities: Capabilities? {
         guard var capabilities else { return nil }
         capabilities.features = features
+        capabilities.uploadProtocol = uploadProtocol
         guard capabilities.screens?.v == PluginScreens.version else { return capabilities }
         capabilities.pluginSidebar = sidebar ?? []
         capabilities.pluginServerMenu = serverMenu
@@ -207,6 +208,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// The info's `features`, set by `appCapabilities`; never on the wire. Read through
         /// `offers(_:)`.
         var features: [String: Bool]? = nil
+        /// The info's `uploadProtocol`, set by `appCapabilities`; never on the wire. Read through
+        /// `offersUploads`.
+        var uploadProtocol: UploadProtocolInfo? = nil
         /// `GET|POST|PUT /pins` and the `pins_changed` app event; v3 stores pane
         /// routes, the only shape this app reads. Below v3 the app offers no Pin
         /// items and no Pinned screen.
@@ -240,6 +244,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// regardless of the flag. Nil means off, so the app hides the vault section, enrollment and
         /// approval UI and vault push alerts.
         var credentialVault: CapabilityVersion? = nil
+        /// The session commands the host runs (`SessionCommandsCapability` in `server/src/types/protocol.ts`).
+        /// Nil from Oppi servers, which run every command.
+        var sessionCommands: SessionCommandsCapability? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -259,6 +266,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
         /// Whether the server offers the experimental credential vault: absent means off.
         var offersCredentialVault: Bool { credentialVault?.version ?? 0 >= 1 }
+
+        /// Whether the server takes attachment uploads (`uploadProtocol`). Every Oppi server sends
+        /// it; a host that leaves it out gets no attach button, image paste, or file drop.
+        var offersUploads: Bool {
+            uploadProtocol != nil
+        }
 
         /// Whether the server supports saved Agents (`capabilities.surfaces.agents`; defaults on).
         var offersAgents: Bool {
@@ -296,6 +309,18 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// reload to take a switch (`capabilities.surfaces.reload`; defaults on).
         var offersExtensionReload: Bool {
             surfaces?.reload ?? true
+        }
+
+        /// Whether `GET /sessions/search` answers content queries (`capabilities.surfaces.sessionSearch`;
+        /// defaults on). Without it a session list matches by name only.
+        var offersSessionSearch: Bool {
+            surfaces?.sessionSearch ?? true
+        }
+
+        /// Whether the host runs the session command `type` (`capabilities.sessionCommands`; a
+        /// server that does not list them runs every one). What an unlisted command does is hidden.
+        func runsSessionCommand(_ type: String) -> Bool {
+            sessionCommands?.commands.contains(type) ?? true
         }
 
         /// The server's host can boot a sandbox VM (`host.sandbox`); a server that does not say
@@ -383,6 +408,14 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var piExtensions: Bool? = nil
         /// Nil from Oppi servers, whose extension changes wait for a reload.
         var reload: Bool? = nil
+        /// Nil from Oppi servers, which answer `GET /sessions/search`.
+        var sessionSearch: Bool? = nil
+    }
+
+    /// `capabilities.sessionCommands`: the client command types a host runs (`SessionCommandsCapability`).
+    struct SessionCommandsCapability: Codable, Sendable, Equatable {
+        let version: Int
+        let commands: [String]
     }
 
     /// `capabilities.customEndpoints`: user-configured custom model endpoints (`CustomEndpointsCapability`).

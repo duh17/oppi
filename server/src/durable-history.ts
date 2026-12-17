@@ -39,6 +39,7 @@ import { entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
 import { DURABLE_FAILURE_ENTRY_KIND } from "./transcript-card.js";
 import {
   asCacheMissAssistantMessage,
+  durableCacheMissHistory,
   replayCacheMissHistory,
   type CacheMissModelPriceSource,
   type CacheMissNotice,
@@ -119,31 +120,6 @@ export async function readRetryEvidence(
     cursor = page.next;
   } while (cursor !== undefined);
   return entries;
-}
-
-/**
- * Entries (oldest first) as `replayCacheMissHistory` reads them: each model message is a
- * saved message, a compaction or reset is the reset. `owners[i]` is the entry id behind
- * `history[i]`.
- */
-export function durableCacheMissHistory(entries: readonly EntryRecord[]): {
-  history: Array<{ type: "message"; message: unknown } | { type: "compaction" }>;
-  owners: number[];
-} {
-  const history: Array<{ type: "message"; message: unknown } | { type: "compaction" }> = [];
-  const owners: number[] = [];
-  for (const entry of entries) {
-    if (CompactionEntry.is(entry) || ResetEntry.is(entry)) {
-      history.push({ type: "compaction" });
-      owners.push(entry.id);
-      continue;
-    }
-    for (const message of entry.model ?? []) {
-      history.push({ type: "message", message });
-      owners.push(entry.id);
-    }
-  }
-  return { history, owners };
 }
 
 /**

@@ -80,6 +80,7 @@ extension ComposerBarController {
         }
         busyModeButton.accessibilityValue = busyTitle
 
+        textView.acceptsImagePaste = content.allowsAttachments
         let leadingAttach = content.allowsAttachments && content.attachmentButtonPlacement == .leading
         let trailingAttach = content.allowsAttachments && content.attachmentButtonPlacement == .trailing
         attachButton.setHiddenIfChanged(!leadingAttach || !showActionRow)

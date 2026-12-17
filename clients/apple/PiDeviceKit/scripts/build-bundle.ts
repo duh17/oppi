@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
 // (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers) and pi-schema at the versions
-// server/package-lock.json pins, the server's node-free provider sign-in modules (server/src/provider-auth), and the
-// device runtime in ../js, as one classic script for JavaScriptCore. Also builds the codemode worker
-// (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and copies quickjs-wasi's
-// quickjs.wasm, pinned by SHA-256 in bundle.lock.
+// server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth and the
+// Context panel's stats code), and the device runtime in ../js, as one classic script for JavaScriptCore. Also
+// builds the codemode worker (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and
+// copies quickjs-wasi's quickjs.wasm, pinned by SHA-256 in bundle.lock.
 //
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js,
 //                                                                  codemode-worker.js, quickjs.wasm,

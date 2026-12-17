@@ -20,7 +20,7 @@ import { validateIconChoice } from "../icon-choice.js";
 import { asRecord } from "../json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { hasToolMediaDetails } from "../session-agent-event-media.js";
-import { splitCanonicalModelId } from "../model-resolution.js";
+import { splitCanonicalModelId } from "../canonical-model-id.js";
 import { safePathSegment } from "../path-utils.js";
 import { materializeToolMediaDetails } from "../session-attachments.js";
 import { applyLifecycle } from "../session-lifecycle-state.js";

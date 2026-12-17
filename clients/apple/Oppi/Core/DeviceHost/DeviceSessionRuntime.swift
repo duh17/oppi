@@ -36,6 +36,9 @@ struct DeviceRuntimeSessionSummary: Sendable, Equatable {
     var messageCount: Int
     var tokens: TokenUsage
     var cost: Double
+    /// The context's size and the model's window, as the runtime last reported them.
+    var contextTokens: Int?
+    var contextWindow: Int?
     var firstMessage: String?
     var lastMessage: String?
 
@@ -55,6 +58,8 @@ struct DeviceRuntimeSessionSummary: Sendable, Equatable {
             messageCount: messageCount,
             tokens: tokens,
             cost: cost,
+            contextTokens: contextTokens,
+            contextWindow: contextWindow,
             firstMessage: firstMessage,
             lastMessage: lastMessage,
             thinkingLevel: thinkingLevel,
@@ -173,6 +178,10 @@ protocol DeviceSessionRuntime: Sendable {
     func detach(sessionId: String) async
     /// Reopen and resume any sessions in `workspaceId` that were interrupted mid-turn before relaunch.
     func resumeInterruptedSessions(workspaceId: String) async throws
+    /// Session command types the runtime runs itself (`runCommand`): the server's handlers in the device bundle.
+    var runtimeCommands: Set<String> { get }
+    /// Runs one client command frame (JSON) of `sessionId` in its runtime; returns the `command_result` data.
+    func runCommand(sessionId: String, frame: String) async throws -> JSONValue
     /// Raw `(name, json)` event stream emitted by pi-durable across sessions.
     func events() -> AsyncStream<DeviceRuntimeEvent>
     /// Cleanly close open runtimes and finish event streams.

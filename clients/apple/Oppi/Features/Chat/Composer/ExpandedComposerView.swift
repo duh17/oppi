@@ -55,6 +55,9 @@ struct ExpandedComposerConfiguration {
     var cancelTitle = "Done"
     var submitTitle = "Send"
     var showsAttachmentControls = true
+    /// The attach button and image paste: off on a host that takes no uploads
+    /// (`ServerConnection.uploadsAvailable`), where pending files and references still show.
+    var offersAttach = true
     var showsVoiceInputControl = true
     var showsSessionToolbar = true
     var showsCounters = true
@@ -255,8 +258,9 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         textView.accessibilityIdentifier = configuration.editorAccessibilityIdentifier
         textView.installKeyboardRestoreGesture()
         textView.setAllowKeyboardRestoreOnTap(true)
+        textView.acceptsImagePaste = configuration.showsAttachmentControls && configuration.offersAttach
         textView.onPasteImages = { [weak self] images in
-            guard let self, self.configuration.showsAttachmentControls else { return }
+            guard let self else { return }
             let capturedLocal = self.localMediaImportEpoch
             let gate = self.configuration.mediaImportGate?.epoch ?? 0
             ComposerShared.handlePastedImages(
@@ -633,7 +637,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         filePillStrip.apply(pointers: live.pendingRepoPointers, colors: colors)
         filePillStrip.isHidden = !showsAttachments || live.pendingRepoPointers.isEmpty
 
-        attachButton.isHidden = !showsAttachments
+        attachButton.isHidden = !showsAttachments || !configuration.offersAttach
         attachButton.isEnabled = !live.isSubmitInFlight
         attachButton.apply(title: nil, systemImage: "plus", colors: colors, symbolPointSize: 11)
 

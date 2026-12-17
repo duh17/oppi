@@ -1653,6 +1653,7 @@ final class ServerConnection {
         pins: Bool = false,
         promptContext: Bool = false,
         credentialVault: Bool = false,
+        uploads: Bool = true,
         features: [String: Bool]? = nil,
         pluginSidebar: [PluginScreenSidebarEntry]? = nil,
         pluginServerMenu: [PluginScreenSidebarEntry]? = nil,
@@ -1687,6 +1688,9 @@ final class ServerConnection {
         serverCapabilities?.pluginPlaces = pluginPlaces
         serverCapabilities?.promptContext = version(promptContext)
         serverCapabilities?.credentialVault = version(credentialVault)
+        serverCapabilities?.uploadProtocol = uploads
+            ? ServerInfo.UploadProtocolInfo(version: 1, maxFileBytes: nil, maxTurnBytes: nil)
+            : nil
         dictationStreamUnsupportedByEndpoint = false
         missingRequiredSplitStreamCapabilities = capabilities.missingRequiredSplitStreamCapabilities
         streamCapabilitiesLoaded = true

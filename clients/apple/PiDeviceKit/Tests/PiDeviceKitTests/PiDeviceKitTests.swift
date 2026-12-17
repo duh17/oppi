@@ -1356,6 +1356,73 @@ struct PiDeviceKitTests {
         await runtime.tearDown()
     }
 
+    // MARK: 4e. Session commands: the server's Context panel code over the device's Harness
+
+    @Test func commandsListMatchesTheForwardedSet() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let runtime = try await PiRuntime(configuration: sandbox.configuration)
+        #expect(Set(try jsonStringArray(try await runtime.call("commands"))) == PiDeviceSessionCommands.forwarded)
+        await runtime.tearDown()
+    }
+
+    @Test func sessionStatsAndPromptSectionsAfterATurn() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.text(model: LiveAnthropicKey.sonnetModelId, chunks: ["Ahoy."])),
+        ])
+        defer { stub.stop() }
+        var config = sandbox.configuration
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-stats-key"]) }
+        let runtime = try await PiRuntime(configuration: config)
+        _ = try await runtime.call("open", try jsonString([
+            "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
+            "baseUrl": stub.baseURL,
+            "workspacePrompt": "Answer like a pirate.",
+        ]))
+        let submitted = try json(try await runtime.call("submit", "Hello", "stats-1"))
+        let settled = try json(try await runtime.call("wait", try #require(submitted["submissionId"] as? String)))
+        #expect(settled["status"] as? String == "done", "\(settled)")
+
+        // The snapshot names the model's window from the catalog and the context's size from the answer's usage.
+        let window = try #require(try PiDeviceCatalog.anthropicModels().first { $0.id == LiveAnthropicKey.sonnetModelId }?.contextWindow)
+        let context = try #require(try json(try await runtime.call("snapshot"))["context"] as? [String: Any])
+        #expect(context["window"] as? Int == window)
+        #expect(context["tokens"] as? Int == 140 + 18)
+
+        let stats = try json(try await runtime.call("command", #"{"type":"get_session_stats"}"#, "device-session-1"))
+        #expect(stats["sessionId"] as? String == "device-session-1")
+        let tokens = try #require(stats["tokens"] as? [String: Any])
+        #expect(tokens["input"] as? Int == 140)
+        #expect(tokens["output"] as? Int == 18)
+        #expect((stats["cost"] as? Double ?? 0) > 0)
+        #expect(stats["userMessages"] as? Int == 1)
+        #expect(stats["assistantMessages"] as? Int == 1)
+        let breakdown = try #require(stats["modelBreakdown"] as? [[String: Any]])
+        #expect(breakdown.first?["provider"] as? String == "anthropic")
+        #expect(breakdown.first?["model"] as? String == LiveAnthropicKey.sonnetModelId)
+        let composition = try #require(stats["contextComposition"] as? [String: Any])
+        #expect((composition["piSystemPromptChars"] as? Int ?? 0) > 0)
+        #expect(composition["compactionReserveTokens"] as? Int == 16384)
+        let toolNames = Set(((composition["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
+        #expect(toolNames == ["read", "write", "edit", "ls", "find", "grep"])
+        let sections = try #require(composition["promptSections"] as? [[String: Any]])
+        let workspacePrompt = try #require(sections.first { $0["key"] as? String == "workspace-prompt" })
+        let source = try #require(workspacePrompt["source"] as? [String: Any])
+        #expect(source["kind"] as? String == "plugin")
+        #expect(source["name"] as? String == "device-workspace")
+
+        let section = try json(try await runtime.call("command", #"{"type":"get_prompt_section","key":"workspace-prompt"}"#, "device-session-1"))
+        #expect(section["text"] as? String == "Answer like a pirate.")
+
+        await #expect(throws: (any Error).self) {
+            _ = try await runtime.call("command", #"{"type":"compact"}"#, "device-session-1")
+        }
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+    }
+
     // MARK: 5. Real Anthropic turn (skipped unless PIDEVICE_ANTHROPIC_API_KEY is set)
 
     @Test(.enabled(

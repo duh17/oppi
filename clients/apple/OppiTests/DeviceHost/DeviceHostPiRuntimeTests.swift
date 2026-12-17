@@ -299,6 +299,84 @@ struct DeviceHostPiRuntimeTests {
         await reopened.closeRuntime()
     }
 
+    @Test("Context sheet commands run the server's stats code on device, and the session row carries the context window and size")
+    func contextSheetCommandsRunOnDevice() async throws {
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.text(messageId: "msg_stats_1", model: Self.defaultModelId, chunks: ["Ahoy."]), chunkDelayMs: 5),
+        ])
+        defer { stub.stop() }
+        let fixture = try await Fixture(baseURL: stub.baseURL)
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+
+        let commands = try #require(try await fixture.apiClient.serverInfo().capabilities?.sessionCommands)
+        #expect(commands.commands.contains("get_session_stats"))
+        #expect(commands.commands.contains("get_prompt_section"))
+        #expect(!commands.commands.contains("compact"))
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let sessionId = try await fixture.apiClient.createWorkspaceSession(workspaceId: workspaceId, engine: .durable).session.id
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let frames = DeviceHostFrameLog()
+        let socketId = UUID()
+        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { frames.append($0) })
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"attach-1"}"#)
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"prompt","requestId":"prompt-1","message":"Hello"}"#)
+        let settled = await Self.waitUntil(timeout: .seconds(20)) {
+            guard frames.frames.contains(where: { $0.objectValue?["type"]?.stringValue == "agent_settled" }) else { return false }
+            return (try? await fixture.runtime.sessionSummary(id: sessionId))?.status == .ready
+        }
+        #expect(settled, "turn did not settle; frames: \(frames.frames)")
+
+        // The session row: the model's window from the bundled catalog, the context's size from the answer's usage.
+        let window = try #require(try PiDeviceCatalog.anthropicModels().first { $0.id == Self.defaultModelId }?.contextWindow)
+        let state = await fixture.server.processSessionCommand(
+            text: #"{"type":"get_state","requestId":"state-1"}"#,
+            workspaceId: workspaceId,
+            sessionId: sessionId,
+            socketId: nil
+        )
+        let session = try #require(state.first?.objectValue?["session"]?.objectValue)
+        #expect(session["contextWindow"]?.numberValue == Double(window))
+        #expect(session["contextTokens"]?.numberValue == Double(140 + 18))
+
+        func result(_ text: String) async throws -> JSONValue? {
+            let answer = await fixture.server.processSessionCommand(text: text, workspaceId: workspaceId, sessionId: sessionId, socketId: nil)
+            let frame = try #require(answer.last?.objectValue)
+            #expect(frame["type"]?.stringValue == "command_result")
+            #expect(frame["success"]?.boolValue == true, "\(frame)")
+            return frame["data"]
+        }
+        // The Context sheet's own parser reads what the device answers.
+        let stats = try #require(ServerConnection.parseSessionStats(from: try await result(#"{"type":"get_session_stats","requestId":"stats-1"}"#)))
+        #expect(stats.tokens.input == 140)
+        #expect(stats.tokens.output == 18)
+        #expect(stats.cost > 0)
+        #expect(stats.modelBreakdown.first?.model == Self.defaultModelId)
+        let composition = try #require(stats.contextComposition)
+        #expect(composition.piSystemPromptTokens > 0)
+        #expect(composition.compactionReserveTokens == 16384)
+        #expect(Set(composition.tools.map(\.name)) == ["read", "write", "edit", "ls", "find", "grep"])
+        let workspaceRow = try #require(composition.promptSections.first { $0.key == "workspace" })
+        #expect(workspaceRow.sourceKind == .plugin)
+        #expect(workspaceRow.sourceName == "device-workspace")
+
+        let section = try await result(#"{"type":"get_prompt_section","key":"workspace","requestId":"section-1"}"#)
+        #expect(section?.objectValue?["text"]?.stringValue?.contains("Your files live in") == true)
+
+        // A row the prompt does not have fails with the server's own message, not a stack.
+        let missing = await fixture.server.processSessionCommand(
+            text: #"{"type":"get_prompt_section","key":"nope","requestId":"section-2"}"#,
+            workspaceId: workspaceId,
+            sessionId: sessionId,
+            socketId: nil
+        )
+        #expect(missing.last?.objectValue?["error"]?.stringValue == #"This session's prompt has no section "nope""#)
+        await fixture.closeRuntime()
+    }
+
     @Test("Missing API key surfaces an error frame and settles the session to ready")
     func missingKeyFailureSurfacesErrorFrame() async throws {
         let stub = try AnthropicStubServer(responses: [])

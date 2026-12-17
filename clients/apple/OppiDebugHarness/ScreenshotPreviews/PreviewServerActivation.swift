@@ -96,7 +96,7 @@ extension ConnectionCoordinator {
             piVersion: "1",
             configVersion: 1,
             identity: nil,
-            uploadProtocol: nil,
+            uploadProtocol: .init(version: 1, maxFileBytes: nil, maxTurnBytes: nil),
             images: nil,
             capabilities: capabilities,
             stats: .init(

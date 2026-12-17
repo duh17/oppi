@@ -372,7 +372,7 @@ extension ChatViewController: ChatComposerSource {
             // iPhone; a chat at rest shows only the input. Quick Session keeps it up.
             alwaysShowActionRow: false,
             allowsExpansion: ask == nil,
-            allowsAttachments: true,
+            allowsAttachments: connection.uploadsAvailable,
             attachmentButtonPlacement: .leading,
             actionRowMinimumHeight: 0,
             showsAccessoryRow: true,
@@ -490,6 +490,7 @@ extension ChatViewController: ChatComposerSource {
             onRepoPointersChange: { [weak self] in self?.composerDraftController.repoPointers = $0 },
             composerDraftStore: root?.composerDraftStore,
             mediaImportGate: composerDraftController.mediaImportGate,
+            offersAttach: connection.uploadsAvailable,
             preservesVoiceInputOnDismiss: true
         )
         return ExpandedComposerViewController(configuration: configuration, live: expandedComposerLiveState)

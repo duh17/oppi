@@ -2,8 +2,10 @@ import UIKit
 
 struct MessageQueueSurfaceConfiguration {
     let queue: MessageQueueState
-    let onRemove: (String) async throws -> Void
-    let onEditInComposer: () async throws -> Void
+    /// Nil when the host cannot withdraw a queued message: no remove buttons.
+    let onRemove: ((String) async throws -> Void)?
+    /// Nil when the host cannot hand the queue back: no Edit in composer.
+    let onEditInComposer: (() async throws -> Void)?
     var error: String? = nil
     /// Clears `error` at its source: the error auto-dismisses and has a Dismiss button.
     var onDismissError: () -> Void = {}
@@ -141,8 +143,8 @@ final class MessageQueueView: UIView {
         editButton.titleLabel?.adjustsFontForContentSizeCategory = true
         editButton.setTitle("Edit in composer", for: .normal)
         editButton.addAction(UIAction { [weak self] _ in
-            guard let configuration = self?.configuration else { return }
-            self?.run { try await configuration.onEditInComposer() }
+            guard let onEditInComposer = self?.configuration?.onEditInComposer else { return }
+            self?.run { try await onEditInComposer() }
         }, for: .touchUpInside)
         spinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
         spinner.hidesWhenStopped = true
@@ -161,7 +163,12 @@ final class MessageQueueView: UIView {
     /// Rebuilds the rows only when the queue, its error, or the theme changed;
     /// the actions always take the newest configuration.
     func apply(_ configuration: MessageQueueSurfaceConfiguration, themeID: ThemeID) {
-        let shown = Shown(queue: configuration.queue, error: configuration.error, themeID: themeID)
+        let shown = Shown(
+            queue: configuration.queue,
+            error: configuration.error,
+            themeID: themeID,
+            removes: configuration.onRemove != nil
+        )
         self.configuration = configuration
         guard shown != self.shown else { return }
         self.shown = shown
@@ -173,6 +180,7 @@ final class MessageQueueView: UIView {
         let queue: MessageQueueState
         let error: String?
         let themeID: ThemeID
+        let removes: Bool
     }
 
     private var shown: Shown?
@@ -214,7 +222,7 @@ final class MessageQueueView: UIView {
 
         let expanded = presentation == .drawer || isExpanded
         sectionsViewport.isHidden = !expanded
-        editRow.isHidden = !expanded
+        editRow.isHidden = !expanded || configuration.onEditInComposer == nil
         for view in sections.arrangedSubviews { view.removeFromSuperview() }
         if expanded {
             addSection("Steering", items: configuration.queue.steering)
@@ -281,6 +289,7 @@ final class MessageQueueView: UIView {
             body.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -8),
         ])
 
+        guard configuration?.onRemove != nil else { return well }
         let remove = UIButton(type: .custom)
         remove.setImage(UIImage(systemName: "trash"), for: .normal)
         remove.tintColor = palette.ui.comment
@@ -289,8 +298,8 @@ final class MessageQueueView: UIView {
         remove.accessibilityIdentifier = "chat.messageQueue.remove.\(item.id)"
         let id = item.id
         remove.addAction(UIAction { [weak self] _ in
-            guard let configuration = self?.configuration else { return }
-            self?.run { try await configuration.onRemove(id) }
+            guard let onRemove = self?.configuration?.onRemove else { return }
+            self?.run { try await onRemove(id) }
         }, for: .touchUpInside)
         NSLayoutConstraint.activate([
             remove.widthAnchor.constraint(equalToConstant: 45),

@@ -1,0 +1,1 @@
+- **Client:** On **This iPhone**, the Context sheet shows the context window, usage, cost and prompt breakdown, and controls the on-device host cannot run (Reload, Compact, Fork, the session tree, queued-message edits) are hidden instead of failing when tapped.

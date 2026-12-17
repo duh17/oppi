@@ -22,6 +22,14 @@ extension ServerConnection {
     func resumes(_ session: Session) -> Bool {
         serverCapabilities?.resumes(session) ?? true
     }
+    /// The server takes attachment uploads (`uploadProtocol`): the composers offer attach, image
+    /// paste, and file drop. On until capabilities load.
+    var uploadsAvailable: Bool { serverCapabilities?.offersUploads ?? true }
+    /// The client a session list's content search goes to (`capabilities.surfaces.sessionSearch`);
+    /// nil on a host without it, where lists match by name only.
+    var sessionSearchClient: APIClient? {
+        serverCapabilities?.offersSessionSearch ?? true ? apiClient : nil
+    }
     /// The server clears a stopped session's error on Dismiss (`capabilities.sessionDismiss`).
     var sessionDismissAvailable: Bool { serverCapabilities?.sessionDismiss?.version ?? 0 >= 1 }
     /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
@@ -82,6 +90,11 @@ extension ServerConnection {
     var offersGit: Bool { serverCapabilities?.offersGit ?? true }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
     var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? true }
+    /// Whether this host runs the session command `type` (`capabilities.sessionCommands`): on until
+    /// capabilities load, and on every server that does not list them.
+    func runsSessionCommand(_ type: String) -> Bool {
+        serverCapabilities?.runsSessionCommand(type) ?? true
+    }
     /// Custom model endpoints capability advertised by the host (`capabilities.customEndpoints`).
     var customEndpointsCapability: ServerInfo.CustomEndpointsCapability? {
         guard let capability = serverCapabilities?.customEndpoints, capability.version >= 1 else { return nil }
