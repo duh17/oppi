@@ -13,9 +13,10 @@ import { createLogger } from "../logger.js";
 import { isLoopbackHostname } from "../request-trust.js";
 import { VaultError } from "./errors.js";
 import {
-  acquireLoopbackIpv6Guard,
   loginAnthropicInVault,
-  type LoopbackIpv6Guard,
+  startDualStackCallbackServer,
+  waitForDualStackCallbackOrManual,
+  type DualStackCallbackServer,
 } from "./oauth-loopback.js";
 import { secretFieldValues } from "./placeholders.js";
 import { isPrivateAddress } from "./proxy.js";
@@ -75,6 +76,8 @@ export interface RunBrokerSignInInput {
   activeSignIns: Map<string, ActiveBrokerSignIn>;
   testProviderLogin?: BrokerTestProviderLogin;
   testDnsLookup?: BrokerTestDnsLookup;
+  testCodexCallbackPort?: number;
+  testAnthropicPreferredPort?: number;
 }
 
 function isSafeAuthorizationUrl(value: string): boolean {
@@ -86,17 +89,6 @@ function isSafeAuthorizationUrl(value: string): boolean {
   }
   if (url.protocol === "https:") return true;
   return url.protocol === "http:" && isLoopbackHostname(url.hostname);
-}
-
-function ensureLoopbackCallbackHost(): void {
-  if (
-    process.env.PI_OAUTH_CALLBACK_HOST !== undefined &&
-    process.env.PI_OAUTH_CALLBACK_HOST !== "127.0.0.1"
-  ) {
-    process.env.PI_OAUTH_CALLBACK_HOST = "127.0.0.1";
-  }
-  delete process.env.KIMI_CODE_OAUTH_HOST;
-  delete process.env.KIMI_OAUTH_HOST;
 }
 
 function writeFrame(socket: Socket, frame: VaultSignInServerFrame): void {
@@ -806,25 +798,76 @@ export async function runBrokerSignIn(input: RunBrokerSignInInput): Promise<void
   };
 
   let credentialSecrets: string[] = [];
-  let ipv6Guard: LoopbackIpv6Guard | undefined;
+  let codexCallback: DualStackCallbackServer | undefined;
+  let codexState: string | undefined;
+  let restoreTestCallbackHost: (() => void) | undefined;
   let loginPromise: Promise<Credential> | undefined;
   let terminalFrame: VaultSignInServerFrame | undefined;
   try {
-    ensureLoopbackCallbackHost();
     if (abortController.signal.aborted) {
       throw new Error(cancelReason);
     }
 
+    const codexPort = input.testCodexCallbackPort ?? OPENAI_CODEX_CALLBACK_PORT;
     const providerInteraction: ProviderAuthInteraction =
       !input.testProviderLogin && providerId === "openai-codex"
         ? {
             ...interaction,
-            prompt: async (prompt) => {
-              const value = await interaction.prompt(prompt);
-              if (prompt.type === "select" && value === "browser" && !ipv6Guard) {
-                ipv6Guard = await acquireLoopbackIpv6Guard(OPENAI_CODEX_CALLBACK_PORT);
+            notify: (event) => {
+              if (event.type === "auth_url" && codexCallback) {
+                restoreTestCallbackHost?.();
+                restoreTestCallbackHost = undefined;
+                const state = new URL(event.url).searchParams.get("state");
+                if (!state) {
+                  throw new VaultError("failed", "OAuth authorization URL missing state");
+                }
+                codexState = state;
+                codexCallback.setExpectedState(state);
               }
-              return value;
+              interaction.notify(event);
+            },
+            prompt: async (prompt) => {
+              if (prompt.type === "select") {
+                const value = await interaction.prompt(prompt);
+                if (value === "browser" && !codexCallback) {
+                  // Bind BOTH 127.0.0.1 and ::1 in the broker before pi-ai emits auth_url,
+                  // eliminating the fixed-port race window. pi-ai's own port-1455 bind hits
+                  // EADDRINUSE and falls back to the manual_code prompt we race with our server.
+                  codexCallback = await startDualStackCallbackServer({
+                    providerName: "OpenAI",
+                    preferredPort: codexPort,
+                    path: "/auth/callback",
+                    allowEphemeralFallback: false,
+                    signal: abortController.signal,
+                  });
+                  if (codexPort !== OPENAI_CODEX_CALLBACK_PORT) {
+                    // Test mode with a non-1455 port: prevent pi-ai's hardcoded port 1455 from
+                    // binding real loopback port 1455 by pointing its bind at RFC 5737 TEST-NET-1
+                    // until auth_url is emitted. Never runs in production (codexPort === 1455).
+                    const previous = process.env.PI_OAUTH_CALLBACK_HOST;
+                    process.env.PI_OAUTH_CALLBACK_HOST = "192.0.2.1";
+                    restoreTestCallbackHost = () => {
+                      if (previous === undefined) delete process.env.PI_OAUTH_CALLBACK_HOST;
+                      else process.env.PI_OAUTH_CALLBACK_HOST = previous;
+                    };
+                  }
+                }
+                return value;
+              }
+              if (prompt.type === "manual_code" && codexCallback) {
+                const result = await waitForDualStackCallbackOrManual(interaction, codexCallback, {
+                  message: prompt.message,
+                  placeholder: prompt.placeholder ?? codexCallback.redirectUri,
+                  ...(prompt.signal ? { signal: prompt.signal } : {}),
+                });
+                if (result.type === "callback") {
+                  const params = new URLSearchParams({ code: result.value });
+                  if (codexState) params.set("state", codexState);
+                  return `${codexCallback.redirectUri}?${params.toString()}`;
+                }
+                return result.input;
+              }
+              return interaction.prompt(prompt);
             },
           }
         : !input.testProviderLogin && providerId === "github-copilot"
@@ -843,7 +886,12 @@ export async function runBrokerSignIn(input: RunBrokerSignInInput): Promise<void
     loginPromise = input.testProviderLogin
       ? input.testProviderLogin(providerId, method, providerInteraction, loginOptions)
       : providerId === "anthropic"
-        ? loginAnthropicInVault(providerInteraction)
+        ? loginAnthropicInVault(
+            providerInteraction,
+            input.testAnthropicPreferredPort !== undefined
+              ? { preferredPort: input.testAnthropicPreferredPort }
+              : undefined,
+          )
         : loginFn(providerInteraction, loginOptions);
 
     // Prevent unhandled rejections if the login rejects after we already raced/aborted out.
@@ -918,9 +966,11 @@ export async function runBrokerSignIn(input: RunBrokerSignInInput): Promise<void
     if (loginPromise) {
       await waitForLoginCleanup(loginPromise, LOGIN_CLEANUP_GRACE_MS);
     }
-    if (ipv6Guard) {
-      await ipv6Guard.close();
-      ipv6Guard = undefined;
+    restoreTestCallbackHost?.();
+    restoreTestCallbackHost = undefined;
+    if (codexCallback) {
+      await codexCallback.close();
+      codexCallback = undefined;
     }
     if (activeSignIns.get(providerId) === activeHandle) {
       activeSignIns.delete(providerId);

@@ -119,5 +119,6 @@ struct AppIconBadgeTests {
         #expect(key(.pairingApproval) == nil)
         #expect(key(.deviceEnrolled) == nil)
         #expect(key(.pluginDisabled) == nil)
+        #expect(key(.vaultChanged) == nil)
     }
 }

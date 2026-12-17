@@ -789,7 +789,7 @@ describe("PushSender", () => {
 
       // Daily routine cap throttles plugin_disabled at 90/day while blocked still delivers.
       const perMinute = PUSH_DEVICE_BUDGET.routinePerMinute;
-      for (let sent = PUSH_DEVICE_BUDGET.perMinute; sent < PUSH_DEVICE_BUDGET.routinePerDay; ) {
+      for (let sent = PUSH_DEVICE_BUDGET.perMinute; sent < PUSH_DEVICE_BUDGET.routinePerDay;) {
         clock += 60_000;
         const batch = Math.min(perMinute, PUSH_DEVICE_BUDGET.routinePerDay - sent);
         for (let i = 0; i < batch; i += 1) {
@@ -799,6 +799,48 @@ describe("PushSender", () => {
       }
       clock += 60_000;
       expect((await push.send(registration, pluginAlert))?.status).toBe("throttled");
+      expect((await push.send(registration, notification))?.status).toBe("delivered");
+    });
+
+    it("uses vault_changed:<providerId> collapse key, filters by registration, and charges routine budget", async () => {
+      storage.setPushRegistration({
+        deviceId,
+        keyId: vectors.recipient.keyId,
+        publicKey: vectors.recipient.publicKey,
+        sendToken: "osp1.r_a.p_a.secret-a",
+        events: ["blocked", "vault_changed"],
+        suites: ["aes-256-gcm"],
+      });
+      const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+      const push = budgeted(fetchImpl);
+      const [registration] = push.registrations("vault_changed");
+      if (!registration) throw new Error("missing vault_changed registration");
+      const vaultAlert = {
+        event: "vault_changed" as const,
+        providerId: "anthropic",
+        title: "Credential Vault",
+        body: "anthropic: credential stored.",
+      };
+
+      expect((await push.send(registration, vaultAlert))?.status).toBe("delivered");
+      expect(calls).toHaveLength(1);
+      const sentBody = calls[0]!.body as { collapseId?: string };
+      expect(sentBody.collapseId).toBe(
+        pushCollapseId(registration.sendToken, "vault_changed:anthropic"),
+      );
+
+      // A device that did not register for vault_changed receives nothing.
+      const unregistered: PushRegistration = {
+        ...registration,
+        events: ["blocked"],
+      };
+      expect(await push.send(unregistered, vaultAlert)).toBeNull();
+
+      // Routine per-minute cap throttles vault_changed while preserving reserve for blocked.
+      for (let i = 1; i < PUSH_DEVICE_BUDGET.routinePerMinute; i += 1) {
+        expect((await push.send(registration, vaultAlert))?.status).toBe("delivered");
+      }
+      expect((await push.send(registration, vaultAlert))?.status).toBe("throttled");
       expect((await push.send(registration, notification))?.status).toBe("delivered");
     });
 

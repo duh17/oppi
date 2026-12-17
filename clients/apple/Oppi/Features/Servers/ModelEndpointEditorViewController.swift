@@ -401,6 +401,7 @@ final class ModelEndpointEditorViewController: ListScreenController<
                 placeholder: placeholder,
                 identifier: "server.modelEndpoints.editor.apiKey",
                 isSecure: true,
+                contentType: .password,
                 textColor: palette.ui.fg,
                 enabled: !isSaving,
                 returnKey: .done,

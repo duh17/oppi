@@ -44,12 +44,16 @@ function makeRoot(): { dir: string; paths: VaultPaths; authPath: string; modelsP
 
 function statusWith(knownProviders: string[]): VaultBrokerStatus {
   return {
+    brokerStartId: "test-start-1",
     knownProviders,
     credentials: [],
     routes: [],
     waitingRoutes: [],
     recentChanges: [],
     changeCount: 0,
+    approverCount: 0,
+    approvalsGated: false,
+    pendingApprovalCount: 0,
   };
 }
 

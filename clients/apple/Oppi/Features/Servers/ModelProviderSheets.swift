@@ -1,3 +1,4 @@
+import AuthenticationServices
 import UIKit
 
 /// One provider sign-in attempt as a sheet: where it stands, the sign-in
@@ -36,6 +37,22 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
     private let visibleServerId: () -> String?
     private let onDone: () -> Void
     private let onCancel: () -> Void
+    private var webAuthSession: ASWebAuthenticationSession?
+    private var webAuthContextProvider: WebAuthPresentationContextProvider?
+    private var webAuthGeneration = 0
+
+    #if DEBUG
+    private var hasActiveTestWebAuthSession = false
+    /// Replaces `ASWebAuthenticationSession` startup in unit tests.
+    /// Parameters: `(url, callbackScheme, prefersEphemeral, completion)`.
+    var _startWebAuthSessionForTesting: (
+        (URL, String, Bool, @escaping @MainActor (URL?, (any Error)?) -> Void) -> Bool
+    )?
+    /// Invoked in unit tests when an active test web-auth session is cancelled.
+    var _onCancelWebAuthSessionForTesting: (() -> Void)?
+    /// Replaces `root.opener.follow(.webLink(url))` in unit tests.
+    var _openExternalBrowserForTesting: ((URL) -> Void)?
+    #endif
 
     init(
         attempt: ProviderAuthFlowAttempt,
@@ -62,9 +79,19 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private var palette: ThemePalette { root.themeStore.activeThemeID.palette }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true {
+            cancelWebAuthSession()
+        }
+    }
+
     override func updateProperties() {
         // A cancel in flight must finish before the sheet can go.
         isModalInPresentation = attempt.isCancelling
+        if attempt.isSettled {
+            cancelWebAuthSession()
+        }
         super.updateProperties()
     }
 
@@ -274,6 +301,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         case .finish:
             if attempt.isSettled {
                 ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.done", label: "Done") { [weak self] in
+                    self?.cancelWebAuthSession()
                     self?.onDone()
                 }
                 cell.contentConfiguration = Self.actionContent("Done", color: palette.ui.blue)
@@ -281,6 +309,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
                 let cancelling = attempt.isCancelling
                 let title = cancelling ? "Cancelling…" : "Cancel Sign-In"
                 ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.cancel", label: title, enabled: !cancelling) { [weak self] in
+                    self?.cancelWebAuthSession()
                     self?.onCancel()
                 }
                 cell.contentConfiguration = Self.actionContent(title, color: cancelling ? palette.comment : palette.red)
@@ -320,7 +349,142 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private func openSignInPage() {
         guard let auth = attempt.flow.auth, let url = ProviderAuthFlowPresentation.signInURL(auth.url) else { return }
+        switch ProviderAuthFlowPresentation.signInBrowserMode(for: url) {
+        case .externalBrowser:
+            openExternalBrowser(url)
+        case .webAuthenticationSession(let callbackScheme):
+            startWebAuthenticationSession(url: url, callbackScheme: callbackScheme)
+        }
+    }
+
+    private func openExternalBrowser(_ url: URL) {
+        #if DEBUG
+        if let openForTesting = _openExternalBrowserForTesting {
+            openForTesting(url)
+            return
+        }
+        #endif
         root.opener.follow(.webLink(url))
+    }
+
+    private func startWebAuthenticationSession(url: URL, callbackScheme: String) {
+        cancelWebAuthSession()
+        let generation = webAuthGeneration
+        // Non-ephemeral so OAuth sign-in uses Safari sessions, Passwords, and passkeys.
+        let prefersEphemeral = false
+
+        #if DEBUG
+        if let startForTesting = _startWebAuthSessionForTesting {
+            hasActiveTestWebAuthSession = true
+            let started = startForTesting(url, callbackScheme, prefersEphemeral) { [weak self] callbackURL, error in
+                self?.handleWebAuthCompletion(
+                    generation: generation,
+                    expectedScheme: callbackScheme,
+                    originalURL: url,
+                    callbackURL: callbackURL,
+                    error: error
+                )
+            }
+            if !started, generation == webAuthGeneration {
+                hasActiveTestWebAuthSession = false
+                openExternalBrowser(url)
+            }
+            return
+        }
+        #endif
+
+        guard let anchor = view.window else {
+            openExternalBrowser(url)
+            return
+        }
+
+        let completion: ASWebAuthenticationSession.CompletionHandler = { [weak self] callbackURL, error in
+            Task { @MainActor [weak self] in
+                self?.handleWebAuthCompletion(
+                    generation: generation,
+                    expectedScheme: callbackScheme,
+                    originalURL: url,
+                    callbackURL: callbackURL,
+                    error: error
+                )
+            }
+        }
+        let session = ASWebAuthenticationSession(
+            url: url,
+            callback: .customScheme(callbackScheme),
+            completionHandler: completion
+        )
+        let contextProvider = WebAuthPresentationContextProvider(anchor: anchor)
+        session.presentationContextProvider = contextProvider
+        session.prefersEphemeralWebBrowserSession = prefersEphemeral
+        webAuthContextProvider = contextProvider
+        webAuthSession = session
+        if !session.start() {
+            if generation == webAuthGeneration {
+                webAuthSession = nil
+                webAuthContextProvider = nil
+            }
+            openExternalBrowser(url)
+        }
+    }
+
+    private func handleWebAuthCompletion(
+        generation: Int,
+        expectedScheme: String,
+        originalURL: URL,
+        callbackURL: URL?,
+        error: (any Error)?
+    ) {
+        guard generation == webAuthGeneration else { return }
+        webAuthSession = nil
+        webAuthContextProvider = nil
+        #if DEBUG
+        hasActiveTestWebAuthSession = false
+        #endif
+        if let callbackURL {
+            guard !attempt.isSettled,
+                  ProviderAuthFlowPresentation.matchesCallbackScheme(callbackURL, expectedScheme: expectedScheme) else {
+                return
+            }
+            attempt.input = callbackURL.absoluteString
+            if attempt.flow.status == .awaitingManualCode {
+                Task { await attempt.submitManualCode() }
+            }
+            return
+        }
+        if let authError = error as? ASWebAuthenticationSessionError,
+           authError.code == .canceledLogin {
+            return
+        }
+        if error != nil, !attempt.isSettled {
+            openExternalBrowser(originalURL)
+        }
+    }
+
+    private func cancelWebAuthSession() {
+        webAuthGeneration += 1
+        webAuthSession?.cancel()
+        webAuthSession = nil
+        webAuthContextProvider = nil
+        #if DEBUG
+        if hasActiveTestWebAuthSession {
+            hasActiveTestWebAuthSession = false
+            _onCancelWebAuthSessionForTesting?()
+        }
+        #endif
+    }
+}
+
+@MainActor
+private final class WebAuthPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private let anchor: ASPresentationAnchor
+
+    init(anchor: ASPresentationAnchor) {
+        self.anchor = anchor
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor
     }
 }
 
@@ -449,6 +613,7 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
             placeholder: "Paste API key",
             identifier: "server.modelProviders.apiKey.field",
             isSecure: true,
+            contentType: .password,
             textColor: palette.ui.fg,
             returnKey: .done,
             onReturn: { [weak self] in self?.save() },

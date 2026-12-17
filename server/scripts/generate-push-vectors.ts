@@ -211,6 +211,14 @@ await addValid("plugin-disabled", {
   title: "Plugin Disabled",
   body: "flaky-plugin crashed the server: boom — turned off. Fix it, then run oppi extensions enable flaky-plugin.",
 });
+await addValid("vault-changed", {
+  v: 1,
+  ts: NOW - 5_000,
+  event: "vault_changed",
+  providerId: "anthropic",
+  title: "Credential Vault",
+  body: "anthropic: approval waiting.",
+});
 
 const x25519Layout = PUSH_ENVELOPE_LAYOUTS["aes-256-gcm"];
 const invalid: Invalid[] = [];

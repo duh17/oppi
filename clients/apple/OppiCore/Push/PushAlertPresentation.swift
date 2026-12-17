@@ -94,6 +94,7 @@ struct PushAlertPresentation: Equatable, Sendable {
         }
         if let deviceId = plaintext.deviceId { userInfo["deviceId"] = deviceId }
         if let plugin = plaintext.plugin { userInfo["plugin"] = plugin }
+        if let providerId = plaintext.providerId { userInfo["providerId"] = providerId }
         let thread = threadIdentifier(for: plaintext)
         return Self(
             title: redacted ? fixed.title : plaintext.title,
@@ -101,7 +102,11 @@ struct PushAlertPresentation: Equatable, Sendable {
             body: redacted ? fixed.body : plaintext.body,
             categoryIdentifier: category(for: plaintext.event),
             threadIdentifier: thread,
-            targetContentIdentifier: plaintext.sessionId ?? plaintext.approvalId ?? plaintext.deviceId ?? plaintext.plugin,
+            targetContentIdentifier: plaintext.sessionId
+                ?? plaintext.approvalId
+                ?? plaintext.deviceId
+                ?? plaintext.plugin
+                ?? plaintext.providerId,
             userInfo: userInfo,
             interruption: interruption(for: plaintext.event),
             playsSound: plaintext.event != .deviceEnrolled
@@ -129,6 +134,11 @@ struct PushAlertPresentation: Equatable, Sendable {
             (String(localized: "New Device Paired"), String(localized: "A new device was paired with your server."))
         case .pluginDisabled:
             (String(localized: "Plugin Disabled"), String(localized: "A plugin crashed and was turned off."))
+        case .vaultChanged:
+            (
+                String(localized: "Credential Vault"),
+                String(localized: "A vault credential changed or is waiting for approval.")
+            )
         }
     }
 
@@ -141,13 +151,14 @@ struct PushAlertPresentation: Equatable, Sendable {
         case .pairingApproval: SessionNotificationCategory.pairingApproval
         case .deviceEnrolled: SessionNotificationCategory.deviceEnrolled
         case .pluginDisabled: SessionNotificationCategory.pluginDisabled
+        case .vaultChanged: SessionNotificationCategory.vaultChanged
         }
     }
 
     private static func interruption(for event: PushPlaintext.Event) -> Interruption {
         switch event {
         case .blocked, .pairingApproval: .timeSensitive
-        case .deviceEnrolled, .error, .notify, .liveStreamStarted, .pluginDisabled: .active
+        case .deviceEnrolled, .error, .notify, .liveStreamStarted, .pluginDisabled, .vaultChanged: .active
         }
     }
 
@@ -159,6 +170,8 @@ struct PushAlertPresentation: Equatable, Sendable {
             plaintext.deviceId.map { "device:\($0)" } ?? ""
         case .pluginDisabled:
             plaintext.plugin.map { "plugin_disabled:\($0)" } ?? ""
+        case .vaultChanged:
+            plaintext.providerId.map { "vault_changed:\($0)" } ?? ""
         case .blocked, .error, .notify, .liveStreamStarted:
             plaintext.sessionId ?? ""
         }

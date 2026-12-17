@@ -122,6 +122,16 @@ struct AppOpenerTests {
             actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
             userInfo: ["plugin": "flaky-plugin"]
         ) == nil)
+        #expect(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.vaultChangedCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["serverId": "server-a", "providerId": "anthropic"]
+        ) == .serverModelProviders(serverId: "server-a"))
+        #expect(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.vaultChangedCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["providerId": "anthropic"]
+        ) == nil)
     }
 
     @Test func urlsMapToTheirOneRequest() throws {
@@ -272,6 +282,23 @@ struct AppOpenerTests {
 
         #expect(harness.navigation.activeServerId(in: harness.coordinator) == "server-b")
         #expect(harness.navigation.workspaceStackRouteElements.last == .utility(.extensions))
+    }
+
+    @Test func vaultChangedPushTapSwitchesServerAndOpensModelProviders() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a"), makeServer("server-b")])
+
+        harness.opener.follow(try #require(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.vaultChangedCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["serverId": "server-b", "providerId": "anthropic"]
+        )))
+        await harness.settle()
+
+        #expect(harness.navigation.activeServerId(in: harness.coordinator) == "server-b")
+        #expect(
+            harness.navigation.workspaceStackRouteElements.last
+                == .modelProviders(ModelProvidersNavTarget(serverId: "server-b"))
+        )
     }
 
     @Test func coldLaunchParksTheRequestUntilLaunchFinishes() async throws {

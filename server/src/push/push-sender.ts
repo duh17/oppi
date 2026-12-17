@@ -280,6 +280,8 @@ function pushCollapseKey(notification: PushNotification): string {
       return `device:${notification.deviceId}`;
     case "plugin_disabled":
       return `plugin_disabled:${notification.plugin}`;
+    case "vault_changed":
+      return `vault_changed:${notification.providerId}`;
     case "notify":
       return `notify:${notification.sessionId}`;
     case "live_stream_started":
@@ -303,6 +305,8 @@ function pushPlaintext(notification: PushNotification, ts: number): PushPlaintex
       return { v: 1, ts, event: notification.event, deviceId: notification.deviceId, ...text };
     case "plugin_disabled":
       return { v: 1, ts, event: notification.event, plugin: notification.plugin, ...text };
+    case "vault_changed":
+      return { v: 1, ts, event: notification.event, providerId: notification.providerId, ...text };
     default:
       return {
         v: 1,

@@ -5,9 +5,18 @@ import {
   type Server as HttpServer,
   type ServerResponse,
 } from "node:http";
-import { createConnection, createServer as createNetServer, type Socket } from "node:net";
 import type { OAuthCredential, ProviderAuthInteraction } from "@earendil-works/pi-ai";
 import { VaultError } from "./errors.js";
+
+/**
+ * Installed `@earendil-works/pi-ai` version that both the copied Anthropic OAuth constants below
+ * (`dist/auth/oauth/anthropic.js`) and the OpenAI Codex dual-stack wrapper in
+ * `server/src/vault/sign-in.ts` (`dist/auth/oauth/openai-codex.js`: fixed port 1455,
+ * `.catch(() => undefined)` falling back to `manual_code` on `EADDRINUSE`, and `auth_url` emitted
+ * before `manual_code`) match. Guarded by a unit test so any pi-ai bump forces re-checking both
+ * (or removing them once upstream uses a random `state` and dual-stack loopback binding).
+ */
+export const ANTHROPIC_OAUTH_PINNED_PI_AI_VERSION = "1.10.0";
 
 /**
  * Anthropic OAuth constants matching pinned `@earendil-works/pi-ai` 1.10.0
@@ -37,13 +46,9 @@ const TOKEN_EXCHANGE_TIMEOUT_MS = 30_000;
 export interface DualStackCallbackServer {
   readonly port: number;
   readonly redirectUri: string;
+  readonly setExpectedState: (state: string) => void;
   readonly wait: () => Promise<string | undefined>;
   readonly cancel: () => void;
-  readonly close: () => Promise<void>;
-}
-
-export interface LoopbackIpv6Guard {
-  readonly port: number;
   readonly close: () => Promise<void>;
 }
 
@@ -131,20 +136,23 @@ async function bindDualStackHttpPair(
 
 /**
  * Bind an OAuth callback HTTP server on BOTH `127.0.0.1` and `::1` (`ipv6Only: true`) on the same
- * port. Tries `preferredPort` first (when non-zero), then falls back to an ephemeral port bound on
- * both families simultaneously, and fails closed if dual-stack binding cannot be established.
+ * port. Tries `preferredPort` first (when non-zero); when `allowEphemeralFallback` is true
+ * (default), falls back to an ephemeral port bound on both families simultaneously, and always
+ * fails closed if dual-stack binding cannot be established.
  */
 export async function startDualStackCallbackServer(options: {
   providerName: string;
   preferredPort: number;
   path: string;
-  state: string;
+  state?: string;
+  allowEphemeralFallback?: boolean;
   signal: AbortSignal;
 }): Promise<DualStackCallbackServer> {
   if (options.signal.aborted) {
     throw new Error("Login cancelled");
   }
 
+  let expectedState = options.state;
   let resolveWait!: (value: string | undefined) => void;
   let rejectWait!: (error: Error) => void;
   const waitPromise = new Promise<string | undefined>((resolve, reject) => {
@@ -169,13 +177,23 @@ export async function startDualStackCallbackServer(options: {
   };
 
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
-    const url = new URL(request.url ?? "/", "http://localhost");
+    let url: URL;
+    try {
+      url = new URL(request.url ?? "/", "http://localhost");
+    } catch {
+      sendCallbackHtml(response, 400, "Invalid callback URL.");
+      return;
+    }
     if (request.method !== "GET" || url.pathname !== options.path) {
       sendCallbackHtml(response, 404, "Callback route not found.");
       return;
     }
+    if (expectedState === undefined) {
+      sendCallbackHtml(response, 400, "Authorization not ready.");
+      return;
+    }
     const receivedState = url.searchParams.get("state");
-    if (receivedState === null || !timingSafeStringEqual(receivedState, options.state)) {
+    if (receivedState === null || !timingSafeStringEqual(receivedState, expectedState)) {
       sendCallbackHtml(response, 400, "State mismatch.");
       return;
     }
@@ -203,6 +221,7 @@ export async function startDualStackCallbackServer(options: {
     finish({ value: code });
   };
 
+  const allowEphemeralFallback = options.allowEphemeralFallback !== false;
   let bound: { port: number; server4: HttpServer; server6: HttpServer } | undefined;
   if (options.preferredPort > 0) {
     try {
@@ -210,8 +229,18 @@ export async function startDualStackCallbackServer(options: {
     } catch {
       bound = undefined;
     }
+    if (!bound && !allowEphemeralFallback) {
+      throw new VaultError(
+        "failed",
+        `OAuth callback port ${options.preferredPort} is already in use`,
+      );
+    }
   }
-  for (let attempt = 0; !bound && attempt < EPHEMERAL_BIND_ATTEMPTS; attempt += 1) {
+  for (
+    let attempt = 0;
+    !bound && allowEphemeralFallback && attempt < EPHEMERAL_BIND_ATTEMPTS;
+    attempt += 1
+  ) {
     try {
       bound = await bindDualStackHttpPair(handler, 0);
     } catch {
@@ -230,6 +259,9 @@ export async function startDualStackCallbackServer(options: {
   return {
     port,
     redirectUri: `http://localhost:${port}${options.path}`,
+    setExpectedState: (state: string) => {
+      expectedState = state;
+    },
     wait: () => waitPromise,
     cancel: () => {
       if (!claimed) finish({ value: undefined });
@@ -237,93 +269,6 @@ export async function startDualStackCallbackServer(options: {
     close: async () => {
       finish({ error: new Error("OAuth callback server closed") });
       await Promise.all([closeHttpServer(server4), closeHttpServer(server6)]);
-    },
-  };
-}
-
-function assertIpv4LoopbackPortFree(port: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const probe = createNetServer();
-    probe.once("error", (error) => {
-      probe.close();
-      reject(error);
-    });
-    probe.listen({ host: "127.0.0.1", port }, () => {
-      probe.close((closeErr) => {
-        if (closeErr) reject(closeErr);
-        else resolve();
-      });
-    });
-  });
-}
-
-/**
- * Guard a fixed `http://localhost:<port>` OAuth callback used by a pi-ai IPv4-only flow (such as
- * `openai-codex` on port 1455). Verifies `127.0.0.1:<port>` is unoccupied and holds `[::1]:<port>`
- * (`ipv6Only: true`) for the lifetime of the sign-in, piping any IPv6 loopback browser redirect to
- * `127.0.0.1:<port>` inside the broker and failing closed if either family is already bound.
- */
-export async function acquireLoopbackIpv6Guard(port: number): Promise<LoopbackIpv6Guard> {
-  try {
-    await assertIpv4LoopbackPortFree(port);
-  } catch {
-    throw new VaultError("failed", `OAuth callback port ${port} is already in use`);
-  }
-
-  const activeSockets = new Set<Socket>();
-  const server = createNetServer((clientSocket) => {
-    activeSockets.add(clientSocket);
-    const upstream = createConnection({ host: "127.0.0.1", port });
-    activeSockets.add(upstream);
-
-    const teardown = (): void => {
-      clientSocket.destroy();
-      upstream.destroy();
-    };
-    clientSocket.once("close", () => activeSockets.delete(clientSocket));
-    upstream.once("close", () => activeSockets.delete(upstream));
-    clientSocket.on("error", teardown);
-    upstream.on("error", teardown);
-
-    clientSocket.pipe(upstream);
-    upstream.pipe(clientSocket);
-  });
-
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error): void => reject(error);
-      server.once("error", onError);
-      server.listen({ host: "::1", port, ipv6Only: true }, () => {
-        server.off("error", onError);
-        resolve();
-      });
-    });
-  } catch {
-    server.close();
-    throw new VaultError("failed", `OAuth callback port ${port} is already in use`);
-  }
-
-  return {
-    port,
-    close: async () => {
-      const closed = new Promise<void>((resolve) => {
-        try {
-          server.close(() => resolve());
-        } catch {
-          resolve();
-        }
-      });
-      if (activeSockets.size > 0) {
-        // Give an in-flight callback response a brief turn to flush before dropping idle sockets.
-        const grace = new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 50);
-          timer.unref();
-        });
-        await Promise.race([closed, grace]);
-        for (const sock of activeSockets) sock.destroy();
-        activeSockets.clear();
-      }
-      await closed;
     },
   };
 }
@@ -354,19 +299,21 @@ function parseAnthropicAuthorizationInput(input: string): { code?: string; state
   return { code: value };
 }
 
-async function waitForDualStackCallbackOrManual(
+export async function waitForDualStackCallbackOrManual(
   interaction: ProviderAuthInteraction,
   callback: DualStackCallbackServer,
-  prompt: { message: string; placeholder: string },
+  prompt: { message: string; placeholder: string; signal?: AbortSignal },
 ): Promise<{ type: "callback"; value: string } | { type: "manual"; input: string }> {
   const manualAbort = new AbortController();
   let manualError: Error | undefined;
+  const signals = [manualAbort.signal, interaction.signal];
+  if (prompt.signal) signals.push(prompt.signal);
   const manual = interaction
     .prompt({
       type: "manual_code",
       message: prompt.message,
       placeholder: prompt.placeholder,
-      signal: AbortSignal.any([manualAbort.signal, interaction.signal]),
+      signal: AbortSignal.any(signals),
     })
     .then((input) => {
       callback.cancel();

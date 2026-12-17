@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import type { Credential, Provider } from "@earendil-works/pi-ai";
@@ -60,6 +60,10 @@ export interface VaultBrokerOptions {
   providerLogin?: BrokerTestProviderLogin;
   /** Test-only (`testMode: true` only) DNS lookup override for Copilot enterprise domain checks. */
   testSignInDnsLookup?: BrokerTestDnsLookup;
+  /** Test-only (`testMode: true` only) OpenAI Codex callback port so tests never bind port 1455. */
+  testCodexCallbackPort?: number;
+  /** Test-only (`testMode: true` only) Anthropic preferred callback port so tests never bind port 53692. */
+  testAnthropicPreferredPort?: number;
   /** Test-only (`testMode: true` only) subset/override of built-in providers the broker knows. */
   testProviders?: readonly Provider[];
   testUpstreamOverrides?: Record<string, { host: string; port: number }>;
@@ -116,6 +120,8 @@ export class VaultBroker {
   private readonly recentChanges: VaultCredentialChange[] = [];
   /** Every change since start, so changes pushed out of `recentChanges` still show. */
   private changeCount = 0;
+  /** Unique per broker start so pollers detect restarts even if changeCount matches or passes. */
+  private readonly brokerStartId = randomUUID();
   private readonly now: () => number;
   private readonly sockets = new Set<Socket>();
   private controlServer: Server | undefined;
@@ -261,8 +267,16 @@ export class VaultBroker {
         throw new VaultError("refused", "The vault holds credentials for built-in providers only");
       }
       this.store.validatePutInput(operation.providerId, operation.credential);
-    } else if (typeof operation.providerId !== "string" || operation.providerId.length === 0) {
-      throw new VaultError("bad_request", "delete needs providerId");
+    } else {
+      if (typeof operation.providerId !== "string" || operation.providerId.length === 0) {
+        throw new VaultError("bad_request", "delete needs providerId");
+      }
+      if (
+        !this.knownProviderSet.has(operation.providerId) &&
+        !this.store.has(operation.providerId)
+      ) {
+        throw new VaultError("refused", "The vault holds credentials for built-in providers only");
+      }
     }
 
     const approversState = readVaultApprovers(this.options.paths);
@@ -400,6 +414,7 @@ export class VaultBroker {
     const approversState = readVaultApprovers(this.options.paths);
     const pending = this.pendingApprovals.list();
     return {
+      brokerStartId: this.brokerStartId,
       knownProviders: this.knownProviders,
       credentials: this.store.list(),
       // Which header a route takes its credential in stays inside the broker.
@@ -416,6 +431,11 @@ export class VaultBroker {
 
   async start(): Promise<void> {
     if (this.started) return;
+    // OAuth callback servers inside the broker must always bind loopback only,
+    // and OAuth endpoints must never be redirected by environment overrides.
+    delete process.env.PI_OAUTH_CALLBACK_HOST;
+    delete process.env.KIMI_CODE_OAUTH_HOST;
+    delete process.env.KIMI_OAUTH_HOST;
     await this.store.load();
     this.ca.initialize();
     this.syncCa();
@@ -532,6 +552,12 @@ export class VaultBroker {
           : {}),
         ...(this.options.testMode === true && this.options.testSignInDnsLookup
           ? { testDnsLookup: this.options.testSignInDnsLookup }
+          : {}),
+        ...(this.options.testMode === true && this.options.testCodexCallbackPort !== undefined
+          ? { testCodexCallbackPort: this.options.testCodexCallbackPort }
+          : {}),
+        ...(this.options.testMode === true && this.options.testAnthropicPreferredPort !== undefined
+          ? { testAnthropicPreferredPort: this.options.testAnthropicPreferredPort }
           : {}),
       });
       return;

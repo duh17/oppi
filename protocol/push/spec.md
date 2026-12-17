@@ -151,13 +151,14 @@ byte before `sig`: `[0, 577)`, or `[0, 1665)` for `0x03`. The signature covers t
 | --- | --- |
 | `v` | `1` |
 | `ts` | Server time in Unix milliseconds when sealed. |
-| `event` | `blocked`, `error`, `notify`, `live_stream_started`, `pairing_approval`, `device_enrolled`, or `plugin_disabled` |
+| `event` | `blocked`, `error`, `notify`, `live_stream_started`, `pairing_approval`, `device_enrolled`, `plugin_disabled`, or `vault_changed` |
 | `kind` | `blocked` only: `permission`, `question`, or `auth` |
-| `sessionId` | Session the push is about; omitted for `pairing_approval`, `device_enrolled`, and `plugin_disabled` |
+| `sessionId` | Session the push is about; omitted for `pairing_approval`, `device_enrolled`, `plugin_disabled`, and `vault_changed` |
 | `workspaceId` | Present when the session has a workspace |
 | `approvalId` | `pairing_approval` only: the pending approval (`pa_...`) |
 | `deviceId` | `device_enrolled` only: the newly paired device |
 | `plugin` | `plugin_disabled` only: the owner plugin name that crashed and was auto-disabled |
+| `providerId` | `vault_changed` only: the credential vault provider id that changed or has an approval waiting, or `summary` when excess alerts in one poll fold into a single summary |
 | `title`, `body` | Display text. For `blocked`, the title is fixed ("Needs Approval", "Question", "Sign-in Needed") and the body is what the session waits on: the first line of the dialog title (lines below it often carry a command, diff, or tool input and never leave the server) or an `ask`'s first question, else the fixed body in 2.6. For `notify`, the agent's own words (title at most 80 code points, body at most 200). For `live_stream_started`, the title is `Live Stream Started` and the body `<Agent or session name> started streaming <stream>` |
 | `subtitle` | Session name. Session events always keep it: the server caps the name at 40 code points and 96 JSON bytes and shortens the body, ending it in an ellipsis (U+2026), until the JSON fits 510 bytes. Pairing events have none |
 
@@ -186,6 +187,14 @@ plugin that crashed the server is auto-disabled at the next start: title `Plugin
 body `<name> crashed the server and was turned off. Fix it, then run oppi extensions enable <name>.`
 The plugin's exception message never leaves the server in a push (it stays in server logs and
 `/server/info`).
+`vault_changed` goes to every active paired device with a push registration when the vault
+broker records a credential change (`put` or `delete`) or a new pending approval: title
+`Credential Vault`, body `<providerId>: credential stored.`, `<providerId>: credential removed.`,
+or `<providerId>: approval waiting.`. When more than 3 alerts are ready in one poll, the server
+sends at most 3 individual provider alerts and folds the excess into one fixed summary alert
+(`providerId: "summary"`, body `1 more vault change.` or `<N> more vault changes.`). Secret values
+never leave the broker; key suffixes, account names, and request details never enter a push, and
+the alert carries no approve action (approvals stay in the app, one request at a time).
 A phone receives only the events it listed when it registered (5), so it never gets a push
 it would have to show as the fixed fallback.
 
@@ -251,6 +260,7 @@ plaintext.
 | `pairing_approval` | Approve New Device? | A new device is waiting for your approval. |
 | `device_enrolled` | New Device Paired | A new device was paired with your server. |
 | `plugin_disabled` | Plugin Disabled | A plugin crashed and was turned off. |
+| `vault_changed` | Credential Vault | A vault credential changed or is waiting for approval. |
 
 The pairing and server rows apply under App Lock or a server-scope lock; they have no workspace or
 session, so narrower scoped locks do not cover them.
@@ -653,7 +663,7 @@ removes them from Notification Center when it becomes active: they open nothing.
   "pqPublicKey": "<base64url 1,216 bytes>",
   "pqSignature": "<base64url 64-byte P-256 r||s>",
   "liveActivity": true,
-  "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled"],
+  "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled", "vault_changed"],
   "suites": ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"]
 }
 ```
@@ -722,7 +732,7 @@ removes them from Notification Center when it becomes active: they open nothing.
   and 10 alerts per minute for each device, the same numbers as the relay's quota. The relay's quota is per phone and shared by every
   server that phone is paired with, so a server within its own budget can still get a relay
   `429` once other servers have used the phone's quota; the relay's answer decides. Routine events
-  (`error`, `notify`, `live_stream_started`, `device_enrolled`, `plugin_disabled`) stop at 90 a day and 8 a minute; the rest
+  (`error`, `notify`, `live_stream_started`, `device_enrolled`, `plugin_disabled`, `vault_changed`) stop at 90 a day and 8 a minute; the rest
   is kept for `blocked` and `pairing_approval`, which wait on the user. Live Activity
   starts and updates stop at 70 (below). A relay `429` with
   `Retry-After` pauses that device's pushes until it passes; so does a relay `503
@@ -746,6 +756,13 @@ removes them from Notification Center when it becomes active: they open nothing.
   `pairing_approval` when a pairing waits
   for approval and `device_enrolled` after each enrollment (never to the new device). See
   [onboarding](../../docs/onboarding.md) for when pairing needs approval.
+- Vault events (`vault_changed`) share the routine limit above (90 a day and 8 a minute per
+  device). The server rate-limits `vault_changed` per provider on a 60 s window: within a poll it
+  keeps the last change of each kind ordered by last occurrence so the newest alert reflects the
+  final state, and any alert held back during a provider's 60 s window sends its newest held kind
+  on the first poll after the window ends. A single poll sends at most 3 individual provider alerts
+  and folds any excess into one fixed summary alert (`providerId: "summary"`), so a burst across
+  many providers cannot consume the whole per-minute routine limit in one poll.
 - Sends go to the primary; network errors, timeouts, and `5xx` move to the standby. A `410`
   from the primary removes the device's registration; a `410` from the standby does not,
   because a standby may not share the primary's permissions.
@@ -754,8 +771,9 @@ removes them from Notification Center when it becomes active: they open nothing.
   `sessionId` for `blocked` and `error`, `notify:<sessionId>` for `notify` (so a later
   question never replaces a message the user has not read), `live_stream:<sessionId>` for
   `live_stream_started`, `pairing:<approvalId>` for
-  `pairing_approval`, `device:<deviceId>` for `device_enrolled`, and `plugin_disabled:<plugin>` for
-  `plugin_disabled`: stable per device and subject, unlinkable across
+  `pairing_approval`, `device:<deviceId>` for `device_enrolled`, `plugin_disabled:<plugin>` for
+  `plugin_disabled`, and `vault_changed:<providerId>` for `vault_changed` (using `summary` for the
+  capped-poll summary alert): stable per device and subject, unlinkable across
   devices.
 - Fail closed: the relay client accepts only a sealed-envelope type that only the sealing
   function constructs. No code path builds an APNs payload or a relay body from plaintext.

@@ -86,6 +86,8 @@ export interface VaultCredentialChange {
 }
 
 export interface VaultBrokerStatus {
+  /** Fresh id created on each broker start so pollers reset baselines across restarts. */
+  brokerStartId: string;
   knownProviders: string[];
   credentials: VaultCredentialSummary[];
   routes: VaultRouteSummary[];

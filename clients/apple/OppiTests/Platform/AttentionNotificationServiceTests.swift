@@ -157,6 +157,7 @@ struct AttentionNotificationServiceTests {
         #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: true) == [.banner, .list, .sound])
         #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: false) == [.banner, .list, .sound])
         #expect(options(AttentionNotificationService.pluginDisabledCategoryId, onScreen: false) == [.banner, .list, .sound])
+        #expect(options(AttentionNotificationService.vaultChangedCategoryId, onScreen: false) == [.banner, .list, .sound])
         for category in [
             AttentionNotificationPolicy.sessionFailedCategoryId,
             AttentionNotificationPolicy.liveStreamStartedCategoryId,

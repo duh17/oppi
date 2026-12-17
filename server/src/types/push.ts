@@ -5,7 +5,7 @@ export type SessionPushEvent = "blocked" | "error" | "notify" | "live_stream_sta
 
 /** Every alert event (spec §2.4). */
 export type PushEvent =
-  SessionPushEvent | "pairing_approval" | "device_enrolled" | "plugin_disabled";
+  SessionPushEvent | "pairing_approval" | "device_enrolled" | "plugin_disabled" | "vault_changed";
 
 /**
  * An HPKE suite a push envelope can carry (spec §2.1). `chacha20-poly1305` is the suite every

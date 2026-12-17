@@ -119,6 +119,21 @@ struct PushEnvelopeTests {
         #expect(pluginPresentation.categoryIdentifier == SessionNotificationCategory.pluginDisabled)
         #expect(pluginPresentation.userInfo["plugin"] == "flaky-plugin")
         #expect(pluginPresentation.userInfo["serverId"] == Self.serverId)
+
+        // The server's sealed vault_changed vector opens and presents through the extension path.
+        let vaultVector = try #require(vectors.valid.first { $0.name == "vault-changed" })
+        let openedVault = try PushEnvelopeOpener.open(base64url: vaultVector.envelope, now: Self.now(vectors), key: key)
+        #expect(openedVault.plaintext.event == .vaultChanged)
+        #expect(openedVault.plaintext.providerId == "anthropic")
+        let vaultPresentation = PushNotificationOpening.presentation(
+            for: .success(openedVault),
+            redaction: { PushRedactionSnapshot(appLockEnabled: false, lockedScopes: []) }
+        )
+        #expect(vaultPresentation.categoryIdentifier == SessionNotificationCategory.vaultChanged)
+        #expect(vaultPresentation.threadIdentifier == "vault_changed:anthropic")
+        #expect(vaultPresentation.userInfo["providerId"] == "anthropic")
+        #expect(vaultPresentation.userInfo["serverId"] == Self.serverId)
+        #expect(vaultPresentation.userInfo[PushActionTag.tagField] == nil)
     }
 
     /// App and server versions drift: envelopes sealed before the server moved to AES-256-GCM

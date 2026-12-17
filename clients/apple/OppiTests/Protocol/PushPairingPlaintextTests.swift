@@ -57,6 +57,54 @@ struct PushPairingPlaintextTests {
         #expect(plaintext.deviceId == nil)
     }
 
+    @Test func decodesVaultChangedAndOmitsSessionId() throws {
+        let plaintext = try decode("""
+        {
+          "v": 1,
+          "ts": 1760000000000,
+          "event": "vault_changed",
+          "providerId": "anthropic",
+          "title": "Credential Vault",
+          "body": "anthropic: approval waiting."
+        }
+        """)
+        #expect(plaintext.event == .vaultChanged)
+        #expect(plaintext.providerId == "anthropic")
+        #expect(plaintext.sessionId == nil)
+        #expect(plaintext.approvalId == nil)
+        #expect(plaintext.deviceId == nil)
+        #expect(plaintext.plugin == nil)
+    }
+
+    @Test func decodesVaultChangedIgnoringUnknownFields() throws {
+        let plaintext = try decode("""
+        {
+          "v": 1,
+          "ts": 1760000000000,
+          "event": "vault_changed",
+          "providerId": "openai",
+          "title": "Credential Vault",
+          "body": "openai: credential stored.",
+          "futureField": "ignored",
+          "futureCount": 3
+        }
+        """)
+        #expect(plaintext.event == .vaultChanged)
+        #expect(plaintext.providerId == "openai")
+        #expect(plaintext.title == "Credential Vault")
+        #expect(plaintext.body == "openai: credential stored.")
+    }
+
+    @Test func unknownEventIsRejectedAsPlaintext() throws {
+        let json = #"{"v":1,"ts":1,"event":"future_vault_event","providerId":"anthropic","title":"Credential Vault","body":"Changed."}"#
+        #expect(throws: DecodingError.self) {
+            try decode(json)
+        }
+        #expect(throws: PushEnvelopeRejection.plaintext) {
+            try PushEnvelopeOpener.decodePadded(padded(json))
+        }
+    }
+
     @Test func sessionEventWithoutSessionIdIsRejectedAsPlaintext() throws {
         let json = #"{"v":1,"ts":1,"event":"notify","title":"Report ready","body":"Read it."}"#
         #expect(throws: DecodingError.self) {
@@ -79,6 +127,16 @@ struct PushPairingPlaintextTests {
 
     @Test func pluginDisabledWithoutPluginIsRejectedAsPlaintext() throws {
         let json = #"{"v":1,"ts":1,"event":"plugin_disabled","title":"Plugin Disabled","body":"Crashed."}"#
+        #expect(throws: DecodingError.self) {
+            try decode(json)
+        }
+        #expect(throws: PushEnvelopeRejection.plaintext) {
+            try PushEnvelopeOpener.decodePadded(padded(json))
+        }
+    }
+
+    @Test func vaultChangedWithoutProviderIdIsRejectedAsPlaintext() throws {
+        let json = #"{"v":1,"ts":1,"event":"vault_changed","title":"Credential Vault","body":"Changed."}"#
         #expect(throws: DecodingError.self) {
             try decode(json)
         }
@@ -153,6 +211,33 @@ struct PushPairingPlaintextTests {
             "plugin": "flaky-plugin",
         ])
         #expect(!alert.userInfo.keys.contains("sessionId"))
+    }
+
+    @Test func vaultChangedPresentsActiveSoundUserInfoAndNoActionTag() throws {
+        let plaintext = PushPlaintext(
+            v: 1,
+            ts: 1,
+            event: .vaultChanged,
+            title: "Credential Vault",
+            body: "anthropic: approval waiting.",
+            providerId: "anthropic"
+        )
+        let actionTag = PushActionTag(keyId: Data(repeating: 0x01, count: 16), privateKey: Data(repeating: 0x42, count: 32))
+        let alert = PushAlertPresentation.make(serverId: serverId, plaintext: plaintext, redacted: false, actionTag: actionTag)
+        #expect(alert.title == "Credential Vault")
+        #expect(alert.body == "anthropic: approval waiting.")
+        #expect(alert.categoryIdentifier == SessionNotificationCategory.vaultChanged)
+        #expect(alert.interruption == .active)
+        #expect(alert.playsSound)
+        #expect(alert.threadIdentifier == "vault_changed:anthropic")
+        #expect(alert.targetContentIdentifier == "anthropic")
+        #expect(alert.userInfo == [
+            "event": "vault_changed",
+            "serverId": serverId,
+            "providerId": "anthropic",
+        ])
+        #expect(!alert.userInfo.keys.contains("sessionId"))
+        #expect(!alert.userInfo.keys.contains(PushActionTag.tagField))
     }
 
     @Test func appLockAndServerLockRedactPairingEvents() {
@@ -231,6 +316,23 @@ struct PushPairingPlaintextTests {
         #expect(pluginRedacted.title == String(localized: "Plugin Disabled"))
         #expect(pluginRedacted.body == String(localized: "A plugin crashed and was turned off."))
         #expect(pluginRedacted.subtitle.isEmpty)
+
+        let vaultChanged = PushPlaintext(
+            v: 1,
+            ts: 1,
+            event: .vaultChanged,
+            title: "Credential Vault",
+            body: "anthropic: credential stored.",
+            providerId: "anthropic"
+        )
+        #expect(!snapshot.redacts(serverId: serverId, plaintext: vaultChanged))
+        #expect(appLock.redacts(serverId: serverId, plaintext: vaultChanged))
+        #expect(serverLock.redacts(serverId: serverId, plaintext: vaultChanged))
+
+        let vaultRedacted = PushAlertPresentation.make(serverId: serverId, plaintext: vaultChanged, redacted: true, actionTag: nil)
+        #expect(vaultRedacted.title == String(localized: "Credential Vault"))
+        #expect(vaultRedacted.body == String(localized: "A vault credential changed or is waiting for approval."))
+        #expect(vaultRedacted.subtitle.isEmpty)
     }
 
     private func decode(_ json: String) throws -> PushPlaintext {

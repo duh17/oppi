@@ -163,11 +163,12 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         case pairingApproval = "pairing_approval"
         case deviceEnrolled = "device_enrolled"
         case pluginDisabled = "plugin_disabled"
+        case vaultChanged = "vault_changed"
 
         var isSessionEvent: Bool {
             switch self {
             case .blocked, .error, .notify, .liveStreamStarted: true
-            case .pairingApproval, .deviceEnrolled, .pluginDisabled: false
+            case .pairingApproval, .deviceEnrolled, .pluginDisabled, .vaultChanged: false
             }
         }
     }
@@ -190,6 +191,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     let approvalId: String?
     let deviceId: String?
     let plugin: String?
+    let providerId: String?
 
     init(
         v: Int,
@@ -203,7 +205,8 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         body: String,
         approvalId: String? = nil,
         deviceId: String? = nil,
-        plugin: String? = nil
+        plugin: String? = nil,
+        providerId: String? = nil
     ) {
         self.v = v
         self.ts = ts
@@ -217,6 +220,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         self.approvalId = approvalId
         self.deviceId = deviceId
         self.plugin = plugin
+        self.providerId = providerId
     }
 
     init(from decoder: Decoder) throws {
@@ -244,6 +248,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
             approvalId = try c.decodeIfPresent(String.self, forKey: .approvalId)
             deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId)
             plugin = try c.decodeIfPresent(String.self, forKey: .plugin)
+            providerId = try c.decodeIfPresent(String.self, forKey: .providerId)
         } else {
             sessionId = try Self.decodeOptionalNonEmpty(c, key: .sessionId)
             switch event {
@@ -251,24 +256,33 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
                 approvalId = try Self.decodeRequiredNonEmpty(c, key: .approvalId)
                 deviceId = try Self.decodeOptionalNonEmpty(c, key: .deviceId)
                 plugin = try Self.decodeOptionalNonEmpty(c, key: .plugin)
+                providerId = try Self.decodeOptionalNonEmpty(c, key: .providerId)
             case .deviceEnrolled:
                 deviceId = try Self.decodeRequiredNonEmpty(c, key: .deviceId)
                 approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
                 plugin = try Self.decodeOptionalNonEmpty(c, key: .plugin)
+                providerId = try Self.decodeOptionalNonEmpty(c, key: .providerId)
             case .pluginDisabled:
                 plugin = try Self.decodeRequiredNonEmpty(c, key: .plugin)
                 approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
                 deviceId = try Self.decodeOptionalNonEmpty(c, key: .deviceId)
+                providerId = try Self.decodeOptionalNonEmpty(c, key: .providerId)
+            case .vaultChanged:
+                providerId = try Self.decodeRequiredNonEmpty(c, key: .providerId)
+                approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
+                deviceId = try Self.decodeOptionalNonEmpty(c, key: .deviceId)
+                plugin = try Self.decodeOptionalNonEmpty(c, key: .plugin)
             case .blocked, .error, .notify, .liveStreamStarted:
                 approvalId = nil
                 deviceId = nil
                 plugin = nil
+                providerId = nil
             }
         }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case v, ts, event, kind, sessionId, workspaceId, title, subtitle, body, approvalId, deviceId, plugin
+        case v, ts, event, kind, sessionId, workspaceId, title, subtitle, body, approvalId, deviceId, plugin, providerId
     }
 
     private static func decodeRequiredNonEmpty(

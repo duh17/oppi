@@ -192,4 +192,88 @@ struct ProviderAuthFlowAttemptTests {
         #expect(ProviderAuthFlowPresentation.signInURL("http://auth.example.com/authorize") == nil)
         #expect(ProviderAuthFlowPresentation.signInURL("oppi://session/1") == nil)
     }
+
+    @Test func customSchemeOAuthUsesWebAuthenticationSessionWhileLoopbackCopyAndDeviceCodeKeepSafari() throws {
+        func mode(_ raw: String) throws -> ProviderAuthFlowPresentation.SignInBrowserMode {
+            ProviderAuthFlowPresentation.signInBrowserMode(for: try #require(URL(string: raw)))
+        }
+
+        // Loopback callback flows (Anthropic browser, Codex browser, ChatGPT, OpenRouter) keep Safari
+        // so remote phones can still copy a failed localhost redirect URL.
+        #expect(
+            try mode("https://claude.ai/oauth/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A1455%2Fauth%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://openrouter.ai/auth?callback_url=http%3A%2F%2Flocalhost%3A3000%2Fcallback")
+                == .externalBrowser
+        )
+        // Custom-scheme callback URLs (RFC 3986 ASCII) pass the lowercased scheme to ASWebAuthenticationSession.
+        #expect(
+            try mode("https://provider.example/oauth/authorize?redirect_uri=oppi-auth%3A%2F%2Fcallback")
+                == .webAuthenticationSession(callbackScheme: "oppi-auth")
+        )
+        #expect(
+            try mode("https://provider.example/oauth/authorize?redirect_uri=Oppi%2BAuth.1-2%3A%2F%2Fcallback")
+                == .webAuthenticationSession(callbackScheme: "oppi+auth.1-2")
+        )
+        // Copy-code (HTTPS callback page) and device-code (no callback URL) flows keep Safari.
+        #expect(
+            try mode("https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(try mode("https://github.com/login/device") == .externalBrowser)
+        #expect(try mode("https://auth.openai.com/codex/device") == .externalBrowser)
+        // Non-loopback HTTP, disallowed schemes, and non-ASCII schemes never trigger ASWebAuthenticationSession.
+        #expect(
+            try mode("https://provider.example/oauth?redirect_uri=http%3A%2F%2Fevil.example%2Fcb")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://provider.example/oauth?redirect_uri=javascript%3Aalert(1)")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://provider.example/oauth?redirect_uri=oppi-%C3%A9%3A%2F%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://provider.example/oauth?redirect_uri=%CF%80%3A%2F%2Fcallback")
+                == .externalBrowser
+        )
+        #expect(
+            try mode("https://provider.example/oauth?redirect_uri=oppi-%D9%A0%3A%2F%2Fcallback")
+                == .externalBrowser
+        )
+
+        // Returned callback URL validation strictly matches the expected ASCII custom scheme.
+        #expect(ProviderAuthFlowPresentation.matchesCallbackScheme(
+            try #require(URL(string: "oppi-auth://callback?code=1")),
+            expectedScheme: "oppi-auth"
+        ))
+        #expect(ProviderAuthFlowPresentation.matchesCallbackScheme(
+            try #require(URL(string: "OPPI-AUTH://callback?code=1")),
+            expectedScheme: "oppi-auth"
+        ))
+        #expect(!ProviderAuthFlowPresentation.matchesCallbackScheme(
+            try #require(URL(string: "other-app://callback?code=1")),
+            expectedScheme: "oppi-auth"
+        ))
+        #expect(!ProviderAuthFlowPresentation.matchesCallbackScheme(
+            try #require(URL(string: "https://example.com/callback?code=1")),
+            expectedScheme: "https"
+        ))
+    }
 }

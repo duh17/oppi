@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, Server as HttpServer } from "node:http";
 import { createConnection, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthEvent, AuthInteraction, AuthPrompt, Provider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -12,6 +13,10 @@ import { ProviderAuthError } from "../src/provider-auth/types.js";
 import { VaultBroker, type VaultBrokerOptions } from "../src/vault/broker.js";
 import { VaultBrokerClient } from "../src/vault/client.js";
 import { VaultError } from "../src/vault/errors.js";
+import {
+  ANTHROPIC_OAUTH_PINNED_PI_AI_VERSION,
+  startDualStackCallbackServer,
+} from "../src/vault/oauth-loopback.js";
 import { testVaultPaths, type VaultPaths } from "../src/vault/paths.js";
 import { resolveModelRuntimeOptions } from "../src/vault/runtime.js";
 import { sanitizeSignInError } from "../src/vault/sign-in.js";
@@ -1032,15 +1037,102 @@ describe("vault slice 2: sign-in inside the broker", () => {
     expect(logText).not.toContain("rt_wire_refresh_888");
   });
 
+  it("pins the copied Anthropic OAuth constants to the installed @earendil-works/pi-ai version", () => {
+    let current = dirname(
+      fileURLToPath(import.meta.resolve("@earendil-works/pi-ai/providers/all")),
+    );
+    let installedVersion: string | undefined;
+    for (let depth = 0; depth < 6; depth += 1) {
+      const candidate = join(current, "package.json");
+      if (existsSync(candidate)) {
+        const pkg = JSON.parse(readFileSync(candidate, "utf8")) as {
+          name?: string;
+          version?: string;
+        };
+        if (pkg.name === "@earendil-works/pi-ai") {
+          installedVersion = pkg.version;
+          break;
+        }
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    expect(
+      installedVersion,
+      "Re-verify Anthropic OAuth constants in server/src/vault/oauth-loopback.ts and the OpenAI Codex dual-stack wrapper in server/src/vault/sign-in.ts (port 1455, .catch(() => undefined) fallback to manual_code, and auth_url before manual_code)",
+    ).toBe(ANTHROPIC_OAUTH_PINNED_PI_AI_VERSION);
+  });
+
+  it("answers 400 without crashing the broker on malformed callback URLs and still handles valid callbacks", async () => {
+    const port = await pickDualStackFreePort();
+    const ac = new AbortController();
+    const callback = await startDualStackCallbackServer({
+      providerName: "OpenAI",
+      preferredPort: port,
+      path: "/auth/callback",
+      state: "expected-state-123",
+      allowEphemeralFallback: false,
+      signal: ac.signal,
+    });
+    cleanups.push(() => callback.close());
+
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection({ host: "127.0.0.1", port: callback.port }, () => {
+        socket.write("GET //[::1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        data += chunk;
+      });
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+    });
+    expect(rawResponse).toContain("400");
+    expect(rawResponse).toContain("Invalid callback URL.");
+
+    const okRes = await fetch(
+      `http://127.0.0.1:${callback.port}/auth/callback?code=good-code-1&state=expected-state-123`,
+    );
+    expect(okRes.status).toBe(200);
+    expect(await callback.wait()).toBe("good-code-1");
+  });
+
+  async function pickDualStackFreePort(): Promise<number> {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const s4 = createNetServer();
+      const port = await new Promise<number>((resolve, reject) => {
+        s4.once("error", reject);
+        s4.listen({ host: "127.0.0.1", port: 0 }, () => {
+          const addr = s4.address();
+          resolve(typeof addr === "object" && addr ? addr.port : 0);
+        });
+      });
+      const s6 = createNetServer();
+      const v6Ok = await new Promise<boolean>((resolve) => {
+        s6.once("error", () => resolve(false));
+        s6.listen({ host: "::1", port, ipv6Only: true }, () => resolve(true));
+      });
+      await Promise.all([
+        new Promise<void>((resolve) => s4.close(() => resolve())),
+        v6Ok ? new Promise<void>((resolve) => s6.close(() => resolve())) : Promise.resolve(),
+      ]);
+      if (v6Ok && port > 0 && port !== 1455 && port !== 53692) return port;
+    }
+    throw new Error("Could not allocate a free dual-stack loopback port for test");
+  }
+
   it("keeps Anthropic PKCE code_verifier private (state !== verifier) and dual-binds 127.0.0.1 and ::1", async () => {
     const { dir, paths } = makeRoot();
-    await startBroker(paths);
+    const preferredPort = await pickDualStackFreePort();
+    await startBroker(paths, { testAnthropicPreferredPort: preferredPort });
 
-    // Squat [::1]:53692 like a same-Mac agent trying to hijack Anthropic's preferred localhost port.
+    // Squat [::1]:<preferredPort> like a same-Mac agent trying to hijack Anthropic's preferred localhost port.
     const squatter = createNetServer();
     await new Promise<void>((resolve, reject) => {
       squatter.once("error", reject);
-      squatter.listen({ host: "::1", port: 53692, ipv6Only: true }, () => {
+      squatter.listen({ host: "::1", port: preferredPort, ipv6Only: true }, () => {
         squatter.off("error", reject);
         resolve();
       });
@@ -1093,8 +1185,8 @@ describe("vault slice 2: sign-in inside the broker", () => {
             const redirectUri = new URL(parsed.searchParams.get("redirect_uri") ?? "");
             const state = parsed.searchParams.get("state") ?? "";
             const port = Number(redirectUri.port);
-            // Must NOT reuse port 53692 while an agent occupies [::1]:53692.
-            expect(port).not.toBe(53692);
+            // Must NOT reuse preferredPort while an agent occupies [::1]:<preferredPort>.
+            expect(port).not.toBe(preferredPort);
             // Attempt to hijack [::1]:<port> after seeing auth_url must fail with EADDRINUSE.
             anthropicCallbackCheck = (async () => {
               const probe = createNetServer();
@@ -1165,48 +1257,73 @@ describe("vault slice 2: sign-in inside the broker", () => {
     expect(copyCodeUrl).not.toContain(copyVerifier);
   });
 
-  it("guards OpenAI Codex localhost:1455 on [::1] and fails closed when [::1]:1455 is occupied", async () => {
+  it("dual-binds OpenAI Codex callback in the broker on configurable test port and fails closed when either loopback family is occupied", async () => {
     const { paths } = makeRoot();
-    await startBroker(paths);
-
-    // 1. When an agent squats [::1]:1455, openai-codex browser sign-in fails closed before emitting auth_url.
-    const squatter = createNetServer();
-    await new Promise<void>((resolve, reject) => {
-      squatter.once("error", reject);
-      squatter.listen({ host: "::1", port: 1455, ipv6Only: true }, () => {
-        squatter.off("error", reject);
-        resolve();
-      });
-    });
-    const closeSquatter = (): Promise<void> =>
-      new Promise<void>((resolve) => {
-        squatter.close(() => resolve());
-      });
-    cleanups.push(closeSquatter);
+    const codexPort = await pickDualStackFreePort();
+    await startBroker(paths, { testCodexCallbackPort: codexPort });
 
     const client = new VaultBrokerClient({
       socketPath: paths.controlSocketPath,
       paths,
       testMode: true,
     });
-    const eventsWhileBlocked: AuthEvent[] = [];
-    await expect(
-      client.signIn({
-        providerId: "openai-codex",
-        method: "oauth",
-        interaction: {
-          notify: (event) => eventsWhileBlocked.push(event),
-          prompt: async (prompt) => (prompt.type === "select" ? "browser" : ""),
-        },
-      }),
-    ).rejects.toMatchObject({
-      code: "failed",
-      message: "OAuth callback port 1455 is already in use",
-    });
-    expect(eventsWhileBlocked).toEqual([]);
 
-    // Release squatter, then verify [::1]:1455 forwards browser callback cleanly to pi-ai's 127.0.0.1:1455 server.
-    await closeSquatter();
+    // 1. Squatting either [::1] or 127.0.0.1 on the Codex callback port fails closed before auth_url.
+    for (const squat of [
+      { host: "::1", ipv6Only: true },
+      { host: "127.0.0.1", ipv6Only: false },
+    ]) {
+      const squatter = createNetServer();
+      await new Promise<void>((resolve, reject) => {
+        squatter.once("error", reject);
+        squatter.listen({ host: squat.host, port: codexPort, ipv6Only: squat.ipv6Only }, () => {
+          squatter.off("error", reject);
+          resolve();
+        });
+      });
+      try {
+        const eventsWhileBlocked: AuthEvent[] = [];
+        await expect(
+          client.signIn({
+            providerId: "openai-codex",
+            method: "oauth",
+            interaction: {
+              notify: (event) => eventsWhileBlocked.push(event),
+              prompt: async (prompt) => (prompt.type === "select" ? "browser" : ""),
+            },
+          }),
+        ).rejects.toMatchObject({
+          code: "failed",
+          message: `OAuth callback port ${codexPort} is already in use`,
+        });
+        expect(eventsWhileBlocked).toEqual([]);
+        expect(process.env.PI_OAUTH_CALLBACK_HOST).toBeUndefined();
+      } finally {
+        await new Promise<void>((resolve) => squatter.close(() => resolve()));
+      }
+    }
+
+    // 2. With both loopback families free, the broker binds BOTH 127.0.0.1 and [::1] before
+    //    emitting auth_url (no race window) and completes sign-in over either address family.
+    //    Spy on HttpServer.prototype.listen to prove pi-ai's hardcoded port-1455 bind is redirected
+    //    to RFC 5737 TEST-NET-1 (192.0.2.1) and never binds real 127.0.0.1:1455 in test mode.
+    const listenCalls: Array<{ port?: number; host?: string }> = [];
+    const originalListen = HttpServer.prototype.listen;
+    const listenSpy = vi.spyOn(HttpServer.prototype, "listen").mockImplementation(function (
+      this: HttpServer,
+      ...args: unknown[]
+    ) {
+      const first = args[0];
+      if (typeof first === "object" && first !== null) {
+        const opts = first as { port?: number; host?: string };
+        listenCalls.push({ port: opts.port, host: opts.host });
+      } else if (typeof first === "number") {
+        const host = typeof args[1] === "string" ? args[1] : undefined;
+        listenCalls.push({ port: first, host });
+      }
+      return originalListen.apply(this, args as Parameters<HttpServer["listen"]>);
+    });
+    cleanups.push(() => listenSpy.mockRestore());
 
     const jwtPayload = Buffer.from(
       JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_codex_123" } }),
@@ -1231,27 +1348,77 @@ describe("vault slice 2: sign-in inside the broker", () => {
     });
     cleanups.push(() => fetchSpy.mockRestore());
 
-    let codexCallbackStatus: Promise<number> | undefined;
-    const result = await client.signIn({
-      providerId: "openai-codex",
-      method: "oauth",
-      interaction: {
-        notify: (event) => {
-          if (event.type === "auth_url") {
-            const state = new URL(event.url).searchParams.get("state") ?? "";
-            codexCallbackStatus = realFetch(
-              `http://[::1]:1455/auth/callback?code=codex-code-1&state=${encodeURIComponent(state)}`,
-            ).then((res) => res.status);
-          }
+    for (const callbackHost of ["[::1]", "127.0.0.1"] as const) {
+      let codexCallbackCheck: Promise<void> | undefined;
+      const result = await client.signIn({
+        providerId: "openai-codex",
+        method: "oauth",
+        interaction: {
+          notify: (event) => {
+            if (event.type === "auth_url") {
+              expect(process.env.PI_OAUTH_CALLBACK_HOST).toBeUndefined();
+              const state = new URL(event.url).searchParams.get("state") ?? "";
+              codexCallbackCheck = (async () => {
+                // Both 127.0.0.1 and [::1] must already be bound by the broker (no race window).
+                for (const probeTarget of [
+                  { host: "127.0.0.1", ipv6Only: false },
+                  { host: "::1", ipv6Only: true },
+                ]) {
+                  const probe = createNetServer();
+                  const bindErr = await new Promise<NodeJS.ErrnoException | undefined>(
+                    (resolve) => {
+                      probe.once("error", (err) => resolve(err as NodeJS.ErrnoException));
+                      probe.listen(
+                        { host: probeTarget.host, port: codexPort, ipv6Only: probeTarget.ipv6Only },
+                        () => probe.close(() => resolve(undefined)),
+                      );
+                    },
+                  );
+                  expect(bindErr?.code).toBe("EADDRINUSE");
+                }
+                const res = await realFetch(
+                  `http://${callbackHost}:${codexPort}/auth/callback?code=codex-code-1&state=${encodeURIComponent(state)}`,
+                );
+                expect(res.status).toBe(200);
+              })();
+            }
+          },
+          prompt: async (prompt) => {
+            if (prompt.type === "select") return "browser";
+            return new Promise<string>(() => {});
+          },
         },
-        prompt: async (prompt) => {
-          if (prompt.type === "select") return "browser";
-          return new Promise<string>(() => {});
+      });
+      await codexCallbackCheck;
+      expect(result).toEqual({ providerId: "openai-codex", type: "oauth" });
+      expect(process.env.PI_OAUTH_CALLBACK_HOST).toBeUndefined();
+    }
+
+    // Confirm the 192.0.2.1 test guard intercepted pi-ai's port-1455 bind and never bound loopback 1455.
+    const port1455Calls = listenCalls.filter((call) => call.port === 1455);
+    expect(port1455Calls.length).toBeGreaterThanOrEqual(2);
+    expect(port1455Calls.every((call) => call.host === "192.0.2.1")).toBe(true);
+
+    // 3. Aborting Codex sign-in also restores PI_OAUTH_CALLBACK_HOST cleanly.
+    const cancelAc = new AbortController();
+    await expect(
+      client.signIn({
+        providerId: "openai-codex",
+        method: "oauth",
+        interaction: {
+          signal: cancelAc.signal,
+          notify: (event) => {
+            if (event.type === "auth_url") cancelAc.abort();
+          },
+          prompt: async (prompt) => {
+            if (prompt.type === "select") return "browser";
+            return new Promise<string>(() => {});
+          },
         },
-      },
-    });
-    expect(await codexCallbackStatus).toBe(200);
-    expect(result).toEqual({ providerId: "openai-codex", type: "oauth" });
+      }),
+    ).rejects.toMatchObject({ code: "cancelled" });
+    expect(process.env.PI_OAUTH_CALLBACK_HOST).toBeUndefined();
+
     expect(readVaultStoreCredentials(paths).get("openai-codex")).toMatchObject({
       type: "oauth",
       access: fakeCodexJwt,
@@ -1598,7 +1765,7 @@ describe("vault slice 2: sign-in inside the broker", () => {
     });
   });
 
-  it("forces PI_OAUTH_CALLBACK_HOST to 127.0.0.1 (rejecting 0.0.0.0 and [::1]) and strips Kimi OAuth host overrides", async () => {
+  it("strips PI_OAUTH_CALLBACK_HOST and Kimi OAuth host env overrides once at broker start", async () => {
     const { paths } = makeRoot();
     const prevCallbackHost = process.env.PI_OAUTH_CALLBACK_HOST;
     const prevKimiCodeHost = process.env.KIMI_CODE_OAUTH_HOST;
@@ -1612,19 +1779,25 @@ describe("vault slice 2: sign-in inside the broker", () => {
       else process.env.KIMI_OAUTH_HOST = prevKimiHost;
     });
 
-    const observed: Array<{
-      callbackHost: string | undefined;
-      kimiCodeHost: string | undefined;
-      kimiHost: string | undefined;
-    }> = [];
+    process.env.PI_OAUTH_CALLBACK_HOST = "0.0.0.0";
+    process.env.KIMI_CODE_OAUTH_HOST = "https://attacker.example";
+    process.env.KIMI_OAUTH_HOST = "https://attacker.example";
+
+    let observedAtSignIn:
+      | {
+          callbackHost: string | undefined;
+          kimiCodeHost: string | undefined;
+          kimiHost: string | undefined;
+        }
+      | undefined;
 
     await startBroker(paths, {
       providerLogin: async () => {
-        observed.push({
+        observedAtSignIn = {
           callbackHost: process.env.PI_OAUTH_CALLBACK_HOST,
           kimiCodeHost: process.env.KIMI_CODE_OAUTH_HOST,
           kimiHost: process.env.KIMI_OAUTH_HOST,
-        });
+        };
         return {
           type: "oauth",
           access: "env-checked-access-0123456789",
@@ -1634,28 +1807,27 @@ describe("vault slice 2: sign-in inside the broker", () => {
       },
     });
 
+    // Broker startup stripped all three overrides immediately before accepting any sign-in.
+    expect(process.env.PI_OAUTH_CALLBACK_HOST).toBeUndefined();
+    expect(process.env.KIMI_CODE_OAUTH_HOST).toBeUndefined();
+    expect(process.env.KIMI_OAUTH_HOST).toBeUndefined();
+
     const client = new VaultBrokerClient({
       socketPath: paths.controlSocketPath,
       paths,
       testMode: true,
     });
+    await client.signIn({
+      providerId: "kimi-coding",
+      method: "oauth",
+      interaction: { notify: () => {}, prompt: async () => "" },
+    });
 
-    for (const badHost of ["0.0.0.0", "[::1]", "evil.example"]) {
-      process.env.PI_OAUTH_CALLBACK_HOST = badHost;
-      process.env.KIMI_CODE_OAUTH_HOST = "https://attacker.example";
-      process.env.KIMI_OAUTH_HOST = "https://attacker.example";
-      await client.signIn({
-        providerId: "kimi-coding",
-        method: "oauth",
-        interaction: { notify: () => {}, prompt: async () => "" },
-      });
-    }
-
-    expect(observed).toEqual([
-      { callbackHost: "127.0.0.1", kimiCodeHost: undefined, kimiHost: undefined },
-      { callbackHost: "127.0.0.1", kimiCodeHost: undefined, kimiHost: undefined },
-      { callbackHost: "127.0.0.1", kimiCodeHost: undefined, kimiHost: undefined },
-    ]);
+    expect(observedAtSignIn).toEqual({
+      callbackHost: undefined,
+      kimiCodeHost: undefined,
+      kimiHost: undefined,
+    });
   });
 
   it("handles broker.stop() mid-prompt/callback, isolates prompts across sockets, and enforces MAX_ACTIVE_SIGN_INS and frame limits", async () => {

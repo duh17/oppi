@@ -98,6 +98,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     nonisolated static let pairingApprovalCategoryId = SessionNotificationCategory.pairingApproval
     nonisolated static let deviceEnrolledCategoryId = SessionNotificationCategory.deviceEnrolled
     nonisolated static let pluginDisabledCategoryId = SessionNotificationCategory.pluginDisabled
+    nonisolated static let vaultChangedCategoryId = SessionNotificationCategory.vaultChanged
     nonisolated static let pairingApproveActionId = "PAIRING_APPROVE"
     nonisolated static let pairingDenyActionId = "PAIRING_DENY"
 
@@ -183,8 +184,16 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             actions: [],
             intentIdentifiers: []
         )
+        // Approvals stay in the app, one request at a time: never attach an approve action.
+        let vaultChanged = UNNotificationCategory(
+            identifier: Self.vaultChangedCategoryId,
+            actions: [],
+            intentIdentifiers: []
+        )
 
-        center.setNotificationCategories(Set(sessionCategories + [pairingApproval, deviceEnrolled, pluginDisabled]))
+        center.setNotificationCategories(
+            Set(sessionCategories + [pairingApproval, deviceEnrolled, pluginDisabled, vaultChanged])
+        )
     }
 
     // MARK: - Fire Notifications
@@ -292,7 +301,12 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
         in requests: [UNNotificationRequest],
         serverId: String? = nil
     ) -> [String] {
-        let categories = Set([pairingApprovalCategoryId, deviceEnrolledCategoryId, pluginDisabledCategoryId])
+        let categories = Set([
+            pairingApprovalCategoryId,
+            deviceEnrolledCategoryId,
+            pluginDisabledCategoryId,
+            vaultChangedCategoryId,
+        ])
         return requests
             .filter { request in
                 guard categories.contains(request.content.categoryIdentifier) else { return false }
@@ -582,6 +596,10 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             guard let serverId = nonEmptyValue(userInfo["serverId"]) else { return nil }
             return .serverExtensions(serverId: serverId)
         }
+        if categoryIdentifier == vaultChangedCategoryId {
+            guard let serverId = nonEmptyValue(userInfo["serverId"]) else { return nil }
+            return .serverModelProviders(serverId: serverId)
+        }
         guard let sessionId = navigationSessionId(
             categoryIdentifier: categoryIdentifier,
             userInfo: userInfo as [AnyHashable: Any]
@@ -697,7 +715,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             return [.banner, .sound]
         case deviceEnrolledCategoryId:
             return [.banner]
-        case pluginDisabledCategoryId:
+        case pluginDisabledCategoryId, vaultChangedCategoryId:
             return [.banner, .list, .sound]
         case let category where AttentionNotificationPolicy.pushedToEveryDeviceCategoryIds.contains(category):
             return AttentionNotificationPolicy.showsInForeground(

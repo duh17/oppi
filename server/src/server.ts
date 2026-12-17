@@ -175,6 +175,7 @@ import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/run
 import { installVaultGateway } from "./vault/gateway.js";
 import { migrateAuthJsonToVault } from "./vault/migration.js";
 import { readVaultStatus } from "./vault/status.js";
+import { VaultPushNotifier } from "./vault/push-notifier.js";
 import { VaultUnavailableError } from "./vault/errors.js";
 import type { VaultRouteRelay } from "./routes/types.js";
 import type { VaultStatus } from "./types/vault.js";
@@ -334,6 +335,7 @@ export class Server {
   private modelRuntime!: ModelRuntime;
   private vaultRuntime?: VaultRuntimeHandle;
   private vaultGateway?: { uninstall(): void };
+  private vaultPushNotifier?: VaultPushNotifier;
   private vaultMigratedProviders: string[] = [];
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
@@ -848,10 +850,19 @@ export class Server {
       brokerKey: () => client().brokerKey(),
       enrollCandidate: (input) => client().enrollCandidate(input.publicKeyX963, input.label),
       approvals: () => client().approvals(),
-      requestRouteApproval: (input) => client().requestRouteApproval(input.waitingKey),
-      sealedPut: (input) => client().sealedPut(input),
+      requestRouteApproval: async (input) => {
+        const result = await client().requestRouteApproval(input.waitingKey);
+        this.vaultPushNotifier?.nudge();
+        return result;
+      },
+      sealedPut: async (input) => {
+        const result = await client().sealedPut(input);
+        this.vaultPushNotifier?.nudge();
+        return result;
+      },
       approve: async (input) => {
         const result = await client().approve(input);
+        this.vaultPushNotifier?.nudge();
         if (result.action !== "route_add") {
           try {
             await this.modelRuntime?.refresh?.({
@@ -919,7 +930,16 @@ export class Server {
     this.vaultGateway = runtimeOptions.vault
       ? installVaultGateway(runtimeOptions.vault)
       : undefined;
+    if (this.vaultRuntime && !this.vaultRuntime.configError) {
+      this.vaultPushNotifier = new VaultPushNotifier(
+        this.vaultRuntime.client,
+        this.push,
+        this.storage,
+      );
+      await this.vaultPushNotifier.start();
+    }
     if (this.vaultRuntime) await this.migrateVaultCredentials(agentDir);
+    this.vaultPushNotifier?.nudge();
     this.modelRuntime = await ModelRuntime.create(runtimeOptions.options);
     await registerE2EFauxProvider(this.modelRuntime);
     this.modelRegistry = new ModelRegistry(this.modelRuntime);
@@ -1388,6 +1408,7 @@ export class Server {
   }
 
   async stop(): Promise<void> {
+    this.vaultPushNotifier?.stop();
     this.vaultGateway?.uninstall();
     this.drain.dispose();
     this.uploadGc.stop();

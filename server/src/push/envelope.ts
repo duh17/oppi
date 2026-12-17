@@ -107,7 +107,8 @@ export type PushSubject =
     }
   | { event: "pairing_approval"; approvalId: string }
   | { event: "device_enrolled"; deviceId: string }
-  | { event: "plugin_disabled"; plugin: string };
+  | { event: "plugin_disabled"; plugin: string }
+  | { event: "vault_changed"; providerId: string };
 
 /** `kid`: the first 16 bytes of SHA-256 of the raw push public key, base64url. */
 export function pushKeyId(publicKey: Uint8Array): string {

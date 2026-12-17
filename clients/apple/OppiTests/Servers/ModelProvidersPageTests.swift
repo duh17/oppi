@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CryptoKit
 import Foundation
 import Synchronization
@@ -384,6 +385,8 @@ struct ModelProvidersPageTests {
             return found != nil
         }, "the field row appears with the page")
         let field = try #require(found)
+        #expect(field.isSecureTextEntry)
+        #expect(field.textContentType == .password, "Passwords and password-manager AutoFill must be offered")
         field.text = "  sk-live-key  "
         field.sendActions(for: .editingChanged)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
@@ -394,6 +397,417 @@ struct ModelProvidersPageTests {
         let save = try #require(sheet.navigationItem.rightBarButtonItem)
         try #require(save.primaryAction).performWithSender(save, target: nil)
         #expect(saved == "sk-live-key")
+    }
+
+    @Test("OAuth sign-in uses non-ephemeral ASWebAuthenticationSession for callback URLs and keeps Safari for copy-code flows")
+    func signInSheetUsesNonEphemeralWebAuthSessionForCallbacksAndSafariForCopyCode() async throws {
+        actor RecordingAuthClient: ProviderAuthFlowClient {
+            private(set) var submittedManualCodes: [String] = []
+            func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+                submittedManualCodes.append(input)
+                return ProviderAuthFlowSnapshot(
+                    flowId: flowId,
+                    providerId: "anthropic",
+                    flowType: .oauth,
+                    launchMode: .phoneBrowser,
+                    status: .completed,
+                    auth: nil,
+                    prompt: nil,
+                    lastProgress: nil,
+                    error: nil,
+                    createdAt: 0,
+                    updatedAt: 2,
+                    expiresAt: 600_000
+                )
+            }
+            func cancelProviderAuthFlow(flowId: String, reason: String?) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+        }
+
+        let routes = Self.useAnswers(["ready-server.test": ProviderHostAnswers(providers: [])])
+        defer { routes.end() }
+        let root = try await makeRoot()
+
+        func openRowControl(in sheet: ProviderSignInViewController) async throws -> UIControl {
+            sheet.updateProperties()
+            var found: UIControl?
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                sheet.view.layoutIfNeeded()
+                found = Self.view(withIdentifier: "server.modelProviders.signIn.open", in: sheet.view) as? UIControl
+                return found != nil
+            })
+            return try #require(found)
+        }
+
+        // 1. Custom-scheme callback OAuth flow starts a non-ephemeral ASWebAuthenticationSession
+        //    and submits the returned callback URL automatically.
+        let customClient = RecordingAuthClient()
+        let customAuthURL = "https://provider.example/oauth/authorize?redirect_uri=oppi-auth%3A%2F%2Fcallback"
+        let customAttempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_custom",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(url: customAuthURL, instructions: nil),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 1,
+                expiresAt: 600_000
+            ),
+            client: customClient,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let customSheet = ProviderSignInViewController(
+            attempt: customAttempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var capturedWebAuth: (url: URL, scheme: String, prefersEphemeral: Bool)?
+        var externalOpenedURLs: [URL] = []
+        customSheet._openExternalBrowserForTesting = { externalOpenedURLs.append($0) }
+        customSheet._startWebAuthSessionForTesting = { url, scheme, prefersEphemeral, completion in
+            capturedWebAuth = (url, scheme, prefersEphemeral)
+            completion(URL(string: "oppi-auth://callback?code=cb-123&state=s1"), nil)
+            return true
+        }
+        let customWindow = try show(customSheet)
+        defer { hide(customWindow) }
+        let customControl = try await openRowControl(in: customSheet)
+        customControl.sendActions(for: .touchUpInside)
+        #expect(capturedWebAuth?.url.absoluteString == customAuthURL)
+        #expect(capturedWebAuth?.scheme == "oppi-auth")
+        #expect(capturedWebAuth?.prefersEphemeral == false)
+        #expect(externalOpenedURLs.isEmpty)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            customAttempt.flow.status == .completed
+        })
+        #expect(await customClient.submittedManualCodes == ["oppi-auth://callback?code=cb-123&state=s1"])
+
+        // 2. Loopback callback OAuth flow always keeps Safari (externalBrowser), never ASWebAuthenticationSession.
+        let loopbackURL = "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback"
+        let loopbackAttempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_loopback",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(
+                    url: loopbackURL,
+                    instructions: nil
+                ),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 1,
+                expiresAt: 600_000
+            ),
+            client: customClient,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let loopbackSheet = ProviderSignInViewController(
+            attempt: loopbackAttempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var loopbackUsedWebAuth = false
+        loopbackSheet._openExternalBrowserForTesting = { externalOpenedURLs.append($0) }
+        loopbackSheet._startWebAuthSessionForTesting = { _, _, _, _ in
+            loopbackUsedWebAuth = true
+            return true
+        }
+        let loopbackWindow = try show(loopbackSheet)
+        defer { hide(loopbackWindow) }
+        let loopbackControl = try await openRowControl(in: loopbackSheet)
+        loopbackControl.sendActions(for: .touchUpInside)
+        #expect(!loopbackUsedWebAuth)
+        #expect(externalOpenedURLs.map(\.absoluteString) == [loopbackURL])
+        externalOpenedURLs.removeAll()
+
+        // 3. Copy-code flow keeps Safari (does NOT start ASWebAuthenticationSession).
+        let copyCodeURL = "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+        let copyAttempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_copy",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(url: copyCodeURL, instructions: nil),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 1,
+                expiresAt: 600_000
+            ),
+            client: customClient,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let copySheet = ProviderSignInViewController(
+            attempt: copyAttempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var copyUsedWebAuth = false
+        copySheet._openExternalBrowserForTesting = { externalOpenedURLs.append($0) }
+        copySheet._startWebAuthSessionForTesting = { _, _, _, _ in
+            copyUsedWebAuth = true
+            return true
+        }
+        let copyWindow = try show(copySheet)
+        defer { hide(copyWindow) }
+        let copyControl = try await openRowControl(in: copySheet)
+        copyControl.sendActions(for: .touchUpInside)
+        #expect(!copyUsedWebAuth)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            externalOpenedURLs.map(\.absoluteString) == [copyCodeURL]
+        })
+    }
+
+    @Test("ASWebAuthenticationSession validates callback scheme, handles cancel vs error fallback, ignores stale completions, and cancels on dismissal")
+    func webAuthSessionValidatesCallbackSchemeHandlesErrorsStaleCompletionsAndDismissal() async throws {
+        actor RecordingAuthClient: ProviderAuthFlowClient {
+            var submittedManualCodes: [String] = []
+            func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+                submittedManualCodes.append(input)
+                return ProviderAuthFlowSnapshot(
+                    flowId: flowId,
+                    providerId: "anthropic",
+                    flowType: .oauth,
+                    launchMode: .phoneBrowser,
+                    status: .completed,
+                    auth: nil,
+                    prompt: nil,
+                    lastProgress: nil,
+                    error: nil,
+                    createdAt: 0,
+                    updatedAt: 2,
+                    expiresAt: 600_000
+                )
+            }
+            func cancelProviderAuthFlow(flowId: String, reason: String?) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+        }
+
+        let routes = Self.useAnswers(["ready-server.test": ProviderHostAnswers(providers: [])])
+        defer { routes.end() }
+        let root = try await makeRoot()
+
+        let authURL = "https://provider.example/oauth/authorize?redirect_uri=oppi-auth%3A%2F%2Fcallback"
+        let client = RecordingAuthClient()
+        let attempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_lifecycle",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(url: authURL, instructions: nil),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 1,
+                expiresAt: 600_000
+            ),
+            client: client,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let sheet = ProviderSignInViewController(
+            attempt: attempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var completions: [@MainActor (URL?, (any Error)?) -> Void] = []
+        var externalOpenedURLs: [URL] = []
+        var cancelCount = 0
+        sheet._openExternalBrowserForTesting = { externalOpenedURLs.append($0) }
+        sheet._onCancelWebAuthSessionForTesting = { cancelCount += 1 }
+        sheet._startWebAuthSessionForTesting = { _, _, _, completion in
+            completions.append(completion)
+            return true
+        }
+
+        let window = try show(sheet)
+        defer { hide(window) }
+        sheet.updateProperties()
+        var openButton: UIControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            sheet.view.layoutIfNeeded()
+            openButton = Self.view(withIdentifier: "server.modelProviders.signIn.open", in: sheet.view) as? UIControl
+            return openButton != nil
+        })
+        let control = try #require(openButton)
+
+        // 1. Mismatched callback URL scheme is ignored and never written to attempt.input.
+        control.sendActions(for: .touchUpInside)
+        let mismatchCompletion = try #require(completions.last)
+        mismatchCompletion(URL(string: "evil-scheme://callback?code=bad"), nil)
+        #expect(attempt.input.isEmpty)
+        #expect(await client.submittedManualCodes.isEmpty)
+        #expect(externalOpenedURLs.isEmpty)
+
+        // 2. .canceledLogin does NOT fall back to Safari.
+        control.sendActions(for: .touchUpInside)
+        let cancelCompletion = try #require(completions.last)
+        cancelCompletion(nil, ASWebAuthenticationSessionError(.canceledLogin))
+        #expect(externalOpenedURLs.isEmpty)
+
+        // 3. Non-cancel error falls back to Safari while attempt is unsettled.
+        control.sendActions(for: .touchUpInside)
+        let errorCompletion = try #require(completions.last)
+        errorCompletion(nil, ASWebAuthenticationSessionError(.presentationContextInvalid))
+        #expect(externalOpenedURLs.map(\.absoluteString) == [authURL])
+        externalOpenedURLs.removeAll()
+
+        // 4. Re-tapping starts session 2; stale session 1 completion is ignored without affecting session 2.
+        control.sendActions(for: .touchUpInside)
+        let staleCompletion = try #require(completions.last)
+        let cancelsBeforeRetap = cancelCount
+        control.sendActions(for: .touchUpInside)
+        #expect(cancelCount == cancelsBeforeRetap + 1)
+        let activeCompletion = try #require(completions.last)
+
+        staleCompletion(nil, ASWebAuthenticationSessionError(.presentationContextInvalid))
+        #expect(externalOpenedURLs.isEmpty)
+        staleCompletion(URL(string: "oppi-auth://callback?code=stale"), nil)
+        #expect(attempt.input.isEmpty)
+
+        activeCompletion(URL(string: "oppi-auth://callback?code=fresh"), nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            attempt.flow.status == .completed
+        })
+        #expect(await client.submittedManualCodes == ["oppi-auth://callback?code=fresh"])
+
+        // 5. Non-cancel error after attempt is settled does NOT fall back to Safari.
+        let settledAttempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_settled",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .completed,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(url: authURL, instructions: nil),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 2,
+                expiresAt: 600_000
+            ),
+            client: client,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let settledSheet = ProviderSignInViewController(
+            attempt: settledAttempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var settledExternalURLs: [URL] = []
+        settledSheet._openExternalBrowserForTesting = { settledExternalURLs.append($0) }
+        settledSheet._startWebAuthSessionForTesting = { _, _, _, completion in
+            completion(nil, ASWebAuthenticationSessionError(.presentationContextInvalid))
+            return true
+        }
+        let settledWindow = try show(settledSheet)
+        defer { hide(settledWindow) }
+        settledSheet.updateProperties()
+        var settledOpenButton: UIControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            settledSheet.view.layoutIfNeeded()
+            settledOpenButton = Self.view(withIdentifier: "server.modelProviders.signIn.open", in: settledSheet.view) as? UIControl
+            return settledOpenButton != nil
+        })
+        try #require(settledOpenButton).sendActions(for: .touchUpInside)
+        #expect(settledExternalURLs.isEmpty)
+
+        // 6. Programmatic dismissal cancels an active web auth session.
+        let host = UIViewController()
+        let dismissWindow = try show(host)
+        defer { hide(dismissWindow) }
+        let dismissAttempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_dismiss",
+                providerId: "anthropic",
+                flowType: .oauth,
+                launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(url: authURL, instructions: nil),
+                prompt: nil,
+                lastProgress: nil,
+                error: nil,
+                createdAt: 0,
+                updatedAt: 1,
+                expiresAt: 600_000
+            ),
+            client: client,
+            serverId: serverId,
+            serverName: "Studio",
+            providerName: "Anthropic"
+        )
+        let dismissSheet = ProviderSignInViewController(
+            attempt: dismissAttempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        var dismissCancelled = false
+        dismissSheet._onCancelWebAuthSessionForTesting = { dismissCancelled = true }
+        dismissSheet._startWebAuthSessionForTesting = { _, _, _, _ in true }
+        let nav = UINavigationController(rootViewController: dismissSheet)
+        host.present(nav, animated: false)
+        dismissSheet.updateProperties()
+        var dismissOpenButton: UIControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            dismissSheet.view.layoutIfNeeded()
+            dismissOpenButton = Self.view(withIdentifier: "server.modelProviders.signIn.open", in: dismissSheet.view) as? UIControl
+            return dismissOpenButton != nil
+        })
+        try #require(dismissOpenButton).sendActions(for: .touchUpInside)
+        #expect(!dismissCancelled)
+        host.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { dismissCancelled })
     }
 
     @Test("saving an API key clears the row spinner and reveals usage after moving the provider to Connected")
@@ -878,6 +1292,8 @@ struct ModelProvidersPageTests {
             return field != nil
         })
         let textField = try #require(field)
+        #expect(textField.isSecureTextEntry)
+        #expect(textField.textContentType == .password, "Sealed API-key entry must also offer Passwords AutoFill")
         textField.text = "sk-ant-api03-SEALEDTEST1234567890"
         textField.sendActions(for: .editingChanged)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
@@ -1893,6 +2309,16 @@ struct ModelProvidersPageTests {
         #expect(!validEditor.shownItems.contains(.urlError))
         // Save is disabled until at least one model ID is present.
         #expect(validEditor.navigationItem.rightBarButtonItem?.isEnabled == false)
+
+        // API-key field must offer Passwords AutoFill (.password) with secure entry.
+        let apiKeyIndex = try #require(validEditor.indexPath(for: .apiKey))
+        validEditor.collectionView.scrollToItem(at: apiKeyIndex, at: .centeredVertically, animated: false)
+        validEditor.collectionView.layoutIfNeeded()
+        let apiKeyField = try #require(
+            Self.textField(withIdentifier: "server.modelEndpoints.editor.apiKey", in: validEditor.view)
+        )
+        #expect(apiKeyField.isSecureTextEntry)
+        #expect(apiKeyField.textContentType == .password, "Custom endpoint API-key field must offer Passwords AutoFill")
 
         // Trigger Fetch Models button row.
         let fetchIndex = try #require(validEditor.indexPath(for: .fetchModels))

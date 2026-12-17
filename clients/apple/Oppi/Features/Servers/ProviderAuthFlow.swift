@@ -12,6 +12,17 @@ protocol ProviderAuthFlowClient: Sendable {
 extension APIClient: ProviderAuthFlowClient {}
 
 enum ProviderAuthFlowPresentation {
+    /// How a sign-in link opens on this device.
+    enum SignInBrowserMode: Equatable, Sendable {
+        /// Non-ephemeral `ASWebAuthenticationSession` (shares Safari cookies, Passwords, and passkeys)
+        /// for OAuth flows with a validated custom-scheme callback (`redirect_uri=myapp://...`).
+        case webAuthenticationSession(callbackScheme: String)
+        /// Loopback HTTP callbacks (`http://localhost` / `127.0.0.1` / `[::1]`), copy-code
+        /// (`https://...` redirect page), and device-code (no callback URL) flows:
+        /// keep opening Safari so remote phones can copy a failed localhost redirect URL.
+        case externalBrowser
+    }
+
     static func statusText(_ status: ProviderAuthFlowSnapshot.Status) -> String {
         switch status {
         case .pending: "Starting…"
@@ -30,7 +41,84 @@ enum ProviderAuthFlowPresentation {
         guard let url = URL(string: value), let scheme = url.scheme?.lowercased() else { return nil }
         if scheme == "https" { return url.host?.isEmpty == false ? url : nil }
         guard scheme == "http", let host = url.host?.lowercased() else { return nil }
-        return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) ? url : nil
+        return isLoopbackHost(host) ? url : nil
+    }
+
+    /// OAuth flows with a validated custom-scheme callback use a non-ephemeral
+    /// `ASWebAuthenticationSession`; loopback HTTP callbacks, copy-code (`https://...` callback
+    /// pages), and device-code flows keep Safari.
+    static func signInBrowserMode(for url: URL) -> SignInBrowserMode {
+        guard let callbackURL = callbackURL(in: url),
+              let rawScheme = callbackURL.scheme,
+              let scheme = asciiLowercasedScheme(rawScheme),
+              isAllowedCustomCallbackScheme(scheme) else {
+            return .externalBrowser
+        }
+        return .webAuthenticationSession(callbackScheme: scheme)
+    }
+
+    /// Validates that a callback URL returned from `ASWebAuthenticationSession` uses the
+    /// expected validated custom scheme.
+    static func matchesCallbackScheme(_ url: URL, expectedScheme: String) -> Bool {
+        guard let rawScheme = url.scheme,
+              let normalized = asciiLowercasedScheme(rawScheme),
+              isAllowedCustomCallbackScheme(normalized) else {
+            return false
+        }
+        return normalized == expectedScheme
+    }
+
+    private static func callbackURL(in url: URL) -> URL? {
+        guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            return nil
+        }
+        for item in items {
+            let name = item.name.lowercased()
+            guard name == "redirect_uri" || name == "callback_url",
+                  let raw = item.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  let parsed = URL(string: raw) else {
+                continue
+            }
+            return parsed
+        }
+        return nil
+    }
+
+    private static func isLoopbackHost(_ host: String) -> Bool {
+        ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+    }
+
+    private static func asciiLowercasedScheme(_ raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        var lowered = ""
+        lowered.reserveCapacity(raw.utf8.count)
+        for byte in raw.utf8 {
+            if byte >= 0x41 && byte <= 0x5A {
+                lowered.append(Character(UnicodeScalar(byte + 32)))
+            } else if byte < 0x80 {
+                lowered.append(Character(UnicodeScalar(byte)))
+            } else {
+                return nil
+            }
+        }
+        return lowered
+    }
+
+    private static func isAllowedCustomCallbackScheme(_ scheme: String) -> Bool {
+        let disallowed: Set<String> = ["http", "https", "javascript", "data", "file", "about", "mailto", "tel"]
+        guard !disallowed.contains(scheme) else { return false }
+        let bytes = Array(scheme.utf8)
+        guard let first = bytes.first, first >= 0x61 && first <= 0x7A else {
+            return false
+        }
+        return bytes.allSatisfy { byte in
+            (byte >= 0x61 && byte <= 0x7A)
+                || (byte >= 0x30 && byte <= 0x39)
+                || byte == 0x2B
+                || byte == 0x2D
+                || byte == 0x2E
+        }
     }
 }
 

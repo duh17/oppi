@@ -68,7 +68,7 @@ export function migrationCredentialDigest(credential: Credential): string {
 }
 
 /** Escape any character outside printable ASCII (0x20..0x7e) so control and bidi chars never pass raw. */
-export function toPrintableAscii(value: string): string {
+function toPrintableAscii(value: string): string {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
