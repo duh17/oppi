@@ -60,6 +60,7 @@ extension APIClient {
     private func makeCurrentFileURL(
         _ origin: CurrentFileOrigin,
         path: String,
+        pageRoot: String? = nil,
         route: CurrentFileRoute = .bytes
     ) throws -> URL {
         var queryItems: [URLQueryItem]
@@ -87,6 +88,7 @@ extension APIClient {
             queryItems = [URLQueryItem(name: "origin", value: "oppi")]
         }
         queryItems.append(URLQueryItem(name: "path", value: path))
+        if let pageRoot { queryItems.append(URLQueryItem(name: "pageRoot", value: pageRoot)) }
         return try makeURL(pathSegments: route.pathSegments, queryItems: queryItems)
     }
 
@@ -244,9 +246,10 @@ extension APIClient {
     }
 
     /// A file's bytes through the current-file read of `origin`, for a reader
-    /// that keeps no copy (so holds no version to send).
-    func currentFileData(_ origin: CurrentFileOrigin, path: String) async throws -> Data {
-        try await get(url: makeCurrentFileURL(origin, path: path))
+    /// that keeps no copy (so holds no version to send). `pageRoot` makes it an
+    /// HTML page's read of that folder, which the server holds to it.
+    func currentFileData(_ origin: CurrentFileOrigin, path: String, pageRoot: String? = nil) async throws -> Data {
+        try await get(url: makeCurrentFileURL(origin, path: path, pageRoot: pageRoot))
     }
 
     /// A GET of `url` holding `held` (`FileVersion.ifNoneMatch`). The HTTP cache

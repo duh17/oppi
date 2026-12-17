@@ -632,6 +632,7 @@ describe("identity module", () => {
           skillFileEditing: { version: number; maxBytes: number };
           piFileEditing: { version: number; maxBytes: number };
           sessionDismiss: { version: number };
+          htmlPageFolders: { version: number };
           agentCapabilities: { version: number };
           surfaces: {
             version: number;
@@ -646,6 +647,8 @@ describe("identity module", () => {
       expect(body.uploadProtocol).toEqual(expected);
       // Apps offer Dismiss on a stopped error only where this is advertised.
       expect(body.capabilities.sessionDismiss).toEqual({ version: 1 });
+      // Apps read an HTML page's folder only where reads are held to it.
+      expect(body.capabilities.htmlPageFolders).toEqual({ version: 1 });
       expect(body.images).toEqual({ autoResize: true });
       expect(body.capabilities.workspaceFileEditing).toEqual({
         version: 1,

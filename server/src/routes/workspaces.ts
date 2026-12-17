@@ -1,4 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isAbsolute, resolve } from "node:path";
+
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+
+import { isCredentialPath } from "../credential-paths.js";
+import {
+  CREDENTIAL_EXCLUDED,
+  EXCLUDE_CREDENTIALS_HEADER,
+  protectedRoots,
+} from "../file-edit-owner.js";
+import {
+  hasParentSegment,
+  isBroadPageFolder,
+  isInsidePageFolder,
+  PAGE_FOLDER_REFUSED,
+  PAGE_ROOT_QUERY,
+} from "../page-folder-read.js";
+import { canonicalRealPath, expandHome, isPathWithinRoot } from "../path-utils.js";
 
 import { serveGitBlob } from "../git-blobs.js";
 import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
@@ -696,17 +714,58 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     const checkout = await workspaceCheckoutFromQuery(workspace, wsId, url, res);
     if (!checkout) return;
 
+    const path = url.searchParams.get("path") ?? "";
+    const pageRoot = url.searchParams.get(PAGE_ROOT_QUERY);
+    const checkoutPath = canonicalRealPath(expandHome(checkout.path)) ?? expandHome(checkout.path);
+    if (pageRoot !== null && !allowsPageBlobRead(checkoutPath, pageRoot, path)) {
+      helpers.json(res, PAGE_FOLDER_REFUSED, 403);
+      return;
+    }
+    // An export's or a page's read leaves credential files out, by the name in the checkout.
+    if (
+      (req.headers[EXCLUDE_CREDENTIALS_HEADER] === "1" || pageRoot !== null) &&
+      isCredentialBlob(resolve(checkoutPath, path))
+    ) {
+      helpers.json(res, CREDENTIAL_EXCLUDED, 403);
+      return;
+    }
+
     try {
       await serveGitBlob(req, res, {
         trust: gitTrustForWorkspace(workspace),
         cwd: checkout.path,
         revision: url.searchParams.get("rev") ?? "",
-        path: url.searchParams.get("path") ?? "",
+        path,
+        // A page reads files only: Git lists a folder's names, dot files included.
+        blobOnly: pageRoot !== null,
       });
     } catch (error) {
       if (answerStatusError(helpers, res, error)) return;
       throw error;
     }
+  }
+
+  /**
+   * Whether a page at a revision, in `pageRoot` (checkout-relative), may read
+   * `path`: Git serves a symlink as its text, so the folder bounds the path by
+   * name, and the folder must not be broad where it is in the working tree.
+   */
+  function allowsPageBlobRead(checkoutPath: string, pageRoot: string, path: string): boolean {
+    if (isAbsolute(pageRoot) || isAbsolute(path) || hasParentSegment(path)) return false;
+    const folder = resolve(checkoutPath, pageRoot);
+    // A folder gone from the working tree (a deleted page's revision) is none of the broad ones.
+    const realFolder = canonicalRealPath(folder);
+    return (
+      isPathWithinRoot(folder, checkoutPath) &&
+      (realFolder === null || !isBroadPageFolder(realFolder)) &&
+      isInsidePageFolder(folder, resolve(checkoutPath, path))
+    );
+  }
+
+  /** Whether a checkout file is a credential (`isCredentialPath`); with no home, every file is. */
+  function isCredentialBlob(absolutePath: string): boolean {
+    const roots = protectedRoots({ dataDir: ctx.storage.getDataDir(), agentDir: getAgentDir });
+    return !roots || isCredentialPath(absolutePath, roots);
   }
 
   function sessionWithinWorkspace(

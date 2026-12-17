@@ -45,10 +45,17 @@ final class ReviewCommentWKWebView: WKWebView {
         builder.insertSibling(commentMenu, beforeMenu: .standardEdit)
     }
 
+    /// The selected text, read in a content world of its own: the page's script
+    /// can replace its own `getSelection`, never this one's.
+    func readSelectedText(_ completion: @escaping @MainActor (String?) -> Void) {
+        evaluateJavaScript("window.getSelection()?.toString() || ''", in: nil, in: .defaultClient) { result in
+            completion(try? result.get() as? String)
+        }
+    }
+
     private func handleCommentAction(startsDictation: Bool) {
-        evaluateJavaScript("window.getSelection()?.toString() || ''") { [weak self] result, _ in
-            guard let self,
-                  let raw = result as? String else { return }
+        readSelectedText { [weak self] raw in
+            guard let self, let raw else { return }
             let text = ReviewCommentSelectionTextFormatter.normalizedSelectedText(raw)
             guard !text.isEmpty,
                   let router = reviewCommentRouter,
@@ -59,7 +66,7 @@ final class ReviewCommentWKWebView: WKWebView {
                 startsDictation: startsDictation
             )
             if router.supportsInlineCommentComposer {
-                evaluateJavaScript("window.getSelection()?.removeAllRanges()")
+                evaluateJavaScript("window.getSelection()?.removeAllRanges()", in: nil, in: .defaultClient)
                 ReviewCommentInlineDraftPresenter.present(
                     sourceView: self,
                     request: request,

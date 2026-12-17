@@ -184,12 +184,12 @@ struct SandboxWebHostSchemeUnitTests {
     @Test("server workspace page source scopes to base directory and propagates 403/404")
     func serverWorkspacePageSourceConfinementAndErrors() async throws {
         let recorded = LockedArray<String>()
-        let source = try #require(ServerWorkspacePageSource(baseDirectory: "reports/q4") { path in
-            recorded.append(path)
+        let source = try #require(ServerFolderPageSource(baseDirectory: "reports/q4") { path, pageRoot in
+            recorded.append("\(pageRoot) \(path)")
             switch path {
             case "reports/q4/app.mjs":
                 return Data("export const ok = 1;".utf8)
-            case "reports/q4/.env":
+            case "reports/q4/deploy.pem":
                 throw APIError.server(status: 403, message: "Credential file refused")
             default:
                 throw APIError.server(status: 404, message: "Not found")
@@ -199,26 +199,89 @@ struct SandboxWebHostSchemeUnitTests {
         let (jsData, jsMime) = try await source.read(relativePath: "app.mjs")
         #expect(String(decoding: jsData, as: UTF8.self) == "export const ok = 1;")
         #expect(jsMime == "text/javascript")
-        #expect(recorded.snapshot == ["reports/q4/app.mjs"])
+        #expect(recorded.snapshot == ["reports/q4 reports/q4/app.mjs"])
 
         await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: ".env")
+            _ = try await source.read(relativePath: "deploy.pem")
         }
         await #expect(throws: PageSourceError.notFound) {
             _ = try await source.read(relativePath: "missing.json")
         }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "../secrets.txt")
+        // Traversal, dot files and dot folders never reach the server closure.
+        for refused in ["../secrets.txt", ".env", ".git/config", "assets/.hidden/x.js"] {
+            await #expect(throws: PageSourceError.forbidden, "\(refused)") {
+                _ = try await source.read(relativePath: refused)
+            }
         }
-        // Traversal must never reach the server closure.
         #expect(recorded.snapshot.count == 3)
 
         // A folder that is absolute or leaves its root is not a page folder.
         for base in ["/", "/Users/me/site", "~/site", "../site", "reports/../../etc"] {
-            #expect(ServerWorkspacePageSource(baseDirectory: base) { _ in Data() } == nil, "\(base)")
+            #expect(ServerFolderPageSource(baseDirectory: base) { _, _ in Data() } == nil, "\(base)")
         }
-        let root = try #require(ServerWorkspacePageSource(baseDirectory: ".") { _ in Data() })
+        let root = try #require(ServerFolderPageSource(baseDirectory: ".") { _, _ in Data() })
         #expect(try root.resolveServerPath(for: "index.css") == "index.css")
+        #expect(root.pageRoot == ".")
+    }
+
+    @Test("a host page folder reads only below itself, with credential files left out")
+    func hostFolderPageSourceConfinement() async throws {
+        let recorded = LockedArray<String>()
+        let excludedCredentials = LockedArray<Bool>()
+        let source = try #require(ServerFolderPageSource(absoluteFolder: "/Users/me/fun/stage-demo", fetchBytes: FileViewerFileAccess.pageFolderRead(offered: { true }) { path, pageRoot in
+            recorded.append(path)
+            excludedCredentials.append(APIClient.excludesCredentialFiles)
+            #expect(pageRoot == "/Users/me/fun/stage-demo")
+            switch path {
+            case "/Users/me/fun/stage-demo/app.js": return Data("export {};".utf8)
+            case "/Users/me/fun/stage-demo/deploy.pem": throw APIError.codedServer(status: 403, message: "Credential file not included", code: "credential_file")
+            default: throw APIError.server(status: 404, message: "Not found")
+            }
+        }))
+        let (data, mime) = try await source.read(relativePath: "./app.js")
+        #expect(String(decoding: data, as: UTF8.self) == "export {};")
+        #expect(mime == "text/javascript")
+        await #expect(throws: PageSourceError.forbidden) { _ = try await source.read(relativePath: "deploy.pem") }
+        await #expect(throws: PageSourceError.notFound) { _ = try await source.read(relativePath: "assets/missing.png") }
+        // Traversal, absolute and encoded escapes never reach the server.
+        for escape in [
+            "../secret.txt", "assets/../../secret.txt", "/etc/passwd", "~/.ssh/id_ed25519",
+            "%2e%2e/secret.txt", "..%2fsecret.txt", "assets//x.js", "file:///etc/passwd", "a\\..\\b",
+            ".env", ".git/config", "assets/.cache/x.js",
+        ] {
+            await #expect(throws: PageSourceError.forbidden, "\(escape)") { _ = try await source.read(relativePath: escape) }
+        }
+        #expect(recorded.snapshot == [
+            "/Users/me/fun/stage-demo/app.js", "/Users/me/fun/stage-demo/deploy.pem", "/Users/me/fun/stage-demo/assets/missing.png",
+        ])
+        #expect(excludedCredentials.snapshot == [true, true, true])
+
+        // The page's folder may itself sit in a dot folder; only what it reads may not.
+        let home = try #require(ServerFolderPageSource(absoluteFolder: "~/.config/fun/stage-demo") { _, _ in Data() })
+        #expect(try home.resolveServerPath(for: "index.js") == "~/.config/fun/stage-demo/index.js")
+        #expect(home.pageRoot == "~/.config/fun/stage-demo")
+        let project = try #require(ServerFolderPageSource(absoluteFolder: "~/Desktop/proj") { _, _ in Data() })
+        #expect(try project.resolveServerPath(for: "a.js") == "~/Desktop/proj/a.js")
+        // Only a plain absolute or home folder names one folder, and the whole disk,
+        // the whole home and its broad user folders name none: those pages load alone.
+        for folder in [
+            "", ".", "site", "~user/site", "/Users/me/../other", "/Users/./me", "/Users//me", "/Users/me/",
+            "~/a/../../etc", "/Users/me\\x", "/Users/me\0/x",
+            "/", "~", "~/Desktop", "~/documents", "~/Downloads", "~/Library",
+        ] {
+            #expect(ServerFolderPageSource(absoluteFolder: folder) { _, _ in Data() } == nil, "\(folder)")
+        }
+    }
+
+    @Test("a server that does not hold page reads to the folder gets none, so the page loads alone")
+    func pageFolderReadWithoutServerConfinement() async throws {
+        let recorded = LockedArray<String>()
+        let source = try #require(ServerFolderPageSource(absoluteFolder: "/Users/me/site", fetchBytes: FileViewerFileAccess.pageFolderRead(offered: { false }) { path, _ in
+            recorded.append(path)
+            return Data()
+        }))
+        await #expect(throws: PageSourceError.notFound) { _ = try await source.read(relativePath: "app.js") }
+        #expect(recorded.snapshot.isEmpty)
     }
 
     @Test("a library file is read only at its manifest path, never a same-named bundle file")
@@ -266,8 +329,8 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(!policy.contains("https:"))
     }
 
-    @Test("import map builder reads manifest web libraries and injects after head or at document start")
-    func importMapBuilderAndInjection() throws {
+    @Test("import map builder reads manifest web libraries only")
+    func importMapBuilderReadsWebLibraries() throws {
         let json = """
         {
           "resources": "clients/apple/Oppi/Resources",
@@ -291,38 +354,113 @@ struct SandboxWebHostSchemeUnitTests {
                 "three": "three.module.js",
                 "three/addons/": "addons/"
               }
-            },
-            {
-              "name": "oppi",
-              "version": "1.0.0",
-              "runtime": "web",
-              "files": [{"path": "Libraries/oppi/1.0.0/stage.js"}],
-              "importMap": {"oppi/stage": "/lib/oppi/1.0.0/stage.js"}
             }
           ]
         }
         """
         let manifest = try SandboxWebLibraryManifest.decode(from: Data(json.utf8))
-        let mapJSON = manifest.importMapJSON(forViewHost: "abc-123")
-        // JSC libraries must not leak into the web import map.
-        #expect(!mapJSON.contains("vega"))
-        #expect(mapJSON.contains(#""three":"oppi-view://abc-123/lib/three/0.187.0/three.module.js""#))
-        #expect(mapJSON.contains(#""three/addons/":"oppi-view://abc-123/lib/three/0.187.0/addons/""#))
-        #expect(mapJSON.contains(#""oppi/stage":"oppi-view://abc-123/lib/oppi/1.0.0/stage.js""#))
-
-        let withHead = SandboxWebHost.injectImportMap(mapJSON, into: "<!doctype html><html><HEAD><title>T</title></HEAD><body></body></html>")
-        #expect(withHead.contains("<HEAD><script type=\"importmap\">\(mapJSON)</script><title>T</title>"))
-
-        let fragment = SandboxWebHost.injectImportMap(mapJSON, into: "<div>No head</div>")
-        #expect(fragment.hasPrefix("<script type=\"importmap\">\(mapJSON)</script><div>No head</div>"))
-
-        // Bundled protocol/libraries.json exposes three, three/addons/, and oppi/stage.
+        #expect(manifest.imports(forViewHost: "abc-123") == [
+            "three": "oppi-view://abc-123/lib/three/0.187.0/three.module.js",
+            "three/addons/": "oppi-view://abc-123/lib/three/0.187.0/addons/",
+        ])
+        // The bundled protocol/libraries.json exposes three and its addons, nothing else.
         let bundled = SandboxWebLibraryManifest.loadBundled(bundle: Bundle(for: HTMLRenderView.self))
-        let bundledMap = bundled.importMapJSON(forViewHost: "abc-123")
-        #expect(bundledMap.contains(#""three":"oppi-view://abc-123/lib/three/0.187.0/three.module.js""#))
-        #expect(bundledMap.contains(#""three/addons/":"oppi-view://abc-123/lib/three/0.187.0/addons/""#))
-        #expect(bundledMap.contains(#""oppi/stage":"oppi-view://abc-123/lib/oppi/1.0.0/stage.js""#))
-        #expect(!bundledMap.contains("vega"))
+        #expect(bundled.imports(forViewHost: "abc-123") == [
+            "three": "oppi-view://abc-123/lib/three/0.187.0/three.module.js",
+            "three/addons/": "oppi-view://abc-123/lib/three/0.187.0/addons/",
+        ])
+    }
+
+    @Test("CDN addresses agents write map to the one bundled three.js, whatever version they name", arguments: [
+        ("unpkg.com", "three@0.160.0/build/three.module.js", "three.module.js"),
+        ("unpkg.com", "three@0.160.0/build/three.module.min.js", "three.module.js"),
+        ("unpkg.com", "three", "three.module.js"),
+        ("unpkg.com", "three@0.150.1/build/three.core.js", "three.core.js"),
+        ("unpkg.com", "three@0.183.0/examples/jsm/controls/OrbitControls.js", "addons/controls/OrbitControls.js"),
+        ("cdn.jsdelivr.net", "npm/three@0.170.0/build/three.module.js", "three.module.js"),
+        ("cdn.jsdelivr.net", "npm/three@0.160/+esm", "three.module.js"),
+        ("cdn.jsdelivr.net", "npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js", "addons/loaders/GLTFLoader.js"),
+        ("cdn.jsdelivr.net", "npm/three@0.170.0/examples/jsm/controls/OrbitControls.js/+esm", "addons/controls/OrbitControls.js"),
+        ("cdn.jsdelivr.net", "npm/three@0.170.0/addons/utils/BufferGeometryUtils.js", "addons/utils/BufferGeometryUtils.js"),
+        ("esm.sh", "three@0.160.0", "three.module.js"),
+        ("esm.sh", "v135/three@0.150.0", "three.module.js"),
+        ("esm.sh", "three@0.160.0/examples/jsm/controls/OrbitControls.js", "addons/controls/OrbitControls.js"),
+        ("esm.sh", "three@0.160/addons/controls/OrbitControls", "addons/controls/OrbitControls.js"),
+        ("cdnjs.cloudflare.com", "ajax/libs/three.js/0.160.0/three.module.min.js", "three.module.js"),
+    ])
+    func cdnAddressesMapToBundledFiles(host: String, path: String, expected: String) throws {
+        let bundled = SandboxWebLibraryManifest.loadBundled(bundle: Bundle(for: HTMLRenderView.self))
+        let file = try #require(SandboxWebCDN.libraryFile(host: host, path: path, manifest: bundled), "\(host)/\(path)")
+        #expect(file.name == "three")
+        #expect(file.version == "0.187.0")
+        #expect(file.relativePath == expected)
+    }
+
+    @Test("a CDN address Oppi does not bundle maps to nothing", arguments: [
+        ("unpkg.com", "lil-gui@0.19.2/dist/lil-gui.esm.js"),
+        ("unpkg.com", "three@0.160.0/examples/jsm/controls/TrackballControls.js"),
+        ("unpkg.com", "@scope/three@1.0.0/index.js"),
+        ("cdnjs.cloudflare.com", "ajax/libs/three.js/r128/three.min.js"),
+        ("cdn.jsdelivr.net", "gh/mrdoob/three.js@r160/build/three.module.js"),
+        ("cdn.jsdelivr.net", "npm/three-stdlib@2.29.0/index.js"),
+        ("example.com", "three@0.160.0/build/three.module.js"),
+    ])
+    func unbundledCDNAddressesMapToNothing(host: String, path: String) {
+        let bundled = SandboxWebLibraryManifest.loadBundled(bundle: Bundle(for: HTMLRenderView.self))
+        #expect(SandboxWebCDN.libraryFile(host: host, path: path, manifest: bundled) == nil, "\(host)/\(path)")
+    }
+
+    @Test("CDN routes parse only for known CDN hosts and confined paths")
+    func cdnRouteParsing() throws {
+        let host = "view-1"
+        func route(_ path: String) throws -> SandboxWebRoute {
+            try SandboxWebPathConfinement.parseSchemeRoute(from: testUnwrap(URL(string: "oppi-view://\(host)/\(path)")), expectedHost: host)
+        }
+        #expect(try route("cdn/unpkg.com/three@0.160.0/build/three.module.js")
+            == .cdn(host: "unpkg.com", path: "three@0.160.0/build/three.module.js"))
+        #expect(try route("oppi/missing") == .missingLibraries)
+        for refused in [
+            "cdn/example.com/three.js", "cdn/unpkg.com", "cdn/unpkg.com/../page/index.html",
+            "cdn/unpkg.com/%2e%2e/x.js", "oppi/other",
+        ] {
+            #expect(throws: PageSourceError.forbidden, "\(refused)") { _ = try route(refused) }
+        }
+    }
+
+    @Test("a hosted page gets its CDN addresses rewritten, one merged import map, and the host's head")
+    func hostedPagePreparation() throws {
+        let page = """
+        <!doctype html><html><head><title>T</title>
+        <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "lil-gui": "https://unpkg.com/lil-gui@0.19/x.js"}}</script>
+        </head><body>
+        <script type="module" src="https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js"></script>
+        <script type="module">import x from "https://example.com/x.js";</script>
+        </body></html>
+        """
+        let hosted = SandboxWebHost.hostedPage(page, viewHost: "v1", hostImports: ["three/addons/": "oppi-view://v1/lib/three/0.187.0/addons/"])
+        // CDN addresses point at the view's own /cdn/ route; any other host stays, for CSP and the blocker.
+        #expect(hosted.contains(#"src="oppi-view://v1/cdn/unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js""#))
+        #expect(hosted.contains("https://example.com/x.js"))
+        #expect(!hosted.contains("https://unpkg.com") && !hosted.contains("https://cdn.jsdelivr.net"))
+        // One import map: the page's entries over the host's, first in <head>, with the defaults and the notice.
+        #expect(hosted.components(separatedBy: #"type="importmap""#).count == 2)
+        let headStart = try #require(hosted.range(of: "<head>"))
+        let rest = hosted[headStart.upperBound...]
+        #expect(rest.hasPrefix(#"<meta name="viewport" content="width=device-width, initial-scale=1"><style>"#))
+        #expect(hosted.contains(#"<script type="importmap">{"imports":{"lil-gui":"oppi-view://v1/cdn/unpkg.com/lil-gui@0.19/x.js","three":"oppi-view://v1/cdn/cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"oppi-view://v1/lib/three/0.187.0/addons/"}}</script>"#))
+        #expect(hosted.contains(SandboxWebHost.loadErrorNoticeScript))
+        #expect(hosted.contains(SandboxWebHost.hostedPageDefaults))
+
+        // A page with its own viewport keeps it alone; one with no head gets one after its doctype.
+        let own = SandboxWebHost.hostedPage(
+            #"<html><head><meta name="viewport" content="width=500"></head></html>"#, viewHost: "v1", hostImports: [:]
+        )
+        #expect(own.components(separatedBy: "name=\"viewport\"").count == 2)
+        let bare = SandboxWebHost.hostedPage("<!DOCTYPE html><body><canvas></canvas></body>", viewHost: "v1", hostImports: [:])
+        #expect(bare.hasPrefix("<!DOCTYPE html><meta name="))
+        // A map that is not JSON stays for WebKit to report.
+        let broken = SandboxWebHost.hostedPage(#"<head><script type="importmap">{nope</script></head>"#, viewHost: "v1", hostImports: [:])
+        #expect(broken.contains("{nope"))
     }
 
     @Test("bundled web libraries match manifest SHA-256 hashes, stay under 3 MB budget, and resolve every importMap entry")
@@ -484,7 +622,7 @@ struct SandboxWebHostSchemeUnitTests {
     }
 
     @MainActor
-    @Test("FileViewerFileAccess hosts workspace, revision and session pages, never host or session-touched ones")
+    @Test("FileViewerFileAccess hosts every page with a source scoped to its own folder")
     func fileViewerFileAccessWiresPageSources() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("oppi-fva-\(UUID().uuidString)", isDirectory: true)
@@ -544,6 +682,21 @@ struct SandboxWebHostSchemeUnitTests {
         }
         #expect(remotePath == "reports/index.html")
         #expect(remoteCtx.entryRelativePath == "index.html")
+        // A host workspace's read reports the file's real host path; the page's files
+        // still come from the workspace, which takes the path as the reader named it.
+        let resolved = remoteAccess.fullScreenContent(
+            text: "<html></html>",
+            sourcePath: "/Users/me/site/reports/index.html",
+            pagePath: "reports/index.html",
+            api: api,
+            audioPlayer: nil
+        )
+        guard case .html(_, let resolvedPath, let resolvedCtx?) = resolved else {
+            Issue.record("Expected hosted .html content for a workspace file with a resolved host path")
+            return
+        }
+        #expect(resolvedPath == "/Users/me/site/reports/index.html")
+        #expect(try (resolvedCtx.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "reports/app.js")
 
         func pageContext(_ access: FileViewerFileAccess, path: String, localRoot: URL? = nil) -> SandboxWebPageContext? {
             access.makeHTMLPageContext(sourcePath: path, api: api, localWorkspaceRootURL: localRoot)
@@ -558,19 +711,33 @@ struct SandboxWebHostSchemeUnitTests {
         }
         #expect(pageContext(access(.workspaceFile, revision: "HEAD"), path: "reports/index.html") != nil)
         #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "out/index.html") != nil)
-        // A host file's folder is anywhere on the host: it keeps the single-document view,
-        // on a paired server and on This iPhone alike.
-        #expect(pageContext(access(.hostFile), path: "/Users/me/site/index.html") == nil)
+        // A host file's page reads its own folder, on a paired server and on This iPhone alike.
+        let hostPage = try #require(pageContext(access(.hostFile), path: "/Users/me/site/index.html"))
+        #expect(hostPage.entryRelativePath == "index.html")
+        #expect(try (hostPage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "/Users/me/site/app.js")
+        let homePage = try #require(pageContext(access(.hostFile), path: "~/.config/fun/stage-demo/index.html", localRoot: root))
+        #expect(try (homePage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "~/.config/fun/stage-demo/app.js")
+        // A host path that names no folder gets none; the page loads alone.
         #expect(pageContext(access(.hostFile), path: "site/index.html") == nil)
-        #expect(pageContext(access(.hostFile), path: "demo/index.html", localRoot: root) == nil)
+        #expect(pageContext(access(.hostFile), path: "/Users/me/../site/index.html") == nil)
+        // A touched file's folder routes as the file does: the host for a host path, else the session's copy.
         let touched = access(.sessionTouched(SessionTouchedFileOrigin(
             sessionId: "session-1", workspaceRuntime: .host, hostMount: "/Users/me/site"
         )))
-        #expect(pageContext(touched, path: "/Users/me/site/index.html") == nil)
-        #expect(pageContext(touched, path: "index.html") == nil)
-        // An absolute path is never a workspace page folder.
+        let touchedOutside = try #require(pageContext(touched, path: "/Users/me/other/index.html"))
+        #expect(try (touchedOutside.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "a.js") == "/Users/me/other/a.js")
+        let touchedRelative = try #require(pageContext(touched, path: "out/index.html"))
+        #expect(try (touchedRelative.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "a.js") == "out/a.js")
+        let sandboxTouched = access(.sessionTouched(SessionTouchedFileOrigin(
+            sessionId: "session-1", workspaceRuntime: .sandbox, hostMount: nil
+        )))
+        let guestPage = try #require(pageContext(sandboxTouched, path: "/workspace/site/index.html"))
+        #expect(try (guestPage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "a.js") == "/workspace/site/a.js")
+        // An absolute path is never a workspace or session page folder.
         #expect(pageContext(access(.workspaceFile), path: "/etc/index.html") == nil)
         #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "/etc/index.html") == nil)
+        // Without a server there is nothing to read the folder from.
+        #expect(access(.hostFile).makeHTMLPageContext(sourcePath: "/Users/me/site/index.html", api: nil, localWorkspaceRootURL: nil) == nil)
     }
 }
 
@@ -705,27 +872,45 @@ struct SandboxWebSchemeHandlerTests {
         }
     }
 
-    @Test("HTML gets the import map only when the manifest has web imports")
-    func importMapInjectedOnlyWhenNonEmpty() async throws {
-        let html = "<html><head><title>T</title></head></html>"
-        let source = MemoryPageSource(files: ["index.html": (Data(html.utf8), "text/html")])
+    @Test("page text gets CDN addresses rewritten; a CDN route serves only bundled files and lists the rest")
+    func cdnRoutesServeBundledFilesAndListTheRest() async throws {
+        let appBundle = Bundle(for: HTMLRenderView.self)
+        let manifest = SandboxWebLibraryManifest.loadBundled(bundle: appBundle)
+        let source = MemoryPageSource(files: [
+            "index.html": (Data("<html><head></head></html>".utf8), "text/html"),
+            "main.js": (Data(#"import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";"#.utf8), "text/javascript"),
+            "logo.svg": (Data(#"<svg href="https://unpkg.com/x"/>"#.utf8), "image/svg+xml"),
+        ])
+        let handler = SandboxWebSchemeHandler(
+            viewHost: host, pageSource: source, manifest: manifest, libraryResourceRootURL: appBundle.resourceURL
+        )
         let webView = WKWebView(frame: .zero)
+        func get(_ path: String) async -> RecordingSchemeTask {
+            let task = RecordingSchemeTask("oppi-view://\(host)/\(path)")
+            handler.webView(webView, start: task)
+            _ = await waitForMainActorCondition(timeout: .seconds(5)) { task.finishCount == 1 }
+            return task
+        }
 
-        let plain = SandboxWebSchemeHandler(viewHost: host, pageSource: source, manifest: .empty)
-        let plainTask = RecordingSchemeTask("oppi-view://\(host)/page/index.html")
-        plain.webView(webView, start: plainTask)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { plainTask.finishCount == 1 })
-        #expect(String(decoding: plainTask.body, as: UTF8.self) == html)
+        let html = String(decoding: await get("page/index.html").body, as: UTF8.self)
+        #expect(html.contains(#""https://unpkg.com/":"oppi-view://\#(host)/cdn/unpkg.com/""#), "\(html)")
+        #expect(String(decoding: await get("page/main.js").body, as: UTF8.self)
+            == #"import * as THREE from "oppi-view://\#(host)/cdn/unpkg.com/three@0.160.0/build/three.module.js";"#)
+        // Only HTML, scripts and stylesheets are rewritten.
+        #expect(String(decoding: await get("page/logo.svg").body, as: UTF8.self).contains("https://unpkg.com/x"))
 
-        let manifest = try SandboxWebLibraryManifest.decode(from: Data("""
-        {"resources": "r", "libraries": [{"name": "demo", "version": "1.0.0", "runtime": "web",
-          "files": [{"path": "demo.mjs"}], "importMap": {"demo": "demo.mjs"}}]}
-        """.utf8))
-        let mapped = SandboxWebSchemeHandler(viewHost: host, pageSource: source, manifest: manifest)
-        let mappedTask = RecordingSchemeTask("oppi-view://\(host)/page/index.html")
-        mapped.webView(webView, start: mappedTask)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { mappedTask.finishCount == 1 })
-        #expect(String(decoding: mappedTask.body, as: UTF8.self).contains("<head><script type=\"importmap\">"))
+        let module = await get("cdn/unpkg.com/three@0.160.0/build/three.module.js")
+        #expect(module.responses.first?.statusCode == 200)
+        #expect(module.responses.first?.value(forHTTPHeaderField: "Content-Type") == "text/javascript; charset=utf-8")
+        let bundledModule = try Data(contentsOf: try #require(appBundle.resourceURL)
+            .appendingPathComponent("Libraries/three/0.187.0/three.module.js"))
+        #expect(module.body == bundledModule)
+
+        let missing = await get("cdn/unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
+        #expect(missing.responses.first?.statusCode == 404)
+        _ = await get("cdn/unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
+        let list = await get("oppi/missing")
+        #expect(try JSONSerialization.jsonObject(with: list.body) as? [String] == ["https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js"])
     }
 
     @Test("a stopped request is never answered, and a later request on the same task identity is")
@@ -1361,7 +1546,7 @@ struct SandboxWebHostIntegrationTests {
         #expect(confirm.actions.map(\.accessibilityIdentifier) == ["sandbox-web.open-link", "sandbox-web.open-link-cancel"])
         // Nothing reached the opener: only the confirm's Open does.
         #expect(recorder.requests.isEmpty)
-        #expect(renderView.webViewForTesting.url?.absoluteString == renderView.hostedEntryURLForTesting?.absoluteString)
+        #expect(renderView.webViewForTesting.url?.absoluteString == renderView.hostedEntryURLForTesting.absoluteString)
     }
 
     @Test("HTMLRenderView shows one confirm at a time, and none after Cancel until the next load")
@@ -1482,7 +1667,6 @@ struct SandboxWebHostIntegrationTests {
         defer { window.isHidden = true }
 
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { renderView.isRenderReady })
-        #expect(renderView.hostedViewHostForTesting != nil)
         #expect(renderView.webViewForTesting.url?.scheme == SandboxWebHost.viewScheme)
         #expect(renderView.webViewForTesting.uiDelegate === renderView)
 
@@ -1510,229 +1694,219 @@ struct SandboxWebHostIntegrationTests {
         #expect(!renderView.elementPicker.isPicking)
     }
 
-    @Test("bundled three.js r187, OrbitControls, GLTFLoader, and oppi/stage load via import map with WebGL and zero CSP violations")
-    func simulatorBundledThreeAndOppiStageRunWithoutCSPViolations() async throws {
+    /// Loads `files` (with `index.html`) in a hosted view as `HTMLRenderView`
+    /// would, and waits for `window.__probe`.
+    private func runHostedProbe(
+        _ files: [String: String],
+        width: CGFloat = 320,
+        height: CGFloat = 480
+    ) async throws -> (probe: [String: Any], webView: WKWebView, handler: SandboxWebSchemeHandler) {
         let appBundle = Bundle(for: HTMLRenderView.self)
-        let manifest = SandboxWebLibraryManifest.loadBundled(bundle: appBundle)
         let viewHost = SandboxWebHost.makeViewHost()
-
-        let html = """
-        <!doctype html>
-        <html>
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Three Bundle Probe</title>
-        </head>
-        <body>
-          <div id="hud" style="height:24px">HUD</div>
-          <script type="module">
-            import * as THREE from "three";
-            import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-            import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-            import { stage } from "oppi/stage";
-
-            const raf = () => new Promise((resolve) => requestAnimationFrame(resolve));
-
-            try {
-              const s = stage();
-              const origRender = s.renderer.render.bind(s.renderer);
-              let renderCalls = 0;
-              s.renderer.render = (...args) => {
-                renderCalls += 1;
-                return origRender(...args);
-              };
-
-              const mesh = new THREE.Mesh(
-                new THREE.TorusKnotGeometry(1, 0.3, 64, 16),
-                new THREE.MeshStandardMaterial({ color: 0xe07020 })
-              );
-              s.scene.add(mesh);
-
-              const origError = console.error;
-              let caughtErrors = 0;
-              console.error = () => {
-                caughtErrors += 1;
-              };
-
-              let selfUnsubRan = 0;
-              let afterSelfUnsubRan = 0;
-              const stopSelf = s.onFrame(() => {
-                selfUnsubRan += 1;
-                stopSelf();
-              });
-              const stopAfterSelf = s.onFrame(() => {
-                afterSelfUnsubRan += 1;
-              });
-
-              let throwCalls = 0;
-              const stopThrow = s.onFrame(() => {
-                throwCalls += 1;
-                throw new Error("expected-frame-error");
-              });
-
-              let frames = 0;
-              let minElapsed = Infinity;
-              let lastElapsed = -1;
-              let monotonicElapsed = true;
-              const stop = s.onFrame((dt, elapsed) => {
-                mesh.rotation.y += dt;
-                frames += 1;
-                if (elapsed < minElapsed) minElapsed = elapsed;
-                if (elapsed < lastElapsed) monotonicElapsed = false;
-                lastElapsed = elapsed;
-              });
-
-              await raf();
-              await raf();
-              await raf();
-              stopAfterSelf();
-              stopThrow();
-              stop();
-              console.error = origError;
-
-              s.controls.enabled = false;
-              const framesAtStop = frames;
-              // Drain any rAF already queued before stop(), then verify two rAF ticks render nothing.
-              await raf();
-              const rendersBeforeIdle = renderCalls;
-              await raf();
-              await raf();
-              const framesAfterStop = frames - framesAtStop;
-              const rendersDuringIdle = renderCalls - rendersBeforeIdle;
-
-              // s.render() while idle must render exactly once.
-              const rendersBeforeManual = renderCalls;
-              s.render();
-              await raf();
-              await raf();
-              await raf();
-              const manualRenders = renderCalls - rendersBeforeManual;
-
-              const gl = s.renderer.getContext();
-              const glError = gl ? gl.getError() : -1;
-              const glNoError = gl ? gl.NO_ERROR : 0;
-              const canvasWidth = s.renderer.domElement.width;
-              const canvasHeight = s.renderer.domElement.height;
-              const canvasClientHeight = s.renderer.domElement.clientHeight;
-
-              s.dispose();
-              const canvasCountAfterDispose = document.querySelectorAll("canvas").length;
-              const rendersBeforePostDispose = renderCalls;
-              s.render();
-              await raf();
-              await raf();
-              const rendersAfterDispose = renderCalls - rendersBeforePostDispose;
-
-              window.__threeProbeResult = {
-                revision: String(THREE.REVISION),
-                hasOrbitControls: s.controls instanceof OrbitControls,
-                controlsDisabled: s.controls.enabled === false,
-                hasGLTFLoader: typeof GLTFLoader === "function",
-                hasWebGLRenderer: s.renderer instanceof THREE.WebGLRenderer,
-                hasWebGLContext: gl !== null,
-                glError,
-                glNoError,
-                canvasWidth,
-                canvasHeight,
-                canvasClientHeight,
-                frames,
-                minElapsed,
-                monotonicElapsed,
-                selfUnsubRan,
-                afterSelfUnsubRan,
-                throwCalls,
-                caughtErrors,
-                framesAfterStop,
-                rendersDuringIdle,
-                manualRenders,
-                canvasCountAfterDispose,
-                rendersAfterDispose,
-                violations: window.__violations || [],
-                error: null
-              };
-            } catch (err) {
-              window.__threeProbeResult = {
-                error: String(err),
-                violations: window.__violations || []
-              };
-            }
-            window.__threeProbeDone = true;
-          </script>
-        </body>
-        </html>
-        """
-
-        let pageSource = MemoryPageSource(files: [
-            "index.html": (Data(html.utf8), "text/html"),
-        ])
         let handler = SandboxWebSchemeHandler(
             viewHost: viewHost,
-            pageSource: pageSource,
-            manifest: manifest,
+            pageSource: MemoryPageSource(files: Dictionary(uniqueKeysWithValues: files.map { name, text in
+                (name, (Data(text.utf8), SandboxWebMIME.mimeType(forPath: name)))
+            })),
+            manifest: SandboxWebLibraryManifest.loadBundled(bundle: appBundle),
             libraryResourceRootURL: appBundle.resourceURL
         )
         let delegate = ProbeDelegate(allowedHost: viewHost)
         let config = SandboxWebHost.makeHostedDocumentConfiguration(schemeHandler: handler)
         #expect(await SandboxWebHost.installNetworkBlocker(in: config.userContentController))
-        config.userContentController.addUserScript(WKUserScript(
-            source: """
-            window.__violations = [];
-            document.addEventListener("securitypolicyviolation", e => {
-              window.__violations.push(`${e.effectiveDirective}:${e.blockedURI}`);
-            });
-            """,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
-
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
         let webView = WKWebView(frame: window.bounds, configuration: config)
         webView.navigationDelegate = delegate
         webView.uiDelegate = delegate
         window.addSubview(webView)
         window.isHidden = false
         defer { window.isHidden = true }
-
-        let entryURL = try #require(SandboxWebHost.pageURL(viewHost: viewHost, relativePath: "index.html"))
-        webView.load(URLRequest(url: entryURL))
-        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { delegate.didFinish })
-
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
-            if let done = try? await webView.evaluateJavaScript("Boolean(window.__threeProbeDone)") as? Bool, done {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(50))
+        webView.load(URLRequest(url: try #require(SandboxWebHost.pageURL(viewHost: viewHost, relativePath: "index.html"))))
+        var raw: String?
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline, raw == nil {
+            raw = try? await webView.evaluateJavaScript("window.__probe ? JSON.stringify(window.__probe) : null") as? String
+            if raw == nil { try? await Task.sleep(for: .milliseconds(100)) }
         }
-
-        let result = try #require(try await webView.evaluateJavaScript("window.__threeProbeResult") as? [String: Any])
-        #expect(result["error"] is NSNull || result["error"] == nil, "Probe error: \(String(describing: result["error"]))")
-        #expect(result["revision"] as? String == "187")
-        #expect(result["hasOrbitControls"] as? Bool == true)
-        #expect(result["controlsDisabled"] as? Bool == true)
-        #expect(result["hasGLTFLoader"] as? Bool == true)
-        #expect(result["hasWebGLRenderer"] as? Bool == true)
-        #expect(result["hasWebGLContext"] as? Bool == true)
-        #expect((result["glError"] as? Int) == (result["glNoError"] as? Int))
-        #expect((result["canvasWidth"] as? Int ?? 0) > 0)
-        #expect((result["canvasHeight"] as? Int ?? 0) > 0)
-        #expect((result["canvasClientHeight"] as? Int ?? 0) > 300)
-        #expect((result["frames"] as? Int ?? 0) >= 2)
-        #expect((result["minElapsed"] as? Double ?? -1) >= 0)
-        #expect(result["monotonicElapsed"] as? Bool == true)
-        #expect((result["selfUnsubRan"] as? Int ?? 0) == 1)
-        #expect((result["afterSelfUnsubRan"] as? Int ?? 0) >= 2)
-        #expect((result["throwCalls"] as? Int ?? 0) >= 2)
-        #expect((result["caughtErrors"] as? Int ?? 0) >= 2)
-        #expect((result["framesAfterStop"] as? Int ?? -1) == 0)
-        #expect((result["rendersDuringIdle"] as? Int ?? -1) == 0)
-        #expect((result["manualRenders"] as? Int ?? -1) == 1)
-        #expect((result["canvasCountAfterDispose"] as? Int ?? -1) == 0)
-        #expect((result["rendersAfterDispose"] as? Int ?? -1) == 0)
-        let violations = (result["violations"] as? [String]) ?? []
-        #expect(violations.isEmpty, "Unexpected CSP violations: \(violations)")
+        let json = try #require(raw, "The page never set window.__probe")
+        let probe = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        return (probe, webView, handler)
     }
+
+    /// The probe a three.js page reports: its revision, a real WebGL frame,
+    /// the canvas filling the viewport, and any CSP violation.
+    private static let threeProbeScript = """
+      const violations = [];
+      document.addEventListener("securitypolicyviolation", (e) => violations.push(e.effectiveDirective + ":" + e.blockedURI));
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+      scene.add(cube);
+      camera.position.z = 5;
+      const controls = new OrbitControls(camera, renderer.domElement);
+      renderer.render(scene, camera);
+      await new Promise((r) => requestAnimationFrame(r));
+      const gl = renderer.getContext();
+      const body = getComputedStyle(document.body);
+      const canvas = renderer.domElement;
+      window.__probe = {
+        revision: THREE.REVISION,
+        controls: typeof controls.update,
+        glOK: gl.getError() === gl.NO_ERROR,
+        canvasFillsWidth: canvas.getBoundingClientRect().width === window.innerWidth,
+        bodyMargin: body.marginTop,
+        scrolls: document.scrollingElement.scrollHeight > window.innerHeight,
+        touchAction: getComputedStyle(canvas).touchAction,
+        colorScheme: getComputedStyle(document.documentElement).colorScheme,
+        violations,
+        notice: document.querySelector("[data-oppi-load-error]")?.textContent ?? null,
+      };
+    """
+
+    @Test("a page written like the three.js docs with CDN imports runs offline on the bundled three.js")
+    func cdnImportsRunOnBundledThree() async throws {
+        // Exactly as the three.js docs and examples write it: no Oppi-specific code.
+        let html = """
+        <!doctype html>
+        <html>
+        <head><meta charset="utf-8"><title>CDN cube</title></head>
+        <body>
+          <script type="module">
+            import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+            import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js";
+        \(Self.threeProbeScript)
+          </script>
+        </body>
+        </html>
+        """
+        let (probe, _, _) = try await runHostedProbe(["index.html": html])
+        #expect(probe["revision"] as? String == "187")
+        #expect(probe["controls"] as? String == "function")
+        #expect(probe["glOK"] as? Bool == true)
+        // Host defaults: a canvas in <body> fills the viewport, takes touches, and the page follows light/dark.
+        #expect(probe["canvasFillsWidth"] as? Bool == true)
+        #expect(probe["bodyMargin"] as? String == "0px")
+        #expect(probe["scrolls"] as? Bool == false)
+        #expect(probe["touchAction"] as? String == "none")
+        #expect(probe["colorScheme"] as? String == "light dark")
+        #expect((probe["violations"] as? [String])?.isEmpty == true, "\(probe)")
+        #expect(probe["notice"] is NSNull, "\(probe)")
+    }
+
+    @Test("a page with its own standard import map and a module file runs on the bundled three.js; its CSS wins over the defaults")
+    func standardImportMapRunsOnBundledThree() async throws {
+        let html = """
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8">
+          <style>body { margin: 4px; } :root { color-scheme: dark; }</style>
+          <script type="importmap">
+            {
+              "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+              }
+            }
+          </script>
+        </head>
+        <body><script type="module" src="./main.js"></script></body>
+        </html>
+        """
+        let main = """
+        import * as THREE from "three";
+        import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+        \(Self.threeProbeScript)
+        """
+        let (probe, _, _) = try await runHostedProbe(["index.html": html, "main.js": main])
+        #expect(probe["revision"] as? String == "187")
+        #expect(probe["controls"] as? String == "function")
+        #expect(probe["glOK"] as? Bool == true)
+        #expect(probe["bodyMargin"] as? String == "4px")
+        #expect(probe["colorScheme"] as? String == "dark")
+        #expect((probe["violations"] as? [String])?.isEmpty == true, "\(probe)")
+        #expect(probe["notice"] is NSNull, "\(probe)")
+    }
+
+    @Test("an unbundled CDN package or another host fails with a notice on the page, and nothing reaches the network")
+    func unbundledImportsShowANoticeAndOpenNoConnection() async throws {
+        let tcp = try LoopbackListener(parameters: .tcp)
+        defer { tcp.cancel() }
+        let port = try #require(await tcp.ready())
+        let html = """
+        <!doctype html><html><head><meta charset="utf-8"></head><body>
+        <script type="module" src="https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js"></script>
+        <script type="module" src="http://localhost:\(port)/game.js"></script>
+        <script type="module">import { GUI } from "lil-gui";</script>
+        <script>setTimeout(() => {
+          window.__probe = { notice: document.querySelector("[data-oppi-load-error]")?.textContent ?? "" };
+        }, 2500);</script>
+        </body></html>
+        """
+        let (probe, _, _) = try await runHostedProbe(["index.html": html])
+        let notice = try #require(probe["notice"] as? String)
+        #expect(notice.contains("Not available offline: https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js"), "\(notice)")
+        #expect(notice.contains("http://localhost:\(port)/game.js"), "\(notice)")
+        #expect(notice.contains("lil-gui"), "\(notice)")
+        #expect(notice.contains("Oppi bundles three.js and its addons"), "\(notice)")
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(tcp.connectionCount == 0)
+    }
+
+    @Test("the owner's stage demo, written without oppi/stage, renders 3D")
+    func stageDemoWithoutOppiStageRenders() async throws {
+        let (probe, _, _) = try await runHostedProbe(["index.html": Self.stageDemoWithoutOppiStage], width: 390, height: 700)
+        #expect(probe["status"] as? String == "3D", "\(probe)")
+        #expect(probe["revision"] as? String == "187")
+        #expect(probe["notice"] is NSNull, "\(probe)")
+    }
+
+    /// The demo the owner's agent wrote, rewritten as plain three.js (bare imports, OrbitControls).
+    private static let stageDemoWithoutOppiStage = """
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        :root { color-scheme: light dark; }
+        body { margin: 0; background: #1c2230; color: #f2f4f8; font: 15px -apple-system, sans-serif; }
+        #hud { position: absolute; top: 0; left: 0; padding: 10px 14px; }
+      </style>
+    </head>
+    <body>
+      <div id="hud"><b>three.js demo</b>: drag to orbit, pinch to zoom, tap a shape to recolour it.</div>
+      <script type="module">
+        import * as THREE from "three";
+        import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(innerWidth, innerHeight);
+        document.body.appendChild(renderer.domElement);
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+        camera.position.set(0, 2.5, 7);
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2));
+        const shapes = [
+          new THREE.Mesh(new THREE.TorusKnotGeometry(0.8, 0.25, 160, 24), new THREE.MeshStandardMaterial({ color: 0xe07020 })),
+          new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 0), new THREE.MeshStandardMaterial({ color: 0x3fa7ff, flatShading: true })),
+          new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x6ad28a })),
+        ];
+        shapes.forEach((m, i) => { m.position.x = (i - 1) * 2.4; scene.add(m); });
+        const controls = new OrbitControls(camera, renderer.domElement);
+        renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+        await new Promise((r) => requestAnimationFrame(r));
+        window.__probe = {
+          status: renderer.getContext() ? "3D" : "2D",
+          revision: THREE.REVISION,
+          notice: document.querySelector("[data-oppi-load-error]")?.textContent ?? null,
+        };
+      </script>
+    </body>
+    </html>
+    """
 
     @Test("GLTFLoader parses a self-contained .gltf (data: buffer) and loads a .glb with embedded 1x1 PNG texture")
     func simulatorGLTFLoaderLoadsDataURIAndEmbeddedTextureGLB() async throws {

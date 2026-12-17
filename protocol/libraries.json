@@ -115,21 +115,6 @@
         "three": "three.module.js",
         "three/addons/": "addons/"
       }
-    },
-    {
-      "name": "oppi",
-      "version": "1.0.0",
-      "runtime": "web",
-      "files": [
-        {
-          "path": "Libraries/oppi/1.0.0/stage.js",
-          "sha256": "60bf2a15b2cca025bb41f62e65786f4fa60f69f9ffad1b6c2efdd95b608494cd",
-          "bytes": 8410
-        }
-      ],
-      "importMap": {
-        "oppi/stage": "stage.js"
-      }
     }
   ]
 }

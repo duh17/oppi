@@ -1272,7 +1272,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     /// A host HTML or SVG file, which the reader shows from its fetched string.
     private func showsAsWebString(_ path: String) -> Bool {
-        configuration.source == .hostFile && HostFilePreviewPolicy.usesStringFetchViewer(for: path)
+        configuration.source == .hostFile && FileKindTable.rendersAsWebString(path: path)
     }
 
     /// The text the reader shows, or nil when the bytes are not text it shows.
@@ -1291,6 +1291,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         fileAccess.fullScreenContent(
             text: text,
             sourcePath: loadedHostFilePath ?? currentFilePath,
+            pagePath: currentFilePath,
             api: loadedApiClient ?? services.apiClient(),
             audioPlayer: services.audioPlayer,
             localWorkspaceRootURL: loadedLocalWorkspaceRootURL

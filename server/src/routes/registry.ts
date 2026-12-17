@@ -1226,7 +1226,7 @@ const rawApiRouteSpecs = [
     surface: "core",
     auth: "owner",
     description:
-      "File bytes at a revision (rev: HEAD, a commit hash, or either with ^ for its parent) in the workspace checkout or worktreeId. Same size limits as current-file reads; one byte range.",
+      "File bytes at a revision (rev: HEAD, a commit hash, or either with ^ for its parent) in the workspace checkout or worktreeId. Same size limits as current-file reads; one byte range. With pageRoot (a checkout folder), an HTML page's read of that folder: no path outside it or through a dot segment, no credential file.",
   },
   {
     method: "HEAD",

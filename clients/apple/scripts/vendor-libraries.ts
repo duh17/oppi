@@ -3,8 +3,7 @@
  * Vendors and hashes the libraries the app bundles, as `protocol/libraries.json` lists them:
  * third-party npm packages for JavaScriptCore (`VegaEngine`: `vega`, `vega-lite`, and
  * `vega-interpreter`, the CSP-safe expression evaluator that keeps charts free of `eval` and
- * `Function`) and sandboxed `oppi-view://` web views (`three` + selected addons), plus
- * first-party repo-maintained web helpers (`oppi/stage`, hashed without an npm tarball).
+ * `Function`) and sandboxed `oppi-view://` web views (`three` + selected addons).
  *
  *   bun clients/apple/scripts/vendor-libraries.ts           # write the files and their hashes
  *   bun clients/apple/scripts/vendor-libraries.ts --check   # exit 1 if a tracked file or hash differs
@@ -28,8 +27,8 @@ import { basename, dirname, join } from "node:path";
 interface LibraryFile {
   /** Path under the manifest's `resources` folder. */
   path: string;
-  /** Path inside the npm tarball; omitted for first-party files maintained in the repo. */
-  source?: string;
+  /** Path inside the npm tarball. */
+  source: string;
   /** Minify with `bun build --minify --no-bundle --target=browser`. */
   minify?: boolean;
   sha256: string;
@@ -40,8 +39,8 @@ interface Library {
   name: string;
   version: string;
   runtime: "jsc" | "web";
-  /** The npm tarball's `dist.integrity`; omitted for first-party libraries. */
-  integrity?: string;
+  /** The npm tarball's `dist.integrity`. */
+  integrity: string;
   files: LibraryFile[];
   licence?: { spdx: string; file: string };
   importMap: Record<string, string>;
@@ -237,40 +236,21 @@ const LICENCE_FILES: Record<string, typeof vegaLicences> = {
 function render(manifest: Manifest): Map<string, string> {
   const files = new Map<string, string>();
   for (const library of manifest.libraries) {
-    if (library.integrity) {
-      const pin = requirePin(library);
-      for (const file of library.files) {
-        if (!file.source) {
-          throw new Error(`${library.name}@${library.version}: ${file.path} has no tarball source`);
-        }
-        const source = extract(pin, file.source);
-        let text = source;
-        if (library.name === "vega-interpreter") {
-          text = wrapInterpreter(source, library.version);
-        } else if (file.minify) {
-          text = minifyESM(source, file.path);
-        }
-        files.set(join(manifest.resources, file.path), text);
-        file.sha256 = sha256(text);
-        file.bytes = Buffer.byteLength(text);
+    const pin = requirePin(library);
+    for (const file of library.files) {
+      if (!file.source) {
+        throw new Error(`${library.name}@${library.version}: ${file.path} has no tarball source`);
       }
-    } else {
-      // First-party bundled library maintained directly in the repo: hash the tracked file.
-      for (const file of library.files) {
-        if (file.source !== undefined || file.minify !== undefined) {
-          throw new Error(
-            `${library.name}@${library.version}: ${file.path} sets source/minify without tarball integrity`,
-          );
-        }
-        const repoPath = join(manifest.resources, file.path);
-        const absPath = join(REPO, repoPath);
-        if (!existsSync(absPath)) {
-          throw new Error(`${library.name}@${library.version}: missing bundled file ${repoPath}`);
-        }
-        const text = readFileSync(absPath, "utf8");
-        file.sha256 = sha256(text);
-        file.bytes = Buffer.byteLength(text);
+      const source = extract(pin, file.source);
+      let text = source;
+      if (library.name === "vega-interpreter") {
+        text = wrapInterpreter(source, library.version);
+      } else if (file.minify) {
+        text = minifyESM(source, file.path);
       }
+      files.set(join(manifest.resources, file.path), text);
+      file.sha256 = sha256(text);
+      file.bytes = Buffer.byteLength(text);
     }
   }
   const licencePaths = new Set(

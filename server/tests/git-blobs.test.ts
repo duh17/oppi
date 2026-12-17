@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { CREDENTIAL_EXCLUDED, EXCLUDE_CREDENTIALS_HEADER } from "../src/file-edit-owner.js";
 import { getCommitFileDiff } from "../src/git-commits.js";
+import { PAGE_FOLDER_REFUSED } from "../src/page-folder-read.js";
 import { execGit, HOST_GIT_TRUST } from "../src/git-safe.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import type { RouteContext } from "../src/routes/types.js";
@@ -67,8 +69,9 @@ async function getBlob(
   dir: string,
   query: Record<string, string>,
   range?: string,
+  headers: Record<string, string> = {},
 ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
-  return getWorkspaceRoute(dir, "/workspaces/ws-1/git/blob", query, range);
+  return getWorkspaceRoute(dir, "/workspaces/ws-1/git/blob", query, range, headers);
 }
 
 /** A GET of a workspace route of `ws-1`, a workspace whose folder is `dir`. */
@@ -77,6 +80,7 @@ async function getWorkspaceRoute(
   pathname: string,
   query: Record<string, string>,
   range?: string,
+  headers: Record<string, string> = {},
 ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
   const workspace: Workspace = {
     id: "ws-1",
@@ -92,6 +96,7 @@ async function getWorkspaceRoute(
   const dispatch = createWorkspaceRoutes(ctx, createRouteHelpers());
   const req = makeRequest();
   if (range) req.headers.range = range;
+  Object.assign(req.headers, headers);
   const res = new MockWritableResponse();
   const finished = new Promise<void>((done) => res.on("end", () => done()));
   const url = new URL(`http://localhost${pathname}`);
@@ -294,5 +299,73 @@ describe("GET /workspaces/{id}/git/blob for playback", () => {
     for (const rev of ["HEAD", "abcd1234"]) {
       expect((await getBlob(missingDir, { rev, path: "a.png" })).status).toBe(500);
     }
+  });
+});
+
+describe("a page's reads at a revision", () => {
+  async function pageHistory(): Promise<{ dir: string; sha: string }> {
+    const dir = makeTempDir("oppi-git-blobs-page-");
+    git(dir, ["init", "--initial-branch=main"]);
+    git(dir, ["config", "user.email", "test@example.com"]);
+    git(dir, ["config", "user.name", "Test User"]);
+    await mkdir(join(dir, "site", ".hidden"), { recursive: true });
+    await mkdir(join(dir, "other"));
+    await writeFile(join(dir, "site", "app.js"), "app();");
+    await writeFile(join(dir, "site", ".env"), "TOKEN=live\n");
+    await writeFile(join(dir, "site", "deploy.pem"), "PRIVATE KEY\n");
+    await writeFile(join(dir, "site", ".hidden", "x.js"), "hidden");
+    await writeFile(join(dir, "other", "y.js"), "other");
+    return { dir, sha: await commitAll(dir, "page") };
+  }
+
+  const EXPORT = { [EXCLUDE_CREDENTIALS_HEADER]: "1" };
+
+  it("serves the page's own folder and refuses dot paths, `..` and other folders", async () => {
+    const { dir, sha } = await pageHistory();
+    const page = (path: string) =>
+      getBlob(dir, { rev: sha, path, pageRoot: "site" }, undefined, EXPORT);
+    const ok = await page("site/app.js");
+    expect(ok.status).toBe(200);
+    expect(ok.body.toString()).toBe("app();");
+    for (const path of ["site/.hidden/x.js", "other/y.js", "site/../other/y.js", "/etc/hosts"]) {
+      const res = await page(path);
+      expect(res.status, path).toBe(403);
+      expect(JSON.parse(res.body.toString()), path).toEqual(PAGE_FOLDER_REFUSED);
+    }
+  });
+
+  it("serves a page at a revision whose folder is gone from the working tree", async () => {
+    const { dir, sha } = await pageHistory();
+    await rm(join(dir, "site"), { recursive: true });
+    const res = await getBlob(dir, { rev: sha, path: "site/app.js", pageRoot: "site" });
+    expect(res.status).toBe(200);
+    expect(res.body.toString()).toBe("app();");
+  });
+
+  it("lists no folder's names to a page, while the owner still reads files", async () => {
+    const { dir } = await pageHistory();
+    await mkdir(join(dir, "site", "sub"));
+    await writeFile(join(dir, "site", "sub", "z.js"), "z");
+    await writeFile(join(dir, "site", "sub", ".npmrc"), "token");
+    const rev = await commitAll(dir, "sub");
+    const listing = await getBlob(dir, { rev, path: "site/sub", pageRoot: "site" });
+    expect(listing.status).toBe(404);
+    expect(listing.body.toString()).not.toContain(".npmrc");
+    const file = await getBlob(dir, { rev, path: "site/sub/z.js", pageRoot: "site" });
+    expect(file.status).toBe(200);
+    expect(file.body.toString()).toBe("z");
+  });
+
+  it("leaves credential files out of a page's or an export's read, and serves the owner", async () => {
+    const { dir, sha } = await pageHistory();
+    for (const path of ["site/.env", "site/deploy.pem"]) {
+      const exported = await getBlob(dir, { rev: sha, path }, undefined, EXPORT);
+      expect(exported.status, path).toBe(403);
+      expect(JSON.parse(exported.body.toString()), path).toEqual(CREDENTIAL_EXCLUDED);
+      expect((await getBlob(dir, { rev: sha, path })).status, path).toBe(200);
+    }
+    const page = await getBlob(dir, { rev: sha, path: "site/deploy.pem", pageRoot: "site" });
+    expect(page.status).toBe(403);
+    expect(JSON.parse(page.body.toString())).toEqual(CREDENTIAL_EXCLUDED);
   });
 });

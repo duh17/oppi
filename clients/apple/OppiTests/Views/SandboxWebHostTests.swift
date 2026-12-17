@@ -199,8 +199,8 @@ struct SandboxWebHostDocumentProfileTests {
     @Test("document profile navigation decisions", arguments: [
         ("about:blank", WKNavigationType.other, SandboxWebHost.NavigationDecision.allow),
         ("blob:https://example.com/id", .linkActivated, .allow),
-        ("http://example.com/html", .linkActivated, .openExternally(URL(string: "http://example.com/html")!)),
-        ("https://example.com/html", .formSubmitted, .openExternally(URL(string: "https://example.com/html")!)),
+        ("http://example.com/html", .linkActivated, .cancel),
+        ("https://example.com/html", .formSubmitted, .cancel),
         ("https://example.com/automatic", .other, .cancel),
         ("https://example.com/files/current", .linkActivated, .cancel),
         ("https://example.com/files/current/sidecars", .linkActivated, .cancel),
@@ -215,23 +215,5 @@ struct SandboxWebHostDocumentProfileTests {
     ) {
         let url = testUnwrap(URL(string: urlString))
         #expect(SandboxWebHost.navigationDecision(.document, url: url, navigationType: type) == expected)
-    }
-
-    @Test("a new-window request opens only a plain web link elsewhere")
-    func newWindowRequestOpensOnlyPlainWebLinks() {
-        let link = testUnwrap(URL(string: "https://example.com/html"))
-        #expect(SandboxWebHost.newWindowLink(for: link) == link)
-        #expect(SandboxWebHost.newWindowLink(for: URL(string: "https://example.com/files/current")) == nil)
-        #expect(SandboxWebHost.newWindowLink(for: URL(string: "mailto:preview@example.com")) == nil)
-        #expect(SandboxWebHost.newWindowLink(for: nil) == nil)
-    }
-
-    @Test("Host HTML and SVG files use the string-fetch CSP viewer, never a raw URL load")
-    func hostHTMLAndSVGUseStringFetchViewer() {
-        #expect(HostFilePreviewPolicy.usesStringFetchViewer(for: "/tmp/report.html"))
-        #expect(HostFilePreviewPolicy.usesStringFetchViewer(for: "/tmp/logo.svg"))
-        #expect(HostFilePreviewPolicy.webViewLoadMode(for: "/tmp/report.html") == .htmlString)
-        #expect(HostFilePreviewPolicy.webViewLoadMode(for: "/tmp/logo.svg") == .htmlString)
-        #expect(HostFilePreviewPolicy.webViewLoadMode(for: "/tmp/notes.md") == .none)
     }
 }

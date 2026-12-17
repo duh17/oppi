@@ -97,42 +97,18 @@ Opens native iOS formats: USD (`.usdz`, `.usd`, `.usda`, `.usdc`) and `.reality`
 
 ### HTML pages
 
-Workspace HTML files — paired server workspaces, Git revisions, session files, and **This iPhone** workspaces — open on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access**: Oppi serves only the files in the HTML file's own folder. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally, and Oppi injects the bundled import map below; remote `http(s)` scripts, fetches, and external navigations are blocked. Host files outside a workspace (and session-touched files) stay in the single-document sandboxed viewer, without sibling files or bundled imports.
+Every HTML page — workspace files on a paired server or **This iPhone**, Git revisions, session files, host files outside a workspace, and files a session touched, whether opened from a chat link, the file browser, or a `![[page.html]]` link — opens on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access**: Oppi serves only the files in the HTML file's own folder, and from a paired server never its credential files (keys, tokens, env files), dot files or dot folders, or a symlink that leads out of the folder. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally; remote `http(s)` scripts, fetches, and external navigations are blocked. HTML shown from a tool call's output has no folder, so it loads alone, and so does a page sitting directly in `/`, the home folder, or `~/Desktop`, `~/Documents`, `~/Downloads` or `~/Library` (a subfolder of those is fine), or opened from a server older than this feature. Bundled libraries and the CDN mapping work either way.
 
 **Live reload (for agents):** While an HTML page is open on **This iPhone**, Oppi watches its folder and reloads the page automatically when files in that folder change (on a paired server, it reloads when the entry HTML file changes). Reloads keep the same web view, the same `oppi-view://` origin, and document scroll position — store state you want to keep across reloads (such as camera pose, game state, or toggles) in `sessionStorage`.
 
-Oppi injects an import map so workspace pages can import bundled libraries offline:
+**three.js works offline.** Write pages the way the three.js docs and examples do. Oppi bundles three.js r187 with `OrbitControls`, `GLTFLoader`, `BufferGeometryUtils` and `SkeletonUtils`, and serves it for:
 
-- `three` — three.js r187
-- `three/addons/…` — `controls/OrbitControls.js`, `loaders/GLTFLoader.js`, `utils/BufferGeometryUtils.js`, `utils/SkeletonUtils.js`
-- `oppi/stage` — exports `stage()`, returning `{ THREE, scene, camera, renderer, controls, theme, onFrame, render, dispose }` (perspective camera, hemisphere + directional light, `OrbitControls`, `ResizeObserver`, light/dark theme). When mounted on `document.body` (the default), `stage()` fills the viewport (`height: 100%`, `margin: 0`) and switches a default block `body` to a column flex container (`flex: 1 1 0` on the canvas) so sibling HUD elements share the viewport instead of collapsing the canvas to 150 px. Renders on demand while idle; for a continuous animation or game loop, register `onFrame((dt, elapsed) => …)` (returns an unsubscribe function), call `render()` after async loads, set `controls.enabled = false` to take over keyboard/pointer/touch input, and call `dispose()` to stop the loop, detach observers/listeners, release WebGL resources, and remove the canvas.
+- bare imports: `three` and `three/addons/…`
+- the CDN URLs those examples use, at any version: unpkg (`https://unpkg.com/three@0.160.0/build/three.module.js`), jsDelivr (`https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js`, `…/+esm`), esm.sh, and cdnjs, whether in an `import`, a `<script src>`, or the page's own import map
 
-Minimal example:
+Anything else from the network does not load, and the page shows a red notice naming what is missing instead of going blank.
 
-```html
-<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>:root { color-scheme: light dark; }</style>
-</head>
-<body>
-  <script type="module">
-    import * as THREE from "three";
-    import { stage } from "oppi/stage";
-
-    const { scene, onFrame } = stage();
-    const knot = new THREE.Mesh(
-      new THREE.TorusKnotGeometry(1, 0.3, 180, 32),
-      new THREE.MeshStandardMaterial({ color: 0xe07020, metalness: 0.25, roughness: 0.35 }),
-    );
-    scene.add(knot);
-    onFrame((dt) => { knot.rotation.y += dt * 0.8; });
-  </script>
-</body>
-</html>
-```
+A page gets a few defaults its own CSS overrides: it follows the system's light or dark appearance unless it sets `color-scheme`, a page without a viewport tag gets `width=device-width`, and a `<canvas>` placed directly in `<body>` (as `document.body.appendChild(renderer.domElement)` does) fills the screen with no margin or scrolling and receives touches, so drag, pinch and tap reach the page's own handlers.
 
 ## Edit files
 

@@ -116,6 +116,5 @@ describe("protocol/libraries.json", () => {
     }
     expect(specifiers).toContain("three");
     expect(specifiers).toContain("three/addons/");
-    expect(specifiers).toContain("oppi/stage");
   });
 });

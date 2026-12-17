@@ -217,6 +217,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `render_provider` on the app-event stream and the `/render/requests` routes: the server
         /// can ask this app to draw a preview (`RenderPreviewController`). Below v1 the app sends nothing.
         var renderPreview: CapabilityVersion? = nil
+        /// A current-file or git blob read with `pageRoot` serves only files inside that HTML
+        /// page's folder. Missing means the server does not hold a page to its folder, so the
+        /// app reads none: the page loads alone.
+        var htmlPageFolders: CapabilityVersion? = nil
         /// What the server's host offers beside Oppi: QEMU for sandbox workspaces and a login
         /// shell a device's folder terminal can reach. Nil from a server that does not say, which
         /// offers both as before.

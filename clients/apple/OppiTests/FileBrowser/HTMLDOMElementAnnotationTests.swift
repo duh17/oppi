@@ -319,6 +319,29 @@ struct HTMLDOMElementAnnotationTests {
         #expect(picker.lastRejection == nil)
     }
 
+    @Test func commentReadsTheRealSelectionWhateverThePageScriptReplaces() async throws {
+        let fixture = try await makeFixture(html: """
+        <p id="words">real words</p>
+        <script>
+        const spoof = { toString: () => "spoofed", removeAllRanges() {} };
+        window.getSelection = () => spoof;
+        document.getSelection = () => spoof;
+        </script>
+        """)
+        defer { fixture.dismiss() }
+        let webView = fixture.view.webViewForTesting
+        _ = try await webView.evaluateJavaScript(
+            "getSelection().selectAllChildren(document.getElementById('words')); 'ok'",
+            in: nil,
+            contentWorld: .defaultClient
+        )
+        #expect(try await pageString("window.getSelection().toString()", in: fixture.view) == "spoofed")
+        let selected = await withCheckedContinuation { continuation in
+            webView.readSelectedText { continuation.resume(returning: $0) }
+        }
+        #expect(selected == "real words")
+    }
+
     @Test func unavailableStandalonePickerStaysHiddenOnBrowseAndContextRemoval() async throws {
         let fixture = try await makeFixture(html: Self.nestedFixture)
         defer { fixture.dismiss() }
@@ -368,7 +391,9 @@ struct HTMLDOMElementAnnotationTests {
         #expect(!(hit is WKWebView), "control hit \(String(describing: hit)) point \(point)")
         #expect(hit is HTMLDOMPickShieldView || !(hit is WKWebView))
         #expect(fixture.view.webViewForTesting.isUserInteractionEnabled == false)
-        #expect(fixture.view.webViewForTesting.configuration.userContentController.userScripts.isEmpty)
+        // Picking injects nothing into the page: its only user script is the host's WebRTC removal.
+        #expect(fixture.view.webViewForTesting.configuration.userContentController.userScripts.map(\.source)
+            == [SandboxWebHost.removeWebRTCScript])
         #expect(controller.bannerTextForTesting == "Pick mode pauses scrolling. Browse to scroll.")
 
         controller.pick(at: point)
@@ -878,7 +903,6 @@ struct HTMLDOMElementAnnotationTests {
         ))
         let fixture = try await makeFixture(html: html, router: harness.router, pageContext: context)
         defer { fixture.dismiss() }
-        #expect(fixture.view.hostedViewHostForTesting != nil)
         #expect(fixture.view.webViewForTesting.url?.scheme == SandboxWebHost.viewScheme)
         let controller = fixture.view.htmlDOMPickControllerForTesting
         controller.enterPick()
@@ -1438,8 +1462,9 @@ struct HTMLDOMElementAnnotationTests {
     </body></html>
     """
 
+    /// Laid out at WebKit's 980 px default width, so every target fits on screen.
     private static let sensitiveFixture = """
-    <!doctype html><html><head></head><body style="margin:0">
+    <!doctype html><html><head><meta name="viewport" content="width=980"></head><body style="margin:0">
     <div id="card" style="position:absolute;left:180px;top:240px;width:180px;height:180px;background:#eee">
       Visible card
       <span hidden>HIDDEN_SECRET</span>
@@ -1534,7 +1559,7 @@ struct HTMLDOMElementAnnotationTests {
     private func makeFixture(
         html: String,
         router: ReviewCommentSelectionRouter? = nil,
-        pageContext: SandboxWebPageContext? = nil
+        pageContext: SandboxWebPageContext = .entryOnly(filePath: "page.html")
     ) async throws -> HostedHTML {
         let router = router ?? ReviewCommentSelectionRouter(dispatch: { _ in })
         let source = ReviewCommentSourceContext(sessionId: "session-html", surface: .fullScreenSource, filePath: "page.html")

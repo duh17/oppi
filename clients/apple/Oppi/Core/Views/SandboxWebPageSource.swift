@@ -30,12 +30,38 @@ struct SandboxWebPageContext: Sendable {
         self.pageSource = pageSource
         self.entryRelativePath = normalized
     }
+
+    /// A page with no folder to read, such as a tool call's HTML output: its
+    /// entry, named after `filePath` when that name is a plain file name, is
+    /// the only file it loads.
+    static func entryOnly(filePath: String?) -> Self {
+        let fileName = filePath.map { SandboxWebPathConfinement.splitDirectoryAndFileName(for: $0).fileName }
+        return fileName.flatMap { Self(pageSource: EntryOnlyPageSource(), entryRelativePath: $0) }
+            ?? Self(normalizedEntry: "index.html", pageSource: EntryOnlyPageSource())
+    }
+
+    private init(normalizedEntry: String, pageSource: any PageSource) {
+        self.pageSource = pageSource
+        self.entryRelativePath = normalizedEntry
+    }
+}
+
+/// The source of a page with no folder: the scheme handler serves its entry
+/// from memory, and every other file is not found.
+struct EntryOnlyPageSource: PageSource {
+    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
+        throw PageSourceError.notFound
+    }
 }
 
 /// Resolved route inside an `oppi-view://<view-host>/...` request.
 enum SandboxWebRoute: Equatable, Sendable {
     case page(relativePath: String)
     case lib(name: String, version: String, relativePath: String)
+    /// A CDN address the page wrote, `/cdn/<host>/<path>` (`SandboxWebCDN`).
+    case cdn(host: String, path: String)
+    /// The CDN addresses this view asked for that Oppi does not bundle, as JSON.
+    case missingLibraries
 }
 
 /// Strict path confinement and route parsing for `oppi-view://` requests.
@@ -180,6 +206,20 @@ enum SandboxWebPathConfinement {
                 throw PageSourceError.forbidden
             }
             return .lib(name: name, version: version, relativePath: filePath)
+        }
+
+        if rawRelative.hasPrefix("cdn/") {
+            let tail = String(rawRelative.dropFirst("cdn/".count))
+            let normalized = try normalizeRelativePath(tail)
+            let parts = normalized.split(separator: "/", maxSplits: 1)
+            guard parts.count == 2, SandboxWebCDN.hosts.contains(String(parts[0])) else {
+                throw PageSourceError.forbidden
+            }
+            return .cdn(host: String(parts[0]), path: String(parts[1]))
+        }
+
+        if rawRelative == "oppi/missing" {
+            return .missingLibraries
         }
 
         throw PageSourceError.forbidden
@@ -420,46 +460,89 @@ struct LocalFolderPageSource: PageSource {
     }
 }
 
-/// Read-only `PageSource` backed by a paired server's workspace, revision or session file API.
+/// Read-only `PageSource` for an HTML page's folder on a paired server: a
+/// workspace, revision or session folder, or a host folder (a host file, or a
+/// file a session touched outside its workspace).
 ///
-/// Relative paths are confined to `baseDirectory` (the HTML file's folder, relative to
-/// the workspace or session root) before calling `fetchBytes`. Server-side
-/// credential-file refusals (HTTP 403) stay in force and propagate as
-/// `PageSourceError.forbidden`.
-struct ServerWorkspacePageSource: PageSource {
-    typealias FetchBytes = @Sendable (_ path: String) async throws -> Data
+/// Every read is a confined relative path (`SandboxWebPathConfinement`) with no
+/// segment starting with `.`, joined below the folder before `fetchBytes` sees
+/// it, so a page never names a path outside its own folder or a dot file in it.
+/// `fetchBytes` also gets the folder (`pageRoot`): the server holds the read to
+/// it after symlinks and leaves credential files out, and the caller reads only
+/// from a server that does (`FileViewerFileAccess.pageFolderRead`). A refusal
+/// (HTTP 401/403) propagates as `PageSourceError.forbidden`.
+struct ServerFolderPageSource: PageSource {
+    typealias FetchBytes = @Sendable (_ path: String, _ pageRoot: String) async throws -> Data
 
-    let baseDirectory: String
+    /// What every read's confined path is appended to: empty, `dir/`, `/abs/dir/` or `~/dir/`.
+    let pathPrefix: String
+    /// The folder as the server's `pageRoot` names it: `.`, `dir`, `/abs/dir` or `~/dir`.
+    let pageRoot: String
     private let fetchBytes: FetchBytes
 
-    /// Nil for a `baseDirectory` that is absolute or leaves its root: such a
-    /// folder is anywhere on the host, never a page's own folder.
+    /// Home folders too broad to read a page's files from; their subfolders are fine.
+    private static let broadHomeFolders: Set<String> = ["desktop", "documents", "downloads", "library"]
+
+    /// A folder relative to a workspace or session root. Nil for one that is
+    /// absolute or leaves its root.
     init?(baseDirectory: String, fetchBytes: @escaping FetchBytes) {
         let trimmed = baseDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == "." {
-            self.baseDirectory = ""
+            self.pathPrefix = ""
+            self.pageRoot = "."
         } else {
             let relative = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
             guard let normalized = try? SandboxWebPathConfinement.normalizeRelativePath(relative) else {
                 return nil
             }
-            self.baseDirectory = normalized
+            self.pathPrefix = normalized + "/"
+            self.pageRoot = normalized
         }
+        self.fetchBytes = fetchBytes
+    }
+
+    /// A folder spelled as an absolute (`/…`) or home (`~/…`) path. Nil for any
+    /// other spelling, or one with an empty, `.` or `..` component, a backslash
+    /// or a NUL, so the prefix names exactly one folder; and nil for `/`, `~`
+    /// and ~/Desktop, ~/Documents, ~/Downloads and ~/Library, whose pages load
+    /// alone. The server refuses the same folders by their real path, also when
+    /// spelled another way.
+    init?(absoluteFolder: String, fetchBytes: @escaping FetchBytes) {
+        let rest: Substring
+        let root: String
+        if absoluteFolder == "~" {
+            (root, rest) = ("~/", "")
+        } else if absoluteFolder.hasPrefix("~/") {
+            (root, rest) = ("~/", absoluteFolder.dropFirst(2))
+        } else if absoluteFolder.hasPrefix("/") {
+            (root, rest) = ("/", absoluteFolder.dropFirst())
+        } else {
+            return nil
+        }
+        guard !absoluteFolder.contains("\0"), !absoluteFolder.contains("\\") else { return nil }
+        let components = rest.isEmpty ? [] : rest.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        guard !components.isEmpty,
+              !(root == "~/" && components.count == 1 && Self.broadHomeFolders.contains(components[0].lowercased()))
+        else { return nil }
+        let folder = root + components.joined(separator: "/")
+        self.pathPrefix = folder + "/"
+        self.pageRoot = folder
         self.fetchBytes = fetchBytes
     }
 
     func resolveServerPath(for relativePath: String) throws -> String {
         let normalized = try SandboxWebPathConfinement.normalizeRelativePath(relativePath)
-        if baseDirectory.isEmpty {
-            return normalized
+        guard !normalized.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else {
+            throw PageSourceError.forbidden
         }
-        return "\(baseDirectory)/\(normalized)"
+        return pathPrefix + normalized
     }
 
     func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
         let serverPath = try resolveServerPath(for: relativePath)
         do {
-            let data = try await fetchBytes(serverPath)
+            let data = try await fetchBytes(serverPath, pageRoot)
             return (data, SandboxWebMIME.mimeType(forPath: relativePath))
         } catch let error as PageSourceError {
             throw error
@@ -504,8 +587,6 @@ struct SandboxWebLibraryManifest: Decodable, Sendable, Equatable {
     let libraries: [Library]
 
     static let empty = Self(resources: "", libraries: [])
-    /// `importMapJSON(forViewHost:)` of a manifest with no web imports.
-    static let emptyImportMapJSON = #"{"imports":{}}"#
 
     static func decode(from data: Data) throws -> Self {
         try JSONDecoder().decode(Self.self, from: data)
@@ -521,9 +602,9 @@ struct SandboxWebLibraryManifest: Decodable, Sendable, Equatable {
         return manifest
     }
 
-    /// Builds a deterministic `<script type="importmap">` JSON payload for all
-    /// `runtime == "web"` libraries targeting `oppi-view://<viewHost>/lib/...`.
-    func importMapJSON(forViewHost viewHost: String) -> String {
+    /// The import-map entries of every `runtime == "web"` library, targeting
+    /// `oppi-view://<viewHost>/lib/...`.
+    func imports(forViewHost viewHost: String) -> [String: String] {
         var imports: [String: String] = [:]
         for library in libraries where library.isWebRuntime {
             for (specifier, target) in library.importMap {
@@ -536,16 +617,7 @@ struct SandboxWebLibraryManifest: Decodable, Sendable, Equatable {
                 )
             }
         }
-        let payload: [String: [String: String]] = ["imports": imports]
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: payload,
-            options: [.sortedKeys, .withoutEscapingSlashes]
-        ),
-            let json = String(data: data, encoding: .utf8)
-        else {
-            return Self.emptyImportMapJSON
-        }
-        return json
+        return imports
     }
 
     /// Reads an allowlisted `runtime == "web"` library file from `resourceRootURL`

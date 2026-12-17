@@ -6,11 +6,17 @@ import WebKit
 /// - `/page/<rel>` from the view's confined `PageSource`
 /// - `/lib/<name>/<version>/<path>` from bundled web libraries in `libraries.json`
 ///
+/// - `/cdn/<host>/<path>` a CDN address the page wrote, from the bundled
+///   library file it names, or not found (`SandboxWebCDN`)
+/// - `/oppi/missing` the CDN addresses this view asked for that Oppi does not
+///   bundle, for the page's load-error notice
+///
 /// Every response, whatever its type or status, carries the hosted
 /// `Content-Security-Policy` header and `Cache-Control: no-store`: a page can
 /// navigate to any sibling (an SVG, XML) and that document must stay offline.
-/// HTML responses also get an injected `<script type="importmap">` when the
-/// library manifest has web imports.
+/// Text from the page's folder has its CDN addresses pointed at `/cdn/`, and
+/// HTML gets the host's head (`SandboxWebHost.hostedPage`): defaults, one
+/// import map, and the load-error notice.
 ///
 /// WebKit calls `start` and `stop` on the main thread; every task's state is
 /// main-actor-only.
@@ -27,14 +33,21 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         let body: Data
 
         static let forbidden = Self(statusCode: 403, mimeType: "text/plain", body: Data("Forbidden".utf8))
+        static let notBundled = Self(
+            statusCode: 404, mimeType: "text/plain",
+            body: Data("Not available offline: Oppi bundles three.js and its addons.".utf8)
+        )
     }
 
     let viewHost: String
     private let pageSource: any PageSource
     private let manifest: SandboxWebLibraryManifest
     private let libraryResourceRootURL: URL?
-    /// The import map HTML responses get, or nil when the manifest has no web imports.
-    private let importMapJSON: String?
+    /// The bundled libraries' and CDN origins' import-map entries every HTML response gets.
+    private let hostImports: [String: String]
+    /// CDN addresses this view asked for that match no bundled file, oldest first.
+    private var missingCDNAddresses: [String] = []
+    private static let missingCDNAddressLimit = 20
 
     private var entryOverride: EntryOverride?
     /// Requests WebKit started and has not stopped; only these get a response.
@@ -52,8 +65,13 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         self.pageSource = pageSource
         self.manifest = manifest
         self.libraryResourceRootURL = libraryResourceRootURL
-        let importMap = manifest.importMapJSON(forViewHost: viewHost)
-        self.importMapJSON = importMap == SandboxWebLibraryManifest.emptyImportMapJSON ? nil : importMap
+        var imports = manifest.imports(forViewHost: viewHost)
+        for host in SandboxWebCDN.hosts {
+            for scheme in ["https", "http"] {
+                imports["\(scheme)://\(host)/"] = SandboxWebCDN.routePrefix(host: host, viewHost: viewHost)
+            }
+        }
+        self.hostImports = imports
         if let entryRelativePath,
            let entryHTMLOverride,
            let normalized = try? SandboxWebPathConfinement.normalizeRelativePath(entryRelativePath) {
@@ -78,9 +96,27 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
-        guard let route = try? SandboxWebPathConfinement.parseSchemeRoute(from: url, expectedHost: viewHost) else {
+        guard var route = try? SandboxWebPathConfinement.parseSchemeRoute(from: url, expectedHost: viewHost) else {
             send(.forbidden, to: urlSchemeTask, url: url)
             return
+        }
+        switch route {
+        case .missingLibraries:
+            let body = (try? JSONSerialization.data(withJSONObject: missingCDNAddresses)) ?? Data("[]".utf8)
+            send(SchemeResponse(statusCode: 200, mimeType: "application/json", body: body), to: urlSchemeTask, url: url)
+            return
+        case .cdn(let host, let path):
+            guard let file = SandboxWebCDN.libraryFile(host: host, path: path, manifest: manifest) else {
+                let address = "https://\(host)/\(path)"
+                if !missingCDNAddresses.contains(address), missingCDNAddresses.count < Self.missingCDNAddressLimit {
+                    missingCDNAddresses.append(address)
+                }
+                send(.notBundled, to: urlSchemeTask, url: url)
+                return
+            }
+            route = .lib(name: file.name, version: file.version, relativePath: file.relativePath)
+        case .page, .lib:
+            break
         }
 
         let taskID = ObjectIdentifier(urlSchemeTask)
@@ -88,7 +124,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         let pageSource = pageSource
         let manifest = manifest
         let libraryResourceRootURL = libraryResourceRootURL
-        let importMapJSON = importMapJSON
+        let hostImports = hostImports
+        let viewHost = viewHost
         activeTasks[taskID] = Task { [weak self] in
             let response = await Self.response(
                 for: route,
@@ -96,7 +133,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                 pageSource: pageSource,
                 manifest: manifest,
                 libraryResourceRootURL: libraryResourceRootURL,
-                importMapJSON: importMapJSON
+                viewHost: viewHost,
+                hostImports: hostImports
             )
             // WebKit forbids answering a stopped task. `stop` cancels this work and
             // drops its entry; a cancelled run must not take the entry of a later
@@ -117,7 +155,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         pageSource: any PageSource,
         manifest: SandboxWebLibraryManifest,
         libraryResourceRootURL: URL?,
-        importMapJSON: String?
+        viewHost: String,
+        hostImports: [String: String]
     ) async -> SchemeResponse {
         do {
             switch route {
@@ -132,12 +171,22 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                     data = read.data
                     mimeType = read.mimeType
                 }
-                guard mimeType == "text/html", let importMapJSON else {
+                switch mimeType {
+                case "text/html":
+                    let page = SandboxWebHost.hostedPage(
+                        String(decoding: data, as: UTF8.self), viewHost: viewHost, hostImports: hostImports
+                    )
+                    return SchemeResponse(statusCode: 200, mimeType: mimeType, body: Data(page.utf8))
+                case "text/javascript", "text/css":
+                    let text = SandboxWebCDN.rewrite(String(decoding: data, as: UTF8.self), viewHost: viewHost)
+                    return SchemeResponse(statusCode: 200, mimeType: mimeType, body: Data(text.utf8))
+                default:
                     return SchemeResponse(statusCode: 200, mimeType: mimeType, body: data)
                 }
-                let injected = SandboxWebHost.injectImportMap(importMapJSON, into: String(decoding: data, as: UTF8.self))
-                return SchemeResponse(statusCode: 200, mimeType: mimeType, body: Data(injected.utf8))
 
+            case .cdn, .missingLibraries:
+                // `start` answers both or turns a CDN address into its library file.
+                return .forbidden
             case .lib(let name, let version, let relativePath):
                 let file = try manifest.readLibraryFile(
                     name: name,

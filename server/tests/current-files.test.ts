@@ -72,6 +72,7 @@ import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
 import { createWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { CREDENTIAL_EXCLUDED, EXCLUDE_CREDENTIALS_HEADER } from "../src/file-edit-owner.js";
+import { PAGE_FOLDER_REFUSED } from "../src/page-folder-read.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
@@ -1756,5 +1757,199 @@ describe("credential reads", () => {
     const keyStore = await workspaceList("/workspaces/ws-host/contents/.ssh/");
     expect(keyStore.statusCode).toBe(200);
     expect(names(keyStore)).toEqual(["deploy_key"]);
+  });
+});
+
+describe("page folder reads (pageRoot)", () => {
+  function seedPage() {
+    const fixture = seed();
+    const site = tempRoot("oppi-page-site-");
+    writeFileSync(join(site, "index.html"), "<p>page</p>");
+    writeFileSync(join(site, "app.js"), "app();");
+    mkdirSync(join(site, "data"));
+    writeFileSync(join(site, "data", "points.json"), "[1]");
+    writeFileSync(join(site, ".secret.txt"), "dot secret");
+    mkdirSync(join(site, ".git"));
+    writeFileSync(join(site, ".git", "config"), "dot folder");
+    writeFileSync(join(site, "server.pem"), "PRIVATE KEY\n");
+    symlinkSync(join(fixture.outside, "private.txt"), join(site, "link-out.js"));
+    symlinkSync(fixture.outside, join(site, "link-dir"));
+    symlinkSync(join(site, ".secret.txt"), join(site, "link-dot.js"));
+    mkdirSync(join(fixture.home, "Desktop", "proj"), { recursive: true });
+    writeFileSync(join(fixture.home, "Desktop", "app.js"), "desktop");
+    writeFileSync(join(fixture.home, "Desktop", "proj", "app.js"), "project");
+    return { ...fixture, site };
+  }
+
+  const PAGE = { [EXCLUDE_CREDENTIALS_HEADER]: "1" };
+
+  function pageRead(fixture: Fixture, params: Record<string, string>) {
+    return request(fixture, "GET", `/files/current?${query(params)}`, PAGE);
+  }
+
+  function expectRefused(res: MockWritableResponse, what: string) {
+    expect(res.statusCode, what).toBe(403);
+    expect(res.text(), what).not.toMatch(/host-secret|dot secret|dot folder|PRIVATE KEY/);
+  }
+
+  it("serves a page the files inside its own folder", async () => {
+    const fixture = seedPage();
+    const { site } = fixture;
+    for (const [path, body] of [
+      [join(site, "app.js"), "app();"],
+      [join(site, "data", "points.json"), "[1]"],
+    ]) {
+      const res = await pageRead(fixture, { origin: "host", path, pageRoot: site });
+      expect(res.statusCode, path).toBe(200);
+      expect(res.text(), path).toBe(body);
+    }
+    // A subfolder of a broad home folder is an ordinary page folder, by `~` too.
+    const project = await pageRead(fixture, {
+      origin: "host",
+      path: "~/Desktop/proj/app.js",
+      pageRoot: "~/Desktop/proj",
+    });
+    expect(project.statusCode).toBe(200);
+    expect(project.text()).toBe("project");
+  });
+
+  it("refuses a symlink that leaves the folder, which the owner's own read follows", async () => {
+    const fixture = seedPage();
+    const { site } = fixture;
+    for (const path of [join(site, "link-out.js"), join(site, "link-dir", "private.txt")]) {
+      const res = await pageRead(fixture, { origin: "host", path, pageRoot: site });
+      expectRefused(res, path);
+      expect(JSON.parse(res.text()), path).toEqual(PAGE_FOLDER_REFUSED);
+      const owner = await request(
+        fixture,
+        "GET",
+        `/files/current?${query({ origin: "host", path })}`,
+      );
+      expect(owner.text(), path).toBe("host-secret");
+    }
+  });
+
+  it("refuses `..`, even one that lands back inside, and a path outside the folder", async () => {
+    const fixture = seedPage();
+    const { site, outside } = fixture;
+    for (const path of [
+      `${site}/../${relative(join(site, ".."), outside)}/private.txt`,
+      `${site}/data/../app.js`,
+      join(outside, "private.txt"),
+    ]) {
+      expectRefused(await pageRead(fixture, { origin: "host", path, pageRoot: site }), path);
+    }
+  });
+
+  it("refuses dot files and dot folders, by name and behind a link", async () => {
+    const fixture = seedPage();
+    const { site } = fixture;
+    for (const name of [".secret.txt", ".git/config", "link-dot.js"]) {
+      const path = join(site, name);
+      expectRefused(await pageRead(fixture, { origin: "host", path, pageRoot: site }), name);
+    }
+  });
+
+  it("reads nothing for a page in /, the home folder, its ancestors, or a broad home folder", async () => {
+    const fixture = seedPage();
+    const { home, site } = fixture;
+    for (const [path, pageRoot] of [
+      ["~/notes.md", "~"],
+      [join(home, "notes.md"), home],
+      [join(home, "notes.md"), join(home, "..")],
+      [join(site, "app.js"), "/"],
+      [join(home, "Desktop", "app.js"), join(home, "Desktop")],
+      ["~/Desktop/app.js", "~/desktop"],
+    ]) {
+      expectRefused(await pageRead(fixture, { origin: "host", path, pageRoot }), pageRoot);
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "reads nothing for a broad folder spelled on macOS's data volume",
+    async () => {
+      const fixture = seedPage();
+      const dataHome = `/System/Volumes/Data${realpathSync(fixture.home)}`;
+      for (const [path, pageRoot] of [
+        [join(dataHome, "notes.md"), dataHome],
+        [join(dataHome, "Desktop", "app.js"), join(dataHome, "Desktop")],
+        [join(dataHome, "Desktop", "app.js"), "/System/Volumes/Data"],
+      ]) {
+        expectRefused(await pageRead(fixture, { origin: "host", path, pageRoot }), pageRoot);
+      }
+      const project = join(dataHome, "Desktop", "proj");
+      const ok = await pageRead(fixture, {
+        origin: "host",
+        path: join(project, "app.js"),
+        pageRoot: project,
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.text()).toBe("project");
+    },
+  );
+
+  it("leaves credential files out of a page read", async () => {
+    const fixture = seedPage();
+    const res = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({ origin: "host", path: join(fixture.site, "server.pem"), pageRoot: fixture.site })}`,
+    );
+    expectRefused(res, "server.pem");
+    expect(JSON.parse(res.text())).toEqual(CREDENTIAL_EXCLUDED);
+  });
+
+  it("holds workspace and session page reads to the page folder", async () => {
+    const fixture = seedPage();
+    const { hostRoot, sandboxMount, outside } = fixture;
+    mkdirSync(join(hostRoot, "site"));
+    writeFileSync(join(hostRoot, "site", "app.js"), "ws app");
+    symlinkSync(join(outside, "private.txt"), join(hostRoot, "site", "out.js"));
+    for (const origin of [
+      { origin: "workspace", workspaceId: "ws-host" },
+      { origin: "session", sessionId: "host-session" },
+    ]) {
+      const ok = await pageRead(fixture, { ...origin, path: "site/app.js", pageRoot: "site" });
+      expect(ok.statusCode, origin.origin).toBe(200);
+      expect(ok.text(), origin.origin).toBe("ws app");
+      for (const [path, pageRoot] of [
+        ["site/out.js", "site"],
+        ["README.md", "site"],
+        [join(outside, "private.txt"), "site"],
+      ]) {
+        expectRefused(
+          await pageRead(fixture, { ...origin, path, pageRoot }),
+          `${origin.origin} ${path}`,
+        );
+      }
+    }
+    const sandbox = await pageRead(fixture, {
+      origin: "workspace",
+      workspaceId: "ws-sandbox",
+      path: "reports/out.txt",
+      pageRoot: "reports",
+    });
+    expect(sandbox.statusCode).toBe(200);
+    expectRefused(
+      await pageRead(fixture, {
+        origin: "workspace",
+        workspaceId: "ws-sandbox",
+        path: "escape.txt",
+        pageRoot: ".",
+      }),
+      "sandbox escape",
+    );
+  });
+
+  it("takes pageRoot only on reads through the host, a workspace or a session", async () => {
+    const fixture = seedPage();
+    const pi = await pageRead(fixture, { origin: "pi", path: "SYSTEM.md", pageRoot: "." });
+    expect(pi.statusCode).toBe(400);
+    const put = await request(
+      fixture,
+      "PUT",
+      `/files/current?${query({ origin: "host", path: join(fixture.site, "app.js"), pageRoot: fixture.site })}`,
+    );
+    expect(put.statusCode).toBe(400);
   });
 });

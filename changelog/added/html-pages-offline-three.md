@@ -1,0 +1,1 @@
+- **Client:** HTML pages open in a sandbox with no network that loads files from their own folder, from chat links, the file browser, host files and Git revisions alike. three.js and its addons work offline from plain imports or the usual CDN URLs, and drag, pinch and tap reach the page. See [HTML pages](docs/viewers.md#html-pages).

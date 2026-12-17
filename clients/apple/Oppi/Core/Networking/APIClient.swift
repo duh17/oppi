@@ -109,6 +109,11 @@ actor APIClient: ClientLogUploading {
     private(set) var piFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var oppiFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var fileEditOrigins: ServerInfo.WorkspaceFileEditingCapability?
+    /// `htmlPageFolders` from this client's own `/server/info`. Nil: no page folder reads.
+    private(set) var htmlPageFolders: ServerInfo.CapabilityVersion?
+
+    /// Whether this server holds an HTML page's reads to its own folder (`pageRoot`).
+    var readsHTMLPageFolders: Bool { htmlPageFolders?.version ?? 0 >= 1 }
 
     /// `tunnelRoute` nil takes the host's route (`TunnelRoute.Snapshot.forHost`).
     init(
@@ -284,6 +289,7 @@ actor APIClient: ClientLogUploading {
         piFileEditing = info.capabilities?.piFileEditing
         oppiFileEditing = info.capabilities?.oppiFileEditing
         fileEditOrigins = info.capabilities?.fileEditOrigins
+        htmlPageFolders = info.capabilities?.htmlPageFolders
         return info
     }
 

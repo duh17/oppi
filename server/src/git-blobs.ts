@@ -60,7 +60,9 @@ function throwUnlessMissing(error: Error & { code?: unknown; killed?: unknown })
 
 /**
  * Read `<revision>:<path>`. `show` is the one subcommand that reads a blob for
- * both host and sandbox trust.
+ * both host and sandbox trust. With `blobOnly`, a path naming anything but a
+ * file (`show` lists a folder's names) is a miss: the object is pinned with
+ * `rev-parse` and shown only when it peels to a blob.
  */
 export async function readGitBlob(
   trust: GitTrust,
@@ -68,8 +70,25 @@ export async function readGitBlob(
   revision: string,
   path: string,
   maxBytes: number,
+  blobOnly = false,
 ): Promise<GitBlobRead> {
-  const { error, stdout } = await execGit(trust, expandHome(cwd), ["show", `${revision}:${path}`], {
+  let object = `${revision}:${path}`;
+  if (blobOnly) {
+    const pinned = await execGit(
+      trust,
+      expandHome(cwd),
+      ["rev-parse", "--verify", "--quiet", object],
+      {
+        timeout: GIT_TIMEOUT_MS,
+      },
+    );
+    if (pinned.error) {
+      throwUnlessMissing(pinned.error);
+      return { kind: "missing" };
+    }
+    object = `${String(pinned.stdout).trim()}^{blob}`;
+  }
+  const { error, stdout } = await execGit(trust, expandHome(cwd), ["show", object], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: maxBytes,
     encoding: "buffer",
@@ -104,10 +123,11 @@ async function readCachedGitBlob(
   revision: string,
   path: string,
   maxBytes: number,
+  blobOnly: boolean,
 ): Promise<GitBlobRead> {
   const pinned = await pinRevision(trust, cwd, revision);
   if (pinned === null) return { kind: "missing" };
-  const key = `${cwd}\0${pinned}\0${path}`;
+  const key = `${cwd}\0${pinned}\0${path}\0${blobOnly}`;
   const hit = blobCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
     blobCache.delete(key);
@@ -115,7 +135,7 @@ async function readCachedGitBlob(
     return { kind: "ok", bytes: hit.bytes };
   }
   blobCache.delete(key);
-  const blob = await readGitBlob(trust, cwd, pinned, path, maxBytes);
+  const blob = await readGitBlob(trust, cwd, pinned, path, maxBytes, blobOnly);
   if (blob.kind === "ok" && blob.bytes.length <= CACHE_MAX_BYTES) {
     blobCache.set(key, { bytes: blob.bytes, at: Date.now() });
     let total = 0;
@@ -129,13 +149,16 @@ async function readCachedGitBlob(
   return blob;
 }
 
-/** Serve one blob (GET/HEAD, one byte range) with the browse size limit for its type. */
+/**
+ * Serve one blob (GET/HEAD, one byte range) with the browse size limit for its
+ * type. `blobOnly` answers 404 for a path that names a folder.
+ */
 export async function serveGitBlob(
   req: IncomingMessage,
   res: ServerResponse,
-  args: { trust: GitTrust; cwd: string; revision: string; path: string },
+  args: { trust: GitTrust; cwd: string; revision: string; path: string; blobOnly?: boolean },
 ): Promise<void> {
-  const { trust, cwd, revision, path } = args;
+  const { trust, cwd, revision, path, blobOnly = false } = args;
   if (!BLOB_REVISION.test(revision)) throw new GitBlobError(400, "rev parameter invalid");
   if (path.trim().length === 0) throw new GitBlobError(400, "path parameter required");
   if (path.includes("\0")) throw new GitBlobError(400, "path parameter invalid");
@@ -143,7 +166,7 @@ export async function serveGitBlob(
   const contentType = getContentType(extname(path).toLowerCase(), basename(path));
   // A blob is buffered to answer, so streaming media gets the largest cap, not none.
   const maxBytes = browseSizeLimit(contentType) ?? MAX_BROWSE_IMAGE_FILE_SIZE;
-  const blob = await readCachedGitBlob(trust, cwd, revision, path, maxBytes);
+  const blob = await readCachedGitBlob(trust, cwd, revision, path, maxBytes, blobOnly);
   if (blob.kind === "missing") throw new GitBlobError(404, "File not found at revision");
   if (blob.kind === "too-large") {
     const megabytes = Math.round(maxBytes / (1024 * 1024));

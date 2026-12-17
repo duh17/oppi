@@ -682,7 +682,7 @@ extension FullScreenCodeContent {
             htmlString: text,
             reviewCommentRouter: context.selection?.dispatcher,
             sourceContext: context.sourceContext(surface: .fullScreenSource, filePath: filePath),
-            pageContext: pageContext
+            pageContext: pageContext ?? .entryOnly(filePath: filePath)
         )
         view.backgroundColor = context.themeID.palette.ui.bgDark
         view.applyReaderPreferences(Self.html(content: text, filePath: filePath).readerPreferences)

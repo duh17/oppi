@@ -3,18 +3,21 @@ import Foundation
 extension APIClient {
     /// File bytes as Git stores them at `revision` (`HEAD`, a commit, or either
     /// with `^` for its parent), for the file a diff cannot show as text.
+    /// `pageRoot` makes it an HTML page's read of that checkout folder.
     func gitBlobURL(
         workspaceId: String,
         revision: String,
         path: String,
-        worktreeId: String? = nil
+        worktreeId: String? = nil,
+        pageRoot: String? = nil
     ) throws -> URL {
         try makeURL(
             pathSegments: ["workspaces", workspaceId, "git", "blob"],
             queryItems: [
                 URLQueryItem(name: "rev", value: revision),
                 URLQueryItem(name: "path", value: path),
-            ] + workspaceWorktreeQueryItems(worktreeId)
+            ] + (pageRoot.map { [URLQueryItem(name: "pageRoot", value: $0)] } ?? [])
+                + workspaceWorktreeQueryItems(worktreeId)
         )
     }
 
@@ -22,9 +25,12 @@ extension APIClient {
         workspaceId: String,
         revision: String,
         path: String,
-        worktreeId: String? = nil
+        worktreeId: String? = nil,
+        pageRoot: String? = nil
     ) async throws -> Data {
-        try await get(url: gitBlobURL(workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId))
+        try await get(url: gitBlobURL(
+            workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId, pageRoot: pageRoot
+        ))
     }
 
     /// A bearer-authenticated, range-capable source for AVPlayer. The server

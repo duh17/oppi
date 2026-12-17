@@ -624,6 +624,11 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // An app may declare itself a render provider (`render_provider` on the app-event
         // stream) and answer `render_requested` (`/render/requests`, protocol/render-preview.json).
         renderPreview: { version: 1 },
+        // A `/files/current` or git blob read with `pageRoot` is an HTML page's read of its own
+        // folder: only files inside it by name and after symlinks, no dot paths, no credentials,
+        // nothing from a broad folder (`page-folder-read.ts`). An app reads a page's folder only
+        // from a server that says so; elsewhere the page loads alone.
+        htmlPageFolders: { version: 1 },
         // What the host offers beside Oppi as last probed (`host-facilities.ts`): QEMU for sandbox
         // workspaces, and the login shell a device's folder terminal reaches (`terminal.hostShell`).
         // The app hides the Sandbox switch while `sandbox` is false and the folder-terminal entry

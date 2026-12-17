@@ -146,10 +146,13 @@ struct FileViewerFileAccess {
 
     /// Reader content with this file's origin, so relative images, media, 3D
     /// scenes, HTML sibling assets, and captions resolve where the file lives.
-    /// `sourcePath` is the resolved host path when the server reported one.
+    /// `sourcePath` is the resolved host path when the server reported one;
+    /// `pagePath`, the path as this origin names it, is the folder an HTML
+    /// page's files are read from (a workspace origin takes no host path).
     func fullScreenContent(
         text: String,
         sourcePath: String,
+        pagePath: String? = nil,
         api: APIClient?,
         audioPlayer: AudioPlayerService?,
         localWorkspaceRootURL: URL? = nil
@@ -173,7 +176,7 @@ struct FileViewerFileAccess {
 
         if case .html(let content, let filePath, nil) = base,
            let pageContext = makeHTMLPageContext(
-               sourcePath: sourcePath,
+               sourcePath: pagePath ?? sourcePath,
                api: api,
                localWorkspaceRootURL: localWorkspaceRootURL
            ) {
@@ -183,11 +186,12 @@ struct FileViewerFileAccess {
     }
 
     /// Builds the `oppi-view://` page context for an HTML file, using a confined
-    /// `LocalFolderPageSource` for This iPhone workspaces or `ServerWorkspacePageSource`
-    /// for a workspace, revision or session file on a paired server.
-    ///
-    /// Host and session-touched files get none: their folder is any folder on the
-    /// host, so they keep the single-document `loadHTMLString` view.
+    /// `LocalFolderPageSource` for This iPhone workspaces or a `ServerFolderPageSource`
+    /// scoped to the page's own folder for a workspace, revision, session, host or
+    /// session-touched file read through the server. Nil when there is no server
+    /// to read from or the path names no folder the page may read; the page then
+    /// loads alone. A server that does not hold reads to the folder gets none
+    /// (`pageFolderRead`).
     func makeHTMLPageContext(
         sourcePath: String,
         api: APIClient?,
@@ -210,28 +214,59 @@ struct FileViewerFileAccess {
             )
         }
 
-        // Paired server: read sibling assets through the server's workspace or session file API.
+        // Read sibling assets through the server's file API, under the page's folder only.
         guard let api else { return nil }
-        let pageSource: ServerWorkspacePageSource?
+        let offered: @Sendable () async -> Bool = { await api.readsHTMLPageFolders }
+        let pageSource: ServerFolderPageSource?
         if let revision {
             let wsID = workspaceId
             let wtID = worktreeId
-            pageSource = ServerWorkspacePageSource(baseDirectory: directory) { path in
-                try await api.getGitBlob(workspaceId: wsID, revision: revision, path: path, worktreeId: wtID)
-            }
+            pageSource = ServerFolderPageSource(baseDirectory: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
+                try await api.getGitBlob(workspaceId: wsID, revision: revision, path: path, worktreeId: wtID, pageRoot: pageRoot)
+            })
         } else {
             switch source {
-            case .hostFile, .sessionTouched:
-                return nil
+            case .hostFile:
+                pageSource = ServerFolderPageSource(absoluteFolder: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
+                    try await api.currentFileData(.host, path: path, pageRoot: pageRoot)
+                })
+            case .sessionTouched(let origin):
+                // The folder routes as the page does: a host path on the host, else the session's copy.
+                let route = origin.route(sourcePath)
+                let (folder, _) = SandboxWebPathConfinement.splitDirectoryAndFileName(for: route.requestPath)
+                let fileOrigin: APIClient.CurrentFileOrigin = switch route {
+                case .hostFile: .host
+                case .sessionRaw: .session(sessionId: origin.sessionId)
+                }
+                let fetch = Self.pageFolderRead(offered: offered) { path, pageRoot in
+                    try await api.currentFileData(fileOrigin, path: path, pageRoot: pageRoot)
+                }
+                pageSource = ServerFolderPageSource(absoluteFolder: folder, fetchBytes: fetch)
+                    ?? ServerFolderPageSource(baseDirectory: folder, fetchBytes: fetch)
             case .workspaceFile, .sessionFile:
                 let origin = currentFileOrigin
-                pageSource = ServerWorkspacePageSource(baseDirectory: directory) { path in
-                    try await api.currentFileData(origin, path: path)
-                }
+                pageSource = ServerFolderPageSource(baseDirectory: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
+                    try await api.currentFileData(origin, path: path, pageRoot: pageRoot)
+                })
             }
         }
         guard let pageSource else { return nil }
         return SandboxWebPageContext(pageSource: pageSource, entryRelativePath: fileName)
+    }
+
+    /// A page folder's server read, made only when the server holds page reads to
+    /// the folder (`offered`, `capabilities.htmlPageFolders`): elsewhere no request
+    /// goes out and every file but the page is not found, so the page loads alone.
+    /// The read asks the server to leave credential files out
+    /// (`APIClient.excludesCredentialFiles`): a page's script is not the owner.
+    nonisolated static func pageFolderRead(
+        offered: @escaping @Sendable () async -> Bool,
+        _ read: @escaping ServerFolderPageSource.FetchBytes
+    ) -> ServerFolderPageSource.FetchBytes {
+        { path, pageRoot in
+            guard await offered() else { throw PageSourceError.notFound }
+            return try await APIClient.$excludesCredentialFiles.withValue(true) { try await read(path, pageRoot) }
+        }
     }
 
     /// The reads a Markdown document from this origin makes: its data, images, media, 3D

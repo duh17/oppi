@@ -43,6 +43,12 @@ import { canonicalFilePath } from "../path-utils.js";
 import { decodeWorkspaceRoutePath, getContentType } from "../file-serving-policy.js";
 import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";
+import {
+  allowsPageFolderRead,
+  hasParentSegment,
+  PAGE_FOLDER_REFUSED,
+  PAGE_ROOT_QUERY,
+} from "../page-folder-read.js";
 import { readAudioArtworkFile, readAudioMediaInfo } from "../media-info.js";
 import { piAgentEditablePath } from "../pi-agent-files.js";
 import { oppiPromptEditablePath } from "../oppi-prompt-texts.js";
@@ -78,6 +84,7 @@ const CURRENT_FILE_QUERY_KEYS = new Set([
   "worktreeId",
   "sessionId",
   "skillId",
+  PAGE_ROOT_QUERY,
 ]);
 
 const SESSION_ROOT_ERRORS: Record<Exclude<SessionWorkRoot["kind"], "ok">, string> = {
@@ -88,7 +95,14 @@ const SESSION_ROOT_ERRORS: Record<Exclude<SessionWorkRoot["kind"], "ok">, string
 };
 
 type CurrentFileRequest =
-  | { kind: "ok"; origin: CurrentFileOrigin; path: string; originKind: string }
+  | {
+      kind: "ok";
+      origin: CurrentFileOrigin;
+      path: string;
+      originKind: string;
+      /** An HTML page's folder, for a read the page makes (`page-folder-read.ts`). */
+      pageRoot?: string;
+    }
   | { kind: "error"; status: number; message: string };
 
 /**
@@ -288,8 +302,21 @@ export function createHostFileRoutes(
    * - `origin=pi`: Pi's own agent files, by agent-relative path. The allowlist
    *   (`pi-agent-files.ts`) is these files only: the rest of the home stays
    *   read-only, and a path outside it is 404 for reads and writes alike.
+   *
+   * `pageRoot`, with `origin=host`, `workspace` or `session`, makes the read an
+   * HTML page's read of its own folder (`page-folder-read.ts`).
    */
   async function parseCurrentFileRequest(url: URL): Promise<CurrentFileRequest> {
+    const parsed = await parseCurrentFileOrigin(url);
+    const pageRoot = url.searchParams.get(PAGE_ROOT_QUERY);
+    if (parsed.kind === "error" || pageRoot === null) return parsed;
+    if (!pageRoot || !["host", "workspace", "session"].includes(parsed.originKind)) {
+      return { kind: "error", status: 400, message: `Invalid query parameter: ${PAGE_ROOT_QUERY}` };
+    }
+    return { ...parsed, pageRoot };
+  }
+
+  async function parseCurrentFileOrigin(url: URL): Promise<CurrentFileRequest> {
     const params = url.searchParams;
     for (const key of new Set(params.keys())) {
       if (!CURRENT_FILE_QUERY_KEYS.has(key) || params.getAll(key).length !== 1) {
@@ -431,8 +458,9 @@ export function createHostFileRoutes(
   /**
    * Resolve a parsed request's file, answering the read's own error statuses.
    * The owner reads every file; an export's read (`EXCLUDE_CREDENTIALS_HEADER`)
-   * of a credential is refused here, where every origin and every companion
-   * route (sidecars, media info) comes through.
+   * or a page's (`pageRoot`) of a credential is refused here, where every origin
+   * and every companion route (sidecars, media info) comes through, and so is a
+   * page's read outside what its folder serves.
    */
   async function resolveRequestFile(
     request: Extract<CurrentFileRequest, { kind: "ok" }>,
@@ -442,7 +470,14 @@ export function createHostFileRoutes(
     const resolved = await resolveCurrentFilePath(request.origin, request.path);
     switch (resolved.kind) {
       case "ok":
-        if (req.headers[EXCLUDE_CREDENTIALS_HEADER] === "1" && isCredentialFile(resolved.file)) {
+        if (request.pageRoot !== undefined && !(await allowsPageRead(request, resolved.file))) {
+          helpers.json(res, PAGE_FOLDER_REFUSED, 403);
+          return { status: 403 };
+        }
+        if (
+          (req.headers[EXCLUDE_CREDENTIALS_HEADER] === "1" || request.pageRoot !== undefined) &&
+          isCredentialFile(resolved.file)
+        ) {
           helpers.json(res, CREDENTIAL_EXCLUDED, 403);
           return { status: 403 };
         }
@@ -465,6 +500,19 @@ export function createHostFileRoutes(
     }
   }
 
+  /**
+   * Whether a page may read `file`: the page's folder resolves through the
+   * request's own origin, and `allowsPageFolderRead` holds for it.
+   */
+  async function allowsPageRead(
+    request: Extract<CurrentFileRequest, { kind: "ok" }>,
+    file: ResolvedCurrentFile,
+  ): Promise<boolean> {
+    if (request.pageRoot === undefined || hasParentSegment(request.path)) return false;
+    const folder = await resolveCurrentFilePath(request.origin, request.pageRoot);
+    return folder.kind === "ok" && allowsPageFolderRead(folder.file, file, homeDir);
+  }
+
   async function handleCurrentFile(
     method: string,
     url: URL,
@@ -485,7 +533,8 @@ export function createHostFileRoutes(
       // workspace, a Skill, Pi's agent files) either tags the bytes or — where
       // the target may create — answers the empty base of a file that is not
       // there yet. Every other read resolves and serves as before.
-      const editTarget = req.headers.range ? null : editTargetFor(request);
+      const editTarget =
+        req.headers.range || request.pageRoot !== undefined ? null : editTargetFor(request);
       const inspection = editTarget ? await inspectFileForEdit(editTarget) : null;
       if (inspection?.kind === "creatable") {
         // Not a file yet, so no version: nothing for a cache to keep.
@@ -608,6 +657,11 @@ export function createHostFileRoutes(
       }
       originKind = request.originKind;
       relativePath = request.path;
+      if (request.pageRoot !== undefined) {
+        status = 400;
+        helpers.error(res, 400, `Invalid query parameter: ${PAGE_ROOT_QUERY}`);
+        return;
+      }
       let target = editTargetFor(request);
       if (request.originKind === "host") {
         const host = await hostWriteTarget(request.path, principal);

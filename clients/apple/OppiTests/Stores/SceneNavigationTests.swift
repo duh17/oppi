@@ -868,12 +868,6 @@ struct SceneNavigationShellRoutingTests {
         #expect(resolved?.fileName == "server.ts")
     }
 
-    @Test func hostHTMLAndSVGStayOnStringFetchViewer() {
-        #expect(HostFilePreviewPolicy.usesStringFetchViewer(for: "/tmp/report.html"))
-        #expect(HostFilePreviewPolicy.webViewLoadMode(for: "/tmp/logo.svg") == .htmlString)
-        #expect(HostFilePreviewPolicy.webViewLoadMode(for: "/tmp/notes.md") == .none)
-    }
-
     @Test func splitWorkspaceConfigurationPreservesWorkspaceBackLayerOnCompactRotation() {
         let navigation = SceneNavigation()
         let workspaceTarget = WorkspaceNavTarget(

@@ -375,7 +375,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         #expect(renderView.isFolderWatcherPollingForTesting)
         #expect(await waitForJSString(renderView.webViewForTesting, "document.getElementById('status')?.textContent || ''", equals: "module-v1"))
 
-        let initialHost = try #require(renderView.hostedViewHostForTesting)
+        let initialHost = renderView.hostedViewHostForTesting
         let initialOrigin = try await renderView.webViewForTesting.evaluateJavaScript("location.origin") as? String
         #expect(initialOrigin == "oppi-view://\(initialHost)")
 
@@ -529,7 +529,7 @@ struct SandboxWebLiveReloadIntegrationTests {
             return htmlView.isRenderReady
         })
         let htmlView = try #require(viewer.reader?.installedBodyView as? HTMLRenderView)
-        let initialHost = try #require(htmlView.hostedViewHostForTesting)
+        let initialHost = htmlView.hostedViewHostForTesting
 
         #expect(await waitForJSString(htmlView.webViewForTesting, "document.getElementById('source')?.textContent || ''", equals: "KEPT-DRAFT"))
         #expect(await waitForJSString(htmlView.webViewForTesting, "document.getElementById('status')?.textContent || ''", equals: "sibling-v1"))
@@ -656,7 +656,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         }
 
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { renderView.isRenderReady })
-        let entryURL = try #require(renderView.hostedEntryURLForTesting)
+        let entryURL = renderView.hostedEntryURLForTesting
 
         // Mutate the URL to a non-existent virtual SPA path.
         _ = try await renderView.webViewForTesting.evaluateJavaScript("history.pushState({}, '', '/page/nonexistent-spa-route')")
@@ -905,7 +905,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         })
 
         let htmlView = try #require(viewer.reader?.installedBodyView as? HTMLRenderView)
-        let initialHost = try #require(htmlView.hostedViewHostForTesting)
+        let initialHost = htmlView.hostedViewHostForTesting
         #expect(await waitForJSString(htmlView.webViewForTesting, "document.getElementById('title')?.textContent || ''", equals: "server-v1"))
         _ = try await htmlView.webViewForTesting.evaluateJavaScript("sessionStorage.setItem('srvState', 'keep-me')")
 

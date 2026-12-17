@@ -3,11 +3,11 @@ import WebKit
 
 // MARK: - HTMLContentTracker
 
-/// Decides when a WKWebView should call `loadHTMLString`.
+/// Decides when a WKWebView should load its page.
 ///
 /// Solves two problems:
-/// 1. **Deferred first load.** WKWebView renders blank when `loadHTMLString`
-///    is called before the view has a window with a non-zero frame. Content
+/// 1. **Deferred first load.** WKWebView renders blank when a load starts
+///    before the view has a window with a non-zero frame. Content
 ///    is queued until `markReady()` signals the view can render.
 /// 2. **Redundant reload suppression.** Same content is not reloaded
 ///    unless the web content process was terminated.
@@ -77,32 +77,15 @@ final class HTMLContentTracker {
     }
 }
 
-enum HostFilePreviewWebViewLoadMode: Equatable {
-    case htmlString
-    case none
-}
-
-/// Host HTML/SVG must stay on fetch -> `loadHTMLString` + CSP.
-/// Direct WKWebView URL loads of current-file routes are forbidden.
-enum HostFilePreviewPolicy {
-    static func usesStringFetchViewer(for path: String) -> Bool {
-        webViewLoadMode(for: path) == .htmlString
-    }
-
-    static func webViewLoadMode(for path: String) -> HostFilePreviewWebViewLoadMode {
-        FileKindTable.rendersAsWebString(path: path) ? .htmlString : .none
-    }
-}
-
 // MARK: - HTMLRenderView
 
-/// Single canonical UIView for rendering HTML strings via WKWebView.
+/// The one view that renders an HTML page: a hosted `SandboxWebHost` web view
+/// on its own `oppi-view://<uuid>/` origin, whose scheme handler serves the
+/// page from memory, its folder's files from its `SandboxWebPageContext`, and
+/// the bundled libraries through the import map. Link routing, live reload
+/// and process termination recovery live here.
 ///
-/// Used directly by UIKit callers. The web view is a `SandboxWebHost`
-/// `.document` one, whose decisions this view applies; link routing and
-/// process termination recovery live here.
-///
-/// Defers `loadHTMLString` until the view has a window AND a non-zero frame.
+/// Defers the load until the view has a window AND a non-zero frame.
 /// Checks both `didMoveToWindow` and `layoutSubviews` — whichever fires last
 /// with all conditions met triggers the load.
 final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBody {
@@ -114,7 +97,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     }
 
     private let webView: ReviewCommentWKWebView
-    private let hostedSession: HostedSession?
+    private let hostedSession: HostedSession
     private let contentTracker = HTMLContentTracker()
     private let pickController: HTMLDOMPickController
     private var folderWatcher: SandboxWebFolderWatcher?
@@ -140,54 +123,33 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     var picker: (any ReaderPicking)? { pickController }
     var annotateAvailability: ReaderAnnotateAvailability { isRenderReady ? .ready : .loading }
 
-    init(htmlString: String) {
-        let wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
-        Self.configureChrome(on: wv)
-        self.webView = wv
-        self.hostedSession = nil
-        self.pickController = HTMLDOMPickController(webView: wv)
-
-        super.init(frame: .zero)
-
-        configureWebView(htmlString: htmlString)
-    }
-
     init(
         htmlString: String,
         reviewCommentRouter: ReviewCommentSelectionRouter?,
         sourceContext: ReviewCommentSourceContext?,
-        pageContext: SandboxWebPageContext? = nil
+        pageContext: SandboxWebPageContext
     ) {
-        let hosted: HostedSession?
-        let wv: ReviewCommentWKWebView
-        if let pageContext {
-            let handler = SandboxWebSchemeHandler(
-                pageSource: pageContext.pageSource,
-                entryRelativePath: pageContext.entryRelativePath,
-                entryHTMLOverride: htmlString
-            )
-            if let entryURL = SandboxWebHost.pageURL(
-                viewHost: handler.viewHost,
-                relativePath: pageContext.entryRelativePath
-            ) {
-                hosted = HostedSession(
-                    schemeHandler: handler,
-                    entryRelativePath: pageContext.entryRelativePath,
-                    entryURL: entryURL,
-                    localFolderURL: (pageContext.pageSource as? LocalFolderPageSource)?.rootURL
-                )
-                wv = SandboxWebHost.makeHostedDocumentWebView(
-                    schemeHandler: handler,
-                    ReviewCommentWKWebView.init(frame:configuration:)
-                )
-            } else {
-                hosted = nil
-                wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
-            }
-        } else {
-            hosted = nil
-            wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
+        let handler = SandboxWebSchemeHandler(
+            pageSource: pageContext.pageSource,
+            entryRelativePath: pageContext.entryRelativePath,
+            entryHTMLOverride: htmlString
+        )
+        guard let entryURL = SandboxWebHost.pageURL(
+            viewHost: handler.viewHost,
+            relativePath: pageContext.entryRelativePath
+        ) else {
+            preconditionFailure("A page context's entry path is already confined")
         }
+        let hosted = HostedSession(
+            schemeHandler: handler,
+            entryRelativePath: pageContext.entryRelativePath,
+            entryURL: entryURL,
+            localFolderURL: (pageContext.pageSource as? LocalFolderPageSource)?.rootURL
+        )
+        let wv = SandboxWebHost.makeHostedDocumentWebView(
+            schemeHandler: handler,
+            ReviewCommentWKWebView.init(frame:configuration:)
+        )
 
         Self.configureChrome(on: wv)
         wv.configureReviewCommentRouter(reviewCommentRouter, sourceContext: sourceContext)
@@ -201,7 +163,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
         configureWebView(htmlString: htmlString)
         pickController.configure(router: reviewCommentRouter, sourceContext: sourceContext)
-        if let localFolderURL = hosted?.localFolderURL {
+        if let localFolderURL = hosted.localFolderURL {
             self.folderWatcher = SandboxWebFolderWatcher(rootURL: localFolderURL, isEnabled: false) { [weak self] in
                 self?.onHostedFolderChanged?()
             }
@@ -230,29 +192,17 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         ])
 
         // Queue for loading — will fire when view is ready.
-        let tracked = trackedSource(for: htmlString)
-        pickController.setLoadedSource(tracked)
+        pickController.setLoadedSource(htmlString)
         pickController.attach(to: self)
-        contentTracker.setContent(tracked)
-    }
-
-    private func trackedSource(for htmlString: String) -> String {
-        if hostedSession != nil {
-            return htmlString
-        }
-        return SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
+        contentTracker.setContent(htmlString)
     }
 
     private func loadTrackedContent(_ content: String, captureFolderBaseline: Bool = true) {
-        if hostedSession != nil, isRenderReady {
+        if isRenderReady {
             captureScrollDistanceForReload()
         }
         setRenderReady(false)
         beginLinkConfirmLoad()
-        guard let hostedSession else {
-            webView.loadHTMLString(content, baseURL: nil)
-            return
-        }
         hostedSession.schemeHandler.updateEntryHTMLOverride(
             relativePath: hostedSession.entryRelativePath,
             html: content
@@ -360,9 +310,8 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     /// Pass `force: true` to reload even when `htmlString` matches the last loaded
     /// HTML (e.g. when a sibling asset in the page folder changed on disk).
     func load(_ htmlString: String, force: Bool = false) {
-        let tracked = trackedSource(for: htmlString)
-        pickController.setLoadedSource(tracked)
-        if let html = contentTracker.setContent(tracked, force: force) {
+        pickController.setLoadedSource(htmlString)
+        if let html = contentTracker.setContent(htmlString, force: force) {
             loadTrackedContent(html, captureFolderBaseline: !force)
         }
     }
@@ -424,7 +373,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             .document,
             url: navigationAction.request.url,
             navigationType: navigationAction.navigationType,
-            allowedViewHost: hostedSession?.schemeHandler.viewHost
+            allowedViewHost: hostedSession.schemeHandler.viewHost
         ) {
         case .allow:
             decisionHandler(.allow)
@@ -436,13 +385,9 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         }
     }
 
-    /// A hosted page's link reaches the opener only after the person confirms
-    /// its full address: WebKit cannot tell a page script's click from a tap.
+    /// A page's link reaches the opener only after the person confirms its
+    /// full address: WebKit cannot tell a page script's click from a tap.
     private func openWebLink(_ url: URL) {
-        guard hostedSession != nil else {
-            AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
-            return
-        }
         // A page that keeps clicking can't stack confirms, and after Cancel it
         // gets none until the next load.
         guard linkConfirmState == .ready, let screen = nearestViewController else { return }
@@ -485,15 +430,10 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        let url: URL? = if hostedSession != nil {
-            SandboxWebHost.newWindowLink(
-                for: navigationAction.request.url,
-                navigationType: navigationAction.navigationType
-            )
-        } else {
-            SandboxWebHost.newWindowLink(for: navigationAction.request.url)
-        }
-        if let url {
+        if let url = SandboxWebHost.newWindowLink(
+            for: navigationAction.request.url,
+            navigationType: navigationAction.navigationType
+        ) {
             openWebLink(url)
         }
         return nil
@@ -523,7 +463,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
     // swiftlint:disable:next no_force_unwrap_production
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        if hostedSession != nil && Self.isPolicyCancellation(error) {
+        if Self.isPolicyCancellation(error) {
             return
         }
         pickController.noteDocumentChange()
@@ -534,7 +474,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
     // swiftlint:disable:next no_force_unwrap_production
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        if hostedSession != nil && Self.isPolicyCancellation(error) {
+        if Self.isPolicyCancellation(error) {
             return
         }
         pickController.noteDocumentChange()
@@ -556,7 +496,7 @@ extension HTMLRenderView {
     var htmlDOMPickControllerForTesting: HTMLDOMPickController { pickController }
     var loadedSourceSHA256ForTesting: String { pickController.loadedSourceSHA256 }
     var navigationGenerationForTesting: UInt64 { pickController.navigationGeneration }
-    var hostedViewHostForTesting: String? { hostedSession?.schemeHandler.viewHost }
-    var hostedEntryURLForTesting: URL? { hostedSession?.entryURL }
+    var hostedViewHostForTesting: String { hostedSession.schemeHandler.viewHost }
+    var hostedEntryURLForTesting: URL { hostedSession.entryURL }
     var isFolderWatcherPollingForTesting: Bool { folderWatcher?.isPolling ?? false }
 }
