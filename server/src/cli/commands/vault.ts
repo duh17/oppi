@@ -1,6 +1,6 @@
 import * as c from "../../ansi.js";
 import type { VaultStatus } from "../../types/vault.js";
-import { listVaultAdminRoutes } from "../../vault/admin.js";
+import { listVaultAdminRoutes, listVaultApprovers } from "../../vault/admin.js";
 import { vaultAdminCommand, vaultInstallCommand } from "../../vault/admin-command.js";
 import { productionVaultPaths } from "../../vault/paths.js";
 import { createLocalApiCommandContext } from "../command-support.js";
@@ -182,6 +182,43 @@ function runRoute(
   }
 }
 
+function runApprover(subcommand: string | undefined, arg: string | undefined, json: boolean): void {
+  const paths = productionVaultPaths();
+  try {
+    if (subcommand === "list") {
+      const state = listVaultApprovers(paths);
+      if (state.status === "untrusted") {
+        cliFailure(
+          `Approvers file is untrusted or corrupt (${state.error}); approvals fail closed.`,
+          json,
+        );
+        return;
+      }
+      if (json) writeJsonEnvelope({ ok: true, data: { approvers: state.approvers } });
+      else if (state.approvers.length === 0) writeHumanLine("  No enrolled vault approvers.");
+      else {
+        for (const approver of state.approvers) {
+          writeHumanLine(`  ${approver.id}  ${approver.label}`);
+        }
+      }
+      return;
+    }
+    if (subcommand === "add") {
+      const args = ["approver", "add", arg ?? "<code>"];
+      refuseOwnerWritableMutation(vaultAdminCommand(args), json);
+      return;
+    }
+    if (subcommand === "remove") {
+      const args = ["approver", "remove", arg ?? "<id>"];
+      refuseOwnerWritableMutation(vaultAdminCommand(args), json);
+      return;
+    }
+    cliFailure("Usage: oppi vault approver <add <code>|list|remove <id>>", json);
+  } catch (error) {
+    cliFailure(error instanceof Error ? error.message : String(error), json);
+  }
+}
+
 export async function cmdVault(
   connection: LocalApiConnection,
   action: string | undefined,
@@ -205,7 +242,13 @@ export async function cmdVault(
     case "route":
       runRoute(positional[0], flags, json);
       return;
+    case "approver":
+      runApprover(positional[0], positional[1], json);
+      return;
     default:
-      cliFailure(`Unknown vault action: ${action}. Use status, enable, disable, or route.`, json);
+      cliFailure(
+        `Unknown vault action: ${action}. Use status, enable, disable, route, or approver.`,
+        json,
+      );
   }
 }

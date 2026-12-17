@@ -83,10 +83,24 @@
         ],
         "reason": "GitHub Copilot endpoint derived from the token's proxy-ep",
         "channel": "copilot-token"
+      },
+      {
+        "providerId": "anthropic",
+        "origin": "https://gateway.example.com",
+        "pathPrefix": "/v1/messages",
+        "methods": [
+          "POST"
+        ],
+        "reason": "Approved on phone for anthropic",
+        "channel": "phone",
+        "approverId": "0123456789abcdef0123456789abcdef",
+        "approvedAt": 1794384400000
       }
     ],
     "waitingRoutes": [
       {
+        "waitingKey": "0123456789abcdef01234567",
+        "pendingApprovalId": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
         "providerId": "mistral",
         "origin": "https://mistral-gateway.example.com",
         "method": "POST",
@@ -106,7 +120,10 @@
         "at": 1794384300000
       }
     ],
-    "changeCount": 2
+    "changeCount": 2,
+    "approverCount": 1,
+    "approvalsGated": true,
+    "pendingApprovalCount": 1
   },
   "unavailable": {
     "mode": "vault",
@@ -115,5 +132,60 @@
     "providers": [],
     "routes": [],
     "waitingRoutes": []
+  },
+  "brokerKey": {
+    "brokerKeyId": "fedcba9876543210fedcba9876543210",
+    "publicKeyB64": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQg=="
+  },
+  "approvals": {
+    "approvals": [
+      {
+        "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "payloadB64": "eyJ2IjoxLCJ0eXBlIjoib3BwaS12YXVsdC1hcHByb3ZhbCIsImJyb2tlciI6ImZlZGNiYTk4NzY1NDMyMTBmZWRjYmE5ODc2NTQzMjEwIiwiaWQiOiJhMWIyYzNkNGU1ZjYwNzE4MjkzYTRiNWM2ZDdlOGY5MCIsImlzc3VlZEF0IjoxNzk0Mzg0NDAwMDAwLCJleHBpcmVzQXQiOjE3OTQzODUwMDAwMDAsImFjdGlvbiI6InJvdXRlX2FkZCIsImRpc3BsYXkiOnsidGl0bGUiOiJBcHByb3ZlIHByb3ZpZGVyIHJvdXRlIiwicm93cyI6W3sibGFiZWwiOiJQcm92aWRlciIsInZhbHVlIjoibWlzdHJhbCJ9LHsibGFiZWwiOiJPcmlnaW4iLCJ2YWx1ZSI6Imh0dHBzOi8vbWlzdHJhbC1nYXRld2F5LmV4YW1wbGUuY29tIn0seyJsYWJlbCI6Ikhvc3Qgd2FybmluZyIsInZhbHVlIjoiTm90IGEgYnVpbHQtaW4gaG9zdCBmb3IgdGhpcyBwcm92aWRlciIsIndhcm4iOnRydWV9LHsibGFiZWwiOiJQYXRoIiwidmFsdWUiOiIvdjEvY2hhdC9jb21wbGV0aW9ucyJ9LHsibGFiZWwiOiJNZXRob2RzIiwidmFsdWUiOiJQT1NUIn0seyJsYWJlbCI6IkNyZWRlbnRpYWwgaGVhZGVyIiwidmFsdWUiOiJhdXRob3JpemF0aW9uIn0seyJsYWJlbCI6IlByaXZhdGUgbmV0d29yayIsInZhbHVlIjoiRGlzYWxsb3dlZCAoc3VkbyBvbmx5KSJ9XX19"
+      }
+    ]
+  },
+  "approvalPayload": {
+    "v": 1,
+    "type": "oppi-vault-approval",
+    "broker": "fedcba9876543210fedcba9876543210",
+    "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "issuedAt": 1794384400000,
+    "expiresAt": 1794385000000,
+    "action": "route_add",
+    "display": {
+      "title": "Approve provider route",
+      "rows": [
+        {
+          "label": "Provider",
+          "value": "mistral"
+        },
+        {
+          "label": "Origin",
+          "value": "https://mistral-gateway.example.com"
+        },
+        {
+          "label": "Host warning",
+          "value": "Not a built-in host for this provider",
+          "warn": true
+        },
+        {
+          "label": "Path",
+          "value": "/v1/chat/completions"
+        },
+        {
+          "label": "Methods",
+          "value": "POST"
+        },
+        {
+          "label": "Credential header",
+          "value": "authorization"
+        },
+        {
+          "label": "Private network",
+          "value": "Disallowed (sudo only)"
+        }
+      ]
+    }
   }
 }

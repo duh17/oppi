@@ -28,7 +28,33 @@ import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
-import type { VaultStatus } from "../types/vault.js";
+import type {
+  VaultApproveRequest,
+  VaultApproveResponse,
+  VaultBrokerKeyResponse,
+  VaultEnrollCandidateRequest,
+  VaultEnrollCandidateResponse,
+  VaultPendingApproval,
+  VaultPendingCreationResponse,
+  VaultRemoveRouteRequest,
+  VaultRemoveRouteResponse,
+  VaultRequestRouteApprovalRequest,
+  VaultSealedPutRequest,
+  VaultStatus,
+} from "../types/vault.js";
+
+/** Owner-only relay from HTTP routes to the vault broker control socket. */
+export interface VaultRouteRelay {
+  brokerKey(): Promise<VaultBrokerKeyResponse>;
+  enrollCandidate(input: VaultEnrollCandidateRequest): Promise<VaultEnrollCandidateResponse>;
+  approvals(): Promise<VaultPendingApproval[]>;
+  requestRouteApproval(
+    input: VaultRequestRouteApprovalRequest,
+  ): Promise<VaultPendingCreationResponse>;
+  sealedPut(input: VaultSealedPutRequest): Promise<VaultPendingCreationResponse>;
+  approve(input: VaultApproveRequest): Promise<VaultApproveResponse>;
+  removeRoute(input: VaultRemoveRouteRequest): Promise<VaultRemoveRouteResponse>;
+}
 
 /** The resource sampler behind the Server Metrics page. */
 export interface ServerMetricsControl {
@@ -142,6 +168,8 @@ export interface RouteContext {
   serverWarnings?: () => readonly ServerStatusWarning[] | Promise<readonly ServerStatusWarning[]>;
   /** GET /vault/status: mode, provider coverage and approved/waiting routes. Optional in route tests. */
   vaultStatus?: () => Promise<VaultStatus>;
+  /** Owner-only vault broker relay for enrollment, approvals, sealed puts, and phone route removal. */
+  vaultRelay?: VaultRouteRelay;
 }
 
 export interface RouteHelpers {

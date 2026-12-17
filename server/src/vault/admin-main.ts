@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   addVaultAdminRoute,
+  addVaultApprover,
   disableVault,
   listVaultAdminRoutes,
+  listVaultApprovers,
   removeVaultAdminRoutes,
+  removeVaultApprover,
 } from "./admin.js";
 import { vaultAdminCommand } from "./admin-command.js";
 import {
@@ -140,6 +143,51 @@ export async function runVaultAdminCli(
       return fail("Usage: oppi-vault-admin route <add|remove|list> [flags]");
     }
 
+    if (command === "approver") {
+      const sub = positional[1];
+      if (sub === "list") {
+        const state = listVaultApprovers(paths);
+        if (state.status === "untrusted") {
+          return fail(
+            `Approvers file is untrusted or corrupt (${state.error}); approvals fail closed.`,
+          );
+        }
+        const human =
+          state.approvers.length === 0
+            ? "No enrolled vault approvers."
+            : state.approvers
+                .map(
+                  (approver) =>
+                    `${approver.id}  ${approver.label}  enrolled ${new Date(approver.enrolledAt).toISOString()}`,
+                )
+                .join("\n");
+        return ok(human, { approvers: state.approvers });
+      }
+      if (sub === "add") {
+        requireRoot("approver add", allowNonRoot);
+        const code = positional[2] ?? "";
+        if (!code) {
+          return fail("Usage: oppi-vault-admin approver add <code>");
+        }
+        const approver = addVaultApprover(paths, code);
+        return ok(`Approver enrolled: ${approver.id} (${approver.label})`, { approver });
+      }
+      if (sub === "remove") {
+        requireRoot("approver remove", allowNonRoot);
+        const id = positional[2] ?? "";
+        if (!id) {
+          return fail("Usage: oppi-vault-admin approver remove <id>");
+        }
+        const result = removeVaultApprover(paths, id);
+        const suffix = result.remainingCount === 0 ? " approvals off" : "";
+        return ok(
+          `Removed approver ${result.removed.id} (${result.removed.label}).${suffix}`,
+          result,
+        );
+      }
+      return fail("Usage: oppi-vault-admin approver <add <code>|list|remove <id>>");
+    }
+
     if (command === "disable") {
       requireRoot("disable", allowNonRoot);
       if (!vaultMarkerPresent(paths)) {
@@ -185,7 +233,7 @@ export async function runVaultAdminCli(
     }
 
     return fail(
-      "Usage: oppi-vault-admin <route <add|remove|list> | disable [--restore-credentials]>",
+      "Usage: oppi-vault-admin <route <add|remove|list> | approver <add <code>|list|remove <id>> | disable [--restore-credentials]>",
     );
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));

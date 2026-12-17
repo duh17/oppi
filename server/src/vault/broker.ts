@@ -1,13 +1,21 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import type { Credential, Provider } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import {
+  normalizeRouteCredentialHeaders,
+  PendingApprovalStore,
+  type PendingApprovalOperation,
+} from "./approvals.js";
+import { readVaultApprovers, recordApproverCandidate } from "./approvers.js";
 import { VaultCertificateAuthority } from "./ca.js";
 import { VaultError } from "./errors.js";
 import { createLogger } from "../logger.js";
 import type { VaultPaths } from "./paths.js";
 import { peerUidOfSocket } from "./peer-credentials.js";
 import { VaultProxy } from "./proxy.js";
+import { openSealedApiKey } from "./sealed.js";
 import {
   approvableRequest,
   approvalCommandFor,
@@ -23,12 +31,14 @@ import {
 } from "./sign-in.js";
 import { VaultStore } from "./store.js";
 import type {
+  VaultApproveResult,
   VaultBrokerStatus,
   VaultControlErrorCode,
   VaultControlRequest,
   VaultCredentialChange,
   VaultRoute,
   VaultWaitingRoute,
+  VaultWriteGateResult,
 } from "./types.js";
 
 const log = createLogger({ base: { component: "vault_broker" } });
@@ -59,14 +69,31 @@ export interface VaultBrokerOptions {
 }
 
 interface WaitingEntry extends RefusedRequest {
+  waitingKey: string;
   firstSeenAt: number;
   lastSeenAt: number;
   count: number;
 }
 
-function waitingRoute(entry: RefusedRequest): VaultWaitingRoute {
+function waitingKeyFor(entry: RefusedRequest): string {
+  const canonical = [
+    entry.providerId ?? "",
+    entry.origin,
+    entry.method ?? "",
+    entry.path ?? "",
+    entry.credentialHeader ?? "",
+  ].join("|");
+  return createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 24);
+}
+
+function waitingRoute(
+  entry: RefusedRequest,
+  waitingKey = waitingKeyFor(entry),
+  pendingApprovalId?: string,
+): VaultWaitingRoute {
   return {
-    ...(entry.providerId ? { providerId: entry.providerId } : {}),
+    ...(entry.providerId ? { waitingKey, providerId: entry.providerId } : {}),
+    ...(pendingApprovalId ? { pendingApprovalId } : {}),
     origin: entry.origin,
     ...(entry.method ? { method: entry.method } : {}),
     ...(entry.path ? { path: entry.path } : {}),
@@ -84,6 +111,8 @@ export class VaultBroker {
   private readonly knownProviderSet: ReadonlySet<string>;
   private readonly activeSignIns = new Map<string, ActiveBrokerSignIn>();
   private readonly waiting = new Map<string, WaitingEntry>();
+  private readonly pendingApprovals: PendingApprovalStore;
+  private approvalChain: Promise<void> = Promise.resolve();
   private readonly recentChanges: VaultCredentialChange[] = [];
   /** Every change since start, so changes pushed out of `recentChanges` still show. */
   private changeCount = 0;
@@ -94,6 +123,7 @@ export class VaultBroker {
 
   constructor(private readonly options: VaultBrokerOptions) {
     this.store = new VaultStore(options.paths, {
+      ...(options.now ? { now: options.now } : {}),
       ...(options.oauthRefresh ? { oauthRefresh: options.oauthRefresh } : {}),
       // Every stored or removed credential, whoever asked: the owner sees changes an agent made.
       onNotice: (notice) => {
@@ -104,6 +134,7 @@ export class VaultBroker {
     });
     this.ca = new VaultCertificateAuthority(options.paths);
     this.now = options.now ?? Date.now;
+    this.pendingApprovals = new PendingApprovalStore(this.now);
     const providers =
       options.testMode === true && options.testProviders
         ? [...options.testProviders]
@@ -136,6 +167,7 @@ export class VaultBroker {
       ...this.builtinRoutes,
       ...this.store.derivedCopilotRoutes(),
       ...readAdminRoutes(this.options.paths),
+      ...this.store.phoneRoutes(),
     ]) {
       const key = [
         route.providerId,
@@ -157,13 +189,7 @@ export class VaultBroker {
   private recordWaiting(request: RefusedRequest): VaultWaitingRoute | undefined {
     const entry = approvableRequest(request, this.knownProviderSet);
     if (!entry) return undefined;
-    const key = [
-      entry.providerId ?? "",
-      entry.origin,
-      entry.method ?? "",
-      entry.path ?? "",
-      entry.credentialHeader ?? "",
-    ].join("|");
+    const key = waitingKeyFor(entry);
     const now = this.now();
     this.pruneWaiting(now);
     const existing = this.waiting.get(key);
@@ -182,7 +208,13 @@ export class VaultBroker {
         }
         if (oldestKey !== undefined) this.waiting.delete(oldestKey);
       }
-      this.waiting.set(key, { ...entry, firstSeenAt: now, lastSeenAt: now, count: 1 });
+      this.waiting.set(key, {
+        ...entry,
+        waitingKey: key,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        count: 1,
+      });
       log.info("vault.route_waiting", {
         providerId: entry.providerId ?? null,
         origin: entry.origin,
@@ -190,7 +222,7 @@ export class VaultBroker {
         path: entry.path ?? null,
       });
     }
-    return waitingRoute(entry);
+    return waitingRoute(entry, key);
   }
 
   private pruneWaiting(now: number): void {
@@ -201,7 +233,161 @@ export class VaultBroker {
 
   waitingRoutes(): VaultWaitingRoute[] {
     this.pruneWaiting(this.now());
-    return [...this.waiting.values()].map(waitingRoute);
+    const pendingByWaitingKey = this.pendingApprovals.pendingRouteApprovalIdsByWaitingKey();
+    return [...this.waiting.values()].map((entry) =>
+      waitingRoute(entry, entry.waitingKey, pendingByWaitingKey.get(entry.waitingKey)),
+    );
+  }
+
+  private builtinOriginsForProvider(providerId: string): Set<string> {
+    const origins = new Set<string>();
+    for (const route of this.builtinRoutes) {
+      if (route.providerId === providerId) origins.add(route.origin.toLowerCase());
+    }
+    return origins;
+  }
+
+  /**
+   * Single write gate over EVERY store write and delete (`put`, `migrationPut`, `delete`,
+   * `signIn` completion, and `sealedPut` in step 3). Only the broker's own OAuth refresh in
+   * `store.ensureFresh` bypasses this gate.
+   */
+  private async gateStoreWrite(
+    operation: Exclude<PendingApprovalOperation, { kind: "route_add" }>,
+    callerUid: number,
+  ): Promise<VaultWriteGateResult> {
+    if (operation.kind !== "delete") {
+      if (!this.knownProviderSet.has(operation.providerId)) {
+        throw new VaultError("refused", "The vault holds credentials for built-in providers only");
+      }
+      this.store.validatePutInput(operation.providerId, operation.credential);
+    } else if (typeof operation.providerId !== "string" || operation.providerId.length === 0) {
+      throw new VaultError("bad_request", "delete needs providerId");
+    }
+
+    const approversState = readVaultApprovers(this.options.paths);
+    if (approversState.gated) {
+      const currentGen = this.store.generation(operation.providerId);
+      if (operation.kind === "migration_put") {
+        const existingPending = this.pendingApprovals.findMatchingMigrationPut(
+          operation.providerId,
+          operation.credential,
+          currentGen,
+        );
+        if (existingPending) {
+          return { pendingApproval: existingPending.id };
+        }
+      }
+      const pending = this.pendingApprovals.create({
+        brokerKeyId: this.store.brokerKey().brokerKeyId,
+        operation,
+        existingCredential: this.store.realCredential(operation.providerId),
+        expectedGeneration: currentGen,
+        builtinOriginsForProvider: this.builtinOriginsForProvider(operation.providerId),
+      });
+      log.info("vault.approval_pending", {
+        id: pending.id,
+        action: operation.kind,
+        providerId: operation.providerId,
+        callerUid,
+      });
+      return { pendingApproval: pending.id };
+    }
+
+    return this.executeCredentialOperation(operation, callerUid);
+  }
+
+  private async executeCredentialOperation(
+    operation: Exclude<PendingApprovalOperation, { kind: "route_add" }>,
+    callerUid: number,
+  ): Promise<VaultWriteGateResult> {
+    if (operation.kind === "delete") {
+      await this.store.delete(operation.providerId);
+      this.syncCa();
+      log.info("vault.credential_changed", {
+        providerId: operation.providerId,
+        action: "delete",
+        callerUid,
+      });
+      return { deleted: true };
+    }
+    await this.store.put(
+      operation.providerId,
+      operation.credential,
+      operation.kind === "migration_put" ? { migratedSourceHash: operation.sourceHash } : {},
+    );
+    this.syncCa();
+    log.info("vault.credential_changed", {
+      providerId: operation.providerId,
+      action: operation.kind === "migration_put" ? "migrate" : operation.kind,
+      callerUid,
+    });
+    return { stored: true };
+  }
+
+  private executeApprovedRequest(
+    input: { id: string; approverId: string; signature: string },
+    callerUid: number,
+  ): Promise<VaultApproveResult> {
+    const run = this.approvalChain.then(() => this.runApprovedRequest(input, callerUid));
+    this.approvalChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async runApprovedRequest(
+    input: { id: string; approverId: string; signature: string },
+    callerUid: number,
+  ): Promise<VaultApproveResult> {
+    const { record, approverId } = this.pendingApprovals.verifyAndConsume({
+      paths: this.options.paths,
+      brokerKeyId: this.store.brokerKey().brokerKeyId,
+      id: input.id,
+      approverId: input.approverId,
+      signatureB64: input.signature,
+      currentGeneration: (providerId) => this.store.generation(providerId),
+    });
+    const op = record.operation;
+    if (op.kind === "route_add") {
+      await this.store.addPhoneRoute({
+        ...op.route,
+        channel: "phone",
+        approverId,
+        approvedAt: this.now(),
+      });
+      this.waiting.delete(op.waitingKey);
+      this.syncCa();
+      log.info("vault.route_approved", {
+        id: record.id,
+        approverId,
+        providerId: op.route.providerId,
+        origin: op.route.origin,
+        pathPrefix: op.route.pathPrefix,
+        callerUid,
+      });
+      return {
+        approved: true,
+        id: record.id,
+        action: op.kind,
+        providerId: op.route.providerId,
+      };
+    }
+    await this.executeCredentialOperation(op, callerUid);
+    log.info("vault.approval_executed", {
+      id: record.id,
+      approverId,
+      action: op.kind,
+      providerId: op.providerId,
+      callerUid,
+    });
+    return {
+      approved: true,
+      id: record.id,
+      action: op.kind,
+      providerId: op.providerId,
+    };
   }
 
   private syncCa(): void {
@@ -211,6 +397,8 @@ export class VaultBroker {
   status(): VaultBrokerStatus {
     const routes = this.currentRoutes();
     this.ca.syncPermittedHosts(routes.map((route) => new URL(route.origin).hostname));
+    const approversState = readVaultApprovers(this.options.paths);
+    const pending = this.pendingApprovals.list();
     return {
       knownProviders: this.knownProviders,
       credentials: this.store.list(),
@@ -219,6 +407,10 @@ export class VaultBroker {
       waitingRoutes: this.waitingRoutes(),
       recentChanges: this.recentChanges.map((change) => ({ ...change })),
       changeCount: this.changeCount,
+      approverCount: approversState.approvers.length,
+      approvalsGated: approversState.gated,
+      ...(approversState.status === "untrusted" ? { approversError: approversState.error } : {}),
+      pendingApprovalCount: pending.length,
     };
   }
 
@@ -332,8 +524,8 @@ export class VaultBroker {
         request,
         callerUid,
         providersById: this.providersById,
-        store: this.store,
-        syncCa: () => this.syncCa(),
+        commitCredential: (providerId, credential) =>
+          this.gateStoreWrite({ kind: "sign_in", providerId, credential }, callerUid),
         activeSignIns: this.activeSignIns,
         ...(this.options.testMode === true && this.options.providerLogin
           ? { testProviderLogin: this.options.providerLogin }
@@ -361,6 +553,166 @@ export class VaultBroker {
     switch (request.op) {
       case "health":
         return { ok: true };
+      case "brokerKey":
+        return this.store.brokerKey();
+      case "enrollCandidate": {
+        if (typeof request.publicKeyX963 !== "string" || typeof request.label !== "string") {
+          throw new VaultError("bad_request", "enrollCandidate needs publicKeyX963 and label");
+        }
+        const candidate = recordApproverCandidate(
+          this.options.paths,
+          { publicKeyX963: request.publicKeyX963, label: request.label },
+          this.now,
+        );
+        log.info("vault.approver_candidate_recorded", {
+          id: candidate.id,
+          callerUid,
+        });
+        return candidate;
+      }
+      case "approvals":
+        return this.pendingApprovals.list();
+      case "requestRouteApproval": {
+        if (typeof request.waitingKey !== "string" || request.waitingKey.length === 0) {
+          throw new VaultError("bad_request", "requestRouteApproval needs waitingKey");
+        }
+        const approversState = readVaultApprovers(this.options.paths);
+        if (!approversState.gated) {
+          throw new VaultError(
+            "refused",
+            "No vault approver is enrolled; approve routes with the admin CLI",
+          );
+        }
+        this.pruneWaiting(this.now());
+        const entry = this.waiting.get(request.waitingKey);
+        if (!entry) {
+          throw new VaultError("not_found", "Waiting route not found or expired");
+        }
+        if (!entry.providerId) {
+          throw new VaultError(
+            "bad_request",
+            "Waiting route has no provider id; approve with the admin CLI",
+          );
+        }
+        const pending = this.pendingApprovals.create({
+          brokerKeyId: this.store.brokerKey().brokerKeyId,
+          operation: {
+            kind: "route_add",
+            waitingKey: entry.waitingKey,
+            route: {
+              providerId: entry.providerId,
+              origin: entry.origin,
+              pathPrefix: entry.path?.split("?")[0] || "/",
+              methods: [(entry.method ?? "POST").toUpperCase()],
+              reason: `Approved on phone for ${entry.providerId}`,
+              credentialHeaders: normalizeRouteCredentialHeaders(entry.credentialHeader),
+            },
+          },
+          builtinOriginsForProvider: this.builtinOriginsForProvider(entry.providerId),
+        });
+        log.info("vault.approval_pending", {
+          id: pending.id,
+          action: "route_add",
+          providerId: entry.providerId,
+          origin: entry.origin,
+          callerUid,
+        });
+        return { pendingApproval: pending.id, payloadB64: pending.payloadB64 };
+      }
+      case "sealedPut": {
+        if (
+          typeof request.providerId !== "string" ||
+          typeof request.enc !== "string" ||
+          typeof request.ct !== "string"
+        ) {
+          throw new VaultError("bad_request", "sealedPut needs providerId, enc, and ct");
+        }
+        if (!this.knownProviderSet.has(request.providerId)) {
+          throw new VaultError(
+            "refused",
+            "The vault holds credentials for built-in providers only",
+          );
+        }
+        const approversState = readVaultApprovers(this.options.paths);
+        if (!approversState.gated) {
+          throw new VaultError(
+            "refused",
+            "No vault approver is enrolled; enroll a phone approver before sealing keys",
+          );
+        }
+        const brokerKeyId = this.store.brokerKey().brokerKeyId;
+        const { apiKey, sealedDigest } = await openSealedApiKey({
+          brokerSeed: this.store.brokerKeySeed(),
+          brokerKeyId,
+          providerId: request.providerId,
+          encB64: request.enc,
+          ctB64: request.ct,
+        });
+        const credential: Credential = { type: "api_key", key: apiKey };
+        this.store.validatePutInput(request.providerId, credential);
+        const pending = this.pendingApprovals.create({
+          brokerKeyId,
+          operation: {
+            kind: "sealed_put",
+            providerId: request.providerId,
+            credential,
+            sealedDigest,
+          },
+          existingCredential: this.store.realCredential(request.providerId),
+          expectedGeneration: this.store.generation(request.providerId),
+          builtinOriginsForProvider: this.builtinOriginsForProvider(request.providerId),
+        });
+        log.info("vault.approval_pending", {
+          id: pending.id,
+          action: "sealed_put",
+          providerId: request.providerId,
+          callerUid,
+        });
+        return { pendingApproval: pending.id, payloadB64: pending.payloadB64 };
+      }
+      case "approve": {
+        if (
+          typeof request.id !== "string" ||
+          typeof request.approverId !== "string" ||
+          typeof request.signature !== "string"
+        ) {
+          throw new VaultError("bad_request", "approve needs id, approverId, and signature");
+        }
+        return this.executeApprovedRequest(
+          { id: request.id, approverId: request.approverId, signature: request.signature },
+          callerUid,
+        );
+      }
+      case "removeRoute": {
+        if (request.providerId !== undefined && typeof request.providerId !== "string") {
+          throw new VaultError("bad_request", "removeRoute providerId must be a string");
+        }
+        if (request.origin !== undefined && typeof request.origin !== "string") {
+          throw new VaultError("bad_request", "removeRoute origin must be a string");
+        }
+        if (request.pathPrefix !== undefined && typeof request.pathPrefix !== "string") {
+          throw new VaultError("bad_request", "removeRoute pathPrefix must be a string");
+        }
+        if (!request.providerId && !request.origin && !request.pathPrefix) {
+          throw new VaultError(
+            "bad_request",
+            "removeRoute requires at least one of providerId, origin, or pathPrefix",
+          );
+        }
+        const removed = await this.store.removePhoneRoutes({
+          ...(request.providerId ? { providerId: request.providerId } : {}),
+          ...(request.origin ? { origin: request.origin } : {}),
+          ...(request.pathPrefix ? { pathPrefix: request.pathPrefix } : {}),
+        });
+        if (removed > 0) this.syncCa();
+        log.info("vault.phone_routes_removed", {
+          removed,
+          providerId: request.providerId ?? null,
+          origin: request.origin ?? null,
+          callerUid,
+        });
+        return { removed };
+      }
       case "put":
       case "migrationPut": {
         if (typeof request.providerId !== "string" || typeof request.credential !== "object") {
@@ -372,26 +724,21 @@ export class VaultBroker {
         ) {
           throw new VaultError("bad_request", "migrationPut needs the source entry's sha256");
         }
-        // Only providers the broker has routes for: made-up names would only crowd real changes
-        // out of the status list.
-        if (!this.knownProviderSet.has(request.providerId)) {
-          throw new VaultError(
-            "refused",
-            "The vault holds credentials for built-in providers only",
-          );
-        }
-        await this.store.put(
-          request.providerId,
-          request.credential,
-          request.op === "migrationPut" ? { migratedSourceHash: request.sourceHash } : {},
-        );
-        this.syncCa();
-        log.info("vault.credential_changed", {
-          providerId: request.providerId,
-          action: request.op === "migrationPut" ? "migrate" : "put",
+        return this.gateStoreWrite(
+          request.op === "migrationPut"
+            ? {
+                kind: "migration_put",
+                providerId: request.providerId,
+                credential: request.credential,
+                sourceHash: request.sourceHash,
+              }
+            : {
+                kind: "put",
+                providerId: request.providerId,
+                credential: request.credential,
+              },
           callerUid,
-        });
-        return { stored: true };
+        );
       }
       case "migrationState":
         return this.store.migrationState();
@@ -402,14 +749,7 @@ export class VaultBroker {
         if (typeof request.providerId !== "string") {
           throw new VaultError("bad_request", "delete needs providerId");
         }
-        await this.store.delete(request.providerId);
-        this.syncCa();
-        log.info("vault.credential_changed", {
-          providerId: request.providerId,
-          action: "delete",
-          callerUid,
-        });
-        return { deleted: true };
+        return this.gateStoreWrite({ kind: "delete", providerId: request.providerId }, callerUid);
       }
       case "list":
         return this.store.list();

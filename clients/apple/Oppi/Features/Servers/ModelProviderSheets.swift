@@ -334,6 +334,7 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
 
     let provider: ProviderAuthProviderStatus
     private let root: AppRootEnvironment
+    private let footerText: String
     private let onSave: (String) -> Void
     private let saveItem = UIBarButtonItem()
     private let savingItem: UIBarButtonItem = {
@@ -356,9 +357,15 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
         didSet { setNeedsUpdateProperties() }
     }
 
-    init(provider: ProviderAuthProviderStatus, root: AppRootEnvironment, onSave: @escaping (String) -> Void) {
+    init(
+        provider: ProviderAuthProviderStatus,
+        root: AppRootEnvironment,
+        footerText: String = "The key is sent directly to your server over the existing Oppi connection and saved there.",
+        onSave: @escaping (String) -> Void
+    ) {
         self.provider = provider
         self.root = root
+        self.footerText = footerText
         self.onSave = onSave
         super.init(
             title: provider.credentialType == .apiKey ? "Replace API Key" : "Set API Key",
@@ -416,7 +423,7 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
             ListSection(
                 .key,
                 header: "API Key",
-                footer: "The key is sent directly to your server over the existing Oppi connection and saved there.",
+                footer: footerText,
                 items: errorMessage == nil ? [.key] : [.key, .error]
             ),
         ]

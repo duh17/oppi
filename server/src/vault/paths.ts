@@ -6,11 +6,14 @@ export interface VaultPaths {
   persistentRoot: string;
   markerPath: string;
   routesPath: string;
+  approversPath: string;
   configPath: string;
   brokerHome: string;
   storeDir: string;
   storePath: string;
   keyPath: string;
+  brokerPublicKeyPath: string;
+  candidatesPath: string;
   caKeyPath: string;
   caDir: string;
   runtimeRoot: string;
@@ -44,11 +47,14 @@ function makePaths(
     persistentRoot,
     markerPath: join(persistentRoot, "installed"),
     routesPath: join(persistentRoot, "routes.json"),
+    approversPath: join(persistentRoot, "approvers.json"),
     configPath: join(persistentRoot, "config.json"),
     brokerHome,
     storeDir: join(brokerHome, "store"),
     storePath: join(brokerHome, "store", "vault.enc"),
     keyPath: join(brokerHome, "store", "vault.key"),
+    brokerPublicKeyPath: join(brokerHome, "store", "broker-public-key.json"),
+    candidatesPath: join(brokerHome, "store", "approver-candidates.json"),
     caKeyPath: join(brokerHome, "store", "ca.key"),
     caDir: join(brokerHome, "store", "ca"),
     runtimeRoot,
@@ -151,4 +157,70 @@ export function vaultRoutesFileTrusted(paths: VaultPaths): boolean {
 /** Root-owned installed config: the broker refuses real custody with an owner-writable config. */
 export function vaultConfigFileTrusted(paths: VaultPaths): boolean {
   return vaultRootFileTrusted(paths, paths.configPath);
+}
+
+/** Root-owned approvers file: real custody rejects a file the owner can write (fail closed). */
+export function vaultApproversFileTrusted(paths: VaultPaths): boolean {
+  return vaultRootFileTrusted(paths, paths.approversPath);
+}
+
+/**
+ * Broker-owned file inside `paths.storeDir` (`broker-public-key.json`, `approver-candidates.json`):
+ * must be a regular file (never a symlink) with no group or world bits, inside a non-group/world
+ * `storeDir`, and in production (or when `expectedRoleUid` is supplied) owned by `roleUid` from
+ * the root-owned installed config.
+ */
+export function vaultBrokerFileTrusted(
+  paths: VaultPaths,
+  filePath: string,
+  expectedRoleUid?: number,
+): { trusted: true } | { trusted: false; error: string } {
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch {
+    return { trusted: false, error: "file could not be inspected" };
+  }
+  if (!stat.isFile()) {
+    return { trusted: false, error: "not a regular file" };
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    return { trusted: false, error: "accessible by group or world" };
+  }
+
+  let dirStat;
+  try {
+    dirStat = lstatSync(paths.storeDir);
+  } catch {
+    return { trusted: false, error: "broker store directory could not be inspected" };
+  }
+  if (!dirStat.isDirectory()) {
+    return { trusted: false, error: "broker store directory is not a directory" };
+  }
+  if ((dirStat.mode & 0o077) !== 0) {
+    return { trusted: false, error: "broker store directory is accessible by group or world" };
+  }
+
+  let roleUid = expectedRoleUid;
+  if (roleUid === undefined && paths.mode === "production") {
+    if (!vaultConfigFileTrusted(paths)) {
+      return { trusted: false, error: "installed vault config is missing or not root-owned" };
+    }
+    const config = readVaultInstalledConfig(paths);
+    if (!config) {
+      return { trusted: false, error: "installed vault config is unreadable or invalid" };
+    }
+    roleUid = config.roleUid;
+  }
+
+  if (roleUid !== undefined) {
+    if (stat.uid !== roleUid) {
+      return { trusted: false, error: "not owned by vault broker user" };
+    }
+    if (dirStat.uid !== roleUid) {
+      return { trusted: false, error: "broker store directory is not owned by vault broker user" };
+    }
+  }
+
+  return { trusted: true };
 }

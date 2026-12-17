@@ -6,7 +6,7 @@ export type VaultMode = "standard" | "vault";
 export type VaultProviderCoverage =
   "protected" | "not_protected" | "managed_elsewhere" | "waiting_for_approval";
 
-export type VaultRouteChannel = "built-in" | "admin-cli" | "copilot-token";
+export type VaultRouteChannel = "built-in" | "admin-cli" | "copilot-token" | "phone";
 
 /** A request header that may carry a vault credential. */
 export type VaultCredentialHeader =
@@ -21,6 +21,8 @@ export interface VaultRoute {
   reason: string;
   channel: VaultRouteChannel;
   approvedAt?: number;
+  /** Approver id that signed a phone-approved route. */
+  approverId?: string;
   /** Explicit owner approval for loopback/private destinations (tests, local gateways). */
   allowPrivate?: boolean;
   /**
@@ -35,6 +37,10 @@ export type VaultRouteSummary = Omit<VaultRoute, "credentialHeaders">;
 
 /** A refused request recorded for the status screen and its approval command. */
 export interface VaultWaitingRoute {
+  /** Key identifying this waiting route for `requestRouteApproval`. */
+  waitingKey?: string;
+  /** Unexpired pending approval id already created for this waiting route, if any. */
+  pendingApprovalId?: string;
   providerId?: string;
   origin: string;
   method?: string;
@@ -60,6 +66,10 @@ export interface VaultStatus {
   waitingRoutes: VaultWaitingRoute[];
   recentChanges?: VaultCredentialChange[];
   changeCount?: number;
+  approverCount?: number;
+  approvalsGated?: boolean;
+  approversError?: string;
+  pendingApprovalCount?: number;
 }
 
 export interface VaultCredentialSummary {
@@ -84,6 +94,14 @@ export interface VaultBrokerStatus {
   recentChanges: VaultCredentialChange[];
   /** Every change since the broker started, including those no longer in recentChanges. */
   changeCount: number;
+  /** Number of enrolled phone approvers (0 when approvals are off or untrusted). */
+  approverCount: number;
+  /** True while approvers.json exists (active or untrusted fail-closed). */
+  approvalsGated: boolean;
+  /** Present when approvers.json exists but is untrusted or corrupt (fail closed). */
+  approversError?: string;
+  /** Number of unexpired pending approvals waiting in memory. */
+  pendingApprovalCount: number;
 }
 
 /** What the auth.json migration has done so far, as the broker keeps it. */
@@ -110,6 +128,8 @@ export type VaultSignInPrompt =
 export interface VaultSignInResult {
   providerId: string;
   type: Credential["type"];
+  /** Present when the vault is gated by phone approvals: credential waits for this approval id. */
+  pendingApproval?: string;
 }
 
 /** Control-socket request initiating an interactive sign-in inside the broker. */
@@ -136,8 +156,39 @@ export type VaultSignInClientFrame =
   | { type: "prompt_error"; id: string; error?: string }
   | { type: "cancel"; reason?: string };
 
+export interface VaultEnrollCandidateResult {
+  id: string;
+  label: string;
+  expiresAt: number;
+}
+
+export interface VaultWriteGateResult {
+  stored?: boolean;
+  deleted?: boolean;
+  pendingApproval?: string;
+}
+
+export interface VaultApproveResult {
+  approved: true;
+  id: string;
+  action: string;
+  providerId: string;
+}
+
+export interface VaultPendingCreationResult {
+  pendingApproval: string;
+  payloadB64: string;
+}
+
 export type VaultControlRequest =
   | { op: "health" }
+  | { op: "brokerKey" }
+  | { op: "enrollCandidate"; publicKeyX963: string; label: string }
+  | { op: "approvals" }
+  | { op: "requestRouteApproval"; waitingKey: string }
+  | { op: "sealedPut"; providerId: string; enc: string; ct: string }
+  | { op: "approve"; id: string; approverId: string; signature: string }
+  | { op: "removeRoute"; providerId?: string; origin?: string; pathPrefix?: string }
   | { op: "put"; providerId: string; credential: Credential }
   | { op: "delete"; providerId: string }
   | { op: "list" }

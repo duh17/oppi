@@ -10,6 +10,9 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
     static let unavailableIdentifier = "server.modelProviders.vault.unavailable"
     static let unavailableTitle = "Credential vault unavailable"
     static let rekeyIdentifier = "server.modelProviders.vault.rekey"
+    static let enrollIdentifier = "server.modelProviders.vault.enroll"
+    static let invalidatedIdentifier = "server.modelProviders.vault.invalidated"
+    static let approversErrorIdentifier = "server.modelProviders.vault.approversError"
     static let standardModeFooter = String(
         localized: "Credentials are in auth.json. To turn on the vault, run \"oppi vault enable\" on the server's Mac."
     )
@@ -51,12 +54,15 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
         let id: String
         let providerId: String
         let providerName: String
+        let origin: String
+        let pathPrefix: String
         let endpoint: String
         let methodsText: String?
         let metadataText: String
         let reason: String
         let channel: VaultRouteChannel
         let channelLabel: String
+        let canRemove: Bool
 
         var accessibilityIdentifier: String {
             "server.modelProviders.vault.route.\(id)"
@@ -65,12 +71,15 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
 
     struct WaitingRouteRow: Equatable, Hashable, Sendable {
         let id: String
+        let waitingKey: String?
+        let pendingApprovalId: String?
         let providerId: String?
         let providerName: String
         let endpoint: String
         let method: String?
         let metadataText: String
         let approvalCommand: String
+        let canRequestPhoneApproval: Bool
 
         var accessibilityIdentifier: String {
             "server.modelProviders.vault.waitingRoute.\(id)"
@@ -79,6 +88,30 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
         var commandAccessibilityIdentifier: String {
             "server.modelProviders.vault.waitingRoute.\(id).command"
         }
+    }
+
+    /// Pending approval row shown in the list view. List views tolerate unknown actions or
+    /// foreign broker ids so the list renders cleanly; tapping opens the detail sheet which
+    /// refuses to sign anything unrenderable or from a foreign broker.
+    struct PendingApprovalRow: Equatable, Hashable, Sendable {
+        let id: String
+        let payloadB64: String
+        let title: String
+        let subtitle: String
+        let tone: Tone
+        let badgeLabel: String
+
+        var accessibilityIdentifier: String {
+            "server.modelProviders.vault.approval.\(id)"
+        }
+    }
+
+    struct ApproverStatusRow: Equatable, Hashable, Sendable {
+        let title: String
+        let detail: String
+        let actionLabel: String
+        let tone: Tone
+        let isInvalidated: Bool
     }
 
     /// One credential change the broker reported, read-only. `id` is the change's number since
@@ -103,13 +136,17 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
     let modeTitle: String
     let sectionFooter: String?
     let unavailable: UnavailableNotice?
+    let approversError: UnavailableNotice?
+    let approverStatus: ApproverStatusRow?
     let rekey: RekeyNotice?
 
     /// True only when vault mode is active and the broker is reachable (green Mode value).
     var isHealthyVaultMode: Bool {
         mode == .vault && unavailable == nil
     }
+    let approvalsGated: Bool
     let providers: [ProviderRow]
+    let pendingApprovals: [PendingApprovalRow]
     let waitingRoutes: [WaitingRouteRow]
     let approvedRoutes: [ApprovedRouteRow]
     /// How many credential changes the broker saw since it started, and how many it still lists:
@@ -118,10 +155,17 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
     let changesSummary: String?
     let changes: [ChangeRow]
 
-    init(status: VaultStatus, providerNames: [String: String] = [:]) {
+    init(
+        status: VaultStatus,
+        providerNames: [String: String] = [:],
+        pendingApprovals rawApprovals: [VaultPendingApproval] = [],
+        approverHealth: VaultApproverKeyHealth = .notEnrolled,
+        localSealedDigests: Set<String> = []
+    ) {
         mode = status.mode
         modeTitle = Self.modeLabel(for: status.mode)
         sectionFooter = status.mode == .standard ? Self.standardModeFooter : nil
+        approvalsGated = status.approvalsGated == true
 
         if status.available {
             unavailable = nil
@@ -133,6 +177,26 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
                 nil
             }
             unavailable = UnavailableNotice(title: Self.unavailableTitle, detail: detail)
+        }
+
+        if let rawError = status.approversError?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawError.isEmpty {
+            approversError = UnavailableNotice(
+                title: String(localized: "Approvals blocked (approvers.json untrusted)"),
+                detail: rawError
+            )
+        } else {
+            approversError = nil
+        }
+
+        let isHealthy = status.mode == .vault && status.available
+        if isHealthy {
+            approverStatus = Self.makeApproverStatusRow(
+                health: approverHealth,
+                enrolledCount: status.approverCount ?? 0
+            )
+        } else {
+            approverStatus = nil
         }
 
         rekey = Self.rekeyNotice(for: status, providerNames: providerNames)
@@ -155,7 +219,30 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
             }
         }
 
+        let pinnedBrokerId: String? = switch approverHealth {
+        case .active(let record), .invalidated(let record, _): record.brokerKeyId
+        case .notEnrolled, .unsupportedPlatform: nil
+        }
+        var seenApprovals = Set<String>()
+        pendingApprovals = rawApprovals.compactMap { item in
+            guard seenApprovals.insert(item.id).inserted else { return nil }
+            return Self.makePendingApprovalRow(
+                item: item,
+                pinnedBrokerId: pinnedBrokerId,
+                approverHealth: approverHealth,
+                localSealedDigests: localSealedDigests
+            )
+        }
+
         var seenWaiting = Set<String>()
+        let deviceCanApprove: Bool = switch approverHealth {
+        case .active: true
+        case .notEnrolled, .invalidated, .unsupportedPlatform: false
+        }
+        let phoneApprovalsEnabled = status.approvalsGated == true
+            && status.approversError == nil
+            && VaultApproverKeyStore.isPlatformSupported
+            && deviceCanApprove
         waitingRoutes = status.waitingRoutes.compactMap { entry in
             let id = Self.waitingRouteId(for: entry)
             guard seenWaiting.insert(id).inserted else { return nil }
@@ -164,15 +251,20 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
             } ?? "Unknown provider"
             let trimmedMethod = entry.method?.trimmingCharacters(in: .whitespacesAndNewlines)
             let method = trimmedMethod?.isEmpty == false ? trimmedMethod : nil
+            let trimmedPendingId = entry.pendingApprovalId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pendingApprovalId = trimmedPendingId?.isEmpty == false ? trimmedPendingId : nil
             let metadata = [providerName, method].compactMap(\.self).joined(separator: " · ")
             return WaitingRouteRow(
                 id: id,
+                waitingKey: entry.waitingKey,
+                pendingApprovalId: pendingApprovalId,
                 providerId: entry.providerId,
                 providerName: providerName,
                 endpoint: Self.formattedEndpoint(origin: entry.origin, path: entry.path ?? "/"),
                 method: method,
                 metadataText: metadata,
-                approvalCommand: entry.approvalCommand
+                approvalCommand: entry.approvalCommand,
+                canRequestPhoneApproval: phoneApprovalsEnabled && (entry.waitingKey != nil || pendingApprovalId != nil)
             )
         }
 
@@ -191,12 +283,15 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
                 id: id,
                 providerId: entry.providerId,
                 providerName: providerName,
+                origin: entry.origin,
+                pathPrefix: entry.pathPrefix,
                 endpoint: Self.formattedEndpoint(origin: entry.origin, path: entry.pathPrefix),
                 methodsText: methodsText,
                 metadataText: metadata,
                 reason: entry.reason.trimmingCharacters(in: .whitespacesAndNewlines),
                 channel: entry.channel,
-                channelLabel: channelLabel
+                channelLabel: channelLabel,
+                canRemove: entry.channel == .phone
             )
         }
 
@@ -260,8 +355,138 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
         providers.first { $0.providerId == providerId }
     }
 
+    func pendingApprovalRow(for id: String) -> PendingApprovalRow? {
+        pendingApprovals.first { $0.id == id }
+    }
+
     func waitingRouteRow(for id: String) -> WaitingRouteRow? {
         waitingRoutes.first { $0.id == id }
+    }
+
+    private static func makeApproverStatusRow(
+        health: VaultApproverKeyHealth,
+        enrolledCount: Int
+    ) -> ApproverStatusRow? {
+        switch health {
+        case .unsupportedPlatform:
+            // Enrollment is hidden on Catalyst.
+            return nil
+        case .notEnrolled:
+            let detail = enrolledCount > 0
+                ? String(localized: "\(enrolledCount) approver enrolled on Mac. Enroll this device to approve with Face ID.")
+                : String(localized: "Use Face ID on this device to approve vault changes and seal API keys.")
+            return ApproverStatusRow(
+                title: String(localized: "Use this device to approve"),
+                detail: detail,
+                actionLabel: String(localized: "Enroll"),
+                tone: .accent,
+                isInvalidated: false
+            )
+        case .active(let record):
+            let shortId = String(record.approverId.prefix(8))
+            let detail = enrolledCount > 0
+                ? String(localized: "Approver \(shortId)… active (\(enrolledCount) enrolled on Mac).")
+                : String(localized: "Confirmed approver \(shortId)… is pinned on this device, but the server reports no enrolled approvers.")
+            return ApproverStatusRow(
+                title: String(localized: "Phone approver"),
+                detail: detail,
+                actionLabel: String(localized: "Re-enroll"),
+                tone: enrolledCount > 0 ? .green : .orange,
+                isInvalidated: false
+            )
+        case .invalidated:
+            return ApproverStatusRow(
+                title: String(localized: "Face ID changed"),
+                detail: String(localized: "This device's approver key no longer works. Re-enroll to approve again."),
+                actionLabel: String(localized: "Re-enroll"),
+                tone: .red,
+                isInvalidated: true
+            )
+        }
+    }
+
+    private static func makePendingApprovalRow(
+        item: VaultPendingApproval,
+        pinnedBrokerId: String?,
+        approverHealth: VaultApproverKeyHealth,
+        localSealedDigests: Set<String>
+    ) -> PendingApprovalRow {
+        guard let payload = VaultApprovalCrypto.decodePayloadForList(payloadB64: item.payloadB64) else {
+            return PendingApprovalRow(
+                id: item.id,
+                payloadB64: item.payloadB64,
+                title: String(localized: "Unreadable approval request"),
+                subtitle: String(localized: "Cannot be signed"),
+                tone: .red,
+                badgeLabel: String(localized: "Blocked")
+            )
+        }
+        let title = VaultApprovalCrypto.escapeForDisplay(payload.display.title)
+        if let pinnedBrokerId, payload.broker != pinnedBrokerId {
+            return PendingApprovalRow(
+                id: item.id,
+                payloadB64: item.payloadB64,
+                title: title.isEmpty ? String(localized: "Foreign broker request") : title,
+                subtitle: String(localized: "Broker key mismatch — cannot be signed"),
+                tone: .red,
+                badgeLabel: String(localized: "Blocked")
+            )
+        }
+        if !payload.action.isRenderableForSigning {
+            return PendingApprovalRow(
+                id: item.id,
+                payloadB64: item.payloadB64,
+                title: title.isEmpty ? String(localized: "Unsupported action") : title,
+                subtitle: String(localized: "Action \"\(VaultApprovalCrypto.escapeForDisplay(payload.action.rawValue))\" cannot be signed"),
+                tone: .orange,
+                badgeLabel: String(localized: "Unsupported")
+            )
+        }
+        if payload.action == .sealedPut {
+            guard let digest = payload.sealedDigest, localSealedDigests.contains(digest) else {
+                return PendingApprovalRow(
+                    id: item.id,
+                    payloadB64: item.payloadB64,
+                    title: title.isEmpty ? String(localized: "Sealed API key") : title,
+                    subtitle: String(localized: "Not sealed by this device — cannot be signed"),
+                    tone: .red,
+                    badgeLabel: String(localized: "Blocked")
+                )
+            }
+        }
+        if case .invalidated = approverHealth {
+            return PendingApprovalRow(
+                id: item.id,
+                payloadB64: item.payloadB64,
+                title: title.isEmpty ? String(localized: "Approval request") : title,
+                subtitle: String(localized: "Re-enroll to approve"),
+                tone: .red,
+                badgeLabel: String(localized: "Blocked")
+            )
+        }
+        if let firstWarning = payload.display.rows.first(where: { $0.warn == true }) {
+            let warningLabel = VaultApprovalCrypto.escapeForDisplay(firstWarning.label)
+            let warningValue = VaultApprovalCrypto.escapeForDisplay(firstWarning.value)
+            return PendingApprovalRow(
+                id: item.id,
+                payloadB64: item.payloadB64,
+                title: title,
+                subtitle: "\u{26A0}\u{FE0E} \(warningLabel): \(warningValue)",
+                tone: .orange,
+                badgeLabel: String(localized: "Warning")
+            )
+        }
+        let preview = payload.display.rows.prefix(2)
+            .map { "\(VaultApprovalCrypto.escapeForDisplay($0.label)): \(VaultApprovalCrypto.escapeForDisplay($0.value))" }
+            .joined(separator: " · ")
+        return PendingApprovalRow(
+            id: item.id,
+            payloadB64: item.payloadB64,
+            title: title,
+            subtitle: preview,
+            tone: .accent,
+            badgeLabel: String(localized: "Review")
+        )
     }
 
     func approvedRouteRow(for id: String) -> ApprovedRouteRow? {
@@ -301,6 +526,7 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
         case .builtIn: "Built-in"
         case .adminCLI: "Admin CLI"
         case .copilotToken: "Copilot token"
+        case .phone: "Phone"
         case .unknown(let raw): Self.unknownLabel(raw)
         }
     }
@@ -336,11 +562,15 @@ struct VaultStatusSectionModel: Equatable, Hashable, Sendable {
             route.origin,
             route.pathPrefix,
             route.methods.sorted().joined(separator: ","),
+            route.channel.rawValue,
         ].joined(separator: "|")
     }
 
     private static func waitingRouteId(for route: VaultWaitingRouteStatus) -> String {
-        [
+        if let key = route.waitingKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            return key
+        }
+        return [
             route.providerId ?? "",
             route.origin,
             route.method ?? "",
@@ -551,18 +781,158 @@ enum ModelProviderVaultRowViews {
         }
     }
 
+    static func configureApproversErrorRow(
+        _ cell: SidebarListCell,
+        notice: VaultStatusSectionModel.UnavailableNotice,
+        palette: ThemePalette
+    ) {
+        ListScreen.staticRow(cell, identifier: VaultStatusSectionModel.approversErrorIdentifier)
+        cell.isAccessibilityElement = true
+        cell.accessibilityLabel = notice.title
+        cell.accessibilityValue = notice.detail
+
+        cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
+            var views: [UIView] = [
+                ControlRowViews.symbolLabel(
+                    notice.title,
+                    systemImage: "exclamationmark.shield.fill",
+                    style: .subheadline,
+                    weight: .semibold,
+                    color: palette.ui.red
+                ),
+            ]
+            if let detail = notice.detail {
+                views.append(
+                    ControlRowViews.label(
+                        detail,
+                        style: .footnote,
+                        color: palette.ui.comment
+                    )
+                )
+            }
+            return ControlRowViews.stack(views, spacing: 4)
+        }
+    }
+
+    static func configureApproverStatusRow(
+        _ cell: SidebarListCell,
+        row: VaultStatusSectionModel.ApproverStatusRow,
+        palette: ThemePalette,
+        onTap: @escaping () -> Void
+    ) {
+        let identifier = row.isInvalidated
+            ? VaultStatusSectionModel.invalidatedIdentifier
+            : VaultStatusSectionModel.enrollIdentifier
+        ListScreen.buttonRow(
+            cell,
+            identifier: identifier,
+            label: row.title,
+            value: row.detail,
+            action: onTap
+        )
+        cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
+            let iconName = row.isInvalidated ? "exclamationmark.triangle.fill" : "faceid"
+            let titleLabel = ControlRowViews.symbolLabel(
+                row.title,
+                systemImage: iconName,
+                style: .body,
+                weight: row.isInvalidated ? .semibold : .regular,
+                color: row.isInvalidated ? palette.ui.red : palette.ui.fg
+            )
+            titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let actionLabel = ControlRowViews.label(
+                row.actionLabel,
+                style: .subheadline,
+                color: row.isInvalidated ? palette.ui.red : palette.ui.blue,
+                lines: 1
+            )
+            actionLabel.setContentHuggingPriority(.required, for: .horizontal)
+            actionLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let top = ControlRowViews.stack(
+                [titleLabel, actionLabel],
+                axis: .horizontal,
+                spacing: 8,
+                alignment: .center
+            )
+            let detailLabel = ControlRowViews.label(
+                row.detail,
+                style: .caption1,
+                color: palette.ui.comment
+            )
+            return ControlRowViews.stack([top, detailLabel], spacing: 4)
+        }
+    }
+
+    static func configurePendingApprovalRow(
+        _ cell: SidebarListCell,
+        row: VaultStatusSectionModel.PendingApprovalRow,
+        palette: ThemePalette,
+        onTap: @escaping () -> Void
+    ) {
+        ListScreen.buttonRow(
+            cell,
+            identifier: row.accessibilityIdentifier,
+            label: row.title,
+            value: row.subtitle,
+            action: onTap
+        )
+        cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
+            let titleLabel = ControlRowViews.label(row.title, style: .body, color: palette.ui.fg)
+            titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+            titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let pill = ControlStatusPill()
+            pill.apply(
+                text: row.badgeLabel,
+                tone: row.tone.color(palette),
+                emphasis: row.tone.pillEmphasis,
+                palette: palette
+            )
+            pill.setContentHuggingPriority(.required, for: .horizontal)
+            pill.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let header = ControlRowViews.stack(
+                [titleLabel, pill, ControlRowViews.spacer()],
+                axis: .horizontal,
+                spacing: 8,
+                alignment: .center
+            )
+            var views: [UIView] = [header]
+            if !row.subtitle.isEmpty {
+                views.append(
+                    ControlRowViews.label(row.subtitle, style: .caption1, color: palette.ui.comment)
+                )
+            }
+            return ControlRowViews.stack(views, spacing: 4)
+        }
+    }
+
     static func configureApprovedRouteRow(
         _ cell: SidebarListCell,
         row: VaultStatusSectionModel.ApprovedRouteRow,
-        palette: ThemePalette
+        palette: ThemePalette,
+        onRemove: (() -> Void)? = nil
     ) {
-        ListScreen.staticRow(cell, identifier: row.accessibilityIdentifier)
-        cell.isAccessibilityElement = true
-        cell.accessibilityLabel = row.endpoint
-        cell.accessibilityValue = [
-            row.metadataText,
-            row.reason.isEmpty ? nil : row.reason,
-        ].compactMap(\.self).joined(separator: ", ")
+        if row.canRemove, let onRemove {
+            ListScreen.buttonRow(
+                cell,
+                identifier: row.accessibilityIdentifier,
+                label: row.endpoint,
+                value: [row.metadataText, row.reason.isEmpty ? nil : row.reason, "Remove"].compactMap(\.self).joined(separator: ", "),
+                action: onRemove
+            )
+        } else {
+            ListScreen.staticRow(cell, identifier: row.accessibilityIdentifier)
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = row.endpoint
+            cell.accessibilityValue = [
+                row.metadataText,
+                row.reason.isEmpty ? nil : row.reason,
+            ].compactMap(\.self).joined(separator: ", ")
+        }
 
         cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
             let endpointLabel = ControlRowViews.label(
@@ -571,9 +941,30 @@ enum ModelProviderVaultRowViews {
                 color: palette.ui.fg
             )
             endpointLabel.font = UIFont.scaledMonospaced(.footnote)
+            endpointLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let topView: UIView
+            if row.canRemove {
+                let removeLabel = ControlRowViews.label(
+                    String(localized: "Remove"),
+                    style: .footnote,
+                    color: palette.ui.red,
+                    lines: 1
+                )
+                removeLabel.setContentHuggingPriority(.required, for: .horizontal)
+                removeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+                topView = ControlRowViews.stack(
+                    [endpointLabel, ControlRowViews.spacer(), removeLabel],
+                    axis: .horizontal,
+                    spacing: 8,
+                    alignment: .firstBaseline
+                )
+            } else {
+                topView = endpointLabel
+            }
 
             var views: [UIView] = [
-                endpointLabel,
+                topView,
                 ControlRowViews.label(
                     row.metadataText,
                     style: .caption1,
@@ -596,10 +987,21 @@ enum ModelProviderVaultRowViews {
     static func configureWaitingRouteRow(
         _ cell: SidebarListCell,
         row: VaultStatusSectionModel.WaitingRouteRow,
-        palette: ThemePalette
+        palette: ThemePalette,
+        onRequestPhoneApproval: (() -> Void)? = nil
     ) {
-        // Keep the cell non-element so the selectable command text view stays interactive.
-        ListScreen.staticRow(cell, identifier: row.accessibilityIdentifier)
+        if row.canRequestPhoneApproval, let onRequestPhoneApproval {
+            ListScreen.buttonRow(
+                cell,
+                identifier: row.accessibilityIdentifier,
+                label: row.endpoint,
+                value: "\(row.metadataText), Review on phone",
+                action: onRequestPhoneApproval
+            )
+        } else {
+            // Keep the cell non-element so the selectable command text view stays interactive.
+            ListScreen.staticRow(cell, identifier: row.accessibilityIdentifier)
+        }
 
         cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
             let endpointLabel = ControlRowViews.label(
@@ -613,8 +1015,10 @@ enum ModelProviderVaultRowViews {
 
             let pill = ControlStatusPill()
             pill.apply(
-                text: String(localized: "Waiting"),
-                tone: palette.ui.orange,
+                text: row.canRequestPhoneApproval
+                    ? String(localized: "Review")
+                    : String(localized: "Waiting"),
+                tone: row.canRequestPhoneApproval ? palette.ui.blue : palette.ui.orange,
                 emphasis: .tinted,
                 palette: palette
             )
@@ -633,6 +1037,16 @@ enum ModelProviderVaultRowViews {
                 style: .caption1,
                 color: palette.ui.comment
             )
+
+            if row.canRequestPhoneApproval {
+                let hint = ControlRowViews.label(
+                    String(localized: "Tap to review"),
+                    style: .caption1,
+                    color: palette.ui.blue
+                )
+                let stack = ControlRowViews.stack([header, metadataLabel, hint], spacing: 4)
+                return stack
+            }
 
             let commandView = ControlRowViews.selectableText(
                 row.approvalCommand,

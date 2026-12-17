@@ -12,6 +12,9 @@ struct VaultStatusTests {
             let standard: VaultStatus
             let vault: VaultStatus
             let unavailable: VaultStatus
+            let brokerKey: VaultBrokerKeyResponse
+            let approvals: VaultApprovalsResponse
+            let approvalPayload: VaultApprovalPayload
         }
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("vault-status.json"))
 
@@ -24,11 +27,22 @@ struct VaultStatusTests {
         #expect(vault.rekeyRecommended == true)
         #expect(vault.migratedProviders == ["anthropic", "openai-codex"])
         #expect(Set(vault.providers.map(\.state)) == [.protected, .notProtected, .managedElsewhere, .waitingForApproval])
-        #expect(Set(vault.routes.map(\.channel)) == [.builtIn, .adminCLI, .copilotToken])
+        #expect(Set(vault.routes.map(\.channel)) == [.builtIn, .adminCLI, .copilotToken, .phone])
+        #expect(vault.approverCount == 1)
+        #expect(vault.approvalsGated == true)
+        #expect(vault.pendingApprovalCount == 1)
+        let phoneRoute = try #require(vault.routes.first { $0.channel == .phone })
+        #expect(phoneRoute.approverId == "0123456789abcdef0123456789abcdef")
         let waiting = try #require(vault.waitingRoutes.first)
+        #expect(waiting.waitingKey == "0123456789abcdef01234567")
+        #expect(waiting.pendingApprovalId == "a1b2c3d4e5f60718293a4b5c6d7e8f90")
         #expect(waiting.approvalCommand.hasPrefix(
             "/usr/bin/sudo '/Library/Application Support/OppiVault/bin/oppi-vault-admin' route add"
         ))
+        #expect(fixture.brokerKey.brokerKeyId == "fedcba9876543210fedcba9876543210")
+        #expect(fixture.approvals.approvals.count == 1)
+        #expect(fixture.approvalPayload.action == .routeAdd)
+        #expect(fixture.approvalPayload.display.rows.contains { $0.warn == true })
         #expect(VaultStatusSectionModel(status: vault).rekey != nil)
         // Stored in the vault, yet auth.json still holds a plain-text copy: reported not_protected.
         let openai = try #require(VaultStatusSectionModel(status: vault).providerRow(for: "openai-codex"))

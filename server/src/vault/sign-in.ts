@@ -20,7 +20,6 @@ import {
 import { secretFieldValues } from "./placeholders.js";
 import { isPrivateAddress } from "./proxy.js";
 import { validateRouteOrigin } from "./routes.js";
-import type { VaultStore } from "./store.js";
 import type {
   VaultControlErrorCode,
   VaultSignInClientFrame,
@@ -68,8 +67,11 @@ export interface RunBrokerSignInInput {
   request: VaultSignInRequest;
   callerUid: number;
   providersById: ReadonlyMap<string, Provider>;
-  store: VaultStore;
-  syncCa: () => void;
+  /** Single broker write gate: commits immediately when ungated or queues a pending approval. */
+  commitCredential: (
+    providerId: string,
+    credential: Credential,
+  ) => Promise<{ pendingApproval?: string }>;
   activeSignIns: Map<string, ActiveBrokerSignIn>;
   testProviderLogin?: BrokerTestProviderLogin;
   testDnsLookup?: BrokerTestDnsLookup;
@@ -583,7 +585,7 @@ function validateSignInRequest(
  * resulting credential in the broker store, and returns only `{ providerId, type }`.
  */
 export async function runBrokerSignIn(input: RunBrokerSignInInput): Promise<void> {
-  const { socket, request, callerUid, providersById, store, syncCa, activeSignIns } = input;
+  const { socket, request, callerUid, providersById, commitCredential, activeSignIns } = input;
 
   let validated: ReturnType<typeof validateSignInRequest>;
   try {
@@ -861,16 +863,19 @@ export async function runBrokerSignIn(input: RunBrokerSignInInput): Promise<void
       throw new Error(timedOut ? "Sign-in timed out" : cancelReason);
     }
 
-    await store.put(providerId, credential);
-    syncCa();
+    const commit = await commitCredential(providerId, credential);
 
-    const result: VaultSignInResult = { providerId, type: credential.type };
-    settled = true;
-    log.info("vault.credential_changed", {
+    const result: VaultSignInResult = {
       providerId,
-      action: "sign_in",
+      type: credential.type,
+      ...(commit.pendingApproval ? { pendingApproval: commit.pendingApproval } : {}),
+    };
+    settled = true;
+    log.info("vault.sign_in_finished", {
+      providerId,
       method,
       callerUid,
+      pendingApproval: commit.pendingApproval !== undefined,
     });
     terminalFrame = { ok: true, result };
   } catch (error) {

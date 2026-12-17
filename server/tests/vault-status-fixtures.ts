@@ -1,6 +1,11 @@
 import resolvePath from "node:path";
 
-import type { VaultStatus } from "../src/types/vault.js";
+import type {
+  VaultApprovalPayload,
+  VaultApprovalsResponse,
+  VaultBrokerKeyResponse,
+  VaultStatus,
+} from "../src/types/vault.js";
 import { approvalCommandFor } from "../src/vault/routes.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
@@ -81,9 +86,21 @@ function vaultStatus(): VaultStatus {
         reason: "GitHub Copilot endpoint derived from the token's proxy-ep",
         channel: "copilot-token",
       },
+      {
+        providerId: "anthropic",
+        origin: "https://gateway.example.com",
+        pathPrefix: "/v1/messages",
+        methods: ["POST"],
+        reason: "Approved on phone for anthropic",
+        channel: "phone",
+        approverId: "0123456789abcdef0123456789abcdef",
+        approvedAt: 1794384400000,
+      },
     ],
     waitingRoutes: [
       {
+        waitingKey: "0123456789abcdef01234567",
+        pendingApprovalId: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
         providerId: waiting.providerId,
         origin: waiting.origin,
         method: waiting.method,
@@ -96,6 +113,33 @@ function vaultStatus(): VaultStatus {
       { type: "put", providerId: "anthropic", at: 1794384300000 },
     ],
     changeCount: 2,
+    approverCount: 1,
+    approvalsGated: true,
+    pendingApprovalCount: 1,
+  };
+}
+
+function sampleApprovalPayload(): VaultApprovalPayload {
+  return {
+    v: 1,
+    type: "oppi-vault-approval",
+    broker: "fedcba9876543210fedcba9876543210",
+    id: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    issuedAt: 1794384400000,
+    expiresAt: 1794385000000,
+    action: "route_add",
+    display: {
+      title: "Approve provider route",
+      rows: [
+        { label: "Provider", value: "mistral" },
+        { label: "Origin", value: "https://mistral-gateway.example.com" },
+        { label: "Host warning", value: "Not a built-in host for this provider", warn: true },
+        { label: "Path", value: "/v1/chat/completions" },
+        { label: "Methods", value: "POST" },
+        { label: "Credential header", value: "authorization" },
+        { label: "Private network", value: "Disallowed (sudo only)" },
+      ],
+    },
   };
 }
 
@@ -121,12 +165,24 @@ export function serializeVaultStatusFixture(): string {
     routes: [],
     waitingRoutes: [],
   };
+  const approvalPayload = sampleApprovalPayload();
+  const payloadB64 = Buffer.from(JSON.stringify(approvalPayload), "utf8").toString("base64");
+  const approvals: VaultApprovalsResponse = {
+    approvals: [{ id: approvalPayload.id, payloadB64 }],
+  };
+  const brokerKey: VaultBrokerKeyResponse = {
+    brokerKeyId: "fedcba9876543210fedcba9876543210",
+    publicKeyB64: Buffer.alloc(1216, 0x42).toString("base64"),
+  };
   return `${JSON.stringify(
     {
       _meta: { description: VAULT_STATUS_FIXTURE_DESCRIPTION, source: "server/src/types/vault.ts" },
       standard,
       vault: vaultStatus(),
       unavailable,
+      brokerKey,
+      approvals,
+      approvalPayload,
     },
     null,
     2,

@@ -175,6 +175,8 @@ import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/run
 import { installVaultGateway } from "./vault/gateway.js";
 import { migrateAuthJsonToVault } from "./vault/migration.js";
 import { readVaultStatus } from "./vault/status.js";
+import { VaultUnavailableError } from "./vault/errors.js";
+import type { VaultRouteRelay } from "./routes/types.js";
 import type { VaultStatus } from "./types/vault.js";
 import { McpService } from "./mcp-service.js";
 import { buildAgentMigrationCatalogs } from "./agent-migration-catalogs.js";
@@ -835,6 +837,42 @@ export class Server {
     });
   }
 
+  private createVaultRelay(): VaultRouteRelay | undefined {
+    const runtime = this.vaultRuntime;
+    if (!runtime) return undefined;
+    const client = (): typeof runtime.client => {
+      if (runtime.configError) throw new VaultUnavailableError(runtime.configError);
+      return runtime.client;
+    };
+    return {
+      brokerKey: () => client().brokerKey(),
+      enrollCandidate: (input) => client().enrollCandidate(input.publicKeyX963, input.label),
+      approvals: () => client().approvals(),
+      requestRouteApproval: (input) => client().requestRouteApproval(input.waitingKey),
+      sealedPut: (input) => client().sealedPut(input),
+      approve: async (input) => {
+        const result = await client().approve(input);
+        if (result.action !== "route_add") {
+          try {
+            await this.modelRuntime?.refresh?.({
+              providers: [result.providerId],
+              allowNetwork: false,
+            });
+          } catch {
+            /* best-effort local state sync after approval */
+          }
+          try {
+            await this.refreshModelCatalog();
+          } catch {
+            /* best-effort model catalog refresh */
+          }
+        }
+        return result;
+      },
+      removeRoute: (input) => client().removeRoute(input),
+    };
+  }
+
   private async migrateVaultCredentials(agentDir: string): Promise<void> {
     const vault = this.vaultRuntime;
     if (!vault) return;
@@ -1109,6 +1147,7 @@ export class Server {
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
       vaultStatus: () => this.vaultStatus(),
+      ...(this.vaultRuntime ? { vaultRelay: this.createVaultRelay() } : {}),
       mcp: this.mcp,
       // Routes show a session startup has not restored yet as `starting`.
       ensureSessionContextWindow: (session) =>

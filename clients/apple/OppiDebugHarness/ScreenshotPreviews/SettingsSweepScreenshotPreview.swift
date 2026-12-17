@@ -393,7 +393,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
             // the Router and Metrics previews build theirs.
-            coordinator.activatePreviewServer(server, apiClient: client)
+            let activated = coordinator.activatePreviewServer(server, apiClient: client)
+            if VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage {
+                // No event stream runs in the preview; a fresh catalog sync reads as online.
+                activated.workspaceStore.markSyncSucceeded()
+            }
         } else {
             // A page on the preview connection reads the host facilities from it.
             if let host = ConnectionCoordinator.previewHostCapability() {
@@ -530,10 +534,16 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 },
                 content: { stack { ServerExtensionsViewController(root: root) } }
             )
-        case "model-providers", "model-providers-failed",
-             VaultStatusPreviewFixture.standardPage, VaultStatusPreviewFixture.vaultPage, VaultStatusPreviewFixture.unavailablePage:
-            // The status request answers 404 (`-failed`) or 500 (`-vault-unavailable`).
+        case "model-providers", "model-providers-failed":
+            // The status request answers 404 (`-failed`).
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
+        case let vaultPage where VaultStatusPreviewFixture.covers(vaultPage):
+            return VaultStatusPreviewFixture.makeController(
+                page: vaultPage,
+                root: root,
+                server: server,
+                client: client
+            )
         case "server-settings", "server-settings-warnings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
             return stack { ServerSettingsViewController(server: server, root: root) }
         case "wireguard-root":
@@ -1210,6 +1220,13 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         if let vaultStatus = VaultStatusPreviewFixture.status(for: page) {
             SettingsSweepFixtureURLProtocol.routes["/vault/status"] = json(vaultStatus)
+        }
+        if let vaultApprovals = VaultStatusPreviewFixture.approvalsResponse(for: page) {
+            SettingsSweepFixtureURLProtocol.routes["/vault/approvals"] = json(vaultApprovals)
+        }
+        if VaultStatusPreviewFixture.returnsNoApproverOnSealedPut(page: page) {
+            SettingsSweepFixtureURLProtocol.routes["POST /vault/sealed-put"] = Data(#"{"error":"No vault approver is enrolled"}"#.utf8)
+            SettingsSweepFixtureURLProtocol.routeStatusCodes["POST /vault/sealed-put"] = 409
         }
         if VaultStatusPreviewFixture.failsProviderAuthStatus(page: page) {
             SettingsSweepFixtureURLProtocol.routes["/provider-auth/status"] = Data(#"{"error":"Credential vault unavailable"}"#.utf8)

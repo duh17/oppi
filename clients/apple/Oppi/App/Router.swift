@@ -374,28 +374,45 @@ enum Router {
     /// controller's root, where `dismiss()` does nothing. The root of a side
     /// pane's stack closes its pane (`ShellNavigationController.closeRoot`).
     /// A shell stack's root is a place, which has nothing to close to.
-    static func finish(_ screen: UIViewController) {
-        if pop(screen) { return }
+    static func finish(_ screen: UIViewController, completion: (() -> Void)? = nil) {
+        if pop(screen) {
+            if let completion {
+                if let transition = screen.navigationController?.transitionCoordinator {
+                    transition.animate(alongsideTransition: nil) { _ in completion() }
+                } else {
+                    completion()
+                }
+            }
+            return
+        }
         let container = screen.navigationController ?? screen
         if container.presentingViewController != nil {
-            dismiss(container)
+            dismiss(container, completion: completion)
             return
         }
         guard let stack = screen.navigationController as? ShellNavigationController else {
             assertionFailure("Router.finish on \(type(of: screen)), which is neither pushed nor presented")
+            completion?()
             return
         }
         stack.closeRoot()
+        completion?()
     }
 
     /// Dismisses the presented `container` and everything above it, ending
     /// an active search first (see `endSearch(in:then:)`).
-    static func dismiss(_ container: UIViewController) {
+    static func dismiss(_ container: UIViewController, completion: (() -> Void)? = nil) {
         // A pane's sheet still waiting its turn leaves the line instead.
-        if PaneSheetArbiter.cancel(container) { return }
-        guard let presenting = container.presentingViewController else { return }
+        if PaneSheetArbiter.cancel(container) {
+            completion?()
+            return
+        }
+        guard let presenting = container.presentingViewController else {
+            completion?()
+            return
+        }
         endSearch(in: container) {
-            presenting.dismiss(animated: true)
+            presenting.dismiss(animated: true, completion: completion)
         }
     }
 

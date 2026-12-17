@@ -70,6 +70,10 @@ enum PlatformCapabilities {
     /// (`~/.config/oppi/run/oppi.sock`). Mac Catalyst only; iOS stays HTTPS/WSS.
     static let localUnixSocketPairing = isMacCatalyst
 
+    /// Vault phone approver enrollment and Face ID signing. iOS and iPadOS only: a Mac Catalyst
+    /// build on the server Mac is directly reachable by local signing identities.
+    static let vaultPhoneApprover = !isMacCatalyst
+
     /// The smallest window: the sidebar's minimum (320 pt, `WorkspaceShellController`)
     /// beside one chat pane at its minimum (375 pt, `PaneMinimumSize.chat`); a
     /// companion beside it needs a wider window, else it opens over the chat

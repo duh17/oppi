@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 import UIKit
 @testable import Oppi
@@ -772,6 +774,962 @@ struct ModelProvidersPageTests {
         })
     }
 
+    @Test("confirmed approver always seals even when server reports approvalsGated false and presents approval detail after editor dismissal")
+    func confirmedApproverAlwaysSealsAndPresentsApprovalAfterDismissal() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerPrivate = try XWingMLKEM768X25519.PrivateKey(
+            seedRepresentation: Data(repeating: 0x31, count: 32),
+            publicKey: nil
+        )
+        let brokerPub = brokerPrivate.publicKey.rawRepresentation
+        let brokerKeyId = try VaultApprovalCrypto.brokerKeyId(forPublicKey: brokerPub)
+
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let confirmedRecord = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: brokerPub.base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(confirmedRecord)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+
+        // Compromised server lies and reports approvalsGated: false (and mode: .standard).
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: false)],
+            vaultStatus: VaultStatus(
+                mode: .standard,
+                available: true,
+                error: nil,
+                providers: [],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 0,
+                approvalsGated: false
+            )
+        )
+        answers.sealedPutHandler = { providerId, encB64, ctB64 in
+            let enc = try #require(Data(base64Encoded: encB64))
+            let ct = try #require(Data(base64Encoded: ctB64))
+            var hasher = SHA256()
+            hasher.update(data: enc)
+            hasher.update(data: ct)
+            let digest = Data(hasher.finalize()).map { String(format: "%02x", $0) }.joined()
+            let payloadData = try JSONSerialization.data(withJSONObject: [
+                "v": 1,
+                "type": "oppi-vault-approval",
+                "broker": brokerKeyId,
+                "id": "pending-sealed-1",
+                "issuedAt": 1_800_000_000_000.0,
+                "expiresAt": 1_800_000_600_000.0,
+                "action": "sealed_put",
+                "sealedDigest": digest,
+                "display": [
+                    "title": "Store sealed API key",
+                    "rows": [["label": "Provider", "value": providerId]],
+                ],
+            ])
+            return .pending(id: "pending-sealed-1", payloadB64: payloadData.base64EncodedString())
+        }
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
+        })
+
+        let connectButton = try #require(
+            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
+        )
+        connectButton.sendActions(for: .primaryActionTriggered)
+
+        var presentedEditor: ProviderAPIKeyViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+            return presentedEditor != nil
+        })
+        let editor = try #require(presentedEditor)
+
+        var field: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.view.layoutIfNeeded()
+            field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+            return field != nil
+        })
+        let textField = try #require(field)
+        textField.text = "sk-ant-api03-SEALEDTEST1234567890"
+        textField.sendActions(for: .editingChanged)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+
+        let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+        try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+        // Editor must finish dismissing, and THEN VaultApprovalDetailViewController must be presented
+        // (never dropped mid-dismissal), with zero plaintext API key requests.
+        var approvalDetail: VaultApprovalDetailViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            approvalDetail = nav?.topViewController as? VaultApprovalDetailViewController
+            return approvalDetail != nil
+        }, "VaultApprovalDetailViewController must appear after API key editor finishes dismissing")
+        #expect(answers.sealedPutRequests == 1)
+        #expect(answers.plaintextAPIKeyRequests == 0)
+
+        let detail = try #require(approvalDetail)
+        detail.loadViewIfNeeded()
+        #expect(detail.sections().contains { $0.id == .action && $0.items.contains(.approve) })
+    }
+
+    @Test("unconfirmed broker key in pending enrollment slot is never used to seal API keys")
+    func unconfirmedBrokerKeyIsNeverUsedToSeal() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let attackerBrokerPrivate = try XWingMLKEM768X25519.PrivateKey(
+            seedRepresentation: Data(repeating: 0x88, count: 32),
+            publicKey: nil
+        )
+        let attackerPub = attackerBrokerPrivate.publicKey.rawRepresentation
+        let attackerBrokerId = try VaultApprovalCrypto.brokerKeyId(forPublicKey: attackerPub)
+
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let unconfirmed = VaultEnrollmentCandidate(
+            record: VaultApproverRecord(
+                brokerKeyId: attackerBrokerId,
+                brokerPublicKeyB64: attackerPub.base64EncodedString(),
+                approverId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+                sealedPrivateKeyData: Data([0x02]),
+                biometryDomainState: Data([1, 2, 3]),
+                label: "Owner iPhone",
+                createdAt: Date(),
+                invalidated: false
+            ),
+            enrollmentCode: "AAAA-BBBB-CCCC-DDDD",
+            adminCommand: VaultApprovalCrypto.enrollmentAdminCommand(code: "AAAA-BBBB-CCCC-DDDD")
+        )
+        try keyStore.savePendingEnrollmentCandidate(unconfirmed, forServerId: serverId)
+
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: false)],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: true,
+                error: nil,
+                providers: [],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 1,
+                approvalsGated: true
+            )
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
+        })
+
+        let connectButton = try #require(
+            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
+        )
+        connectButton.sendActions(for: .primaryActionTriggered)
+
+        var presentedEditor: ProviderAPIKeyViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+            return presentedEditor != nil
+        })
+        let editor = try #require(presentedEditor)
+
+        var field: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.view.layoutIfNeeded()
+            field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+            return field != nil
+        })
+        let textField = try #require(field)
+        textField.text = "sk-ant-api03-MUSTNOTLEAKTOFAKEKEY"
+        textField.sendActions(for: .editingChanged)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+
+        let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+        try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.errorMessage?.contains("Enroll this device") == true
+        }, "sealing MUST be refused when only an unconfirmed candidate exists")
+        #expect(answers.sealedPutRequests == 0)
+        #expect(answers.plaintextAPIKeyRequests == 0)
+    }
+
+    @Test("broker refusal with no approver enrolled shows explicit warning alert instead of silently sending plaintext")
+    func brokerNoApproverRefusalShowsExplicitWarningAlert() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerPrivate = try XWingMLKEM768X25519.PrivateKey(
+            seedRepresentation: Data(repeating: 0x33, count: 32),
+            publicKey: nil
+        )
+        let brokerPub = brokerPrivate.publicKey.rawRepresentation
+        let brokerKeyId = try VaultApprovalCrypto.brokerKeyId(forPublicKey: brokerPub)
+
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let confirmedRecord = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: brokerPub.base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(confirmedRecord)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: false)],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: true,
+                error: nil,
+                providers: [],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 0,
+                approvalsGated: false
+            )
+        )
+        answers.sealedPutHandler = { _, _, _ in
+            .error(status: 409, message: "No vault approver is enrolled; enroll a phone approver before sealing keys")
+        }
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
+        })
+
+        let connectButton = try #require(
+            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
+        )
+        connectButton.sendActions(for: .primaryActionTriggered)
+
+        var presentedEditor: ProviderAPIKeyViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+            return presentedEditor != nil
+        })
+        let editor = try #require(presentedEditor)
+
+        var field: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.view.layoutIfNeeded()
+            field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+            return field != nil
+        })
+        let textField = try #require(field)
+        textField.text = "sk-ant-api03-NOPLAINTEXTWITHOUTASK"
+        textField.sendActions(for: .editingChanged)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+
+        let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+        try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+        var warningAlert: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            warningAlert = editor.presentedViewController as? UIAlertController
+            return warningAlert != nil
+        }, "an explicit warning alert must be shown before sending plaintext")
+        #expect(warningAlert?.title == "Send API Key Unsealed?")
+        #expect(answers.sealedPutRequests == 1)
+        #expect(answers.plaintextAPIKeyRequests == 0)
+    }
+
+    @Test("invalidated approver key with approvals off on Mac offers Forget this approver key confirmation and still requires explicit unsealed warning")
+    func invalidatedApproverWithApprovalsOffOffersForgetAndKeepsUnsealedWarning() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerPrivate = try XWingMLKEM768X25519.PrivateKey(
+            seedRepresentation: Data(repeating: 0x35, count: 32),
+            publicKey: nil
+        )
+        let brokerPub = brokerPrivate.publicKey.rawRepresentation
+        let brokerKeyId = try VaultApprovalCrypto.brokerKeyId(forPublicKey: brokerPub)
+
+        let otherServerId = "other-server"
+        let otherBrokerKeyId = String(repeating: "cd", count: 16)
+
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            // Current biometry domain differs from saved -> .invalidated.
+            biometryProbe: { .available(Data([9, 9, 9])) }
+        )
+        let invalidatedRecord = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: brokerPub.base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        let otherServerRecord = VaultApproverRecord(
+            brokerKeyId: otherBrokerKeyId,
+            brokerPublicKeyB64: brokerPub.base64EncodedString(),
+            approverId: "11111111111111111111111111111111",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x02]),
+            biometryDomainState: Data([9, 9, 9]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(invalidatedRecord)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+        try storage.saveRecord(otherServerRecord)
+        try storage.saveBrokerKeyId(otherBrokerKeyId, forServerId: otherServerId)
+
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: false)],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: true,
+                error: nil,
+                providers: [],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 0,
+                approvalsGated: false
+            )
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
+        })
+
+        let connectButton = try #require(
+            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
+        )
+        connectButton.sendActions(for: .primaryActionTriggered)
+
+        var presentedEditor: ProviderAPIKeyViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+            return presentedEditor != nil
+        })
+        let editor = try #require(presentedEditor)
+
+        var field: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.view.layoutIfNeeded()
+            field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+            return field != nil
+        })
+        let textField = try #require(field)
+        textField.text = "sk-ant-api03-FORGETKEYTEST00000001"
+        textField.sendActions(for: .editingChanged)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+
+        let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+        try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+        // 1. Must offer "Forget this approver key?" confirmation instead of a dead end, without
+        // deleting the record or sending plaintext beforehand.
+        var forgetAlert: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            forgetAlert = editor.presentedViewController as? UIAlertController
+            return forgetAlert != nil
+        }, "invalidated key with approvals off must offer Forget this approver key")
+        #expect(forgetAlert?.title == "Forget this approver key?")
+        #expect(forgetAlert?.actions.contains { $0.title == "Forget this approver key" && $0.style == .destructive } == true)
+        #expect(answers.sealedPutRequests == 0)
+        #expect(answers.plaintextAPIKeyRequests == 0)
+        if case .invalidated = keyStore.keyHealth(forServerId: serverId) {
+            // Still present until confirmed.
+        } else {
+            Issue.record("Approver record must not be deleted before confirmation")
+        }
+
+        // 2. Confirming forgets ONLY this server's local record and then presents the existing
+        // explicit "Send API Key Unsealed?" warning (never sending plaintext silently).
+        editor.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.presentedViewController == nil
+        })
+        let api = try #require(root.coordinator.apiClient(for: serverId))
+        page.confirmForgetInvalidatedApproverKey(
+            serverId: serverId,
+            pendingSave: ModelProvidersViewController.PendingUnsealedAPIKeySave(
+                key: "sk-ant-api03-FORGETKEYTEST00000001",
+                provider: provider("anthropic", name: "Anthropic", authenticated: false),
+                api: api
+            ),
+            editor: editor
+        )
+        #expect(keyStore.keyHealth(forServerId: serverId) == .notEnrolled)
+        #expect(try storage.loadRecord(forBrokerKeyId: brokerKeyId) == nil)
+        #expect(try storage.loadBrokerKeyId(forServerId: serverId) == nil)
+        // Other server's approver record is untouched.
+        #expect(keyStore.keyHealth(forServerId: otherServerId) == .active(otherServerRecord))
+        #expect(answers.plaintextAPIKeyRequests == 0)
+
+        var unsealedWarning: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            unsealedWarning = editor.presentedViewController as? UIAlertController
+            return unsealedWarning != nil
+        }, "must still present explicit Send API Key Unsealed? warning after forgetting local key")
+        #expect(unsealedWarning?.title == "Send API Key Unsealed?")
+        #expect(answers.plaintextAPIKeyRequests == 0)
+    }
+
+    @Test("invalidated approver key with approvals still active on Mac does not offer Forget this approver key")
+    func invalidatedApproverWithApprovalsActiveDoesNotOfferForget() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerPrivate = try XWingMLKEM768X25519.PrivateKey(
+            seedRepresentation: Data(repeating: 0x36, count: 32),
+            publicKey: nil
+        )
+        let brokerPub = brokerPrivate.publicKey.rawRepresentation
+        let brokerKeyId = try VaultApprovalCrypto.brokerKeyId(forPublicKey: brokerPub)
+
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([9, 9, 9])) }
+        )
+        let invalidatedRecord = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: brokerPub.base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(invalidatedRecord)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: false)],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: true,
+                error: nil,
+                providers: [],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 1,
+                approvalsGated: true
+            )
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
+        })
+
+        let connectButton = try #require(
+            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
+        )
+        connectButton.sendActions(for: .primaryActionTriggered)
+
+        var presentedEditor: ProviderAPIKeyViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+            return presentedEditor != nil
+        })
+        let editor = try #require(presentedEditor)
+
+        var field: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.view.layoutIfNeeded()
+            field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+            return field != nil
+        })
+        let textField = try #require(field)
+        textField.text = "sk-ant-api03-ACTIVEGATEDTEST000001"
+        textField.sendActions(for: .editingChanged)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+
+        let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+        try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            editor.errorMessage?.contains("Re-enroll on your Mac") == true
+        })
+        #expect(editor.presentedViewController == nil)
+        #expect(answers.sealedPutRequests == 0)
+        #expect(answers.plaintextAPIKeyRequests == 0)
+    }
+
+    @Test("VaultApprovalDetailViewController blocks foreign sealed_put opened without matching local digest")
+    func approvalDetailBlocksForeignSealedPut() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerKeyId = "2e816deebcd76c5c80d0cd2d17447887"
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let record = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: Data(repeating: 0x42, count: 1216).base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(record)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+
+        let foreignDigest = String(repeating: "f", count: 64)
+        let payloadData = try JSONSerialization.data(withJSONObject: [
+            "v": 1,
+            "type": "oppi-vault-approval",
+            "broker": brokerKeyId,
+            "id": "req-foreign-seal",
+            "issuedAt": 1_800_000_000_000.0,
+            "expiresAt": 1_800_000_600_000.0,
+            "action": "sealed_put",
+            "sealedDigest": foreignDigest,
+            "display": [
+                "title": "Store sealed API key",
+                "rows": [["label": "Provider", "value": "anthropic"]],
+            ],
+        ])
+        let root = try await makeRoot()
+        let api = try #require(root.coordinator.apiClient(for: serverId))
+
+        let blockedDetail = VaultApprovalDetailViewController(
+            serverId: serverId,
+            payloadB64: payloadData.base64EncodedString(),
+            expectedSealedDigest: nil,
+            api: api,
+            keyStore: keyStore,
+            root: root,
+            onApproved: {},
+            onKeyInvalidated: {}
+        )
+        blockedDetail.loadViewIfNeeded()
+        #expect(blockedDetail.sections().contains { $0.id == .blocked })
+        #expect(!blockedDetail.sections().contains { $0.id == .action })
+
+        // Recording the digest locally allows opening the device's own sealed_put from the list.
+        keyStore.recordLocalSealedDigest(foreignDigest, forServerId: serverId)
+        let allowedDetail = VaultApprovalDetailViewController(
+            serverId: serverId,
+            payloadB64: payloadData.base64EncodedString(),
+            expectedSealedDigest: nil,
+            api: api,
+            keyStore: keyStore,
+            root: root,
+            onApproved: {},
+            onKeyInvalidated: {}
+        )
+        allowedDetail.loadViewIfNeeded()
+        #expect(allowedDetail.sections().contains { $0.id == .action && $0.items.contains(.approve) })
+        #expect(!allowedDetail.sections().contains { $0.id == .blocked })
+        #expect(!allowedDetail.sections().contains { $0.id == .warnings })
+        #expect(allowedDetail.sections().first { $0.id == .rows }?.header == "Details You Will Sign")
+
+        // Requests with warning rows surface a warning summary section above "Details You Will Sign".
+        let warnPayloadData = try JSONSerialization.data(withJSONObject: [
+            "v": 1,
+            "type": "oppi-vault-approval",
+            "broker": brokerKeyId,
+            "id": "req-warns",
+            "issuedAt": 1_800_000_000_000.0,
+            "expiresAt": 1_800_000_600_000.0,
+            "action": "put",
+            "display": [
+                "title": "Store credential",
+                "rows": [
+                    ["label": "Provider", "value": "openai-codex"],
+                    ["label": "Source", "value": "Mac (unsealed)", "warn": true],
+                    ["label": "Account", "value": "alex@example.com (claimed by Mac, unverified)", "warn": true],
+                    ["label": "Change", "value": "Replaces stored OAuth sign-in", "warn": true],
+                ],
+            ],
+        ])
+        let warningDetail = VaultApprovalDetailViewController(
+            serverId: serverId,
+            payloadB64: warnPayloadData.base64EncodedString(),
+            expectedSealedDigest: nil,
+            api: api,
+            keyStore: keyStore,
+            root: root,
+            onApproved: {},
+            onKeyInvalidated: {}
+        )
+        warningDetail.loadViewIfNeeded()
+        let sections = warningDetail.sections()
+        #expect(sections.map(\.id) == [.summary, .warnings, .rows, .action])
+        #expect(sections[1].items == [.warningSummary])
+        #expect(sections[2].header == "Details You Will Sign")
+        #expect(
+            VaultApprovalDetailViewController.warningSummaryText(count: 1)
+                == "1 warning: read the highlighted row before approving."
+        )
+        #expect(
+            VaultApprovalDetailViewController.warningSummaryText(count: 3)
+                == "3 warnings: read the highlighted rows before approving."
+        )
+    }
+
+    @Test("VaultEnrollmentViewController shows full approverId, Cancel preserves active pin, Confirm promotes candidate")
+    func enrollmentSheetConfirmationFlow() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let existingActive = VaultApproverRecord(
+            brokerKeyId: "11111111111111111111111111111111",
+            brokerPublicKeyB64: Data(repeating: 0x11, count: 1216).base64EncodedString(),
+            approverId: "11111111111111111111111111111111",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Old iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(existingActive)
+        try storage.saveBrokerKeyId(existingActive.brokerKeyId, forServerId: serverId)
+
+        let candidateRecord = VaultApproverRecord(
+            brokerKeyId: "22222222222222222222222222222222",
+            brokerPublicKeyB64: Data(repeating: 0x22, count: 1216).base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x02]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "New iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        let candidate = VaultEnrollmentCandidate(
+            record: candidateRecord,
+            enrollmentCode: "S9XE-DTBP-95JH-E8RM",
+            adminCommand: VaultApprovalCrypto.enrollmentAdminCommand(code: "S9XE-DTBP-95JH-E8RM")
+        )
+        try keyStore.savePendingEnrollmentCandidate(candidate, forServerId: serverId)
+
+        let root = try await makeRoot()
+        let api = try #require(root.coordinator.apiClient(for: serverId))
+        let host = UIViewController()
+        host.traitOverrides.appRootEnvironment = root
+        let window = try show(host)
+        defer { hide(window) }
+
+        // 1. Showing enrollment with pending candidate displays full approverId; Cancel keeps old active pin.
+        let sheet1 = VaultEnrollmentViewController(
+            serverId: serverId,
+            api: api,
+            keyStore: keyStore,
+            root: root,
+            onComplete: {}
+        )
+        Router.present(sheet1, presentation: .sheet.inNavigation(), from: host)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController != nil && sheet1.isViewLoaded
+        })
+        sheet1.view.layoutIfNeeded()
+        #expect(sheet1.copyText(of: .expectedApproverId) == "Approver enrolled: 698bea63dc44a344663ff1429aea1084")
+        #expect(sheet1.sections().map(\.id) == [.requirements, .adminAccount, .code, .confirm, .enrollment])
+        #expect(sheet1.sections().contains { $0.id == .confirm && $0.items == [.expectedApproverId, .confirmEnrolled] })
+
+        sheet1.cancelEnrollment()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController == nil
+        })
+        #expect(keyStore.pendingEnrollmentCandidate(forServerId: serverId) == nil)
+        #expect(keyStore.keyHealth(forServerId: serverId) == .active(existingActive))
+
+        // 2. Saving pending candidate again and confirming promotes candidateRecord to active,
+        // shows the green confirmed state, and Done dismisses the sheet.
+        try keyStore.savePendingEnrollmentCandidate(candidate, forServerId: serverId)
+        let sheet2 = VaultEnrollmentViewController(
+            serverId: serverId,
+            api: api,
+            keyStore: keyStore,
+            root: root,
+            onComplete: {}
+        )
+        Router.present(sheet2, presentation: .sheet.inNavigation(), from: host)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController != nil && sheet2.isViewLoaded
+        })
+        sheet2.confirmEnrollment()
+        #expect(keyStore.pendingEnrollmentCandidate(forServerId: serverId) == nil)
+        #expect(keyStore.keyHealth(forServerId: serverId) == .active(candidateRecord))
+        #expect(sheet2.sections().map(\.id) == [.confirmed, .finish])
+        #expect(sheet2.copyText(of: .confirmedStatus) == "Approver enrolled: 698bea63dc44a344663ff1429aea1084")
+        #expect(host.presentedViewController != nil)
+
+        sheet2.finishEnrollment()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController == nil
+        })
+    }
+
+    @Test("tapping a waiting route with a pendingApprovalId opens it instead of creating a duplicate")
+    func waitingRouteReusesExistingPendingApproval() async throws {
+        guard VaultApproverKeyStore.isPlatformSupported else { return }
+        let brokerKeyId = "2e816deebcd76c5c80d0cd2d17447887"
+        let storage = PageInMemoryApproverStorage()
+        let keyStore = VaultApproverKeyStore(
+            storage: storage,
+            isEnclaveAvailable: { true },
+            biometryProbe: { .available(Data([1, 2, 3])) }
+        )
+        let record = VaultApproverRecord(
+            brokerKeyId: brokerKeyId,
+            brokerPublicKeyB64: Data(repeating: 0x42, count: 1216).base64EncodedString(),
+            approverId: "698bea63dc44a344663ff1429aea1084",
+            publicKeyX963B64: Data(repeating: 0x04, count: 65).base64EncodedString(),
+            sealedPrivateKeyData: Data([0x01]),
+            biometryDomainState: Data([1, 2, 3]),
+            label: "Owner iPhone",
+            createdAt: Date(),
+            invalidated: false
+        )
+        try storage.saveRecord(record)
+        try storage.saveBrokerKeyId(brokerKeyId, forServerId: serverId)
+
+        let existingPayload = try JSONSerialization.data(withJSONObject: [
+            "v": 1,
+            "type": "oppi-vault-approval",
+            "broker": brokerKeyId,
+            "id": "appr-existing-route",
+            "issuedAt": 1_800_000_000_000.0,
+            "expiresAt": 1_800_000_600_000.0,
+            "action": "route_add",
+            "display": [
+                "title": "Approve provider route",
+                "rows": [
+                    ["label": "Provider", "value": "mistral"],
+                    ["label": "Origin", "value": "https://mistral-gateway.example.com"],
+                ],
+            ],
+        ]).base64EncodedString()
+        let createdPayload = try JSONSerialization.data(withJSONObject: [
+            "v": 1,
+            "type": "oppi-vault-approval",
+            "broker": brokerKeyId,
+            "id": "appr-created-route",
+            "issuedAt": 1_800_000_000_000.0,
+            "expiresAt": 1_800_000_600_000.0,
+            "action": "route_add",
+            "display": [
+                "title": "Approve provider route",
+                "rows": [
+                    ["label": "Provider", "value": "openai"],
+                    ["label": "Origin", "value": "https://openai-gateway.example.com"],
+                ],
+            ],
+        ]).base64EncodedString()
+
+        let vaultStatus = VaultStatus(
+            mode: .vault,
+            available: true,
+            error: nil,
+            providers: [],
+            routes: [],
+            waitingRoutes: [
+                VaultWaitingRouteStatus(
+                    waitingKey: "wk-existing",
+                    pendingApprovalId: "appr-existing-route",
+                    providerId: "mistral",
+                    origin: "https://mistral-gateway.example.com",
+                    method: "POST",
+                    path: "/v1/chat/completions",
+                    approvalCommand: "sudo oppi-vault-admin route add"
+                ),
+                VaultWaitingRouteStatus(
+                    waitingKey: "wk-fresh",
+                    providerId: "openai",
+                    origin: "https://openai-gateway.example.com",
+                    method: "POST",
+                    path: "/v1/responses",
+                    approvalCommand: "sudo oppi-vault-admin route add"
+                ),
+            ],
+            approverCount: 1,
+            approvalsGated: true,
+            pendingApprovalCount: 1
+        )
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+            vaultStatus: vaultStatus,
+            vaultApprovals: [VaultPendingApproval(id: "appr-existing-route", payloadB64: existingPayload)]
+        )
+        answers.routeApprovalHandler = { waitingKey in
+            #expect(waitingKey == "wk-fresh")
+            return .pending(id: "appr-created-route", payloadB64: createdPayload)
+        }
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: serverId),
+            root: root,
+            keyStore: keyStore
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultWaitingRoute("wk-existing"))
+                && page.shownItems.contains(.vaultWaitingRoute("wk-fresh"))
+        })
+
+        // 1. Tapping a waiting route with an existing pendingApprovalId opens that approval without POSTing.
+        if let indexPath = page.indexPath(for: .vaultWaitingRoute("wk-existing")) {
+            page.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        }
+        var existingControl: UIControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            existingControl = Self.view(
+                withIdentifier: "server.modelProviders.vault.waitingRoute.wk-existing",
+                in: page.view
+            ) as? UIControl
+            return existingControl != nil
+        })
+        try #require(existingControl).sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            return nav?.topViewController is VaultApprovalDetailViewController
+        })
+        #expect(answers.routeApprovalRequests == 0)
+
+        page.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.presentedViewController == nil
+        })
+
+        // 2. Tapping a waiting route without pendingApprovalId creates a new route approval request.
+        if let indexPath = page.indexPath(for: .vaultWaitingRoute("wk-fresh")) {
+            page.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        }
+        var freshControl: UIControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            freshControl = Self.view(
+                withIdentifier: "server.modelProviders.vault.waitingRoute.wk-fresh",
+                in: page.view
+            ) as? UIControl
+            return freshControl != nil
+        })
+        try #require(freshControl).sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            return nav?.topViewController is VaultApprovalDetailViewController
+                && answers.routeApprovalRequests == 1
+        })
+    }
+
     private func show(_ screen: UIViewController) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1102,44 +2060,110 @@ private final class RefusingProviderAuthClient: ProviderAuthFlowClient, @uncheck
     }
 }
 
+private final class PageInMemoryApproverStorage: VaultApproverRecordStorage, Sendable {
+    private struct State: Sendable {
+        var records: [String: VaultApproverRecord] = [:]
+        var serverLinks: [String: String] = [:]
+        var pendingCandidates: [String: VaultEnrollmentCandidate] = [:]
+    }
+
+    private let state = Mutex<State>(State())
+
+    func loadRecord(forBrokerKeyId brokerKeyId: String) throws -> VaultApproverRecord? {
+        state.withLock { $0.records[brokerKeyId] }
+    }
+
+    func saveRecord(_ record: VaultApproverRecord) throws {
+        state.withLock { $0.records[record.brokerKeyId] = record }
+    }
+
+    func deleteRecord(forBrokerKeyId brokerKeyId: String) throws {
+        state.withLock { _ = $0.records.removeValue(forKey: brokerKeyId) }
+    }
+
+    func loadBrokerKeyId(forServerId serverId: String) throws -> String? {
+        state.withLock { $0.serverLinks[serverId] }
+    }
+
+    func saveBrokerKeyId(_ brokerKeyId: String, forServerId serverId: String) throws {
+        state.withLock { $0.serverLinks[serverId] = brokerKeyId }
+    }
+
+    func deleteBrokerKeyId(forServerId serverId: String) throws {
+        state.withLock { _ = $0.serverLinks.removeValue(forKey: serverId) }
+    }
+
+    func loadPendingCandidate(forServerId serverId: String) throws -> VaultEnrollmentCandidate? {
+        state.withLock { $0.pendingCandidates[serverId] }
+    }
+
+    func savePendingCandidate(_ candidate: VaultEnrollmentCandidate, forServerId serverId: String) throws {
+        state.withLock { $0.pendingCandidates[serverId] = candidate }
+    }
+
+    func deletePendingCandidate(forServerId serverId: String) throws {
+        state.withLock { _ = $0.pendingCandidates.removeValue(forKey: serverId) }
+    }
+}
+
 /// What one host's provider routes answer: the status rows and the quota windows,
 /// with a usage read that can be made to fail the way an expired quota token's
 /// does. Counts the status requests, so a test can tell the one a reload sent
 /// from one it did not.
 private final class ProviderHostAnswers: @unchecked Sendable {
+    enum SealedPutAnswer: Sendable {
+        case pending(id: String, payloadB64: String)
+        case error(status: Int, message: String)
+    }
+
     private struct Envelope<Value: Encodable>: Encodable { let providers: Value }
     private struct OKResponse: Encodable { let ok: Bool }
     private struct SetAPIKeyBody: Decodable { let providerId: String?; let key: String? }
+    private struct SealedPutBody: Decodable { let providerId: String; let enc: String; let ct: String }
+    private struct RequestRouteApprovalBody: Decodable { let waitingKey: String }
+    private struct SealedPutResponse: Encodable { let pendingApproval: String; let payloadB64: String }
 
     private var providers: [ProviderAuthProviderStatus]
     private var endpoints: [ModelEndpoint]
     private let quotas: ProviderQuotasInfo
     private let vaultStatus: VaultStatus?
+    private let vaultApprovals: [VaultPendingApproval]
     private let lock = NSLock()
     private var statusCount = 0
     private var endpointsCount = 0
     private var putEndpointsCount = 0
     private var deleteEndpointsCount = 0
+    private var plaintextAPIKeyCount = 0
+    private var sealedPutCount = 0
+    private var routeApprovalCount = 0
     private var cancelsNextStatus = false
     private var holdsAPIKeySave = false
     private var heldAPIKeySaves: [@Sendable () -> Void] = []
+
+    var sealedPutHandler: (@Sendable (String, String, String) throws -> SealedPutAnswer)?
+    var routeApprovalHandler: (@Sendable (String) throws -> SealedPutAnswer)?
 
     init(
         providers: [ProviderAuthProviderStatus],
         endpoints: [ModelEndpoint] = [],
         quotas: ProviderQuotasInfo = ProviderQuotasInfo(providers: [], fetchedAt: 0),
-        vaultStatus: VaultStatus? = nil
+        vaultStatus: VaultStatus? = nil,
+        vaultApprovals: [VaultPendingApproval] = []
     ) {
         self.providers = providers
         self.endpoints = endpoints
         self.quotas = quotas
         self.vaultStatus = vaultStatus
+        self.vaultApprovals = vaultApprovals
     }
 
     var statusRequests: Int { lock.withLock { statusCount } }
     var endpointListRequests: Int { lock.withLock { endpointsCount } }
     var putEndpointRequests: Int { lock.withLock { putEndpointsCount } }
     var deleteEndpointRequests: Int { lock.withLock { deleteEndpointsCount } }
+    var plaintextAPIKeyRequests: Int { lock.withLock { plaintextAPIKeyCount } }
+    var sealedPutRequests: Int { lock.withLock { sealedPutCount } }
+    var routeApprovalRequests: Int { lock.withLock { routeApprovalCount } }
 
     /// Ends the next usage read as a cancel instead of answering it.
     func cancelNextStatusRequest() { lock.withLock { cancelsNextStatus = true } }
@@ -1178,6 +2202,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     func answer(for request: URLRequest) throws -> (Data, HTTPURLResponse)? {
         switch request.url?.path {
         case let path? where path.hasSuffix("/provider-auth/api-key"):
+            lock.withLock { plaintextAPIKeyCount += 1 }
             if lock.withLock({ holdsAPIKeySave }) {
                 throw TestURLProtocol.Held { [self] resume in
                     let now = lock.withLock {
@@ -1219,6 +2244,49 @@ private final class ProviderHostAnswers: @unchecked Sendable {
                 return try mockJSONResponse(status: 500, json: #"{"error":"Credential vault unavailable"}"#, for: request)
             }
             return try mockJSONResponse(encoding: Envelope(providers: snapshot), for: request)
+        case let path? where path.hasSuffix("/vault/approvals/route"):
+            lock.withLock { routeApprovalCount += 1 }
+            guard let body = Self.bodyData(from: request),
+                  let decoded = try? JSONDecoder().decode(RequestRouteApprovalBody.self, from: body),
+                  let handler = routeApprovalHandler else {
+                return try mockJSONResponse(status: 500, json: #"{"error":"Unexpected route approval"}"#, for: request)
+            }
+            switch try handler(decoded.waitingKey) {
+            case let .pending(id, payloadB64):
+                return try mockJSONResponse(
+                    status: 201,
+                    encoding: SealedPutResponse(pendingApproval: id, payloadB64: payloadB64),
+                    for: request
+                )
+            case let .error(status, message):
+                let encoded = try JSONEncoder().encode(["error": message])
+                let json = String(data: encoded, encoding: .utf8) ?? #"{"error":"error"}"#
+                return try mockJSONResponse(status: status, json: json, for: request)
+            }
+        case let path? where path.hasSuffix("/vault/approvals"):
+            return try mockJSONResponse(
+                encoding: VaultApprovalsResponse(approvals: vaultApprovals),
+                for: request
+            )
+        case let path? where path.hasSuffix("/vault/sealed-put"):
+            lock.withLock { sealedPutCount += 1 }
+            guard let body = Self.bodyData(from: request),
+                  let decoded = try? JSONDecoder().decode(SealedPutBody.self, from: body),
+                  let handler = sealedPutHandler else {
+                return try mockJSONResponse(status: 500, json: #"{"error":"Unexpected sealed-put"}"#, for: request)
+            }
+            switch try handler(decoded.providerId, decoded.enc, decoded.ct) {
+            case let .pending(id, payloadB64):
+                return try mockJSONResponse(
+                    status: 201,
+                    encoding: SealedPutResponse(pendingApproval: id, payloadB64: payloadB64),
+                    for: request
+                )
+            case let .error(status, message):
+                let encoded = try JSONEncoder().encode(["error": message])
+                let json = String(data: encoded, encoding: .utf8) ?? #"{"error":"error"}"#
+                return try mockJSONResponse(status: status, json: json, for: request)
+            }
         case let path? where path.hasSuffix("/vault/status"):
             if let vaultStatus {
                 return try mockJSONResponse(encoding: vaultStatus, for: request)

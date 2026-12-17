@@ -307,7 +307,14 @@ export class ProviderAuthManager {
 
     if (this.vault) {
       try {
-        if (await this.isBrokerKnownProvider(normalizedProviderId)) {
+        const brokerState = await this.brokerProviderState(normalizedProviderId);
+        if (brokerState.known) {
+          if (brokerState.approvalsGated) {
+            throw new ProviderAuthError(
+              409,
+              "Vault phone approval is active; submit API keys sealed to the broker key",
+            );
+          }
           await this.vault.client.put(normalizedProviderId, {
             type: "api_key",
             key: normalizedKey,
@@ -317,6 +324,7 @@ export class ProviderAuthManager {
           return;
         }
       } catch (error) {
+        if (error instanceof ProviderAuthError) throw error;
         if (error instanceof VaultError) throw this.mapVaultError(error);
         throw error;
       }
@@ -364,14 +372,14 @@ export class ProviderAuthManager {
             return;
           }
         }
-        const brokerKnown = await this.isBrokerKnownProvider(providerId);
+        const brokerKnown = (await this.brokerProviderState(providerId)).known;
         if (existing.abortController.signal.aborted) {
           this.flowStore.markCancelled(flowId, "Login cancelled");
           return;
         }
         if (brokerKnown) {
           const deviceId = this.getDeviceId?.();
-          await this.vault.client.signIn({
+          const signInResult = await this.vault.client.signIn({
             providerId,
             method: "oauth",
             interaction,
@@ -380,6 +388,14 @@ export class ProviderAuthManager {
             // and cancels the broker cleanly while the broker still enforces a hard upper bound.
             timeoutMs: Math.max(1, existing.snapshot.expiresAt - Date.now() + 2_000),
           });
+          if (signInResult.pendingApproval) {
+            this.flowStore.setProgress(
+              flowId,
+              `Waiting for phone approval (${signInResult.pendingApproval})`,
+            );
+            this.completeCommittedLogin(flowId);
+            return;
+          }
           await this.synchronizeLocalCredentialState(providerId, flowId);
           this.completeCommittedLogin(flowId);
           await this.refreshAfterCredentialChange();
@@ -580,13 +596,18 @@ export class ProviderAuthManager {
     return snapshot;
   }
 
-  private async isBrokerKnownProvider(providerId: string): Promise<boolean> {
-    if (!this.vault) return false;
+  private async brokerProviderState(
+    providerId: string,
+  ): Promise<{ known: boolean; approvalsGated: boolean }> {
+    if (!this.vault) return { known: false, approvalsGated: false };
     if (this.vault.configError) {
       throw new VaultUnavailableError(this.vault.configError);
     }
     const status = await this.vault.client.status();
-    return status.knownProviders.includes(providerId);
+    return {
+      known: status.knownProviders.includes(providerId),
+      approvalsGated: status.approvalsGated === true,
+    };
   }
 
   private mapVaultError(error: VaultError): ProviderAuthError {

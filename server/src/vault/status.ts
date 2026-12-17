@@ -137,6 +137,10 @@ export async function readVaultStatus(input: VaultStatusInput): Promise<VaultSta
       waitingRoutes: broker.waitingRoutes,
       recentChanges: broker.recentChanges,
       changeCount: broker.changeCount,
+      approverCount: broker.approverCount,
+      approvalsGated: broker.approvalsGated,
+      ...(broker.approversError ? { approversError: broker.approversError } : {}),
+      pendingApprovalCount: broker.pendingApprovalCount,
     };
   } catch (error) {
     return {

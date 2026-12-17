@@ -304,6 +304,8 @@ struct VaultStatusSectionModelTests {
             routes: [],
             waitingRoutes: [
                 VaultWaitingRouteStatus(
+                    waitingKey: "wk-with-pending",
+                    pendingApprovalId: "  appr-existing-1  ",
                     providerId: "anthropic",
                     origin: "https://proxy.example.com",
                     method: "POST",
@@ -311,6 +313,8 @@ struct VaultStatusSectionModelTests {
                     approvalCommand: command
                 ),
                 VaultWaitingRouteStatus(
+                    waitingKey: "wk-with-pending",
+                    pendingApprovalId: "appr-existing-1",
                     providerId: "anthropic",
                     origin: "https://proxy.example.com",
                     method: "POST",
@@ -333,6 +337,7 @@ struct VaultStatusSectionModelTests {
 
         let first = model.waitingRoutes[0]
         #expect(first.endpoint == "https://proxy.example.com/v1/messages")
+        #expect(first.pendingApprovalId == "appr-existing-1")
         #expect(first.providerName == "Anthropic")
         #expect(first.metadataText == "Anthropic · POST")
         #expect(first.approvalCommand == command)

@@ -3,6 +3,19 @@ import { rmSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Credential } from "@earendil-works/pi-ai";
+import {
+  approverIdForPublicKey,
+  computeEnrollmentCode,
+  decodeP256PublicKeyX963Base64,
+  normalizeEnrollmentCode,
+  readApproverCandidates,
+  readBrokerPublicKeyFile,
+  readVaultApprovers,
+  writeVaultApprovers,
+  type VaultApprover,
+  type VaultApproversState,
+} from "./approvers.js";
+import { VaultError } from "./errors.js";
 import type { VaultRestoreRequest } from "./restore-child.js";
 import { readVaultStoreCredentials } from "./store.js";
 import {
@@ -65,6 +78,110 @@ export function removeVaultAdminRoutes(paths: VaultPaths, filter: RemoveRouteFil
 
 export function listVaultAdminRoutes(paths: VaultPaths): VaultRoute[] {
   return readAdminRoutes(paths);
+}
+
+/**
+ * Root-only approver enrollment: reads the broker's real X-Wing public key and unexpired
+ * candidates from the broker's home, recomputes the 80-bit Crockford enrollment code for every
+ * candidate, and enrolls ONLY when exactly one matches. Never modifies files in the broker's home.
+ */
+export function addVaultApprover(
+  paths: VaultPaths,
+  code: string,
+  options: { now?: () => number; expectedRoleUid?: number } = {},
+): VaultApprover {
+  const now = options.now ?? Date.now;
+  const normalizedCode = normalizeEnrollmentCode(code);
+  const trustOptions =
+    options.expectedRoleUid !== undefined ? { expectedRoleUid: options.expectedRoleUid } : {};
+  const brokerKey = readBrokerPublicKeyFile(paths, trustOptions);
+  const candidates = readApproverCandidates(paths, now, { ...trustOptions, strictTrust: true });
+  const matches = candidates.filter((candidate) => {
+    const candidateKey = decodeP256PublicKeyX963Base64(candidate.publicKeyX963B64);
+    return computeEnrollmentCode(brokerKey.publicKey, candidateKey) === normalizedCode;
+  });
+  if (matches.length === 0) {
+    throw new VaultError(
+      "not_found",
+      "No active enrollment candidate matches that code (expired, wrong broker key, or typo)",
+    );
+  }
+  if (matches.length > 1) {
+    throw new VaultError(
+      "refused",
+      "Multiple enrollment candidates match that code; refusing to enroll",
+    );
+  }
+  const matched = matches[0];
+  if (!matched) {
+    throw new VaultError("not_found", "No active enrollment candidate matches that code");
+  }
+  const existing = readVaultApprovers(paths);
+  if (existing.status === "untrusted") {
+    throw new VaultError("refused", `Refusing to modify approvers.json: ${existing.error}`);
+  }
+  const publicKey = decodeP256PublicKeyX963Base64(matched.publicKeyX963B64);
+  const id = approverIdForPublicKey(publicKey);
+  if (existing.approvers.some((approver) => approver.id === id)) {
+    throw new VaultError("refused", `Approver ${id} is already enrolled`);
+  }
+  const approver: VaultApprover = {
+    id,
+    label: matched.label,
+    publicKeyX963B64: matched.publicKeyX963B64,
+    enrolledAt: now(),
+    brokerKeyId: brokerKey.brokerKeyId,
+  };
+  writeVaultApprovers(paths, [...existing.approvers, approver]);
+  return approver;
+}
+
+export function listVaultApprovers(paths: VaultPaths): VaultApproversState {
+  return readVaultApprovers(paths);
+}
+
+/**
+ * Root-only approver removal. Accepts a full 32-char id or an unambiguous hex prefix (>= 8 chars).
+ * Removing the last approver removes `approvers.json` so vault mode returns to slice-1 behaviour.
+ */
+export function removeVaultApprover(
+  paths: VaultPaths,
+  idOrPrefix: string,
+): { removed: VaultApprover; remainingCount: number } {
+  const needle = idOrPrefix.trim().toLowerCase();
+  if (!/^[0-9a-f]{8,32}$/.test(needle)) {
+    throw new VaultError(
+      "bad_request",
+      "Approver id must be an 8-to-32 character hexadecimal id or prefix",
+    );
+  }
+  const existing = readVaultApprovers(paths);
+  if (existing.status === "untrusted") {
+    throw new VaultError("refused", `Refusing to modify approvers.json: ${existing.error}`);
+  }
+  const matches = existing.approvers.filter(
+    (approver) => approver.id === needle || approver.id.startsWith(needle),
+  );
+  if (matches.length === 0) {
+    throw new VaultError("not_found", `No enrolled approver matches '${idOrPrefix}'`);
+  }
+  if (matches.length > 1) {
+    throw new VaultError(
+      "bad_request",
+      `Multiple approvers match prefix '${idOrPrefix}'; give a longer id`,
+    );
+  }
+  const removed = matches[0];
+  if (!removed) {
+    throw new VaultError("not_found", `No enrolled approver matches '${idOrPrefix}'`);
+  }
+  const remaining = existing.approvers.filter((approver) => approver.id !== removed.id);
+  if (remaining.length === 0) {
+    rmSync(paths.approversPath, { force: true });
+  } else {
+    writeVaultApprovers(paths, remaining);
+  }
+  return { removed, remainingCount: remaining.length };
 }
 
 const RESTORE_CHILD = fileURLToPath(
@@ -158,6 +275,7 @@ export async function disableVault(options: DisableVaultOptions): Promise<Disabl
   rmSync(paths.markerPath, { force: true });
   rmSync(paths.configPath, { force: true });
   rmSync(paths.routesPath, { force: true });
+  rmSync(paths.approversPath, { force: true });
   rmSync(paths.runtimeRoot, { recursive: true, force: true });
   rmSync(paths.brokerHome, { recursive: true, force: true });
   rmSync(paths.appDir, { recursive: true, force: true });

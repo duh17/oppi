@@ -268,12 +268,14 @@ export class VaultCredentialStore implements CredentialStore {
     if (staysInAuthJson(next)) {
       // The vault cannot hold this shape; drop any older vault copy so reads find this one.
       if (current || signInAgainError) {
-        await this.brokerCall(() => this.broker.delete(providerId));
+        const delResult = await this.brokerCall(() => this.broker.delete(providerId));
+        if (delResult?.pendingApproval) return current;
         this.forgetPlaceholders(providerId);
       }
       return this.authJson.modify(providerId, async () => next, options);
     }
-    await this.brokerCall(() => this.broker.put(providerId, next));
+    const putResult = await this.brokerCall(() => this.broker.put(providerId, next));
+    if (putResult?.pendingApproval) return current;
     const placeholder = await this.brokerCall(() => this.broker.ensureFresh(providerId));
     if (placeholder) this.rememberPlaceholders(providerId, placeholder);
     return placeholder ?? current;
@@ -287,7 +289,8 @@ export class VaultCredentialStore implements CredentialStore {
       await this.authJson.delete(providerId, options);
       return;
     }
-    await this.brokerCall(() => this.broker.delete(providerId));
+    const delResult = await this.brokerCall(() => this.broker.delete(providerId));
+    if (delResult?.pendingApproval) return;
     this.forgetPlaceholders(providerId);
     if (this.authJson.rawCredential(providerId) !== undefined) {
       await this.authJson.delete(providerId, options);

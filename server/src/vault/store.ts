@@ -13,7 +13,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
+import { xwingPublicKey } from "../push/hpke.js";
 import { isLoopbackHostname } from "../request-trust.js";
+import { writeBrokerPublicKeyFile, type VaultBrokerKeyInfo } from "./approvers.js";
 import { VaultError } from "./errors.js";
 import {
   assertLiteralCredential,
@@ -25,8 +27,13 @@ import {
 } from "./placeholders.js";
 import type { VaultPaths } from "./paths.js";
 import { defaultOAuthRefresh } from "./refresh.js";
-import { validateRouteOrigin } from "./routes.js";
-import type { VaultCredentialSummary, VaultMigrationState, VaultRoute } from "./types.js";
+import { validateRouteMethods, validateRouteOrigin, validateRoutePathPrefix } from "./routes.js";
+import type {
+  VaultCredentialHeader,
+  VaultCredentialSummary,
+  VaultMigrationState,
+  VaultRoute,
+} from "./types.js";
 
 interface StoreRecord {
   credential: Credential;
@@ -49,10 +56,123 @@ interface EncryptedRecord {
 interface EncryptedFile {
   version: 1;
   records: Record<string, EncryptedRecord>;
+  /** Long-lived 32-byte X-Wing seed for sealing typed keys, encrypted under the store key. */
+  brokerKey?: EncryptedRecord;
+  /** Phone-approved routes (channel: "phone"), encrypted under the store key. */
+  phoneRoutes?: EncryptedRecord;
+  /** Per-provider monotonic generation counters (bumped on put/delete, never on refresh). */
+  generations?: Record<string, number>;
   /** Set once the auth.json migration finished for `migratedKnownProviders`. */
   migrationCompletedAt?: number;
   /** Sorted known-provider ids the broker had when migration completed. */
   migratedKnownProviders?: string[];
+}
+
+const BROKER_KEY_AAD = "__broker_key__";
+const PHONE_ROUTES_AAD = "__phone_routes__";
+const VALID_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  "authorization",
+  "x-api-key",
+  "x-goog-api-key",
+  "api-key",
+  "cf-aig-authorization",
+]);
+
+interface BrokerKeyRecord {
+  seedB64: string;
+}
+
+function encryptBrokerKey(key: Buffer, seed: Buffer): EncryptedRecord {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(BROKER_KEY_AAD, "utf8"));
+  const payload: BrokerKeyRecord = { seedB64: seed.toString("base64") };
+  const data = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
+  return {
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    data: data.toString("base64"),
+  };
+}
+
+function decryptBrokerKey(key: Buffer, record: EncryptedRecord): Buffer {
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(record.iv, "base64"));
+  decipher.setAAD(Buffer.from(BROKER_KEY_AAD, "utf8"));
+  decipher.setAuthTag(Buffer.from(record.tag, "base64"));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(record.data, "base64")),
+    decipher.final(),
+  ]);
+  const parsed = JSON.parse(plain.toString("utf8")) as Partial<BrokerKeyRecord>;
+  if (typeof parsed.seedB64 !== "string") throw new Error("Broker key seed is missing");
+  const seed = Buffer.from(parsed.seedB64, "base64");
+  if (seed.length !== 32) throw new Error("Broker key seed has the wrong length");
+  return seed;
+}
+
+function encryptPhoneRoutes(key: Buffer, routes: readonly VaultRoute[]): EncryptedRecord {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(PHONE_ROUTES_AAD, "utf8"));
+  const data = Buffer.concat([cipher.update(JSON.stringify(routes), "utf8"), cipher.final()]);
+  return {
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    data: data.toString("base64"),
+  };
+}
+
+function decryptPhoneRoutes(key: Buffer, record: EncryptedRecord): VaultRoute[] {
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(record.iv, "base64"));
+  decipher.setAAD(Buffer.from(PHONE_ROUTES_AAD, "utf8"));
+  decipher.setAuthTag(Buffer.from(record.tag, "base64"));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(record.data, "base64")),
+    decipher.final(),
+  ]);
+  const parsed: unknown = JSON.parse(plain.toString("utf8"));
+  if (!Array.isArray(parsed)) return [];
+  const valid: VaultRoute[] = [];
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null) continue;
+    const candidate = item as Partial<VaultRoute>;
+    if (
+      candidate.channel !== "phone" ||
+      candidate.allowPrivate === true ||
+      typeof candidate.providerId !== "string" ||
+      typeof candidate.origin !== "string" ||
+      typeof candidate.pathPrefix !== "string" ||
+      !Array.isArray(candidate.methods) ||
+      typeof candidate.reason !== "string" ||
+      typeof candidate.approverId !== "string" ||
+      !Array.isArray(candidate.credentialHeaders)
+    ) {
+      continue;
+    }
+    try {
+      const origin = validateRouteOrigin(candidate.origin);
+      const pathPrefix = validateRoutePathPrefix(candidate.pathPrefix);
+      const methods = validateRouteMethods(candidate.methods);
+      const headers = candidate.credentialHeaders.filter(
+        (h): h is VaultCredentialHeader => typeof h === "string" && VALID_CREDENTIAL_HEADERS.has(h),
+      );
+      if (headers.length === 0) continue;
+      valid.push({
+        providerId: candidate.providerId,
+        origin,
+        pathPrefix,
+        methods,
+        reason: candidate.reason,
+        channel: "phone",
+        approverId: candidate.approverId,
+        approvedAt: typeof candidate.approvedAt === "number" ? candidate.approvedAt : Date.now(),
+        credentialHeaders: [...new Set(headers)],
+      });
+    } catch {
+      continue;
+    }
+  }
+  return valid;
 }
 
 export interface VaultStoreOptions {
@@ -155,7 +275,12 @@ export class VaultStore {
   private readonly records = new Map<string, StoreRecord>();
   private readonly allPlaceholders = new Set<string>();
   private readonly refreshInFlight = new Map<string, Promise<void>>();
+  private readonly generations = new Map<string, number>();
+  private storedPhoneRoutes: VaultRoute[] = [];
   private key: Buffer | undefined;
+  private brokerSeed: Buffer | undefined;
+  private brokerKeyInfo: VaultBrokerKeyInfo | undefined;
+  private brokerPublicKeyBytes: Buffer | undefined;
   private loaded = false;
   private migrationCompletedAt: number | undefined;
   private migratedKnownProviders: string[] = [];
@@ -185,6 +310,7 @@ export class VaultStore {
       /* test directories can share a temp folder */
     }
     this.key = loadOrCreateKey(this.paths.keyPath, this.paths.mode);
+    let needsInitialPersist = false;
     if (existsSync(this.paths.storePath)) {
       const file = JSON.parse(readFileSync(this.paths.storePath, "utf8")) as EncryptedFile;
       if (file.version !== 1) throw new Error("Unsupported vault store version");
@@ -198,39 +324,98 @@ export class VaultStore {
         this.allPlaceholders.add(record.placeholder);
         if (record.refreshPlaceholder) this.allPlaceholders.add(record.refreshPlaceholder);
       }
+      if (file.brokerKey) {
+        this.brokerSeed = decryptBrokerKey(this.key, file.brokerKey);
+      }
+      if (file.phoneRoutes) {
+        this.storedPhoneRoutes = decryptPhoneRoutes(this.key, file.phoneRoutes);
+      }
+      if (file.generations && typeof file.generations === "object") {
+        for (const [providerId, gen] of Object.entries(file.generations)) {
+          if (typeof gen === "number" && Number.isInteger(gen) && gen >= 0) {
+            this.generations.set(providerId, gen);
+          }
+        }
+      }
     }
+    if (!this.brokerSeed) {
+      this.brokerSeed = randomBytes(32);
+      needsInitialPersist = true;
+    }
+    this.brokerPublicKeyBytes = await xwingPublicKey(this.brokerSeed);
+    this.brokerKeyInfo = writeBrokerPublicKeyFile(this.paths, this.brokerPublicKeyBytes);
     this.loaded = true;
+    if (needsInitialPersist) {
+      await this.serializeWrite(() => {
+        this.persistSnapshotSync(this.records);
+      });
+    }
+  }
+
+  /** Long-lived X-Wing public key metadata for enrollment and sealing. */
+  brokerKey(): VaultBrokerKeyInfo {
+    this.ensureLoaded();
+    if (!this.brokerKeyInfo) throw new Error("Broker key is not initialized");
+    return { ...this.brokerKeyInfo };
+  }
+
+  /** Raw 1,216-byte X-Wing public key (broker-internal). */
+  brokerPublicKey(): Buffer {
+    this.ensureLoaded();
+    if (!this.brokerPublicKeyBytes) throw new Error("Broker key is not initialized");
+    return Buffer.from(this.brokerPublicKeyBytes);
+  }
+
+  /** Raw 32-byte X-Wing private seed (broker-internal only; never serialized over a socket). */
+  brokerKeySeed(): Buffer {
+    this.ensureLoaded();
+    if (!this.brokerSeed) throw new Error("Broker key is not initialized");
+    return Buffer.from(this.brokerSeed);
   }
 
   private ensureLoaded(): void {
     if (!this.loaded || !this.key) throw new Error("Vault store is not loaded");
   }
 
-  private async persistSnapshot(
+  private serializeWrite<T>(fn: () => T): Promise<T> {
+    const nextWrite = this.writeChain.then(fn);
+    // Keep the chain alive even if one write fails so subsequent writes aren't wedged.
+    this.writeChain = nextWrite.then(
+      () => undefined,
+      () => undefined,
+    );
+    return nextWrite;
+  }
+
+  private persistSnapshotSync(
     snapshot: ReadonlyMap<string, StoreRecord>,
     migrationCompletedAt = this.migrationCompletedAt,
     migratedKnownProviders = this.migratedKnownProviders,
-  ): Promise<void> {
+    generationsSnapshot: ReadonlyMap<string, number> = this.generations,
+    phoneRoutesSnapshot: readonly VaultRoute[] = this.storedPhoneRoutes,
+  ): void {
     this.ensureLoaded();
     const key = this.key;
     if (!key) throw new Error("Vault store is not loaded");
+    const generationsObj = Object.fromEntries(
+      [...generationsSnapshot.entries()].sort(([a], [b]) => a.localeCompare(b)),
+    );
     const file: EncryptedFile = {
       version: 1,
       records: {},
+      ...(this.brokerSeed ? { brokerKey: encryptBrokerKey(key, this.brokerSeed) } : {}),
+      ...(phoneRoutesSnapshot.length > 0
+        ? { phoneRoutes: encryptPhoneRoutes(key, phoneRoutesSnapshot) }
+        : {}),
+      ...(generationsSnapshot.size > 0 ? { generations: generationsObj } : {}),
       ...(migrationCompletedAt !== undefined ? { migrationCompletedAt } : {}),
       ...(migratedKnownProviders.length > 0 ? { migratedKnownProviders } : {}),
     };
     for (const [providerId, record] of snapshot) {
       file.records[providerId] = encryptRecord(key, providerId, record);
     }
-    const path = this.paths.storePath;
     const payload = `${JSON.stringify(file)}\n`;
-    const nextWrite = this.writeChain.then(() => {
-      atomicWriteFile(path, payload, 0o600);
-    });
-    // Keep the chain alive even if one write fails so subsequent writes aren't wedged.
-    this.writeChain = nextWrite.catch(() => undefined);
-    await nextWrite;
+    atomicWriteFile(this.paths.storePath, payload, 0o600);
   }
 
   /** The migration's completion flag, completed known-provider list, and journal. */
@@ -250,30 +435,129 @@ export class VaultStore {
   /** Mark the migration done for `knownProviders` and drop its journal. */
   async completeMigration(knownProviders: readonly string[] = []): Promise<void> {
     this.ensureLoaded();
-    const nextProviders = [...new Set([...this.migratedKnownProviders, ...knownProviders])].sort();
-    const hasJournal = [...this.records.values()].some(
-      (record) => record.migratedSourceHash !== undefined,
-    );
-    const sameProviders =
-      nextProviders.length === this.migratedKnownProviders.length &&
-      nextProviders.every((id, index) => id === this.migratedKnownProviders[index]);
-    if (this.migrationCompletedAt !== undefined && sameProviders && !hasJournal) return;
-    const completedAt = this.migrationCompletedAt ?? this.now();
-    const nextRecords = new Map<string, StoreRecord>();
-    for (const [providerId, { migratedSourceHash: _hash, ...record }] of this.records) {
-      nextRecords.set(providerId, record);
-    }
-    await this.persistSnapshot(nextRecords, completedAt, nextProviders);
-    this.migrationCompletedAt = completedAt;
-    this.migratedKnownProviders = nextProviders;
-    for (const [providerId, record] of nextRecords) this.records.set(providerId, record);
+    await this.serializeWrite(() => {
+      const nextProviders = [
+        ...new Set([...this.migratedKnownProviders, ...knownProviders]),
+      ].sort();
+      const hasJournal = [...this.records.values()].some(
+        (record) => record.migratedSourceHash !== undefined,
+      );
+      const sameProviders =
+        nextProviders.length === this.migratedKnownProviders.length &&
+        nextProviders.every((id, index) => id === this.migratedKnownProviders[index]);
+      if (this.migrationCompletedAt !== undefined && sameProviders && !hasJournal) return;
+      const completedAt = this.migrationCompletedAt ?? this.now();
+      const nextRecords = new Map<string, StoreRecord>();
+      for (const [providerId, { migratedSourceHash: _hash, ...record }] of this.records) {
+        nextRecords.set(providerId, record);
+      }
+      this.persistSnapshotSync(nextRecords, completedAt, nextProviders);
+      this.migrationCompletedAt = completedAt;
+      this.migratedKnownProviders = nextProviders;
+      for (const [providerId, record] of nextRecords) this.records.set(providerId, record);
+    });
   }
 
-  async put(
-    providerId: string,
-    credential: Credential,
-    options: { migratedSourceHash?: string } = {},
-  ): Promise<void> {
+  /** Per-provider generation number: incremented on put and delete, never on refresh. */
+  generation(providerId: string): number {
+    this.ensureLoaded();
+    return this.generations.get(providerId) ?? 0;
+  }
+
+  /** Phone-approved routes stored inside the broker (never allowPrivate). */
+  phoneRoutes(): VaultRoute[] {
+    this.ensureLoaded();
+    return this.storedPhoneRoutes.map((route) => ({
+      ...route,
+      methods: [...route.methods],
+      credentialHeaders: [...route.credentialHeaders],
+    }));
+  }
+
+  async addPhoneRoute(route: VaultRoute): Promise<VaultRoute> {
+    this.ensureLoaded();
+    if (route.channel !== "phone") {
+      throw new VaultError("bad_request", "Phone route must have channel 'phone'");
+    }
+    if (route.allowPrivate) {
+      throw new VaultError("refused", "Private network routes can only be approved through sudo");
+    }
+    if (!route.approverId || !/^[0-9a-f]{32}$/.test(route.approverId)) {
+      throw new VaultError("bad_request", "Phone route requires a valid approverId");
+    }
+    const headers = [...new Set(route.credentialHeaders)].filter((h) =>
+      VALID_CREDENTIAL_HEADERS.has(h),
+    );
+    if (headers.length === 0) {
+      throw new VaultError("bad_request", "Phone route requires at least one credential header");
+    }
+    const normalized: VaultRoute = {
+      providerId: route.providerId.trim(),
+      origin: validateRouteOrigin(route.origin),
+      pathPrefix: validateRoutePathPrefix(route.pathPrefix),
+      methods: validateRouteMethods(route.methods),
+      reason: route.reason.trim() || `Approved on phone for ${route.providerId}`,
+      channel: "phone",
+      approverId: route.approverId,
+      approvedAt: route.approvedAt ?? this.now(),
+      credentialHeaders: headers,
+    };
+    const keyOf = (entry: VaultRoute): string =>
+      [
+        entry.providerId,
+        entry.origin,
+        entry.pathPrefix,
+        [...entry.methods].sort().join(","),
+        [...entry.credentialHeaders].sort().join(","),
+      ].join("|");
+    return this.serializeWrite(() => {
+      const next = [
+        ...this.storedPhoneRoutes.filter((entry) => keyOf(entry) !== keyOf(normalized)),
+        normalized,
+      ];
+      this.persistSnapshotSync(
+        this.records,
+        this.migrationCompletedAt,
+        this.migratedKnownProviders,
+        this.generations,
+        next,
+      );
+      this.storedPhoneRoutes = next;
+      return normalized;
+    });
+  }
+
+  async removePhoneRoutes(filter: {
+    providerId?: string;
+    origin?: string;
+    pathPrefix?: string;
+  }): Promise<number> {
+    this.ensureLoaded();
+    return this.serializeWrite(() => {
+      const remaining = this.storedPhoneRoutes.filter((entry) => {
+        if (filter.providerId && entry.providerId !== filter.providerId) return true;
+        if (filter.origin && entry.origin.toLowerCase() !== filter.origin.toLowerCase())
+          return true;
+        if (filter.pathPrefix && entry.pathPrefix !== filter.pathPrefix) return true;
+        return false;
+      });
+      const removed = this.storedPhoneRoutes.length - remaining.length;
+      if (removed > 0) {
+        this.persistSnapshotSync(
+          this.records,
+          this.migrationCompletedAt,
+          this.migratedKnownProviders,
+          this.generations,
+          remaining,
+        );
+        this.storedPhoneRoutes = remaining;
+      }
+      return removed;
+    });
+  }
+
+  /** Validate provider id and credential shape/literalness/placeholder-echo before gating or storing. */
+  validatePutInput(providerId: string, credential: Credential): void {
     this.ensureLoaded();
     if (typeof providerId !== "string" || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(providerId)) {
       throw new VaultError("bad_request", "Invalid provider id");
@@ -297,68 +581,102 @@ export class VaultStore {
         throw new VaultError("refused", "Refusing to store a placeholder as a credential");
       }
     }
-    const existing = this.records.get(providerId);
-    const existingPlaceholders: PlaceholderRecord | undefined = existing
-      ? {
-          placeholder: existing.placeholder,
-          ...(existing.refreshPlaceholder
-            ? { refreshPlaceholder: existing.refreshPlaceholder }
-            : {}),
+  }
+
+  async put(
+    providerId: string,
+    credential: Credential,
+    options: { migratedSourceHash?: string } = {},
+  ): Promise<void> {
+    this.validatePutInput(providerId, credential);
+    await this.serializeWrite(() => {
+      this.validatePutInput(providerId, credential);
+      const existing = this.records.get(providerId);
+      const existingPlaceholders: PlaceholderRecord | undefined = existing
+        ? {
+            placeholder: existing.placeholder,
+            ...(existing.refreshPlaceholder
+              ? { refreshPlaceholder: existing.refreshPlaceholder }
+              : {}),
+          }
+        : undefined;
+      const placeholders = makePlaceholderRecord(
+        credential,
+        existingPlaceholders,
+        existing?.credential,
+      );
+      if (
+        existingPlaceholders?.placeholder !== placeholders.placeholder &&
+        placeholders.placeholder.length > 0 &&
+        this.allPlaceholders.has(placeholders.placeholder)
+      ) {
+        let fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
+        while (this.allPlaceholders.has(fresh)) {
+          fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
         }
-      : undefined;
-    const placeholders = makePlaceholderRecord(
-      credential,
-      existingPlaceholders,
-      existing?.credential,
-    );
-    if (
-      existingPlaceholders?.placeholder !== placeholders.placeholder &&
-      placeholders.placeholder.length > 0 &&
-      this.allPlaceholders.has(placeholders.placeholder)
-    ) {
-      let fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
-      while (this.allPlaceholders.has(fresh)) {
-        fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
+        placeholders.placeholder = fresh;
       }
-      placeholders.placeholder = fresh;
-    }
-    if (
-      placeholders.refreshPlaceholder &&
-      existingPlaceholders?.refreshPlaceholder !== placeholders.refreshPlaceholder &&
-      this.allPlaceholders.has(placeholders.refreshPlaceholder)
-    ) {
-      let fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
-      while (this.allPlaceholders.has(fresh) || fresh === placeholders.placeholder) {
-        fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
+      if (
+        placeholders.refreshPlaceholder &&
+        existingPlaceholders?.refreshPlaceholder !== placeholders.refreshPlaceholder &&
+        this.allPlaceholders.has(placeholders.refreshPlaceholder)
+      ) {
+        let fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
+        while (this.allPlaceholders.has(fresh) || fresh === placeholders.placeholder) {
+          fresh = makePlaceholderRecord({ ...credential }, undefined).placeholder;
+        }
+        placeholders.refreshPlaceholder = fresh;
       }
-      placeholders.refreshPlaceholder = fresh;
-    }
-    const nextRecord: StoreRecord = {
-      credential: structuredClone(credential),
-      placeholder: placeholders.placeholder,
-      ...(placeholders.refreshPlaceholder
-        ? { refreshPlaceholder: placeholders.refreshPlaceholder }
-        : {}),
-      updatedAt: this.now(),
-      ...(options.migratedSourceHash ? { migratedSourceHash: options.migratedSourceHash } : {}),
-    };
-    const nextRecords = new Map(this.records);
-    nextRecords.set(providerId, nextRecord);
-    await this.persistSnapshot(nextRecords);
-    if (placeholders.placeholder.length > 0) this.allPlaceholders.add(placeholders.placeholder);
-    if (placeholders.refreshPlaceholder) this.allPlaceholders.add(placeholders.refreshPlaceholder);
-    this.records.set(providerId, nextRecord);
+      const nextRecord: StoreRecord = {
+        credential: structuredClone(credential),
+        placeholder: placeholders.placeholder,
+        ...(placeholders.refreshPlaceholder
+          ? { refreshPlaceholder: placeholders.refreshPlaceholder }
+          : {}),
+        updatedAt: this.now(),
+        ...(options.migratedSourceHash ? { migratedSourceHash: options.migratedSourceHash } : {}),
+      };
+      const nextRecords = new Map(this.records);
+      nextRecords.set(providerId, nextRecord);
+      const nextGenerations = new Map(this.generations);
+      nextGenerations.set(providerId, (nextGenerations.get(providerId) ?? 0) + 1);
+      this.persistSnapshotSync(
+        nextRecords,
+        this.migrationCompletedAt,
+        this.migratedKnownProviders,
+        nextGenerations,
+      );
+      if (placeholders.placeholder.length > 0) this.allPlaceholders.add(placeholders.placeholder);
+      if (placeholders.refreshPlaceholder) {
+        this.allPlaceholders.add(placeholders.refreshPlaceholder);
+      }
+      this.records.set(providerId, nextRecord);
+      this.generations.set(providerId, nextGenerations.get(providerId) ?? 1);
+    });
     this.onNotice?.({ type: "put", providerId });
   }
 
   async delete(providerId: string): Promise<void> {
     this.ensureLoaded();
-    if (!this.records.has(providerId)) return;
-    const nextRecords = new Map(this.records);
-    nextRecords.delete(providerId);
-    await this.persistSnapshot(nextRecords);
-    this.records.delete(providerId);
-    this.onNotice?.({ type: "delete", providerId });
+    const deleted = await this.serializeWrite(() => {
+      if (!this.records.has(providerId)) return false;
+      const nextRecords = new Map(this.records);
+      nextRecords.delete(providerId);
+      const nextGenerations = new Map(this.generations);
+      nextGenerations.set(providerId, (nextGenerations.get(providerId) ?? 0) + 1);
+      this.persistSnapshotSync(
+        nextRecords,
+        this.migrationCompletedAt,
+        this.migratedKnownProviders,
+        nextGenerations,
+      );
+      this.records.delete(providerId);
+      this.generations.set(providerId, nextGenerations.get(providerId) ?? 1);
+      return true;
+    });
+    if (deleted) {
+      this.onNotice?.({ type: "delete", providerId });
+    }
   }
 
   list(): VaultCredentialSummary[] {
@@ -429,22 +747,28 @@ export class VaultStore {
       const refreshTask = (async () => {
         const current = this.records.get(providerId);
         if (!current || !this.needsRefresh(current.credential, minValidityMs)) return;
+        const startGen = this.generation(providerId);
         const refreshed = await this.oauthRefresh(providerId, structuredClone(current.credential));
         assertLiteralCredential(refreshed);
-        for (const value of secretFieldValues(refreshed)) {
-          if (this.allPlaceholders.has(value)) {
-            throw new VaultError("refused", "Refusing to store a placeholder as a credential");
+        await this.serializeWrite(() => {
+          const latest = this.records.get(providerId);
+          // Discard the refresh if the credential was deleted or replaced while refresh was in flight.
+          if (!latest || this.generation(providerId) !== startGen) return;
+          for (const value of secretFieldValues(refreshed)) {
+            if (this.allPlaceholders.has(value)) {
+              throw new VaultError("refused", "Refusing to store a placeholder as a credential");
+            }
           }
-        }
-        const nextRecord: StoreRecord = {
-          ...current,
-          credential: structuredClone(refreshed),
-          updatedAt: this.now(),
-        };
-        const nextRecords = new Map(this.records);
-        nextRecords.set(providerId, nextRecord);
-        await this.persistSnapshot(nextRecords);
-        this.records.set(providerId, nextRecord);
+          const nextRecord: StoreRecord = {
+            ...latest,
+            credential: structuredClone(refreshed),
+            updatedAt: this.now(),
+          };
+          const nextRecords = new Map(this.records);
+          nextRecords.set(providerId, nextRecord);
+          this.persistSnapshotSync(nextRecords);
+          this.records.set(providerId, nextRecord);
+        });
       })();
       this.refreshInFlight.set(providerId, refreshTask);
       try {

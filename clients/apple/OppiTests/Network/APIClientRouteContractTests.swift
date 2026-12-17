@@ -279,6 +279,23 @@ extension APIClientEndpoint {
         APIClientEndpoint("listModels") { _ = try? await $0.listModels() },
         APIClientEndpoint("listProviderAuthStatus") { _ = try? await $0.listProviderAuthStatus() },
         APIClientEndpoint("getVaultStatus") { _ = try? await $0.getVaultStatus() },
+        APIClientEndpoint("getVaultBrokerKey") { _ = try? await $0.getVaultBrokerKey() },
+        APIClientEndpoint("enrollVaultApproverCandidate") {
+            _ = try? await $0.enrollVaultApproverCandidate(publicKeyX963: "AA==", label: "iPhone")
+        },
+        APIClientEndpoint("listVaultApprovals") { _ = try? await $0.listVaultApprovals() },
+        APIClientEndpoint("requestVaultRouteApproval") {
+            _ = try? await $0.requestVaultRouteApproval(waitingKey: "wk1")
+        },
+        APIClientEndpoint("sealedPutVaultAPIKey") {
+            _ = try? await $0.sealedPutVaultAPIKey(providerId: Placeholder.name, enc: "AA==", ct: "AA==")
+        },
+        APIClientEndpoint("approveVaultRequest") {
+            _ = try? await $0.approveVaultRequest(id: "id1", approverId: "ap1", signature: "AA==")
+        },
+        APIClientEndpoint("removeVaultPhoneRoute") {
+            _ = try? await $0.removeVaultPhoneRoute(providerId: Placeholder.name, origin: "https://example.com")
+        },
         APIClientEndpoint("startProviderAuthFlow") {
             _ = try? await $0.startProviderAuthFlow(providerId: Placeholder.name)
         },

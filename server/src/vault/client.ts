@@ -1,18 +1,24 @@
 import { createConnection, type Socket } from "node:net";
 import type { AuthInteraction, AuthType, Credential } from "@earendil-works/pi-ai";
+import type { VaultPendingApprovalSummary } from "./approvals.js";
+import type { VaultBrokerKeyInfo } from "./approvers.js";
 import { VaultError, VaultUnavailableError } from "./errors.js";
 import type { VaultPaths } from "./paths.js";
 import { peerUidOfSocket } from "./peer-credentials.js";
 import type {
+  VaultApproveResult,
   VaultBrokerStatus,
   VaultMigrationState,
   VaultControlRequest,
   VaultControlResponse,
   VaultCredentialSummary,
+  VaultEnrollCandidateResult,
+  VaultPendingCreationResult,
   VaultSignInClientFrame,
   VaultSignInRequest,
   VaultSignInResult,
   VaultSignInServerFrame,
+  VaultWriteGateResult,
 } from "./types.js";
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -155,12 +161,74 @@ export class VaultBrokerClient {
     }
   }
 
-  async put(providerId: string, credential: Credential): Promise<void> {
-    await this.request<{ stored: true }>({ op: "put", providerId, credential });
+  async brokerKey(): Promise<VaultBrokerKeyInfo> {
+    return this.request<VaultBrokerKeyInfo>({ op: "brokerKey" });
   }
 
-  async delete(providerId: string): Promise<void> {
-    await this.request<{ deleted: true }>({ op: "delete", providerId });
+  async enrollCandidate(publicKeyX963: string, label: string): Promise<VaultEnrollCandidateResult> {
+    return this.request<VaultEnrollCandidateResult>({
+      op: "enrollCandidate",
+      publicKeyX963,
+      label,
+    });
+  }
+
+  async approvals(): Promise<VaultPendingApprovalSummary[]> {
+    return this.request<VaultPendingApprovalSummary[]>({ op: "approvals" });
+  }
+
+  async requestRouteApproval(waitingKey: string): Promise<VaultPendingCreationResult> {
+    return this.request<VaultPendingCreationResult>({
+      op: "requestRouteApproval",
+      waitingKey,
+    });
+  }
+
+  async sealedPut(input: {
+    providerId: string;
+    enc: string;
+    ct: string;
+  }): Promise<VaultPendingCreationResult> {
+    return this.request<VaultPendingCreationResult>({
+      op: "sealedPut",
+      providerId: input.providerId,
+      enc: input.enc,
+      ct: input.ct,
+    });
+  }
+
+  async approve(input: {
+    id: string;
+    approverId: string;
+    signature: string;
+  }): Promise<VaultApproveResult> {
+    return this.request<VaultApproveResult>({
+      op: "approve",
+      id: input.id,
+      approverId: input.approverId,
+      signature: input.signature,
+    });
+  }
+
+  async removeRoute(filter: {
+    providerId?: string;
+    origin?: string;
+    pathPrefix?: string;
+  }): Promise<{ removed: number }> {
+    return this.request<{ removed: number }>({
+      op: "removeRoute",
+      ...(filter.providerId ? { providerId: filter.providerId } : {}),
+      ...(filter.origin ? { origin: filter.origin } : {}),
+      ...(filter.pathPrefix ? { pathPrefix: filter.pathPrefix } : {}),
+    });
+  }
+
+  async put(providerId: string, credential: Credential): Promise<VaultWriteGateResult> {
+    return this.request<VaultWriteGateResult>({ op: "put", providerId, credential });
+  }
+
+  async delete(providerId: string): Promise<VaultWriteGateResult> {
+    return this.request<VaultWriteGateResult>({ op: "delete", providerId });
   }
 
   async list(): Promise<VaultCredentialSummary[]> {
@@ -189,8 +257,8 @@ export class VaultBrokerClient {
     providerId: string,
     credential: Credential,
     sourceHash: string,
-  ): Promise<void> {
-    await this.request<{ stored: true }>({
+  ): Promise<VaultWriteGateResult> {
+    return this.request<VaultWriteGateResult>({
       op: "migrationPut",
       providerId,
       credential,
@@ -310,7 +378,13 @@ export class VaultBrokerClient {
             finishErr(new VaultError("unavailable", "Vault broker answered an invalid response"));
             return;
           }
-          finishOk({ providerId: result.providerId, type: result.type });
+          finishOk({
+            providerId: result.providerId,
+            type: result.type,
+            ...(typeof result.pendingApproval === "string"
+              ? { pendingApproval: result.pendingApproval }
+              : {}),
+          });
           return;
         }
         if (frame.type === "event") {

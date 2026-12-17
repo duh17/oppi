@@ -16,7 +16,7 @@ import {
   carriesEnvironment,
   findNonLiteralField,
 } from "./placeholders.js";
-import type { VaultBrokerStatus, VaultMigrationState } from "./types.js";
+import type { VaultBrokerStatus, VaultMigrationState, VaultWriteGateResult } from "./types.js";
 
 export interface VaultMigrationResult {
   moved: string[];
@@ -34,7 +34,11 @@ export interface VaultMigrationTarget {
   status(): Promise<Pick<VaultBrokerStatus, "knownProviders">>;
   list(): Promise<readonly { providerId: string }[]>;
   migrationState(): Promise<VaultMigrationState>;
-  migrationPut(providerId: string, credential: Credential, sourceHash: string): Promise<void>;
+  migrationPut(
+    providerId: string,
+    credential: Credential,
+    sourceHash: string,
+  ): Promise<VaultWriteGateResult | void>;
   completeMigration(): Promise<void>;
 }
 
@@ -152,7 +156,14 @@ export async function migrateAuthJsonToVault(
         continue;
       }
       try {
-        await broker.migrationPut(providerId, credential, hash);
+        const result = await broker.migrationPut(providerId, credential, hash);
+        if (result && typeof result === "object" && result.pendingApproval) {
+          failed.push({
+            providerId,
+            error: `Pending phone approval (${result.pendingApproval})`,
+          });
+          continue;
+        }
         hashes.set(providerId, hash);
         moved.push(providerId);
       } catch (error) {
