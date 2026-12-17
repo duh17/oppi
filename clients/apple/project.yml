@@ -9,9 +9,11 @@ packages:
   swift-cmark:
     url: https://github.com/swiftlang/swift-cmark.git
     revision: 08ddb528923cc1a6527e02b7a1aee9e516ca749a
+  # Pinned by revision: upstream deleted its 0.25.x tags (only 0.1.0 to 0.10.0 remain), so the
+  # 0.25.0 version pin no longer resolves. This is the commit 0.25.0 tagged (core library 0.25.5).
   swift-tree-sitter:
     url: https://github.com/tree-sitter/swift-tree-sitter
-    from: "0.25.0"
+    revision: 08ef81eb8620617b55b08868126707ad72bf754f
   tree-sitter-bash:
     url: https://github.com/tree-sitter/tree-sitter-bash
     from: "0.25.0"
