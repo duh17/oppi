@@ -91,13 +91,13 @@ Opens native iOS formats: USD (`.usdz`, `.usd`, `.usda`, `.usdc`) and `.reality`
   - **Check before sending:** Run `oppi render <file>` (add `--width ipad` to test tablet layout; exit code `1` means a block is broken or a card). On a paired server, `oppi render` can also ask a connected app to render PNG previews (opt out in **Settings → Privacy & Security → Draw Previews for Agents**).
 - **Columns:** Wrap blocks in `::: {layout-ncol=2}` … `:::` in Markdown to lay them out in two equal columns on wide screens (automatically stacks on narrow screens; Org ignores divs).
 - **Live data:** Charts, tables, maps, and audio embeds can query server plugins via `datasource:<source>/<dataset>.<ext>` and declare interactive YAML `controls:`, `::: {.stats}` cards, and `usermeta.headline` titles. User documents wait for **Load live data**; chat replies read once unless marked live. See [Data sources](extensions/data-sources.md#in-a-document).
-- **HTML:** Previews in a sandboxed web view with no network access outside the page's own folder and no app privileges (see [HTML pages](#html-pages)).
+- **HTML:** Opens in a sandboxed web view with no network access, no app privileges, and no persistent storage; a page loads only files from its own folder and libraries bundled in the app (see [HTML pages](#html-pages)).
 
 **Visual Markup:** In full-screen Mermaid or HTML previews, tap the pencil to pick a diagram node, message, or HTML element (**Pick Object** / **Pick Element**) and stage a targeted **Comment** for the agent.
 
 ### HTML pages
 
-Workspace HTML files — paired server workspaces, Git revisions, session files, and **This iPhone** workspaces — open on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access outside the HTML file's own folder**. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally, and Oppi injects the bundled import map below; remote `http(s)` scripts, fetches, and external navigations are blocked. Host files outside a workspace (and session-touched files) stay in the single-document sandboxed viewer, without sibling files or bundled imports.
+Workspace HTML files — paired server workspaces, Git revisions, session files, and **This iPhone** workspaces — open on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access**: Oppi serves only the files in the HTML file's own folder. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally, and Oppi injects the bundled import map below; remote `http(s)` scripts, fetches, and external navigations are blocked. Host files outside a workspace (and session-touched files) stay in the single-document sandboxed viewer, without sibling files or bundled imports.
 
 Oppi injects an import map so workspace pages can import bundled libraries offline:
 

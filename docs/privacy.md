@@ -1,8 +1,8 @@
 # Privacy Policy
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-16_
 
-This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
+This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. On iPhone and iPad, Oppi can also run Pi inside the app with no server paired, as **This iPhone** (or **This iPad**); see [This iPhone](#this-iphone). Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
 
 You choose the server, workspace, model providers, speech-to-text service, and text-to-speech service. Those choices decide where your content goes and how long it stays there. Check the Pi version and configuration your server uses.
 
@@ -10,10 +10,12 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 
 - Pairing credentials and connection preferences stay on your Apple device. Server credentials are in the iOS Keychain.
 - Prompts, session history, workspace metadata, tool results, and attachments can be stored by the paired server and by Pi in the server's data and workspace locations.
+- On **This iPhone**, sessions and workspace files stay on the device, and the app itself sends each turn to the model provider you choose, with your own API key, which stays in this device's Keychain. See [This iPhone](#this-iphone).
 - A selected photo or file is read by the app and uploaded to the paired server with the session turn. The app does not collect photos or files in the background.
 - Dictation uses Apple's on-device speech by default. On iPhone and iPad you can instead download Cohere's speech model from Hugging Face and dictate with it on the device; with either, the audio and transcript stay on the device until you send the prompt. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend. See [Dictation and voice](#dictation-and-voice).
 - Calendar Events (an experiment, off by default) reads this device's calendar to show events in Schedules. Events stay on the device; an event's details go to your server only when you schedule an agent for it. See [Calendar](#calendar).
 - Web pages you open in a pane load in a web view of their own, with one persistent website data store shared by those panes and kept apart from Safari's and from Oppi's other web views. Their cookies and site data are kept on this device, the sites you visit apply their own privacy policies, and the page gets none of Oppi's pairing credentials: Oppi adds no script and no bridge to the app.
+- HTML pages from a workspace or a session open in a separate sandboxed web view with no network access, no app privileges, and no persistent storage. A page can load only files from its own folder and the libraries built into the app, and Oppi asks before it opens an outside link. See [HTML pages](viewers.md#html-pages).
 - Live Voice (an experiment, off by default) streams your voice during a call through the paired server to the voice backend the server sets: speech services the server operator chooses, or xAI's Grok Voice, which also receives the text of what the agent says aloud. See [Live Voice](#live-voice).
 - Model, speech, and voice providers can receive the content needed for the operation you choose. Their privacy policies and retention rules apply.
 - Before your content first goes to one of those services, the app names it, says what is sent, and asks; nothing is sent until you tap **Allow**. See [AI sharing consent](#ai-sharing-consent).
@@ -29,6 +31,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 
 1. **The Apple device.** The app stores pairing state, preferences, caches, and bounded diagnostic context in its sandbox and Keychain.
 2. **The paired server and the services it contacts.** The server stores session and workspace state and can send prompts, attachments, and generated content to the providers you configure.
+3. **This iPhone and the model provider you choose.** The app stores This iPhone sessions and workspaces on the device and sends each turn directly to that provider.
 
 The person who operates the paired server controls its filesystem, backups, configuration, Pi session files, workspace directories, provider credentials, and diagnostics. Oppi cannot delete data held by a model provider, speech or voice backend, network provider, operating-system backup, or another server operator.
 
@@ -41,10 +44,10 @@ Oppi's developer receives data only through the optional push relay: this device
 Oppi can process the following when you use the matching feature:
 
 - Prompts, replies, tool calls, tool output, approval responses, and session metadata.
-- Files selected through the Files picker and files referenced from a paired workspace.
+- Files selected through the Files picker and files referenced from a paired or This iPhone workspace.
 - Photos and videos from the photo library, camera captures, and images or files shared through the Share extension.
 - Microphone audio while dictation or a Live Voice call is active.
-- Model-provider credentials you enter or authorize through the paired server's provider setup.
+- Model-provider credentials you enter or authorize through the paired server's provider setup, or enter for This iPhone.
 - Optional voice-reply text and audio produced by a server-side voice extension.
 
 Oppi needs no photo, camera, or microphone access to pair or to show existing sessions. iOS permission prompts control those features.
@@ -95,6 +98,14 @@ These are implementation boundaries, not promises that every copy disappears at 
 
 An Incognito session is left out of server search, and the app asks the server to delete it when you leave its chat, removing what deleting any session removes (Live Voice call records included). Its prompts still go to the model provider like any other session's. If the app closes before you leave the chat, or the delete fails (for example the server is unreachable), the session stays on the server and shows in your list again at the next sync.
 
+## This iPhone
+
+**This iPhone** (**This iPad** on iPad) runs Pi inside the app with no server paired. The app runs Pi in Apple's JavaScriptCore from code built into the app and downloads no code to run. The agent's tools read, write, edit, list, and search files only inside the session's workspace folder. They have no shell and cannot reach files outside that folder.
+
+- **On the device:** each session's history is a database in the app's Application Support folder, and deleting the session deletes it. Workspace folders are in the app's Documents folder, which the Files app shows under **On My iPhone › Oppi**.
+- **Provider keys:** the Anthropic or OpenRouter API key you enter is stored in this device's Keychain (`AfterFirstUnlockThisDeviceOnly`), is not synced, and is read for each request. Oppi's developer never receives it.
+- **What leaves the device:** for each turn, the app sends your prompt, the conversation so far, your workspace instructions, and tool results (including the contents of files the agent read) over HTTPS to the provider of the selected model, with your key. With OpenRouter, the app also asks OpenRouter which models your key can use, so your OpenRouter account's privacy settings apply. The provider processes and keeps that content under its own terms. Before the first prompt to each provider, the app asks; see [AI sharing consent](#ai-sharing-consent).
+
 ## Prompts, files, and photos
 
 A prompt goes over the authenticated connection to the server you paired, which can store it in session history and pass it to Pi and the selected model provider.
@@ -107,19 +118,19 @@ Oppi operates no hosted model service. The paired server uses Pi's configured pr
 
 ### AI sharing consent
 
-Your server, not Oppi, sends your content to the model provider, speech service, or voice service it is configured with. Because the app is where you type, attach, and speak, it asks before any of that content first leaves the device for such a service:
+Your paired server, not Oppi, sends your content to the model provider, speech service, or voice service it is configured with. On This iPhone, the app sends it to the model provider you chose, with your key. Because the app is where you type, attach, and speak, it asks before any of that content first leaves the device for such a service:
 
-- **Model providers.** Before the first prompt to a session whose model belongs to a provider this device has not allowed on that server, the app shows a sheet naming the provider (for example Anthropic or OpenRouter) and what is sent: your prompts, the conversation so far, files and photos you attach, and tool results, which your server forwards with its own account under that provider's terms. This covers the chat composer, Quick Session, the Oppi bar on settings pages, answers to an extension's questions, branch summaries, and **Run Now**. The provider is the selected model's, or the server's default model's when none is chosen; if Oppi cannot tell which provider that is, it sends nothing and asks you to choose a model. A schedule runs on your server rather than in the app, so its saved prompt goes to its model provider each time it fires without the app asking first; **Run Now** asks before it runs.
+- **Model providers.** Before the first prompt to a session whose model belongs to a provider this device has not allowed on that server, the app shows a sheet naming the provider (for example Anthropic or OpenRouter) and what is sent: your prompts, the conversation so far, files and photos you attach, and tool results, which your server forwards with its own account, or This iPhone sends with your key, under that provider's terms. This covers the chat composer, Quick Session, the Oppi bar on settings pages, answers to an extension's questions, branch summaries, and **Run Now**. The provider is the selected model's, or the server's default model's when none is chosen; if Oppi cannot tell which provider that is, it sends nothing and asks you to choose a model. A schedule runs on your server rather than in the app, so its saved prompt goes to its model provider each time it fires without the app asking first; **Run Now** asks before it runs.
 - **Server dictation and Live Voice.** Before the first server dictation, and before the first Live Voice call, the app names the server's speech or voice backend from what the server reports: a third-party service such as xAI, a speech service at a named host, or a speech service on the server's own computer. A Live Voice call also needs the session's model provider allowed, since what you say becomes messages to the agent.
 - **Allow** keeps the answer on this device; **Not Now** or swiping the sheet away sends nothing and leaves your draft as it was. Siri and Shortcuts (Ask Pi, Start Session) and the Share sheet cannot show the sheet, so for a provider you have not allowed they create and send nothing and say to open Oppi.
 
-Answers are kept per device and per paired server: a provider name belongs to that server's Pi configuration and is sent with that server's credentials, so allowing Anthropic on one server does not allow it on another, and a changed voice backend asks again. They are stored in the app's shared preferences (so the Share extension and Siri read them) and are never sent anywhere. **Settings → Privacy & Security → AI Services** lists each allowed service with its server; withdraw one and the app asks again before it next sends there. Withdrawing does not delete what the service already received. Removing a server removes its answers.
+Answers are kept per device and per paired server (This iPhone counts as its own server): a provider name belongs to that server's Pi configuration and is sent with that server's credentials, so allowing Anthropic on one server does not allow it on another, and a changed voice backend asks again. They are stored in the app's shared preferences (so the Share extension and Siri read them) and are never sent anywhere. **Settings → Privacy & Security → AI Services** lists each allowed service with its server; withdraw one and the app asks again before it next sends there. Withdrawing does not delete what the service already received. Removing a server removes its answers.
 
 Automatic session titles come from the optional `auto-name` Pi extension, which runs on the paired server (or in terminal Pi) and sends the first message to a model through Pi's providers, the same boundary as other model calls.
 
 On **This iPhone** (sessions the app runs itself), `auto-name` and `composer-suggestions` are built in and off until you turn them on in **Extensions**. They use only Apple's on-device model: the first message (for a title) and the end of your last message and the reply (for suggestions) stay on the device. When Apple Intelligence is off or the device does not support it, they do nothing and never fall back to the session's model.
 
-Server-side Skills, Extensions, tools, and voice features run on the paired server, and the iOS app does not download or execute server extension code. A voice extension can send text to the server's configured text-to-speech service and store the audio as a session attachment.
+Server-side Skills, Extensions, tools, and voice features run on the paired server, and the iOS app does not download or execute server extension code. On This iPhone, the agent's tools, `auto-name`, and `composer-suggestions` are code built into the app; the app downloads no extension code. A voice extension can send text to the server's configured text-to-speech service and store the audio as a session attachment.
 
 ## Dictation and voice
 
