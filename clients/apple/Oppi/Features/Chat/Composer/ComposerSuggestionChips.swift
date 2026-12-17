@@ -1,9 +1,9 @@
 import UIKit
 
 /// The chat's composer suggestions (`ChatSessionManager.composerSuggestions`): a row of chips
-/// right above the empty composer while the chat is idle. A tap puts the chip's text in the
-/// composer as a draft to edit; it never sends. The row scrolls edge to edge, its chips inset
-/// as the strip's pills are.
+/// right above the empty composer, either after a turn while the chat is idle or while a
+/// typed-answer Ask/input card is up. A tap puts the chip's text in the composer as a draft to
+/// edit; it never sends. The row scrolls edge to edge, its chips inset as the strip's pills are.
 final class ComposerSuggestionChipsView: UIView {
     /// The chip's text was tapped.
     var onSelect: ((String) -> Void)?
@@ -101,7 +101,7 @@ private final class ComposerSuggestionChip: ExtensionStripPillControl {
         surface.apply(palette: palette)
         accessibilityIdentifier = "chat.composerSuggestion.\(index)"
         accessibilityLabel = text
-        accessibilityHint = String(localized: "Puts it in the message field to edit before sending")
+        accessibilityHint = String(localized: "Puts it in the input field to edit before sending")
     }
 
     @available(*, unavailable)

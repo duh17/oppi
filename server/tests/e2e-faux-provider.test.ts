@@ -155,5 +155,21 @@ describe("E2E faux provider", () => {
     ]);
     const failed = await models.completeSimple(model, prompt("faux:fail Bad request: refused"));
     expect(failed).toMatchObject({ stopReason: "error", errorMessage: "Bad request: refused" });
+
+    // Side calls from composer-suggestions get scripted turn and ask suggestions.
+    const { ASK_SUGGESTION_INSTRUCTIONS, SUGGESTION_INSTRUCTIONS } =
+      await import("../plugins/composer-suggestions/contract.js");
+    const turnSide = await models.completeSimple(model, {
+      systemPrompt: SUGGESTION_INSTRUCTIONS,
+      messages: prompt("user turn").messages,
+    });
+    expect(turnSide.content[0]).toMatchObject({ type: "text" });
+    expect((turnSide.content[0] as { text: string }).text).toContain("Run the tests");
+    const askSide = await models.completeSimple(model, {
+      systemPrompt: ASK_SUGGESTION_INSTRUCTIONS,
+      messages: prompt("question").messages,
+    });
+    expect(askSide.content[0]).toMatchObject({ type: "text" });
+    expect((askSide.content[0] as { text: string }).text).toContain("Use SQLite for local dev");
   }, 60_000);
 });

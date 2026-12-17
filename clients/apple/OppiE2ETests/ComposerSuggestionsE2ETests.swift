@@ -10,20 +10,30 @@ import XCTest
 @MainActor
 final class ComposerSuggestionsE2ETests: E2ETestCase {
     nonisolated(unsafe) private var pluginExtensionId: String?
+    nonisolated(unsafe) private var askExtensionId: String?
 
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
 
-    /// iPhone in dark, iPad in light: a run on each covers both themes.
+    private var activeThemeId: String {
+        if let override = ProcessInfo.processInfo.environment["OPPI_E2E_THEME_ID"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return override
+        }
+        return UIDevice.current.userInterfaceIdiom == .pad ? "light" : "dark"
+    }
+
+    /// Defaults to dark on iPhone and light on iPad; `TEST_RUNNER_OPPI_E2E_THEME_ID` overrides.
     override func configureE2ELaunch(_ application: XCUIApplication) {
         application.launchArguments += [
             "-dev.chenda.Oppi.theme.mode", "manual",
-            "-dev.chenda.Oppi.theme.id", UIDevice.current.userInterfaceIdiom == .pad ? "light" : "dark",
+            "-dev.chenda.Oppi.theme.id", activeThemeId,
         ]
     }
 
     override func tearDownWithError() throws {
-        // The plugin outlives a case on the shared server; leave it off, as it ships.
-        if let id = pluginExtensionId {
+        // The plugins outlive a case on the shared server; leave them off, as they ship.
+        for id in [pluginExtensionId, askExtensionId].compactMap(\.self) {
             _ = try? e2eLabAPIJSON(method: "PUT", path: "/server/resources/extensions/\(id)/enabled", body: ["enabled": false])
         }
         try super.tearDownWithError()
@@ -74,6 +84,63 @@ final class ComposerSuggestionsE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "composer-suggestions-\(device)-3-typing")
     }
 
+    func testAskSuggestionsDraftIntoComposerAndClearOnSubmit() throws {
+        guard E2ELabServerContext.durableSessions else {
+            throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let theme = activeThemeId
+
+        let workspaceId = try createLabWorkspace(named: "Ask Suggestions Lab")
+        try enablePlugin(named: "composer-suggestions", storeIn: &pluginExtensionId)
+        try enablePlugin(named: "ask", storeIn: &askExtensionId)
+        let session = try e2eLabAPIJSON(
+            method: "POST", path: "/workspaces/\(workspaceId)/sessions",
+            body: ["name": "Local database setup", "engine": "durable"]
+        )
+        let sessionId = try XCTUnwrap((session["session"] as? [String: Any])?["id"] as? String)
+        openSessionDeepLink(id: sessionId)
+        waitForAckedSubscription(sessionId: sessionId, level: "full")
+
+        // Trigger a pending single-question ask card with realistic options that allows a custom
+        // typed answer. The faux ask suggestion reply also emits "Use PostgreSQL", which the
+        // plugin must filter out against the shown option label.
+        sendMessage(
+            #"faux:tool ask {"questions":[{"id":"db","question":"Which database should we use for local development?","options":[{"value":"pg","label":"Use PostgreSQL"},{"value":"mysql","label":"Use MySQL"}]}]}"#
+        )
+
+        let pgOption = app.buttons["ask.option.pg"]
+        XCTAssertTrue(pgOption.waitForExistence(timeout: 60), "Ask option Use PostgreSQL did not appear")
+        XCTAssertTrue(app.buttons["ask.option.mysql"].exists, "Ask option Use MySQL did not appear")
+
+        let first = app.descendants(matching: .any)["chat.composerSuggestion.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 60), "No ask-scoped suggestion chips appeared above the ask card")
+        XCTAssertEqual(first.label, "Use SQLite for local dev")
+        XCTAssertEqual(app.descendants(matching: .any)["chat.composerSuggestion.1"].label, "Keep the current setup")
+        XCTAssertEqual(app.descendants(matching: .any)["chat.composerSuggestion.2"].label, "Skip this step for now")
+        try saveLabScreenshot(name: "ask-suggestions-\(device)-\(theme)-1-chips")
+
+        // Tapping a chip puts the custom answer draft in the composer without sending.
+        tap(first, named: "first ask suggestion")
+        let composerInput = app.textViews["chat.input"]
+        XCTAssertTrue(waitFor(composerInput, value: "Use SQLite for local dev"), "Composer reads \(String(describing: composerInput.value))")
+        XCTAssertTrue(waitForNonExistence(first), "Chips stayed visible while the composer held a draft")
+        try saveLabScreenshot(name: "ask-suggestions-\(device)-\(theme)-2-tapped")
+
+        // Sending submits the drafted custom answer, never flashes chips back, dismisses the Ask
+        // card, and finishes the turn cleanly.
+        tap(app.buttons["chat.send"], named: "send drafted ask answer")
+        allowAISharingIfAsked()
+        XCTAssertTrue(waitFor(composerInput, value: ""), "Composer did not clear after submitting ask answer")
+        XCTAssertFalse(first.exists, "Ask suggestion chips flashed back after tapping Send")
+        XCTAssertTrue(waitForNonExistence(pgOption, timeout: 30), "Ask card did not dismiss after submitting answer")
+        let stopButton = app.buttons["chat.stop"]
+        if stopButton.waitForExistence(timeout: 15) {
+            XCTAssertTrue(waitForNonExistence(stopButton, timeout: 60), "Turn did not finish after submitting ask answer")
+        }
+        XCTAssertFalse(first.exists, "Suggestion chips reappeared after ask turn completed")
+    }
+
     private func waitFor(_ element: XCUIElement, value: String, timeout: TimeInterval = 10) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
@@ -85,11 +152,15 @@ final class ComposerSuggestionsE2ETests: E2ETestCase {
     }
 
     private func enablePlugin() throws {
+        try enablePlugin(named: "composer-suggestions", storeIn: &pluginExtensionId)
+    }
+
+    private func enablePlugin(named name: String, storeIn slot: inout String?) throws {
         let listed = try e2eLabAPIJSON(method: "GET", path: "/server/resources/extensions?plugins=true")
         let rows = try XCTUnwrap(listed["extensions"] as? [[String: Any]])
-        let row = try XCTUnwrap(rows.first { $0["name"] as? String == "composer-suggestions" }, "No composer-suggestions row")
+        let row = try XCTUnwrap(rows.first { $0["name"] as? String == name }, "No \(name) row")
         let id = try XCTUnwrap(row["id"] as? String)
-        pluginExtensionId = id
+        slot = id
         _ = try e2eLabAPIJSON(method: "PUT", path: "/server/resources/extensions/\(id)/enabled", body: ["enabled": true])
     }
 }

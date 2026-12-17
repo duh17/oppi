@@ -3,7 +3,7 @@ import type {
   Agent,
   ConversationId,
   DocumentReader,
-  EntryId,
+  HookApi,
   PromptInput,
   TaskId,
   ToolExecutionApi,
@@ -24,7 +24,7 @@ import type { OppiPinsHost } from "./pins-service.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
 import type { IconChoice } from "./types/icon.js";
-import type { ComposerSuggestion } from "./durable-ui.js";
+import type { ComposerSuggestion, ComposerSuggestionsOptions, UIRequest } from "./durable-ui.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
@@ -58,8 +58,11 @@ export {
   DurableUI,
   requestUI,
   UIAnswer,
+  uiRequestAcceptsTypedAnswer,
   withdrawUI,
   type ComposerSuggestion,
+  type ComposerSuggestionsOptions,
+  type StoredComposerSuggestions,
   type UINotification,
   type UIOutcome,
   type UIPark,
@@ -388,17 +391,39 @@ export interface OppiChildSessions {
   watch(listener: () => void): () => void;
 }
 
+/**
+ * What an extension's `onUIRequest` hook receives: committed reads on the conversation whose
+ * dialog request just appeared, and the server's model runtime.
+ */
+export type UIRequestHookApi = DocumentReader &
+  Pick<HookApi, "conversationId" | "models" | "entries">;
+
+/**
+ * Runs best-effort on live arrival when a dialog request appears in an attached durable
+ * conversation that selects this extension; not replayed across attach or server restart.
+ */
+export type UIRequestHook = (
+  request: UIRequest,
+  api: UIRequestHookApi,
+  context: Context,
+) => void | Promise<void>;
+
 /** `oppiHost().composerSuggestions`: one chat's composer suggestions. */
 export interface OppiComposerSuggestions {
   /**
-   * Show `items` for the turn that ended with entry `after` (`RunSummary.last` in an `afterRun`
-   * hook), replacing the chat's suggestions; an empty list clears them. False, showing nothing,
-   * when another entry has landed since `after` (the person already wrote again): suggestions
-   * always answer the newest turn, and the next message takes them down. Throws for more than
-   * `COMPOSER_SUGGESTIONS_MAX` items, or a text that is not one trimmed line of 1 to
-   * `COMPOSER_SUGGESTION_MAX_CHARS` characters, or repeats another.
+   * Show `items` in the chat's composer suggestion chips, replacing any existing set; an empty
+   * list clears them. Throws for more than `COMPOSER_SUGGESTIONS_MAX` items, or a text that is not
+   * one trimmed line of 1 to `COMPOSER_SUGGESTION_MAX_CHARS` characters, or repeats another.
+   *
+   * - `{ after }`: turn-scoped suggestions for the turn that ended with entry `after`
+   *   (`RunSummary.last` in an `afterRun` hook). False, showing nothing, once another entry has
+   *   landed since `after` or while a dialog is pending, and the next message takes them down.
+   * - `{ request }`: request-scoped suggestions for a pending extension-UI request that accepts a
+   *   typed answer (a single-question `ask` allowing custom answers, or an `input` dialog). False,
+   *   showing nothing, for multi-question asks, confirm/approval, fixed-option-only, unknown, or
+   *   settled requests; taken down when that request is answered, cancelled, or expires.
    */
-  set(items: readonly ComposerSuggestion[], options: { after: EntryId }): Promise<boolean>;
+  set(items: readonly ComposerSuggestion[], options: ComposerSuggestionsOptions): Promise<boolean>;
 }
 
 /** A Session's name, as Oppi lists it. */

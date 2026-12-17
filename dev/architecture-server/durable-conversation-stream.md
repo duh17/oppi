@@ -68,7 +68,7 @@ Durable sessions always use this stream when advertised (no event fallback; stop
 - `ConversationStreamDriver` keeps `ConversationReplica` across reconnects (`afterEntryId` resume, one cursorless retry, then fatal on repeat failure or oversized frame; bad apply triggers cursorless re-attach).
 - `ConversationCommittedProjection` incrementally projects new entries onto `TimelineReducer.applyConversationCommitted`; new user entries consume optimistic prompts. `ConversationLiveProjector` reads `pi.live` only; commit and `pi.live` clear apply in one turn.
 - `ChatSessionManager.isBusy` reads `pi.live.run` from the session's own replica (never children); `ConversationTraceProjector` maps `cacheMiss` to notice rows; remaining classic frames become `TimelineClientRow`s.
-- `ConversationStreamDriver.composerSuggestions` reads `oppi.extension-ui` `suggestions`; `ChatFooterAboveView` shows them as chips only while the chat is idle, nothing waits on the person, and the composer is empty (`shownComposerSuggestions`).
+- `ConversationStreamDriver.composerSuggestions` reads `oppi.extension-ui` `suggestions` (`[{ text }]`) and optional `suggestionsRequest`; `ChatFooterAboveView` shows turn-scoped chips while idle and request-scoped chips for a single-question typed-answer ask/input (`shownComposerSuggestions`).
 - `ConversationChildIndex` discovers children from tool `details` (`conversationId`, `sessionId`), attaching live tails only while waited on (v2+ servers, throttled to 4 Hz). Paging uses `older`.
 - On v3 servers the own attach sends `previewBytes: 4096`; a preview is stored preview-only, so expand and copy fetch the whole text and the reader waits for it.
 

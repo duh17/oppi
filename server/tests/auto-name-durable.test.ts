@@ -41,7 +41,7 @@ function textOf(message: Message | undefined): string {
 }
 
 /** A durable server over the faux model: it titles a request that asks for a title, else says DONE. */
-async function fixture(options: { sessionName?: string }) {
+async function fixture(options: { sessionName?: string; titleReply?: string }) {
   // Removed after afterEach closes the managers: a durable store closes before its directory goes.
   const dir = makeTempDir("auto-name-durable-");
   const models = await ModelRuntime.create({
@@ -56,7 +56,7 @@ async function fixture(options: { sessionName?: string }) {
     const last = textOf(transcript.messages.at(-1));
     if (!last.includes("<first_user_message>")) return fauxAssistantMessage("DONE");
     titleRequests.push(last);
-    return fauxAssistantMessage('"Fix Websocket Drift"');
+    return fauxAssistantMessage(options.titleReply ?? '"Fix Websocket Drift"');
   };
   faux.setResponses(Array.from({ length: 20 }, () => answer));
   models.registerNativeProvider(faux.provider);
@@ -93,6 +93,7 @@ async function fixture(options: { sessionName?: string }) {
   await manager.startSession(session.id, workspace);
   return {
     storage,
+    workspace,
     manager,
     session,
     titleRequests,
@@ -159,5 +160,35 @@ describe("auto-name in durable sessions", () => {
     await prompt(f.manager, f.session.id, "fix the websocket reconnect state drift");
     expect(f.titleRequests).toHaveLength(0);
     expect(f.storage.getSession(f.session.id)?.name).toBeUndefined();
+  });
+
+  it("logs every failed or empty title result to stderr, not only the first per process", async () => {
+    symlinkSync(AUTO_NAME, join(agentDir, "extensions", "auto-name"), "dir");
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const f = await fixture({ titleReply: "" });
+
+    await prompt(f.manager, f.session.id, "fix the websocket reconnect state drift");
+    await settled(
+      () =>
+        stderr.mock.calls.filter(([line]) =>
+          String(line).includes("[auto-name] no session title:"),
+        ).length >= 1,
+    );
+
+    const second = f.storage.createSession(undefined, "faux/faux-1");
+    second.serverDurable = { storeId: second.id };
+    second.workspaceId = f.workspace.id;
+    f.storage.saveSession(second);
+    await f.manager.startSession(second.id, f.workspace);
+    await prompt(f.manager, second.id, "refactor the retry backoff state machine");
+    await settled(
+      () =>
+        stderr.mock.calls.filter(([line]) =>
+          String(line).includes("[auto-name] no session title:"),
+        ).length >= 2,
+    );
+    expect(
+      stderr.mock.calls.filter(([line]) => String(line).includes("[auto-name] no session title:")),
+    ).toHaveLength(2);
   });
 });

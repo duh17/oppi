@@ -1,5 +1,6 @@
 import { defineFacet, defineRegistry, type Facet, type Principal } from "@earendil-works/chord";
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
+import type { UIRequestHook } from "./durable-extension-api.js";
 import { Images, type PluginImage } from "./plugin-images.js";
 import { defineCommand, pluginCommands, type PluginCommand } from "./plugin-commands.js";
 import { ServerDocs, type ServerDoc } from "./plugin-server-docs.js";
@@ -333,12 +334,14 @@ export {
   declareWakingTask,
   oppiHost,
   requestUI,
+  uiRequestAcceptsTypedAnswer,
   wakingTasks,
   withdrawUI,
 } from "./durable-extension-api.js";
 export type {
   Activated,
   ComposerSuggestion,
+  ComposerSuggestionsOptions,
   DurableSessionName,
   DurableSessionsHost,
   InternalTarget,
@@ -374,6 +377,7 @@ export type {
   SessionReading,
   SessionSender,
   SessionStream,
+  StoredComposerSuggestions,
   SubagentRequest,
   SubagentWorktreePlan,
   SubagentWorktreeRequest,
@@ -381,6 +385,8 @@ export type {
   UIOutcome,
   UIPark,
   UIRequest,
+  UIRequestHook,
+  UIRequestHookApi,
   UIResponse,
   UIState,
 } from "./durable-extension-api.js";
@@ -500,22 +506,25 @@ export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
 export { stripPromptContext } from "./prompt-context.js";
 
-/** A durable extension with the runtimes whose sessions may select it, how it is selected, and any slash commands it declares. */
+/** A durable extension with the runtimes whose sessions may select it, how it is selected, and any slash commands or UI-request hooks it declares. */
 export interface PluginExtension<
   Tool extends ToolRegistration = ToolRegistration,
 > extends Extension<Tool> {
   readonly runtimes: readonly PluginRuntime[];
   readonly selection: PluginExtensionSelection;
   readonly commands?: readonly PluginCommand[];
+  readonly onUIRequest?: UIRequestHook;
 }
 
 /**
  * pi-durable's `defineExtension`, plus `runtimes` (by default `["host"]`), `selection` (by
- * default `"default"`), and optional `commands` (prompt-expanding slash commands listed and
- * expanded in sessions that select the extension). Code always runs in the server process; list
- * `"sandbox"` only when every command and file access goes through `api.env`. Set
- * `selection: "named"` so the extension loads only in sessions whose saved Agent names it in
- * `capabilities.plugins`.
+ * default `"default"`), optional `commands` (prompt-expanding slash commands listed and
+ * expanded in sessions that select the extension), and optional `onUIRequest` (runs best-effort
+ * on live arrival when a pending dialog request appears in an attached conversation that selects
+ * the extension; not replayed across attach or restart). Code always runs
+ * in the server process; list `"sandbox"` only when every command and file access goes through
+ * `api.env`. Set `selection: "named"` so the extension loads only in sessions whose saved Agent
+ * names it in `capabilities.plugins`.
  * @public
  */
 export function defineExtension<Tool extends ToolRegistration = ToolRegistration>(
@@ -523,14 +532,18 @@ export function defineExtension<Tool extends ToolRegistration = ToolRegistration
     readonly runtimes?: readonly PluginRuntime[];
     readonly selection?: PluginExtensionSelection;
     readonly commands?: readonly PluginCommand[];
+    readonly onUIRequest?: UIRequestHook;
   },
 ): PluginExtension<Tool> {
   const commands = pluginCommands(extension.commands);
+  if (extension.onUIRequest !== undefined && typeof extension.onUIRequest !== "function")
+    throw new Error("`onUIRequest` must be a function");
   return {
     ...extension,
     runtimes: pluginRuntimes(extension.runtimes),
     selection: pluginSelection(extension.selection),
     ...(commands ? { commands } : {}),
+    ...(extension.onUIRequest ? { onUIRequest: extension.onUIRequest } : {}),
   };
 }
 

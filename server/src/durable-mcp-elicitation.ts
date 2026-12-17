@@ -47,7 +47,14 @@ import {
   type McpClient,
   type McpTransport,
 } from "@earendil-works/pi-mcp";
-import { DurableUI, requestUI, UIAnswer, type UIRequest, type UIResponse } from "./durable-ui.js";
+import {
+  clearUIRequest,
+  DurableUI,
+  requestUI,
+  UIAnswer,
+  type UIRequest,
+  type UIResponse,
+} from "./durable-ui.js";
 import { isRecord } from "./json-shape.js";
 import { createLogger } from "./logger.js";
 import {
@@ -143,7 +150,7 @@ export async function withdrawStaleQuestions(conversation: Conversation): Promis
   await conversation.commit(async (tx) => {
     const ui = await tx.doc(DurableUI, conversation.id);
     for (const id of Object.keys(ui.requests))
-      if (id.startsWith(QUESTION_PREFIX) && !id.startsWith(PROCESS_PREFIX)) delete ui.requests[id];
+      if (id.startsWith(QUESTION_PREFIX) && !id.startsWith(PROCESS_PREFIX)) clearUIRequest(ui, id);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -485,7 +492,7 @@ export class McpServerElicitation {
     try {
       await this.options.conversation.commit(async (tx) => {
         const ui = await tx.doc(DurableUI, conversationId);
-        if (ui.requests[id]) delete ui.requests[id];
+        if (ui.requests[id]) clearUIRequest(ui, id);
       }, BACKGROUND_CONTEXT);
     } catch (error) {
       log.warn("durable_mcp.elicitation_withdraw_failed", {

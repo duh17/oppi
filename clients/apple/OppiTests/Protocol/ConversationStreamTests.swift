@@ -11,7 +11,7 @@ struct ConversationStreamTests {
         "snapshot", "update_append", "update_landing", "update_running_tool", "update_output_window",
         "update_queue", "update_partial", "update_hidden", "update_resume", "snapshot_after_compaction",
         "update_input_card", "update_script_running", "update_script_landing", "older",
-        "update_fresh_start", "update_view_message", "update_card_actions",
+        "update_fresh_start", "update_view_message", "update_card_actions", "update_ask_suggestions",
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
@@ -75,15 +75,55 @@ struct ConversationStreamTests {
             #expect(driver.receive(frame, into: reducer, presentationPaused: false) == .applied, "\(key)")
         }
         try receive("snapshot")
-        #expect(driver.composerSuggestions == ["Run the tests", "Show me the diff"])
+        #expect(driver.composerSuggestions == ComposerSuggestions(
+            items: ["Run the tests", "Show me the diff"],
+            requestId: nil
+        ))
         for key in ["update_append", "update_landing", "update_running_tool", "update_output_window", "update_queue"] {
             try receive(key)
         }
-        #expect(driver.composerSuggestions == ["Run the tests", "Show me the diff"])
+        #expect(driver.composerSuggestions == ComposerSuggestions(
+            items: ["Run the tests", "Show me the diff"],
+            requestId: nil
+        ))
         try receive("update_partial")
         try receive("update_hidden")
         try receive("update_resume")  // drops `oppi.extension-ui`
         #expect(driver.composerSuggestions.isEmpty)
+        for key in [
+            "snapshot_after_compaction", "update_input_card", "update_script_running",
+            "update_script_landing", "older", "update_fresh_start", "update_view_message",
+            "update_card_actions", "update_ask_suggestions",
+        ] {
+            try receive(key)
+        }
+        #expect(driver.composerSuggestions == ComposerSuggestions(
+            items: ["Use SQLite for local dev"],
+            requestId: "ask-2"
+        ))
+    }
+
+    /// Old App Store builds read `oppi.extension-ui.suggestions` strictly as an array of `{ text }`
+    /// and ignore any sibling `suggestionsRequest` key. Replaying the regenerated fixtures through
+    /// main's exact array-only reader must preserve turn-scoped suggestions unchanged and apply
+    /// request-scoped frames without error.
+    @Test func mainArrayOnlyReaderDecodesRegeneratedSuggestionsFixturesUnchanged() throws {
+        let messages = try fixtureMessages()
+        var replica = ConversationReplica()
+        func mainArrayOnlyDecode(_ docs: [String: JSONValue]) -> [String] {
+            let items = docs["oppi.extension-ui"]?.objectValue?["suggestions"]?.arrayValue ?? []
+            return items.compactMap { $0.objectValue?["text"]?.stringValue }
+        }
+
+        let snapshot = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.snapshot"))
+        try replica.apply(snapshot)
+        #expect(mainArrayOnlyDecode(replica.docs) == ["Run the tests", "Show me the diff"])
+        #expect(replica.docs["oppi.extension-ui"]?.objectValue?["suggestionsRequest"] == nil)
+
+        let askUpdate = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.update_ask_suggestions"))
+        try replica.apply(askUpdate)
+        #expect(mainArrayOnlyDecode(replica.docs) == ["Use SQLite for local dev"])
+        #expect(replica.docs["oppi.extension-ui"]?.objectValue?["suggestionsRequest"]?.stringValue == "ask-2")
     }
 
     /// A call parked on an answer (`sleeping`) or on its tasks (`waiting`) has started; only a

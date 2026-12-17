@@ -63,6 +63,9 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
     weak var source: ChatComposerSource?
     let bar = ComposerBarController()
 
+    /// Whether the active Ask card already has a local submission claim in flight or completed.
+    var isCurrentAskSubmitted: Bool { bar.isCurrentAskSubmitted }
+
     private let stack = UIStackView()
     private let failureView = ComposerDictationFailureView()
     private var heightConstraint: NSLayoutConstraint?

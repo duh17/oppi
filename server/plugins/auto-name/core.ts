@@ -288,7 +288,7 @@ export interface AutoNameJob {
   /** The session's name now: another writer may have named it while the title was generating. */
   currentName(): string | undefined;
   setName(title: string): void | Promise<void>;
-  /** Called once with why no title was set. */
+  /** Called with why no title was set. */
   warn(problem: string): void;
   config?: AutoNameConfig;
 }

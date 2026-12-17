@@ -233,7 +233,7 @@ const durableHost: OppiDurableHost = {
     if (sessionId && boundSessionActivity?.records.parentOf(sessionId)) return undefined;
     const id = api.conversationId;
     return Object.freeze<OppiComposerSuggestions>({
-      set: async (items, { after }) => {
+      set: async (items, options) => {
         const suggestions = validComposerSuggestions(items);
         // A store that closed meanwhile has no chat to show them in: never reopen it for them.
         if (!host.isOpen) return false;
@@ -241,7 +241,7 @@ const durableHost: OppiDurableHost = {
         const { harness } = await host.open();
         const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
         return conversation
-          ? setComposerSuggestions(conversation, suggestions, after, BACKGROUND_CONTEXT)
+          ? setComposerSuggestions(conversation, suggestions, options, BACKGROUND_CONTEXT)
           : false;
       },
     });

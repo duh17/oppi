@@ -20,7 +20,6 @@ import { autoName, userText } from "./core.js";
  * during a title in flight costs at most one more small-model request, never a second rename.
  */
 const tried = new Set<string>();
-let warned = false;
 
 export const DurableAutoName = defineExtension({
   name: "auto-name",
@@ -51,8 +50,6 @@ export const DurableAutoName = defineExtension({
           currentName: () => naming.get(),
           setName: (title) => naming.set(title),
           warn: (problem) => {
-            if (warned) return;
-            warned = true;
             process.stderr.write(`[auto-name] no session title: ${problem}\n`);
           },
         });

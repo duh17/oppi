@@ -86,6 +86,18 @@ struct ConversationCacheMiss: Codable, Equatable, Sendable {
     var message: String
 }
 
+/// The chat's composer suggestions from `oppi.extension-ui`: turn-scoped (`requestId == nil`,
+/// shown while idle) or scoped to one pending extension-UI request (`requestId != nil`, shown
+/// while that ask/input card is up and accepts a typed answer).
+struct ComposerSuggestions: Equatable, Sendable {
+    var items: [String]
+    var requestId: String?
+
+    static let empty = Self(items: [], requestId: nil)
+
+    var isEmpty: Bool { items.isEmpty }
+}
+
 /// One path segment of a document op: an object key or an array index.
 enum ConversationDocPathKey: Codable, Equatable, Sendable {
     case key(String)

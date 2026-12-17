@@ -10,13 +10,17 @@ export default function autoNameExtension(pi: ExtensionAPI): void {
   let closed = false;
   let warned = false;
 
-  // The terminal owns stderr, so a TUI gets one muted notice; other modes log to stderr.
-  const warnOnce = (ctx: ExtensionContext, problem: string): void => {
-    if (warned || closed) return;
-    warned = true;
+  // The terminal owns stderr, so a TUI gets one muted notice per session; other modes log every failure to stderr.
+  const warn = (ctx: ExtensionContext, problem: string): void => {
+    if (closed) return;
     try {
-      if (ctx.mode === "tui") ctx.ui.notify(`Auto-name: ${problem}`, "warning");
-      else process.stderr.write(`[auto-name] no session title: ${problem}\n`);
+      if (ctx.mode === "tui") {
+        if (warned) return;
+        warned = true;
+        ctx.ui.notify(`Auto-name: ${problem}`, "warning");
+      } else {
+        process.stderr.write(`[auto-name] no session title: ${problem}\n`);
+      }
     } catch {
       // The session this ran for is gone.
     }
@@ -53,7 +57,7 @@ export default function autoNameExtension(pi: ExtensionAPI): void {
       setName: (title) => {
         if (!closed) pi.setSessionName(title);
       },
-      warn: (problem) => warnOnce(ctx, problem),
+      warn: (problem) => warn(ctx, problem),
     });
   });
 }

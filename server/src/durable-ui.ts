@@ -136,11 +136,22 @@ export type UIState = {
   stoppedAt?: number;
   /**
    * The chat's composer suggestions (`oppiHost().composerSuggestions`): what a tap puts in the
-   * empty composer, for the turn that ended with entry `after`. Core drops them once another
-   * entry lands (`dropStaleComposerSuggestions`).
+   * empty composer, either for the turn that ended with entry `after` (dropped once another entry
+   * lands) or for a pending typed-answer dialog `request` (dropped when that request settles).
    */
-  suggestions?: { after: EntryId; items: ComposerSuggestion[] };
+  suggestions?: StoredComposerSuggestions;
 };
+
+/** Stored composer suggestions in `DurableUI`: either turn-scoped (`after`) or request-scoped (`request`). */
+export type StoredComposerSuggestions = {
+  after?: EntryId;
+  request?: string;
+  items: ComposerSuggestion[];
+};
+
+/** Options for `OppiComposerSuggestions.set`: scope a set to a finished turn or a pending request. */
+export type ComposerSuggestionsOptions =
+  { after: EntryId; request?: undefined } | { request: string; after?: undefined };
 
 /** One composer suggestion: a short next message the person may send, put in the composer on tap. */
 export type ComposerSuggestion = { text: string };
@@ -179,17 +190,51 @@ export function validComposerSuggestions(items: unknown): ComposerSuggestion[] {
   });
 }
 
+/**
+ * Whether a pending extension-UI request accepts a typed answer in the composer: a single-question
+ * `ask` whose custom answer is not disabled, or an `input` dialog. Multi-question asks, approvals
+ * (`confirm`), fixed-option selects (`select`), and `editor` sheets return false.
+ */
+export function uiRequestAcceptsTypedAnswer(request: UIRequest | undefined): boolean {
+  if (!request) return false;
+  if (request.method === "input") return true;
+  if (request.method === "ask") {
+    return (
+      Array.isArray(request.questions) &&
+      request.questions.length === 1 &&
+      request.allowCustom !== false
+    );
+  }
+  return false;
+}
+
+/** Remove one pending request and any composer suggestions scoped to it. */
+export function clearUIRequest(ui: UIState, id: string): void {
+  delete ui.requests[id];
+  if (ui.suggestions?.request === id) delete ui.suggestions;
+}
+
 /** The suggestions clients see: the valid ones of a stored value, at most the cap. */
-function clientSuggestions(value: unknown): ComposerSuggestion[] {
-  const items = (value as { items?: unknown } | undefined)?.items;
-  if (!Array.isArray(items)) return [];
+function clientSuggestions(
+  value: StoredComposerSuggestions | undefined,
+  requests: Record<string, UIRequest>,
+): { suggestions: ComposerSuggestion[]; suggestionsRequest?: string } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const request = typeof value.request === "string" && value.request ? value.request : undefined;
+  if (request !== undefined && !uiRequestAcceptsTypedAnswer(requests[request])) return undefined;
+  const items = (value as { items?: unknown }).items;
+  if (!Array.isArray(items)) return undefined;
   const valid: ComposerSuggestion[] = [];
   for (const item of items as unknown[]) {
     const text = (item as { text?: unknown } | null)?.text;
     if (suggestionProblem(text) === undefined && !valid.some((shown) => shown.text === text))
       valid.push({ text: text as string });
   }
-  return valid.slice(0, COMPOSER_SUGGESTIONS_MAX);
+  const capped = valid.slice(0, COMPOSER_SUGGESTIONS_MAX);
+  if (!capped.length) return undefined;
+  return request !== undefined
+    ? { suggestions: capped, suggestionsRequest: request }
+    : { suggestions: capped };
 }
 
 /** Only protocol UI fields may cross the document → session-event boundary. */
@@ -301,6 +346,7 @@ export const DurableUIClientDoc = {
     requests: Record<string, UIRequest>;
     notifications: Record<string, UINotification>;
     suggestions?: ComposerSuggestion[];
+    suggestionsRequest?: string;
   } {
     const requests: Record<string, UIRequest> = Object.create(null);
     const notifications: Record<string, UINotification> = Object.create(null);
@@ -314,28 +360,43 @@ export const DurableUIClientDoc = {
       const notification = sanitizeUINotification(slot, value.notifications[slot]);
       if (notification) notifications[slot] = notification;
     }
-    const suggestions = clientSuggestions(value.suggestions);
-    return suggestions.length
-      ? { requests, notifications, suggestions }
-      : { requests, notifications };
+    const shown = clientSuggestions(value.suggestions, requests);
+    return shown ? { requests, notifications, ...shown } : { requests, notifications };
   },
 } as const;
 
 /**
- * Replace the conversation's composer suggestions with `items` (none clears them), for the turn
- * that ended with entry `after`. A set for an older turn changes nothing: false when `after` is no
- * longer the conversation's newest entry, so a slow plugin never shows suggestions for a turn the
- * person already answered.
+ * Replace the conversation's composer suggestions with `items` (none clears them), scoped either
+ * to the turn that ended with entry `after` or to a pending typed-answer dialog `request`.
+ *
+ * - `{ after }`: false when `after` is no longer the conversation's newest entry, or when a
+ *   dialog request is pending (or request-scoped suggestions are active).
+ * - `{ request }`: false when `request` is not a currently pending request that accepts a typed
+ *   answer (single-question `ask` allowing custom answers, or `input`).
  */
 export async function setComposerSuggestions(
   conversation: Conversation,
   items: readonly ComposerSuggestion[],
-  after: EntryId,
+  options: ComposerSuggestionsOptions,
   context: Context,
 ): Promise<boolean> {
+  if (!options || typeof options !== "object") return false;
   return conversation.commit(async (tx) => {
-    if ((await tx.latestEntryId(conversation.id)) !== after) return false;
+    if ("request" in options && options.request !== undefined) {
+      const requestId = options.request;
+      if (typeof requestId !== "string" || !requestId) return false;
+      const ui = await tx.doc(DurableUI, conversation.id);
+      const pending = ui.requests[requestId]?.request;
+      if (!uiRequestAcceptsTypedAnswer(pending)) return false;
+      if (items.length)
+        ui.suggestions = { request: requestId, items: items.map(({ text }) => ({ text })) };
+      else delete ui.suggestions;
+      return true;
+    }
+    const after = options.after;
+    if (after === undefined || (await tx.latestEntryId(conversation.id)) !== after) return false;
     const ui = await tx.doc(DurableUI, conversation.id);
+    if (Object.keys(ui.requests).length > 0 || ui.suggestions?.request !== undefined) return false;
     if (items.length) ui.suggestions = { after, items: items.map(({ text }) => ({ text })) };
     else delete ui.suggestions;
     return true;
@@ -343,16 +404,21 @@ export async function setComposerSuggestions(
 }
 
 /**
- * Core's rule for composer suggestions: they stand only while the entry they follow is the
- * conversation's newest, so the next message (or any other entry) takes them down. The caller
- * runs it only while the document holds suggestions (`DurableUIProjection.hasSuggestions`).
+ * Core's rule for composer suggestions: turn-scoped sets stand only while `after` is the
+ * conversation's newest entry; request-scoped sets stand only while `request` is still pending.
+ * The caller runs it only while the document holds suggestions (`DurableUIProjection.hasSuggestions`).
  */
 export async function dropStaleComposerSuggestions(conversation: Conversation): Promise<void> {
   const id = conversation.id;
   await conversation.commit(async (tx) => {
     const latest = await tx.latestEntryId(id);
     const ui = await tx.doc(DurableUI, id);
-    if (ui.suggestions && ui.suggestions.after !== latest) delete ui.suggestions;
+    if (!ui.suggestions) return;
+    if (ui.suggestions.request !== undefined) {
+      if (!ui.requests[ui.suggestions.request]) delete ui.suggestions;
+    } else if (ui.suggestions.after !== latest) {
+      delete ui.suggestions;
+    }
   }, BACKGROUND_CONTEXT);
 }
 
@@ -414,7 +480,7 @@ export async function requestUI(
     // an answer that arrived before the request went up.
     if ((await api.snapshot(DurableUI, api.conversationId, context))?.requests[request.id])
       await api.commit(async (tx) => {
-        delete (await tx.doc(DurableUI, api.conversationId)).requests[request.id];
+        clearUIRequest(await tx.doc(DurableUI, api.conversationId), request.id);
       }, context);
     return state.kind === "value"
       ? { response: state.value }
@@ -451,7 +517,7 @@ export async function withdrawUI(
   const id = (api.checkpoint as { ui?: unknown } | undefined)?.ui;
   if (typeof id !== "string") return;
   await api.commit(async (tx) => {
-    delete (await tx.doc(DurableUI, api.conversationId)).requests[id];
+    clearUIRequest(await tx.doc(DurableUI, api.conversationId), id);
   }, context);
 }
 
@@ -479,7 +545,7 @@ export async function answerUI(
     ),
   );
   answers.forEach(({ response }, index) => {
-    if (results[index] !== "invalid") delete ui.requests[response.id];
+    if (results[index] !== "invalid") clearUIRequest(ui, response.id);
   });
   return results;
 }
@@ -500,6 +566,7 @@ export async function cancelAllUI(tx: Tx, conversationId: ConversationId): Promi
     })),
   );
   ui.requests = {};
+  if (ui.suggestions?.request !== undefined) delete ui.suggestions;
 }
 
 /** Display metadata for extension-generated inputs, keyed by stable submission

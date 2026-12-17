@@ -6,10 +6,13 @@ import type {
   TaskDefinition,
   ToolExecutionApi,
 } from "@earendil-works/pi-durable";
-import { DurableUIProjection } from "../src/durable-ui-projection.js";
+import { dispatchUIRequest, DurableUIProjection } from "../src/durable-ui-projection.js";
 import { requestUI, type UIRequest, type UIResponse, type UIState } from "../src/durable-ui.js";
+import { defineExtension, definePlugin } from "../src/oppi-v1.js";
+import { contributionOf } from "../src/plugin-facet-eval.js";
 import { deriveView, DurableWorkingWords, pickPhrase } from "../plugins/working-words/server.js";
 import type { SessionBackendEvent } from "../src/pi-events.js";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 const empty = (): UIState => ({ requests: {}, notifications: {} });
 const taskId = 1 as ToolExecutionApi["taskId"];
@@ -377,5 +380,165 @@ describe("durable working words activity", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("DurableUIProjection onRequestShown and dispatchUIRequest", () => {
+  it("does not replay onRequestShown for already-pending requests at start, only live arrivals", async () => {
+    let listener!: (call: { kind: "value"; value: UIState | null; retired: boolean }) => Promise<void>;
+    const initial: UIState = {
+      requests: {
+        existing: entry({ id: "existing", method: "input", title: "Already open" }),
+      },
+      notifications: {},
+    };
+    const watch = {
+      value: initial,
+      start: (fn: typeof listener) => {
+        listener = fn;
+      },
+      stop: async () => {},
+    };
+    const conversation = {
+      id: conversationId,
+      commit: async (fn: (tx: unknown) => unknown) => fn({ doc: async () => initial }),
+    };
+    const events: SessionBackendEvent[] = [];
+    const shown: UIRequest[] = [];
+    const projection = await DurableUIProjection.create(
+      { watchDoc: async () => watch } as unknown as Harness,
+      conversation as unknown as Conversation,
+      (event) => events.push(event),
+      () => {},
+      (request) => shown.push(request),
+    );
+    projection.start();
+
+    // Existing pending request is replayed as an event, but does not trigger onRequestShown.
+    expect(events).toEqual([
+      expect.objectContaining({ type: "extension_ui_request", id: "existing", method: "input" }),
+    ]);
+    expect(shown).toEqual([]);
+
+    // Live arrival triggers both the event and onRequestShown.
+    await listener({
+      kind: "value",
+      retired: false,
+      value: {
+        requests: {
+          existing: entry({ id: "existing", method: "input", title: "Already open" }),
+          arrived: entry({ id: "arrived", method: "input", title: "Brand new" }),
+        },
+        notifications: {},
+      },
+    });
+    expect(shown.map((request) => request.id)).toEqual(["arrived"]);
+
+    // Updating an unrelated field does not re-fire onRequestShown for already-tracked requests.
+    await listener({
+      kind: "value",
+      retired: false,
+      value: {
+        requests: {
+          existing: entry({ id: "existing", method: "input", title: "Already open" }),
+          arrived: entry({ id: "arrived", method: "input", title: "Brand new" }),
+        },
+        notifications: {
+          "working:message": { id: "working:message", method: "setWorkingMessage", message: "Hi" },
+        },
+      },
+    });
+    expect(shown.map((request) => request.id)).toEqual(["arrived"]);
+    await projection.stop();
+  });
+
+  it("isolates synchronous throws, async rejections, and request mutations across extensions", async () => {
+    const observed: Array<{ name: string; title?: string; question?: string }> = [];
+    const extensions = [
+      {
+        name: "mutator",
+        onUIRequest: (request: UIRequest) => {
+          observed.push({
+            name: "mutator",
+            title: request.title,
+            question: request.questions?.[0]?.question,
+          });
+          request.title = "MUTATED";
+          if (request.questions?.[0]) request.questions[0].question = "MUTATED QUESTION";
+        },
+      },
+      {
+        name: "sync-thrower",
+        onUIRequest: () => {
+          throw new Error("sync boom");
+        },
+      },
+      {
+        name: "async-rejecter",
+        onUIRequest: async () => {
+          throw new Error("async boom");
+        },
+      },
+      {
+        name: "survivor",
+        onUIRequest: (request: UIRequest) => {
+          observed.push({
+            name: "survivor",
+            title: request.title,
+            question: request.questions?.[0]?.question,
+          });
+        },
+      },
+    ];
+    const harness = {
+      snapshot: vi.fn(),
+      snapshotAsOf: vi.fn(),
+    } as unknown as Harness;
+    const conversation = {
+      id: conversationId,
+      agent: vi.fn(async () => ({ extensions })),
+      entries: vi.fn(),
+    } as unknown as Conversation;
+    const models = {} as unknown as ModelRuntime;
+    const original: UIRequest = {
+      id: "ask-iso",
+      method: "ask",
+      title: "Original title",
+      questions: [
+        {
+          id: "db",
+          question: "Original question?",
+          options: [{ value: "pg", label: "Use PostgreSQL" }],
+        },
+      ],
+    };
+
+    await dispatchUIRequest(harness, conversation, models, original);
+    await vi.waitFor(() => expect(observed).toHaveLength(2));
+
+    expect(observed).toEqual([
+      { name: "mutator", title: "Original title", question: "Original question?" },
+      { name: "survivor", title: "Original title", question: "Original question?" },
+    ]);
+    // Original request object passed to dispatchUIRequest is untouched too.
+    expect(original.title).toBe("Original title");
+    expect(original.questions?.[0]?.question).toBe("Original question?");
+  });
+
+  it("rejects non-function onUIRequest in defineExtension and contributionOf", () => {
+    expect(() =>
+      defineExtension({
+        name: "bad-hook",
+        onUIRequest: "not-a-fn" as unknown as () => void,
+      }),
+    ).toThrow(/onUIRequest/);
+
+    const badFacet = definePlugin({
+      extension: {
+        name: "bad-raw",
+        onUIRequest: 42,
+      } as unknown as Parameters<typeof definePlugin>[0]["extension"] & { name: string },
+    });
+    expect(() => contributionOf(badFacet)).toThrow(/onUIRequest/);
   });
 });

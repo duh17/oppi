@@ -13,3 +13,16 @@ Rules:
 - One message per line. No numbering, bullets, quotes, or Markdown.
 - No thanks, praise, or small talk.
 - If no next message is obvious, reply with exactly NONE.`;
+
+/** The side call's instructions for a pending ask/input dialog. One answer per line, or `NONE`. */
+export const ASK_SUGGESTION_INSTRUCTIONS = `You draft short custom answers the user might type to answer a coding assistant's question.
+You get the question, any predefined option buttons already shown on the card, and recent context. Write 1 to 3 concrete custom answers the user would plausibly type instead of picking a button.
+
+Rules:
+- Write as the user's own concrete answer, not a question back (never "What should I do?" or "Which is better?").
+- Do NOT repeat any of the shown option labels.
+- 2 to 12 words each.
+- Use the language of the question or the user's last message.
+- One answer per line. No numbering, bullets, quotes, or Markdown.
+- No thanks, praise, or small talk.
+- If no custom answer makes sense, reply with exactly NONE.`;

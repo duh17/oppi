@@ -52,10 +52,10 @@ final class ConversationStreamDriver {
     /// `pi.inbox` as the queue shows it (the server's queue view), steers and follow-ups in
     /// order. Decoded again only when a frame changes the document.
     @ObservationIgnored private(set) var queue = MessageQueueState.empty
-    /// The texts of `oppi.extension-ui`'s `suggestions`: the chat's composer suggestions, which a
-    /// plugin sets after a turn and the server takes down when the next entry lands. Observed by
-    /// the chips above the composer.
-    private(set) var composerSuggestions: [String] = []
+    /// `oppi.extension-ui`'s `suggestions`: turn-scoped (`requestId == nil`, after a reply) or
+    /// request-scoped (`requestId != nil`, while a typed-answer ask/input waits). Observed by the
+    /// chips above the composer.
+    private(set) var composerSuggestions: ComposerSuggestions = .empty
     /// Why the last `pi.inbox` did not decode as the server's queue view (a server that still
     /// sends raw inbox items); the queue shows empty. Read once with `takeQueueDecodeError`.
     @ObservationIgnored private var queueDecodeError: String?
@@ -308,9 +308,11 @@ final class ConversationStreamDriver {
     private static let extensionUIDoc = "oppi.extension-ui"
 
     private func decodeComposerSuggestions() {
-        let items = replica.docs[Self.extensionUIDoc]?.objectValue?["suggestions"]?.arrayValue ?? []
-        let texts = items.compactMap { $0.objectValue?["text"]?.stringValue }
-        if texts != composerSuggestions { composerSuggestions = texts }
+        let doc = replica.docs[Self.extensionUIDoc]?.objectValue
+        let items = doc?["suggestions"]?.arrayValue?.compactMap { $0.objectValue?["text"]?.stringValue } ?? []
+        let requestId = doc?["suggestionsRequest"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let decoded: ComposerSuggestions = items.isEmpty ? .empty : ComposerSuggestions(items: items, requestId: requestId)
+        if decoded != composerSuggestions { composerSuggestions = decoded }
     }
 
     /// The `pi.inbox` decode failure since the last call, for the session's log.

@@ -594,6 +594,36 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     conversationId: 3,
     entries: [failureCardEntry, switchCardEntry],
   },
+  update_ask_suggestions: {
+    type: "update",
+    conversationId: 3,
+    docs: {
+      "oppi.extension-ui": [
+        [
+          "r",
+          {
+            requests: {
+              "ask-2": {
+                id: "ask-2",
+                method: "ask",
+                allowCustom: true,
+                questions: [
+                  {
+                    id: "db",
+                    question: "Which database should we use?",
+                    options: [{ value: "pg", label: "PostgreSQL" }],
+                  },
+                ],
+              },
+            },
+            notifications: {},
+            suggestions: [{ text: "Use SQLite for local dev" }],
+            suggestionsRequest: "ask-2",
+          },
+        ],
+      ],
+    },
+  },
   // A socket that attached with `previewBytes: 16` (`client.attach_preview`): the result's text
   // is its first 16 bytes, and `GET …/tool-output/call-0` answers the whole of it.
   older_preview: {

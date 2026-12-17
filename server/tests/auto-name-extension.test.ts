@@ -514,13 +514,15 @@ describe("classic entry", () => {
     expect(slow.state.name).toBe("Set By Another Extension");
   });
 
-  it("logs a failure once to stderr and names nothing", async () => {
+  it("logs every failure to stderr and names nothing", async () => {
     const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const failing = classic({ complete: async () => reply("", "length") });
     failing.prompt(FIRST);
     await failing.settle();
+    failing.prompt(FIRST);
+    await failing.settle();
     expect(failing.pi.setSessionName).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(2);
     expect(failing.notify).not.toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -528,6 +530,8 @@ describe("classic entry", () => {
   it("gives terminal Pi one muted notice instead of stderr output", async () => {
     const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const failing = classic({ mode: "tui", complete: async () => reply("", "length") });
+    failing.prompt(FIRST);
+    await failing.settle();
     failing.prompt(FIRST);
     await failing.settle();
     expect(failing.notify).toHaveBeenCalledTimes(1);

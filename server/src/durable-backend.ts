@@ -133,7 +133,7 @@ import {
   Subagents,
   ensureSubagentWidget,
 } from "../plugins/subagents/contract.js";
-import { DurableUIProjection } from "./durable-ui-projection.js";
+import { dispatchUIRequest, DurableUIProjection } from "./durable-ui-projection.js";
 import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
 import { DurableMcp } from "./durable-mcp.js";
 import { selectBoundExtensions, selectedPackageExtensions } from "./durable-extension-selection.js";
@@ -937,9 +937,15 @@ export class DurableBackend implements AgentBackend {
         },
       );
       // Suggestions that appear after an entry the frame listener already handled are stale then.
-      backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent, () => {
-        void backend.dropStaleSuggestions();
-      });
+      backend.ui = await DurableUIProjection.create(
+        harness,
+        conversation,
+        options.onEvent,
+        () => void backend.dropStaleSuggestions(),
+        (request) => {
+          if (!backend.disposed) void dispatchUIRequest(harness, conversation, models, request);
+        },
+      );
       if (options.fallbackModels)
         backend.modelFallback = agentModelFallback(
           backend.registry,

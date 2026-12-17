@@ -351,20 +351,68 @@ extension ChatViewController {
         revealComposer()
     }
 
-    /// The chat's composer suggestions while they apply: the chat is idle and nothing waits on
-    /// the person (an Ask, a dialog), and the composer is empty. Typing or sending hides them.
+    /// The chat's composer suggestions while they apply:
+    /// - Request-scoped (`requestId != nil`): while that single-question ask/input card is active
+    ///   in the composer, accepts a typed answer, has no submission in flight, no other dialog
+    ///   blocks the composer, and the composer is empty.
+    /// - Turn-scoped (`requestId == nil`): while the chat is idle, nothing waits on the person,
+    ///   and the composer is empty.
+    /// Typing or sending hides either kind.
     var shownComposerSuggestions: [String] {
-        let draft = composerDraftController
-        guard !isStopped, !sessionManager.isBusy, !hasBlockingExtensionInput, draft.mode == .message,
-              draft.text.isEmpty, draft.pendingAttachments.isEmpty, draft.repoPointers.isEmpty,
-              !draft.isSubmissionInFlight
-        else { return [] }
-        return sessionManager.composerSuggestions
+        Self.resolvedComposerSuggestions(
+            sessionManager.composerSuggestions,
+            isStopped: isStopped,
+            isBusy: sessionManager.isBusy,
+            composerMode: composerDraftController.mode,
+            activeAskRequest: composerAskRequest,
+            hasPendingExtensionDialog: connection.extensionDialogs.hasPending(for: sessionId),
+            draftTextIsEmpty: composerDraftController.text.isEmpty,
+            hasPendingAttachments: !composerDraftController.pendingAttachments.isEmpty,
+            hasRepoPointers: !composerDraftController.repoPointers.isEmpty,
+            isSubmissionInFlight: composerDraftController.isSubmissionInFlight || composer.isCurrentAskSubmitted
+        )
     }
 
-    /// A tapped suggestion becomes the composer's draft, focused to edit; it is never sent.
+    static func resolvedComposerSuggestions(
+        _ suggestions: ComposerSuggestions,
+        isStopped: Bool,
+        isBusy: Bool,
+        composerMode: ChatComposerDraftController.Mode,
+        activeAskRequest: AskRequest?,
+        hasPendingExtensionDialog: Bool,
+        draftTextIsEmpty: Bool,
+        hasPendingAttachments: Bool,
+        hasRepoPointers: Bool,
+        isSubmissionInFlight: Bool
+    ) -> [String] {
+        guard !isStopped, !suggestions.isEmpty, draftTextIsEmpty, !isSubmissionInFlight,
+              !hasPendingExtensionDialog
+        else { return [] }
+
+        if let requestId = suggestions.requestId {
+            guard composerMode == .ask,
+                  let ask = activeAskRequest,
+                  ask.id == requestId,
+                  ask.questions.count == 1,
+                  ask.allowCustom
+            else { return [] }
+            return suggestions.items
+        }
+
+        guard !isBusy, activeAskRequest == nil, composerMode == .message,
+              !hasPendingAttachments, !hasRepoPointers
+        else { return [] }
+        return suggestions.items
+    }
+
+    /// A tapped suggestion becomes the composer's draft (message draft or active Ask typed answer),
+    /// focused to edit; it is never sent.
     func applyComposerSuggestion(_ text: String) {
-        composerDraftController.replaceMessage(text: text)
+        if composerDraftController.mode == .ask, activeComposerAskRequest != nil {
+            setComposerText(text)
+        } else {
+            composerDraftController.replaceMessage(text: text)
+        }
         revealComposer()
     }
 

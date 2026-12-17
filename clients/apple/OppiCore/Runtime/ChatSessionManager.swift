@@ -171,9 +171,9 @@ final class ChatSessionManager {
         return effectsStatePort.session(id: sessionId)?.status.isRunning == true
     }
 
-    /// The chat's composer suggestions from its durable replica; none for a classic session.
-    var composerSuggestions: [String] {
-        conversationStream?.composerSuggestions ?? []
+    /// The chat's composer suggestions from its durable replica; empty for a classic session.
+    var composerSuggestions: ComposerSuggestions {
+        conversationStream?.composerSuggestions ?? .empty
     }
 
 #if DEBUG

@@ -265,7 +265,7 @@ const deploy = defineTool({
 | `oppiHost().notify(api.env)` | Function sending `{ title, body }` as a push under `notify` rules (`undefined` without an Oppi session) |
 | `oppiHost().sessionName(api, context)` | `{ sessionId, get(), set(name) }` |
 | `oppiHost().sessionActivity(api, context)` | Read-only `{ sessionId, changedFiles, children }` |
-| `oppiHost().composerSuggestions(api, context)` | `{ set(items, { after }) }`: chips above the chat's empty composer ([below](#suggest-next-messages)) |
+| `oppiHost().composerSuggestions(api, context)` | `{ set(items, { after } \| { request }) }`: chips above the chat's empty composer ([below](#suggest-next-messages)) |
 | `oppiHost().liveStreams(api.env)` | `{ publish(name), viewers(name) }` ([below](#stream-a-tools-work-live)) |
 | `oppiHost().sessionLiveStreams(api, context)` | Same from a hook/task, plus `showOnRunningCall(stream)` ([below](#show-work-you-watch)) |
 | `oppiHost().execPids(api.env)` | PIDs of commands running in `api.env` (empty in a sandbox) |
@@ -291,27 +291,45 @@ A missing file, folder or session, an invalid route, or a label over 40 characte
 
 ## Suggest next messages
 
-A chat has one set of composer suggestions: up to 3 short next messages the app shows as chips right above the composer while the composer is empty and the chat is idle. A tap puts the chip's text in the composer as a draft and focuses it; it never sends. Typing or sending hides the chips.
+A chat has one set of composer suggestions: up to 3 short messages the app shows as chips right above the empty composer—either for the finished turn while the chat is idle, or for a pending `ask` (with custom answers allowed) or `input` dialog while that card is up. A tap puts the chip's text in the composer as a draft (message or ask answer) and focuses it; it never sends. Typing or sending hides the chips.
 
 ```ts
-import { GenerationTask, hook, oppiHost } from "oppi/v1";
+import {
+  defineExtension,
+  GenerationTask,
+  hook,
+  oppiHost,
+  uiRequestAcceptsTypedAnswer,
+} from "oppi/v1";
 
-hook(GenerationTask, {
-  async afterRun(run, api, context) {
+defineExtension({
+  name: "my-suggestions",
+  hooks: [
+    hook(GenerationTask, {
+      async afterRun(run, api, context) {
+        const suggestions = await oppiHost().composerSuggestions(api, context);
+        // Return at once and set them later: the turn never waits for its suggestions.
+        void suggestions?.set([{ text: "Run the tests" }, { text: "Show me the diff" }], {
+          after: run.last,
+        });
+      },
+    }),
+  ],
+  async onUIRequest(request, api, context) {
+    if (!uiRequestAcceptsTypedAnswer(request)) return;
     const suggestions = await oppiHost().composerSuggestions(api, context);
-    // Return at once and set them later: the turn never waits for its suggestions.
-    void suggestions?.set([{ text: "Run the tests" }, { text: "Show me the diff" }], {
-      after: run.last,
-    });
+    void suggestions?.set([{ text: "Use SQLite for local dev" }], { request: request.id });
   },
 });
 ```
 
-- `set(items, { after })` replaces the chat's set, whichever plugin wrote it; `[]` clears it. `after` is the entry the turn ended with (`run.last`). Each set answers the newest turn only: `set` resolves `false` and shows nothing once another entry has landed since `after`, and the next message (or any other new entry) takes the set down.
+- `set(items, { after })` sets turn-scoped suggestions for the turn that ended with entry `after` (`run.last`), replacing any existing set; `[]` clears it. `set` resolves `false` once another entry has landed since `after` or while a dialog is pending, and the next message takes the set down.
+- `set(items, { request })` sets request-scoped suggestions for a pending extension-UI request that accepts a typed answer (a single-question `ask` allowing custom answers, or `input`). `set` resolves `false` for multi-question asks, approvals (`confirm`), fixed-option dialogs (`select`, `ask` with `allowCustom: false`), `editor` sheets, or unknown/settled requests. Answering, cancelling, or letting the request expire takes the set down.
+- `onUIRequest(request, api, context)` on `defineExtension` runs asynchronously and best-effort on live arrival whenever a new dialog request appears in `DurableUI` for an attached conversation that selects the extension (it is not replayed across session attach or server restart; a turn waiting on a dialog is still running, so `afterRun` has not fired yet). `api` provides `conversationId`, `models`, `snapshot`, and `entries`.
 - Each item is `{ text }`: one trimmed line of 1 to 100 characters (`COMPOSER_SUGGESTION_MAX_CHARS`), at most 3 items (`COMPOSER_SUGGESTIONS_MAX`), no repeats. Anything else throws.
-- The set lives in the conversation's `oppi.extension-ui` document (`suggestions`), so it survives reconnects and server restarts. Durable sessions only.
+- The set lives in the conversation's `oppi.extension-ui` document (`suggestions`: `[{ text }]` plus optional sibling `suggestionsRequest` on the client stream), so it survives reconnects and server restarts. Durable sessions only.
 - `composerSuggestions` is `undefined` for a child session (a subagent): the person types in its parent's chat.
-- The built-in [`composer-suggestions`](https://github.com/duh17/oppi/tree/main/server/plugins/composer-suggestions) plugin (off by default) fills it from one small-model call per reply.
+- The built-in [`composer-suggestions`](https://github.com/duh17/oppi/tree/main/server/plugins/composer-suggestions) plugin (off by default) fills both turn-scoped and ask-scoped suggestions from one small-model call.
 
 ## Stream a tool's work live
 

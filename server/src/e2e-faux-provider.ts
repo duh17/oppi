@@ -7,7 +7,10 @@ import type {
   TranscriptContext,
 } from "@earendil-works/pi-ai";
 
-import { SUGGESTION_INSTRUCTIONS } from "../plugins/composer-suggestions/contract.js";
+import {
+  ASK_SUGGESTION_INSTRUCTIONS,
+  SUGGESTION_INSTRUCTIONS,
+} from "../plugins/composer-suggestions/contract.js";
 import { createLogger } from "./logger.js";
 import { stripPromptContext } from "./prompt-context.js";
 
@@ -117,16 +120,29 @@ function directiveCall(line: string): FauxCall[] {
 /** What the model answers the `composer-suggestions` side call: three next messages, one per line. */
 const E2E_FAUX_SUGGESTIONS = ["Run the tests", "Show me the diff", "Commit this change"];
 
-/** Whether `messages` are the `composer-suggestions` side call: its instructions as the system message. */
-function isSuggestionRequest(messages: readonly Message[]): boolean {
+/**
+ * What the model answers the `composer-suggestions` ask-draft side call: includes a shown option
+ * label (`Use PostgreSQL`) plus three custom answers so E2E verifies option deduplication end to end.
+ */
+const E2E_FAUX_ASK_SUGGESTIONS = [
+  "Use PostgreSQL",
+  "Use SQLite for local dev",
+  "Keep the current setup",
+  "Skip this step for now",
+];
+
+/** Which `composer-suggestions` side call `messages` is, if any. */
+function suggestionRequestKind(messages: readonly Message[]): "turn" | "ask" | undefined {
   const system = messages.find((message) => message.role === "system");
-  if (!system) return false;
+  if (!system) return undefined;
   const content = system.content;
   const text =
     typeof content === "string"
       ? content
       : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-  return text === SUGGESTION_INSTRUCTIONS;
+  if (text === SUGGESTION_INSTRUCTIONS) return "turn";
+  if (text === ASK_SUGGESTION_INSTRUCTIONS) return "ask";
+  return undefined;
 }
 
 /**
@@ -177,8 +193,9 @@ export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boo
     tokensPerSecond: E2E_FAUX_TOKENS_PER_SECOND,
   });
   const reply = (context: TranscriptContext): AssistantMessage => {
-    if (isSuggestionRequest(context.messages))
-      return fauxAssistantMessage(E2E_FAUX_SUGGESTIONS.join("\n"));
+    const suggestionKind = suggestionRequestKind(context.messages);
+    if (suggestionKind === "turn") return fauxAssistantMessage(E2E_FAUX_SUGGESTIONS.join("\n"));
+    if (suggestionKind === "ask") return fauxAssistantMessage(E2E_FAUX_ASK_SUGGESTIONS.join("\n"));
     const failure = e2eFauxFailure(context.messages);
     if (failure) return fauxAssistantMessage("", { stopReason: "error", errorMessage: failure });
     const calls = e2eFauxToolCalls(context.messages);

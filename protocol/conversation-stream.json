@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 27
+    "messageCount": 28
   },
   "messages": {
     "server.snapshot": {
@@ -1011,6 +1011,45 @@
           }
         }
       ]
+    },
+    "server.update_ask_suggestions": {
+      "type": "update",
+      "conversationId": 3,
+      "docs": {
+        "oppi.extension-ui": [
+          [
+            "r",
+            {
+              "requests": {
+                "ask-2": {
+                  "id": "ask-2",
+                  "method": "ask",
+                  "allowCustom": true,
+                  "questions": [
+                    {
+                      "id": "db",
+                      "question": "Which database should we use?",
+                      "options": [
+                        {
+                          "value": "pg",
+                          "label": "PostgreSQL"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "notifications": {},
+              "suggestions": [
+                {
+                  "text": "Use SQLite for local dev"
+                }
+              ],
+              "suggestionsRequest": "ask-2"
+            }
+          ]
+        ]
+      }
     },
     "server.older_preview": {
       "type": "older",

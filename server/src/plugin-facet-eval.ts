@@ -146,5 +146,7 @@ function notAnExtension(value: unknown): string | undefined {
   ] as const)
     if (record[key] !== undefined && !Array.isArray(record[key]))
       return `its \`${key}\` is not an array`;
+  if (record.onUIRequest !== undefined && typeof record.onUIRequest !== "function")
+    return "its `onUIRequest` is not a function";
   return undefined;
 }
