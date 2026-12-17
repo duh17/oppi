@@ -11,7 +11,12 @@ struct ModelProvidersPageTests {
     private let serverId = "providers-server"
 
     private func provider(
-        _ id: String, name: String, authenticated: Bool, apiKey: Bool = true, oauth: Bool = false
+        _ id: String,
+        name: String,
+        authenticated: Bool,
+        apiKey: Bool = true,
+        oauth: Bool = false,
+        destination: ModelDestination? = nil
     ) -> ProviderAuthProviderStatus {
         ProviderAuthProviderStatus(
             id: id,
@@ -24,7 +29,8 @@ struct ModelProvidersPageTests {
             authenticated: authenticated,
             credentialType: authenticated ? .apiKey : nil,
             expiresAt: nil,
-            maskedKey: authenticated ? "sk-…abcd" : nil
+            maskedKey: authenticated ? "sk-…abcd" : nil,
+            destination: destination
         )
     }
 
@@ -243,6 +249,104 @@ struct ModelProvidersPageTests {
                 "the footer dates the oldest reading on screen, not the reply")
     }
 
+    @Test("provider rows render destination subtitles driven by protocol metadata")
+    func providerRowsRenderDestinationSubtitles() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [
+                provider(
+                    "anthropic",
+                    name: "Anthropic",
+                    authenticated: true,
+                    destination: ModelDestination(kind: .cloud, name: "Anthropic")
+                ),
+                provider(
+                    "openrouter",
+                    name: "OpenRouter",
+                    authenticated: false,
+                    destination: ModelDestination(
+                        kind: .cloud,
+                        name: "OpenRouter",
+                        forwardsTo: .modelHost
+                    )
+                ),
+                provider(
+                    "gateway",
+                    name: "Work Gateway",
+                    authenticated: false,
+                    destination: ModelDestination(kind: .cloud, name: "Acme AI")
+                ),
+                provider(
+                    "omlx",
+                    name: "oMLX",
+                    authenticated: true,
+                    destination: ModelDestination(kind: .host, name: "Ignored Server Name")
+                ),
+                provider(
+                    "legacy",
+                    name: "Legacy",
+                    authenticated: false,
+                    destination: nil
+                ),
+            ]
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        func destinationLabelText(_ id: String) -> String? {
+            page.view.layoutIfNeeded()
+            guard let label = Self.view(withIdentifier: "server.modelProviders.\(id).destination", in: page.view) as? UILabel,
+                  !label.isHidden else { return nil }
+            return label.text
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            destinationLabelText("anthropic") == "Cloud service"
+                && destinationLabelText("openrouter") == "Cloud service · forwards to the model's provider"
+                && destinationLabelText("gateway") == "Cloud service: Acme AI"
+                && destinationLabelText("omlx") == "This server"
+        }, "connected and available provider rows should display structured destination labels")
+        #expect(destinationLabelText("legacy") == nil, "a provider without destination hides its subtitle")
+
+        // An empty /server/provider-quotas payload (as This iPhone answers) renders the neutral
+        // "Usage not reported by this provider" line, never the failed-load warning.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "provider.quota.anthropic.status", in: page.view)?.accessibilityLabel
+                == "Anthropic usage: Usage not reported by this provider"
+        })
+
+        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
+            _ = await waitForMainActorCondition(timeout: .seconds(5)) { !page.isLoading }
+            try await Task.sleep(for: .milliseconds(400))
+            let palette = root.themeStore.activeThemeID.palette
+            window.overrideUserInterfaceStyle = .dark
+            window.backgroundColor = palette.ui.bg
+            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            page.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+            let image = renderer.image { ctx in
+                palette.ui.bg.setFill()
+                ctx.fill(window.bounds)
+                window.layer.render(in: ctx.cgContext)
+            }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            if let png = image.pngData() {
+                try png.write(to: dirURL.appendingPathComponent("providers-openrouter.png"))
+            }
+        }
+    }
+
     @Test("a usage line tells a failure from guidance and loading")
     func usageLineKinds() {
         func quota(error: String? = nil, note: String? = nil, loading: Bool? = nil) -> ProviderQuota {
@@ -288,6 +392,120 @@ struct ModelProvidersPageTests {
         let save = try #require(sheet.navigationItem.rightBarButtonItem)
         try #require(save.primaryAction).performWithSender(save, target: nil)
         #expect(saved == "sk-live-key")
+    }
+
+    @Test("saving an API key clears the row spinner and reveals usage after moving the provider to Connected")
+    func savingAPIKeyClearsRowSpinnerAfterReload() async throws {
+        // Test both an immediate save (like on-device host, where save completes mid-animation)
+        // and a held save (where the row enters `.busy` visibly before moving to Connected).
+        for holdSave in [false, true] {
+            let answers = ProviderHostAnswers(
+                providers: [
+                    provider(
+                        "anthropic",
+                        name: "Anthropic",
+                        authenticated: true,
+                        destination: ModelDestination(kind: .cloud, name: "Anthropic")
+                    ),
+                    provider(
+                        "openrouter",
+                        name: "OpenRouter",
+                        authenticated: false,
+                        destination: ModelDestination(
+                            kind: .cloud,
+                            name: "OpenRouter",
+                            forwardsTo: .modelHost
+                        )
+                    ),
+                ]
+            )
+            if holdSave { answers.holdAPIKeySave() }
+            let routes = Self.useAnswers(["ready-server.test": answers])
+            defer {
+                answers.releaseAPIKeySave()
+                routes.end()
+            }
+            let root = try await makeRoot()
+            let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+            let window = try show(page)
+            defer { hide(window) }
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                page.view.layoutIfNeeded()
+                return Self.view(withIdentifier: "server.modelProviders.openrouter.connect", in: page.view) != nil
+                    && Self.view(withIdentifier: "provider.quota.anthropic.status", in: page.view) != nil
+            }, "OpenRouter appears under Available and Anthropic is Connected (holdSave=\(holdSave))")
+
+            let connectButton = try #require(
+                Self.view(withIdentifier: "server.modelProviders.openrouter.connect", in: page.view) as? UIButton
+            )
+            connectButton.sendActions(for: .primaryActionTriggered)
+
+            var presentedEditor: ProviderAPIKeyViewController?
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                let nav = page.presentedViewController as? UINavigationController
+                presentedEditor = nav?.topViewController as? ProviderAPIKeyViewController
+                return presentedEditor != nil
+            })
+            let editor = try #require(presentedEditor)
+
+            var field: UITextField?
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                editor.view.layoutIfNeeded()
+                field = Self.textField(withIdentifier: "server.modelProviders.apiKey.field", in: editor.view)
+                return field != nil
+            })
+            let textField = try #require(field)
+            textField.text = "sk-or-v1-fake-spinner-test"
+            textField.sendActions(for: .editingChanged)
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                editor.navigationItem.rightBarButtonItem?.isEnabled == true
+            })
+
+            let saveButton = try #require(editor.navigationItem.rightBarButtonItem)
+            try #require(saveButton.primaryAction).performWithSender(saveButton, target: nil)
+
+            if holdSave {
+                #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                    page.view.layoutIfNeeded()
+                    return !Self.visibleSpinners(in: page.view).isEmpty
+                }, "row should show a visible spinner while API key save is in flight")
+                answers.releaseAPIKeySave()
+            }
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                page.view.layoutIfNeeded()
+                guard page.presentedViewController == nil,
+                      page.items(in: .connected).contains(.provider("openrouter")),
+                      let manage = Self.view(withIdentifier: "server.modelProviders.openrouter.manage", in: page.view),
+                      Self.isEffectivelyVisible(manage),
+                      let status = Self.view(withIdentifier: "provider.quota.openrouter.status", in: page.view),
+                      Self.isEffectivelyVisible(status),
+                      status.accessibilityLabel == "OpenRouter usage: Usage not reported by this provider" else {
+                    return false
+                }
+                return Self.visibleSpinners(in: page.view).isEmpty
+            }, "OpenRouter should move to Connected with visible usage line and no lingering spinner (holdSave=\(holdSave))")
+
+            // Double-check after layout settles that no spinner remains visible on screen and that
+            // the destination label widened to match other Connected rows (not stuck at Connect width).
+            try await Task.sleep(for: .milliseconds(250))
+            page.view.layoutIfNeeded()
+            let spinners = Self.visibleSpinners(in: page.view)
+            let summary = spinners.map { Self.describeSpinner($0) }.joined(separator: "; ")
+            #expect(spinners.isEmpty, "no visible spinner should remain after saving an API key (holdSave=\(holdSave)): \(summary)")
+
+            let anthropicDestLabel = try #require(
+                Self.view(withIdentifier: "server.modelProviders.anthropic.destination", in: page.view) as? UILabel
+            )
+            let openRouterDestLabel = try #require(
+                Self.view(withIdentifier: "server.modelProviders.openrouter.destination", in: page.view) as? UILabel
+            )
+            #expect(
+                abs(openRouterDestLabel.bounds.width - anthropicDestLabel.bounds.width) <= 1.0,
+                "Moved provider row must match Connected destination width: openrouter=\(openRouterDestLabel.bounds.width) anthropic=\(anthropicDestLabel.bounds.width)"
+            )
+        }
     }
 
     @Test("a prompt's options show once each, so the list has no repeated row")
@@ -349,6 +567,39 @@ struct ModelProvidersPageTests {
         }
         return nil
     }
+
+    private static func isEffectivelyVisible(_ view: UIView) -> Bool {
+        var cursor: UIView? = view
+        while let current = cursor {
+            if current.isHidden || current.alpha < 0.01 { return false }
+            cursor = current.superview
+        }
+        return true
+    }
+
+    private static func visibleSpinners(in view: UIView) -> [UIActivityIndicatorView] {
+        guard !view.isHidden, view.alpha >= 0.01 else { return [] }
+        var result: [UIActivityIndicatorView] = []
+        if let spinner = view as? UIActivityIndicatorView,
+           spinner.isAnimating || !spinner.hidesWhenStopped {
+            result.append(spinner)
+        }
+        for subview in view.subviews {
+            result.append(contentsOf: visibleSpinners(in: subview))
+        }
+        return result
+    }
+
+    private static func describeSpinner(_ spinner: UIActivityIndicatorView) -> String {
+        var chain: [String] = []
+        var cursor: UIView? = spinner
+        while let current = cursor {
+            let name = String(describing: type(of: current))
+            chain.append("\(name)(hidden=\(current.isHidden),alpha=\(current.alpha),frame=\(current.frame))")
+            cursor = current.superview
+        }
+        return "animating=\(spinner.isAnimating) chain=[\(chain.prefix(6).joined(separator: " -> "))]"
+    }
 }
 
 /// A sign-in client no test in this file lets a call through.
@@ -376,12 +627,16 @@ private final class RefusingProviderAuthClient: ProviderAuthFlowClient, @uncheck
 /// from one it did not.
 private final class ProviderHostAnswers: @unchecked Sendable {
     private struct Envelope<Value: Encodable>: Encodable { let providers: Value }
+    private struct OKResponse: Encodable { let ok: Bool }
+    private struct SetAPIKeyBody: Decodable { let providerId: String?; let key: String? }
 
-    private let providers: [ProviderAuthProviderStatus]
+    private var providers: [ProviderAuthProviderStatus]
     private let quotas: ProviderQuotasInfo
     private let lock = NSLock()
     private var statusCount = 0
     private var cancelsNextStatus = false
+    private var holdsAPIKeySave = false
+    private var heldAPIKeySaves: [@Sendable () -> Void] = []
 
     init(
         providers: [ProviderAuthProviderStatus],
@@ -395,6 +650,17 @@ private final class ProviderHostAnswers: @unchecked Sendable {
 
     /// Ends the next usage read as a cancel instead of answering it.
     func cancelNextStatusRequest() { lock.withLock { cancelsNextStatus = true } }
+
+    /// Keeps `PUT /provider-auth/api-key` unanswered until `releaseAPIKeySave()`.
+    func holdAPIKeySave() { lock.withLock { holdsAPIKeySave = true } }
+    func releaseAPIKeySave() {
+        let waiting = lock.withLock {
+            holdsAPIKeySave = false
+            defer { heldAPIKeySaves = [] }
+            return heldAPIKeySaves
+        }
+        for resume in waiting { resume() }
+    }
 
     /// Fails the next usage reads instead of answering them.
     var failQuotas = false
@@ -415,14 +681,45 @@ private final class ProviderHostAnswers: @unchecked Sendable {
 
     func answer(for request: URLRequest) throws -> (Data, HTTPURLResponse)? {
         switch request.url?.path {
+        case let path? where path.hasSuffix("/provider-auth/api-key"):
+            if lock.withLock({ holdsAPIKeySave }) {
+                throw TestURLProtocol.Held { [self] resume in
+                    let now = lock.withLock {
+                        if holdsAPIKeySave { heldAPIKeySaves.append(resume) }
+                        return !holdsAPIKeySave
+                    }
+                    if now { resume() }
+                }
+            }
+            if let body = Self.bodyData(from: request),
+               let decoded = try? JSONDecoder().decode(SetAPIKeyBody.self, from: body),
+               let providerId = decoded.providerId {
+                lock.withLock {
+                    providers = providers.map { existing in
+                        guard existing.id == providerId else { return existing }
+                        return ProviderAuthProviderStatus(
+                            id: existing.id,
+                            name: existing.name,
+                            supportsApiKey: existing.supportsApiKey,
+                            oauth: existing.oauth,
+                            authenticated: true,
+                            credentialType: .apiKey,
+                            expiresAt: nil,
+                            maskedKey: nil,
+                            destination: existing.destination
+                        )
+                    }
+                }
+            }
+            return try mockJSONResponse(encoding: OKResponse(ok: true), for: request)
         case let path? where path.hasSuffix("/provider-auth/status"):
-            let cancels = lock.withLock {
+            let (cancels, snapshot) = lock.withLock {
                 statusCount += 1
                 defer { cancelsNextStatus = false }
-                return cancelsNextStatus
+                return (cancelsNextStatus, providers)
             }
             if cancels { throw URLError(.cancelled) }
-            return try mockJSONResponse(encoding: Envelope(providers: providers), for: request)
+            return try mockJSONResponse(encoding: Envelope(providers: snapshot), for: request)
         case let path? where path.hasSuffix("/server/provider-quotas"):
             // Held reads wait off the URLSession thread, which the status read needs.
             if lock.withLock({ holdsQuotas }) {
@@ -439,5 +736,20 @@ private final class ProviderHostAnswers: @unchecked Sendable {
         default:
             return nil
         }
+    }
+
+    private static func bodyData(from request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }

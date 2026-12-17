@@ -105,6 +105,12 @@ struct DeviceHostPiRuntimeTests {
     private static let stubKey = "sk-ant-stub-device-runtime-key"
     private static let defaultModelId = PiDeviceCatalog.defaultAnthropicModelId
 
+    private struct NoopCatalogPersonalizer: DeviceModelCatalogPersonalizing {
+        func allowedModelIds(for providerId: String) async -> Set<String>? { nil }
+        func cachedAllowedModelIds(for providerId: String) async -> Set<String>? { nil }
+        func clearCache(for providerId: String) async {}
+    }
+
     @MainActor
     private struct Fixture {
         let rootDir: URL
@@ -141,7 +147,8 @@ struct DeviceHostPiRuntimeTests {
                 displayName: "This iPhone",
                 storage: storage,
                 runtime: runtime,
-                providerCredentialStore: credentialStore
+                providerCredentialStore: credentialStore,
+                modelCatalogPersonalizer: NoopCatalogPersonalizer()
             )
             let transport = DeviceHostTransport(server: server)
             let base = try #require(URL(string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)"))
@@ -1023,6 +1030,57 @@ struct DeviceHostPiRuntimeTests {
         #expect(bodies.count == 2)
         #expect(bodies.first?.contains("Answer like a pirate.") == true)
         #expect(bodies.last?.contains("Answer in French.") == true, "\(bodies.last ?? "")")
+        await fixture.closeRuntime()
+    }
+
+    @Test("OpenRouter model runs a tool-call turn through DeviceHostServer and PiDeviceSessionRuntime")
+    func openRouterSessionRunsToolCallTurnThroughDeviceHost() async throws {
+        let modelId = "~deepseek/deepseek-flash-latest"
+        let openRouterKey = "sk-or-v1-stub-device-host-key"
+        let expectedText = "hi\n"
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try OpenAICompletionsSSE.toolCall(
+                completionId: "chatcmpl_host_1",
+                model: modelId,
+                toolCallId: "call_host_write",
+                toolName: "write",
+                arguments: ["path": "hello.txt", "content": expectedText]
+            ), chunkDelayMs: 2),
+            .sse(try OpenAICompletionsSSE.text(
+                completionId: "chatcmpl_host_2",
+                model: modelId,
+                chunks: ["Wrote hello.txt."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let fixture = try await Fixture(baseURL: stub.baseURL)
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(openRouterKey), for: "openrouter")
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "OpenRouter Turn",
+            model: "openrouter/\(modelId)",
+            prompt: "Write hello.txt containing hi",
+            engine: .durable
+        )
+        #expect(created.session.model == "openrouter/\(modelId)")
+
+        let finished = await Self.waitUntil(timeout: .seconds(15)) {
+            let summary = try? await fixture.runtime.sessionSummary(id: created.session.id)
+            return summary?.lastMessage == "Wrote hello.txt." && summary?.status.isRunning == false
+        }
+        #expect(finished)
+
+        let workspaceFolder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        let written = try String(contentsOf: workspaceFolder.appendingPathComponent("hello.txt"), encoding: .utf8)
+        #expect(written == expectedText)
+
+        #expect(stub.requests.count == 2)
+        #expect(stub.requests[0].path.hasSuffix("/chat/completions"))
+        #expect(stub.requests[0].headers["authorization"] == "Bearer \(openRouterKey)")
         await fixture.closeRuntime()
     }
 

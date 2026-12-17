@@ -483,6 +483,207 @@ struct ModelPickerHeaderViewTests {
         }
     }
 
+    @Test func providerHeadersDisplayDestinationLabelsWithoutOverlapAndClearOnReuse() throws {
+        let recentKey = "RecentModelIDs"
+        let savedRecents = UserDefaults.standard.array(forKey: recentKey)
+        defer {
+            if let savedRecents {
+                UserDefaults.standard.set(savedRecents, forKey: recentKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: recentKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: recentKey)
+
+        // 1. Standalone header shows destination subtitle, includes it in accessibilityLabel, and clears on reuse.
+        let standaloneWindow = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 600))
+        standaloneWindow.traitOverrides.preferredContentSizeCategory = .large
+        let host = UIViewController()
+        standaloneWindow.rootViewController = host
+        standaloneWindow.makeKeyAndVisible()
+        defer { hideTestWindow(standaloneWindow) }
+
+        let standaloneHeader = ModelPickerHeaderView(frame: .zero)
+        standaloneHeader.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        host.view.addSubview(standaloneHeader)
+
+        let openRouterDest = ModelDestination(
+            kind: .cloud,
+            name: "OpenRouter",
+            forwardsTo: .modelHost
+        )
+        let openRouterLabel = try #require(openRouterDest.displayLabel(providerTitle: "OpenRouter"))
+        #expect(openRouterLabel == "Cloud service · forwards to the model's provider")
+        standaloneHeader.configure(
+            provider: "openrouter",
+            destination: openRouterDest,
+            badges: [],
+            modelCount: 12,
+            hasVisibleModels: true,
+            isCollapsed: false,
+            isSearching: false,
+            isEnabled: true,
+            palette: palette,
+            onToggle: {}
+        )
+        let withDestSize = sizeAndLayout(standaloneHeader, width: 361)
+        let destLabel = try #require(label(withText: openRouterLabel, in: standaloneHeader))
+        #expect(destLabel.textColor == palette.ui.comment)
+        #expect(standaloneHeader.accessibilityLabel?.contains(openRouterLabel) == true)
+        #expect(withDestSize.height > 50, "Destination subtitle should expand header cleanly: \(withDestSize.height)")
+
+        standaloneHeader.configure(recentWith: palette)
+        let reusedRecentSize = sizeAndLayout(standaloneHeader, width: 361)
+        #expect(label(withText: openRouterLabel, in: standaloneHeader) == nil)
+        #expect(reusedRecentSize.height >= 44 && reusedRecentSize.height <= 46)
+
+        // 2. Full ModelPickerViewController shows destination subtitles in provider section headers.
+        let anthropicDest = ModelDestination(kind: .cloud, name: "Anthropic")
+        let anthropicLabel = try #require(anthropicDest.displayLabel(providerTitle: "Anthropic"))
+        #expect(anthropicLabel == "Cloud service")
+        let chatState = ChatSessionState()
+        chatState.cachedModels = [
+            ModelInfo(
+                id: "anthropic/claude-sonnet-5-5",
+                name: "Claude Sonnet 5.5",
+                provider: "anthropic",
+                contextWindow: 200_000,
+                isDefault: true,
+                authKind: "apiKey",
+                destination: anthropicDest
+            ),
+            ModelInfo(
+                id: "anthropic/claude-opus-5-5",
+                name: "Claude Opus 5.5",
+                provider: "anthropic",
+                contextWindow: 1_000_000,
+                authKind: "apiKey",
+                destination: anthropicDest
+            ),
+            ModelInfo(
+                id: "openrouter/anthropic/claude-sonnet-4.6",
+                name: "Anthropic: Claude Sonnet 4.6",
+                provider: "openrouter",
+                contextWindow: 200_000,
+                authKind: "apiKey",
+                destination: openRouterDest
+            ),
+            ModelInfo(
+                id: "openrouter/~deepseek/deepseek-flash-latest",
+                name: "DeepSeek: DeepSeek Flash Latest",
+                provider: "openrouter",
+                contextWindow: 1_048_576,
+                authKind: "apiKey",
+                destination: openRouterDest
+            ),
+        ]
+        chatState.modelsCacheReady = true
+
+        let picker = ModelPickerViewController(
+            currentModel: "openrouter/anthropic/claude-sonnet-4.6",
+            chatState: chatState,
+            apiClient: nil,
+            onSelect: { _ in },
+            onSetDefault: { _ in }
+        )
+
+        let pickerWindow = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        pickerWindow.traitOverrides.preferredContentSizeCategory = .large
+        pickerWindow.rootViewController = RouterNavigationController(rootViewController: picker)
+        pickerWindow.makeKeyAndVisible()
+        defer { hideTestWindow(pickerWindow) }
+
+        pickerWindow.layoutIfNeeded()
+        picker.view.layoutIfNeeded()
+        let collectionView = try #require(allSubviews(of: UICollectionView.self, in: picker.view).first)
+        collectionView.layoutIfNeeded()
+
+        #expect(collectionView.numberOfSections == 2)
+        let headers = allSubviews(of: ModelPickerHeaderView.self, in: collectionView)
+        #expect(headers.count == 2)
+        #expect(label(withText: anthropicLabel, in: collectionView) != nil)
+        #expect(label(withText: openRouterLabel, in: collectionView) != nil)
+
+        for section in 0..<collectionView.numberOfSections {
+            let header = try #require(
+                collectionView.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: IndexPath(item: 0, section: section)
+                ) as? ModelPickerHeaderView
+            )
+            let firstCell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: section)))
+            #expect(header.frame.maxY <= firstCell.frame.minY + 0.5)
+        }
+
+        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
+            pickerWindow.overrideUserInterfaceStyle = .dark
+            pickerWindow.backgroundColor = palette.ui.bg
+            pickerWindow.setNeedsLayout()
+            pickerWindow.layoutIfNeeded()
+            picker.view.layoutIfNeeded()
+            collectionView.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(bounds: pickerWindow.bounds, format: format)
+            let image = renderer.image { ctx in
+                palette.ui.bg.setFill()
+                ctx.fill(pickerWindow.bounds)
+                pickerWindow.layer.render(in: ctx.cgContext)
+            }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            if let png = image.pngData() {
+                try png.write(to: dirURL.appendingPathComponent("model-picker-destinations.png"))
+            }
+        }
+    }
+
+    @Test func providerHeaderShowsDestinationOnlyWhenEveryModelInGroupMatches() throws {
+        let hostDest = ModelDestination(kind: .host, name: "This server")
+        let cloudDest = ModelDestination(kind: .cloud, name: "Custom")
+
+        let uniform = [
+            ModelInfo(id: "p/a", name: "A", provider: "p", contextWindow: 128_000, destination: hostDest),
+            ModelInfo(id: "p/b", name: "B", provider: "p", contextWindow: 128_000, destination: hostDest),
+        ]
+        let mixedEndpoints = [
+            ModelInfo(id: "p/local", name: "Local", provider: "p", contextWindow: 128_000, destination: hostDest),
+            ModelInfo(id: "p/cloud", name: "Cloud", provider: "p", contextWindow: 128_000, destination: cloudDest),
+        ]
+        let partialNil = [
+            ModelInfo(id: "p/local", name: "Local", provider: "p", contextWindow: 128_000, destination: hostDest),
+            ModelInfo(id: "p/unknown", name: "Unknown", provider: "p", contextWindow: 128_000, destination: nil),
+        ]
+
+        #expect(ModelPickerViewController.uniformDestination(for: uniform) == hostDest)
+        #expect(ModelPickerViewController.uniformDestination(for: mixedEndpoints) == nil)
+        #expect(ModelPickerViewController.uniformDestination(for: partialNil) == nil)
+        #expect(ModelPickerViewController.uniformDestination(for: []) == nil)
+
+        // End-to-end check: a provider group mixing loopback and cloud endpoints omits the header destination.
+        let chatState = ChatSessionState()
+        chatState.cachedModels = mixedEndpoints
+        chatState.modelsCacheReady = true
+        let picker = ModelPickerViewController(
+            currentModel: nil,
+            chatState: chatState,
+            apiClient: nil,
+            onSelect: { _ in },
+            onSetDefault: { _ in }
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 600))
+        window.rootViewController = RouterNavigationController(rootViewController: picker)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        window.layoutIfNeeded()
+        picker.view.layoutIfNeeded()
+        let collectionView = try #require(allSubviews(of: UICollectionView.self, in: picker.view).first)
+        collectionView.layoutIfNeeded()
+        #expect(label(withText: try #require(hostDest.displayLabel(hostLabel: "This server")), in: collectionView) == nil)
+        #expect(label(withText: try #require(cloudDest.displayLabel(providerTitle: "P")), in: collectionView) == nil)
+    }
+
     // MARK: - Helpers
 
     @discardableResult

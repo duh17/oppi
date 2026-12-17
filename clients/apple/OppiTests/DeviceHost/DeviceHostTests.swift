@@ -8,6 +8,12 @@ import UIKit
 @Suite("Device Host")
 @MainActor
 struct DeviceHostTests {
+    private struct NoopCatalogPersonalizer: DeviceModelCatalogPersonalizing {
+        func allowedModelIds(for providerId: String) async -> Set<String>? { nil }
+        func cachedAllowedModelIds(for providerId: String) async -> Set<String>? { nil }
+        func clearCache(for providerId: String) async {}
+    }
+
     @MainActor
     private struct Fixture {
         let rootDir: URL
@@ -21,7 +27,8 @@ struct DeviceHostTests {
         init(
             rootDir: URL? = nil,
             displayName: String = "This iPhone",
-            turnBuilder: (@Sendable (String) -> ScriptedDeviceSessionRuntime.ScriptedTurn)? = nil
+            turnBuilder: (@Sendable (String) -> ScriptedDeviceSessionRuntime.ScriptedTurn)? = nil,
+            modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil
         ) throws {
             let rootDir = rootDir ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("oppi-device-host-test-\(UUID().uuidString)", isDirectory: true)
@@ -39,7 +46,8 @@ struct DeviceHostTests {
                 displayName: displayName,
                 storage: storage,
                 runtime: runtime,
-                providerCredentialStore: providerCredentialStore
+                providerCredentialStore: providerCredentialStore,
+                modelCatalogPersonalizer: modelCatalogPersonalizer ?? NoopCatalogPersonalizer()
             )
             let transport = DeviceHostTransport(server: server)
             let baseURL = try #require(URL(string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)"))
@@ -433,16 +441,25 @@ struct DeviceHostTests {
         let fixture = try Fixture()
         do {
             let initial = try await fixture.apiClient.listProviderAuthStatus()
-            #expect(initial.map(\.id) == ["anthropic"])
-            #expect(initial.first?.supportsApiKey == true)
-            #expect(initial.first?.authenticated == false)
+            #expect(initial.map(\.id) == ["anthropic", "openrouter"])
+            #expect(initial.allSatisfy { $0.supportsApiKey })
+            #expect(initial.allSatisfy { !$0.authenticated })
+            let anthropicInitial = try #require(initial.first { $0.id == "anthropic" })
+            let openRouterInitial = try #require(initial.first { $0.id == "openrouter" })
+            #expect(anthropicInitial.destination == ModelDestination(kind: .cloud, name: "Anthropic"))
+            #expect(openRouterInitial.destination == ModelDestination(
+                kind: .cloud,
+                name: "OpenRouter",
+                forwardsTo: .modelHost
+            ))
             #expect(try await fixture.apiClient.listModels().isEmpty)
 
             try await fixture.apiClient.setProviderAPIKey(providerId: "anthropic", key: "sk-ant-test-0000")
 
             let authenticated = try await fixture.apiClient.listProviderAuthStatus()
-            #expect(authenticated.first?.authenticated == true)
-            #expect(authenticated.first?.credentialType == .apiKey)
+            let anthropicAuth = try #require(authenticated.first { $0.id == "anthropic" })
+            #expect(anthropicAuth.authenticated == true)
+            #expect(anthropicAuth.credentialType == .apiKey)
 
             let models = try await fixture.apiClient.listModels()
             let bundled = try PiDeviceCatalog.anthropicModels()
@@ -450,6 +467,9 @@ struct DeviceHostTests {
             #expect(models.count >= 10)
             #expect(models.allSatisfy { $0.provider == "anthropic" })
             #expect(models.allSatisfy { $0.authKind == "apiKey" })
+            #expect(models.allSatisfy {
+                $0.destination == ModelDestination(kind: .cloud, name: "Anthropic")
+            })
             #expect(models.contains {
                 $0.id == "anthropic/\(PiDeviceCatalog.defaultAnthropicModelId)" && $0.isDefault
             })
@@ -457,6 +477,13 @@ struct DeviceHostTests {
             // /server/info stats.modelCount reflects the live catalog count once a key is stored.
             let info = try await fixture.apiClient.serverInfo()
             #expect(info.stats.modelCount == models.count)
+
+            // /server/provider-quotas answers with an empty provider list (matching a server
+            // whose providers report no usage) so the Providers page shows "Usage not reported
+            // by this provider" instead of a load failure.
+            let quotas = try await fixture.apiClient.fetchProviderQuotas()
+            #expect(quotas.providers.isEmpty)
+            #expect(quotas.fetchedAt > 0)
 
             // Percent-encoded provider IDs are decoded exactly once: `%2520` decodes to `%20`
             // (not double-decoded to `" "`), and `%2F` stays in a single segment rather than
@@ -506,10 +533,122 @@ struct DeviceHostTests {
             }
 
             try await fixture.apiClient.removeProviderCredential(providerId: "anthropic")
-            #expect(try await fixture.apiClient.listProviderAuthStatus().first?.authenticated == false)
+            #expect(try await fixture.apiClient.listProviderAuthStatus().allSatisfy { !$0.authenticated })
             #expect(try await fixture.apiClient.listModels().isEmpty)
             await fixture.cleanup()
         } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("OpenRouter key personalizes /models through DeviceHostServer and exposes destination")
+    func openRouterKeyPersonalizesCatalogThroughDeviceHost() async throws {
+        struct StubPersonalizer: DeviceModelCatalogPersonalizing {
+            let allowed: Set<String>
+            func allowedModelIds(for providerId: String) async -> Set<String>? {
+                providerId == "openrouter" ? allowed : nil
+            }
+            func cachedAllowedModelIds(for providerId: String) async -> Set<String>? {
+                providerId == "openrouter" ? allowed : nil
+            }
+            func clearCache(for providerId: String) async {}
+        }
+
+        let targetId = "~deepseek/deepseek-flash-latest"
+        let fixture = try Fixture(modelCatalogPersonalizer: StubPersonalizer(allowed: [targetId]))
+        do {
+            try await fixture.apiClient.setProviderAPIKey(providerId: "openrouter", key: "sk-or-v1-host-test")
+            let models = try await fixture.apiClient.listModels()
+            #expect(models.map(\.id) == ["openrouter/\(targetId)"])
+            #expect(models.first?.provider == "openrouter")
+            #expect(models.first?.destination == ModelDestination(
+                kind: .cloud,
+                name: "OpenRouter",
+                forwardsTo: .modelHost
+            ))
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("Saving OpenRouter API key returns without waiting for /models/user refresh and session creation picks fixed Sonnet default")
+    func openRouterKeySaveIsDetachedAndSessionCreationUsesFixedDefault() async throws {
+        actor GatedPersonalizer: DeviceModelCatalogPersonalizing {
+            private var allowGate: CheckedContinuation<Void, Never>?
+            private var released = false
+            private var started = false
+            private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+            private var completed = false
+            private var completedWaiters: [CheckedContinuation<Void, Never>] = []
+            private var allowedCalls = 0
+
+            func waitUntilFetchStarts() async {
+                if started { return }
+                await withCheckedContinuation { startedWaiters.append($0) }
+            }
+
+            func releaseGate() {
+                released = true
+                allowGate?.resume()
+                allowGate = nil
+            }
+
+            func waitUntilFetchCompletes() async {
+                if completed { return }
+                await withCheckedContinuation { completedWaiters.append($0) }
+            }
+
+            func callCount() -> Int { allowedCalls }
+
+            func allowedModelIds(for providerId: String) async -> Set<String>? {
+                guard providerId == "openrouter" else { return nil }
+                allowedCalls += 1
+                started = true
+                for waiter in startedWaiters { waiter.resume() }
+                startedWaiters.removeAll()
+                if !released {
+                    await withCheckedContinuation { allowGate = $0 }
+                }
+                completed = true
+                for waiter in completedWaiters { waiter.resume() }
+                completedWaiters.removeAll()
+                return Set([PiDeviceCatalog.defaultOpenRouterModelId])
+            }
+
+            func cachedAllowedModelIds(for providerId: String) async -> Set<String>? {
+                guard providerId == "openrouter", completed else { return nil }
+                return Set([PiDeviceCatalog.defaultOpenRouterModelId])
+            }
+
+            func clearCache(for providerId: String) async {}
+        }
+
+        let personalizer = GatedPersonalizer()
+        let fixture = try Fixture(modelCatalogPersonalizer: personalizer)
+        do {
+            // 1. Saving the API key returns immediately while the detached /models/user fetch is still blocked.
+            try await fixture.apiClient.setProviderAPIKey(providerId: "openrouter", key: "sk-or-v1-detached-test")
+            await personalizer.waitUntilFetchStarts()
+
+            // 2. Creating a session without an explicit model picks the fixed Anthropic Sonnet default
+            //    (not a `~...-latest` alias) and never blocks on the stalled /models/user refresh.
+            let created = try await fixture.apiClient.createWorkspaceSession(
+                workspaceId: DeviceHostIdentity.defaultWorkspaceId,
+                name: "OpenRouter Default Test"
+            )
+            #expect(created.session.model == "openrouter/\(PiDeviceCatalog.defaultOpenRouterModelId)")
+            #expect(created.session.model?.contains("~") == false)
+            #expect(await personalizer.callCount() == 1)
+
+            // 3. Releasing the gate lets the background refresh finish cleanly.
+            await personalizer.releaseGate()
+            await personalizer.waitUntilFetchCompletes()
+            await fixture.cleanup()
+        } catch {
+            await personalizer.releaseGate()
             await fixture.cleanup()
             throw error
         }
@@ -576,7 +715,6 @@ struct DeviceHostTests {
                 ("GET", "/files/current?origin=pi&path=SYSTEM.md"),
                 ("GET", "/workspaces/local-workspace/git/status"),
                 ("GET", "/server/features"),
-                ("GET", "/server/provider-quotas"),
                 ("PUT", "/me/push-registration"),
                 ("GET", "/does/not/exist"),
             ]

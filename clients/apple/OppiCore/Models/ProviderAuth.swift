@@ -25,6 +25,30 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let credentialType: CredentialType?
     let expiresAt: Double?
     let maskedKey: String?
+    /// Where text sent through this provider goes, supplied by the host for Providers row subtitles.
+    let destination: ModelDestination?
+
+    init(
+        id: String,
+        name: String,
+        supportsApiKey: Bool,
+        oauth: ProviderAuthOAuthCapabilities?,
+        authenticated: Bool,
+        credentialType: CredentialType?,
+        expiresAt: Double?,
+        maskedKey: String?,
+        destination: ModelDestination? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.supportsApiKey = supportsApiKey
+        self.oauth = oauth
+        self.authenticated = authenticated
+        self.credentialType = credentialType
+        self.expiresAt = expiresAt
+        self.maskedKey = maskedKey
+        self.destination = destination
+    }
 
     enum CredentialType: String, Codable, Sendable {
         case oauth

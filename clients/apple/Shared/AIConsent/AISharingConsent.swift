@@ -16,6 +16,35 @@ import Foundation
 /// asks again. Grants live in the App Group defaults so the Share extension and Siri read the
 /// same answer; they are never sent anywhere. Removing a server drops its grants.
 struct AISharingConsent {
+    /// Structured destination metadata carried from `GET /models` or `/provider-auth/status`
+    /// (`destination { kind, name, forwardsTo? }`). Display-only: the consent gate never skips
+    /// consent based on `kind`.
+    struct Destination: Hashable, Codable, Sendable {
+        let kind: String
+        let name: String
+        let forwardsTo: String?
+
+        init(kind: String, name: String, forwardsTo: String? = nil) {
+            self.kind = kind
+            self.name = name
+            self.forwardsTo = forwardsTo
+        }
+
+        /// Trimmed copy, or `nil` when `kind` or `name` is blank.
+        var normalized: Self? {
+            let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanKind.isEmpty, !cleanName.isEmpty else { return nil }
+            let trimmedForwards = forwardsTo?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanForwards = (trimmedForwards?.isEmpty == false) ? trimmedForwards : nil
+            return Self(kind: cleanKind, name: cleanName, forwardsTo: cleanForwards)
+        }
+
+        var forwardsToModelHost: Bool {
+            forwardsTo == "modelHost"
+        }
+    }
+
     /// Who receives the content, as the person is told.
     struct Recipient: Hashable, Codable, Sendable {
         enum Kind: String, Codable, Sendable, CaseIterable {
@@ -35,18 +64,28 @@ struct AISharingConsent {
         /// What the sheet and Settings call it: "Anthropic", "xAI", "a speech service on your
         /// server's computer".
         let name: String
-        /// A voice backend on the server's own machine (a loopback endpoint), not a third party.
+        /// A voice backend or model provider on the host's own machine (`authKind == "local"`),
+        /// not a third party. Never derived from `destination.kind`.
         var isOnServerComputer: Bool = false
+        /// Host-supplied destination parts from `ModelInfo.destination` or
+        /// `ProviderAuthProviderStatus.destination`, when the host provides them.
+        var destination: Destination? = nil
 
         /// The model provider `providerKey` names (`anthropic`, `openrouter`), or nil for none.
-        /// `isOnServerComputer` marks one whose models run on the server's own machine.
-        static func modelProvider(_ providerKey: String?, isOnServerComputer: Bool = false) -> Self? {
+        /// `isOnServerComputer` marks one whose models run on the host's own machine
+        /// (`authKind == "local"`).
+        static func modelProvider(
+            _ providerKey: String?,
+            isOnServerComputer: Bool = false,
+            destination: Destination? = nil
+        ) -> Self? {
             guard let key = normalizedProviderKey(providerKey) else { return nil }
             return Self(
                 kind: .modelProvider,
                 id: key,
                 name: providerDisplayLabel(key),
-                isOnServerComputer: isOnServerComputer
+                isOnServerComputer: isOnServerComputer,
+                destination: destination?.normalized
             )
         }
 
@@ -80,7 +119,17 @@ struct AISharingConsent {
         private static func servingProvider(_ matches: [CatalogModel]) -> Self?? {
             guard let first = matches.first else { return nil }
             guard matches.allSatisfy({ $0.provider == first.provider }) else { return .some(nil) }
-            return .some(modelProvider(first.provider, isOnServerComputer: matches.allSatisfy(\.isLocal)))
+            let uniformDestination: Destination? = if let firstDest = first.destination?.normalized,
+                                                      matches.allSatisfy({ $0.destination?.normalized == firstDest }) {
+                firstDest
+            } else {
+                nil
+            }
+            return .some(modelProvider(
+                first.provider,
+                isOnServerComputer: matches.allSatisfy(\.isLocal),
+                destination: uniformDestination
+            ))
         }
 
         /// A voice feature's backend from `/server/info` `voiceBackends[].target`: a provider
@@ -142,24 +191,34 @@ struct AISharingConsent {
         let id: String
         let provider: String
         var isDefault: Bool = false
-        /// The server reports the model runs on its own machine (`authKind: "local"`, a
-        /// loopback endpoint), not at a third party.
+        /// The host reports the model runs on its own machine (`authKind: "local"`), not at a
+        /// third party. Never inferred from `destination.kind`.
         var isLocal: Bool = false
+        /// Host-supplied destination metadata from `GET /models`, when present.
+        var destination: Destination? = nil
 
-        init(id: String, provider: String, isDefault: Bool = false, isLocal: Bool = false) {
+        init(
+            id: String,
+            provider: String,
+            isDefault: Bool = false,
+            isLocal: Bool = false,
+            destination: Destination? = nil
+        ) {
             self.id = id
             self.provider = provider
             self.isDefault = isDefault
             self.isLocal = isLocal
+            self.destination = destination
         }
 
-        private enum CodingKeys: String, CodingKey { case id, provider, isDefault, authKind }
+        private enum CodingKeys: String, CodingKey { case id, provider, isDefault, authKind, destination }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
             provider = try c.decode(String.self, forKey: .provider)
             isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+            destination = try c.decodeIfPresent(Destination.self, forKey: .destination)
             isLocal = try c.decodeIfPresent(String.self, forKey: .authKind) == "local"
         }
 

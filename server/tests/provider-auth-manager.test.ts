@@ -669,4 +669,30 @@ describe("ProviderAuthManager", () => {
     }
     expect((await manager.getStatus()).filter((provider) => provider.authenticated)).toEqual([]);
   });
+
+  it("populates destination for loopback and cloud providers in status", async () => {
+    const localProvider = {
+      ...makeProvider("omlx", "oMLX", { apiKey: true }),
+      baseUrl: "http://127.0.0.1:8444/v1",
+    } as Provider;
+    const openRouterProvider = {
+      ...makeProvider("openrouter", "OpenRouter", { apiKey: true }),
+      baseUrl: "https://openrouter.ai/api/v1",
+    } as Provider;
+    const anthropic = makeProvider("anthropic", "Anthropic", { apiKey: true, oauth: true });
+    const runtime = new FakeModelRuntime([localProvider, openRouterProvider, anthropic]);
+    const manager = new ProviderAuthManager({ modelRuntime: runtime });
+
+    const byId = new Map((await manager.getStatus()).map((provider) => [provider.id, provider]));
+    expect(byId.get("omlx")?.destination).toEqual({ kind: "host", name: "This server" });
+    expect(byId.get("openrouter")?.destination).toEqual({
+      kind: "cloud",
+      name: "OpenRouter",
+      forwardsTo: "modelHost",
+    });
+    expect(byId.get("anthropic")?.destination).toEqual({
+      kind: "cloud",
+      name: "Anthropic",
+    });
+  });
 });

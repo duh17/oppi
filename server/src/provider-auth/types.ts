@@ -1,4 +1,5 @@
 import { HttpStatusError } from "../http-status-error.js";
+import type { ModelDestination } from "../types/protocol.js";
 
 export type ProviderAuthLaunchMode = "server_browser" | "phone_browser" | "none";
 
@@ -59,6 +60,7 @@ export interface ProviderAuthProviderInfo {
   name: string;
   supportsApiKey: boolean;
   oauth?: ProviderAuthOAuthCapabilities;
+  destination?: ModelDestination;
 }
 
 export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {

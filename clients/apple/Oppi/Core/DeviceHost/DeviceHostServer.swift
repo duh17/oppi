@@ -43,6 +43,7 @@ struct DeviceHostHTTPResponse: Sendable {
 
 /// In-process Oppi server answering the protocol subset required for on-device sessions:
 /// - `/health`, `/server/info` (capabilities & features hiding unsupported server features),
+///   `/server/provider-quotas` (empty snapshot so connected providers report no usage cleanly),
 ///   `/models` and `/provider-auth/*` (through `DeviceModelCatalog` and `DeviceProviderAuthHandler`)
 /// - `/workspaces`, `/skills` (empty), `/workspaces/:wid/worktrees` (empty)
 /// - `/sessions/recent`, `/workspaces/:wid/sessions`, `/workspaces/:wid/session-buckets`,
@@ -136,21 +137,36 @@ actor DeviceHostServer {
         storage: DeviceHostStorage,
         runtime: any DeviceSessionRuntime,
         providerCredentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
-        modelCatalogSource: any DeviceModelCatalogSource = PiDeviceCatalogModelSource()
+        modelCatalogSource: any DeviceModelCatalogSource = PiDeviceCatalogModelSource(),
+        modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil
     ) {
         self.displayName = displayName
         self.storage = storage
         self.runtime = runtime
         let defaultModelBox = DefaultModelBox(Self.loadPersistedDefaultModel(from: storage.defaultModelURL))
         self.defaultModelBox = defaultModelBox
+        let personalizer: any DeviceModelCatalogPersonalizing = modelCatalogPersonalizer
+            ?? OpenRouterModelPersonalizer(
+                credentialStore: providerCredentialStore,
+                cacheURL: storage.openRouterAllowedModelsURL
+            )
         self.modelCatalog = DeviceModelCatalog(
             source: modelCatalogSource,
             credentialStore: providerCredentialStore,
-            defaultModel: { defaultModelBox.current }
+            defaultModel: { defaultModelBox.current },
+            personalizer: personalizer
         )
         self.providerAuthHandler = DeviceProviderAuthHandler(
             credentialStore: providerCredentialStore,
-            catalogSource: modelCatalogSource
+            catalogSource: modelCatalogSource,
+            onProviderCredentialChanged: { providerId, hasCredential in
+                await personalizer.clearCache(for: providerId)
+                if hasCredential {
+                    Task.detached(priority: .utility) {
+                        _ = await personalizer.allowedModelIds(for: providerId)
+                    }
+                }
+            }
         )
     }
 
@@ -301,6 +317,9 @@ actor DeviceHostServer {
 
         case ("GET", ["server", "info"]):
             return await handleServerInfo()
+
+        case ("GET", ["server", "provider-quotas"]):
+            return .json(200, value: ProviderQuotasInfo(providers: [], fetchedAt: Int(Date.nowMs())))
 
         case ("GET", ["workspaces"]):
             return await handleListWorkspaces()
@@ -900,7 +919,10 @@ actor DeviceHostServer {
         }
 
         do {
-            let effectiveModel = decoded?.model ?? defaultModelBox.current.map { "\($0.provider)/\($0.modelId)" }
+            var effectiveModel = decoded?.model ?? defaultModelBox.current.map { "\($0.provider)/\($0.modelId)" }
+            if effectiveModel == nil {
+                effectiveModel = try? await modelCatalog.defaultModelIdForNewSession()
+            }
             var summary = try await runtime.createSession(
                 workspaceId: workspaceId,
                 name: decoded?.name,
@@ -1247,15 +1269,26 @@ actor DeviceHostServer {
     }
 }
 
-/// Model catalog source backed by the pinned `@earendil-works/pi-ai` Anthropic catalog bundled
-/// inside `PiDeviceKit` (`anthropic-models.json`), with the catalog's newest Sonnet as default.
+/// Model catalog source backed by the pinned `@earendil-works/pi-ai` built-in provider catalogs
+/// bundled inside `PiDeviceKit` (`anthropic-models.json`, `openrouter-models.json`).
 struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
+    private static let providers: [DeviceProviderDescriptor] = [
+        .anthropicDefault,
+        .openRouterDefault,
+    ]
+
     func supportedProviders() async throws -> [DeviceProviderDescriptor] {
-        [.anthropicDefault]
+        Self.providers
     }
 
     func catalogModels() async throws -> [ModelInfo] {
-        let bundled = try PiDeviceCatalog.anthropicModels()
+        let destinationsByProvider = Dictionary(
+            Self.providers.compactMap { descriptor in
+                descriptor.destination.map { (descriptor.id, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let bundled = try PiDeviceCatalog.allModels(forProviders: Self.providers.map(\.id))
         return bundled.map { model in
             let levels = model.thinkingLevels?.compactMap(ThinkingLevel.init(rawValue:))
             return ModelInfo(
@@ -1264,7 +1297,9 @@ struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
                 provider: model.provider,
                 contextWindow: model.contextWindow,
                 thinkingLevels: (levels?.isEmpty == false) ? levels : nil,
-                isDefault: model.id == PiDeviceCatalog.defaultAnthropicModelId
+                isDefault: (model.provider == "anthropic" && model.id == PiDeviceCatalog.defaultAnthropicModelId)
+                    || (model.provider == "openrouter" && model.id == PiDeviceCatalog.defaultOpenRouterModelId),
+                destination: destinationsByProvider[model.provider]
             )
         }
     }

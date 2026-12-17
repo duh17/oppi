@@ -157,6 +157,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
 
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
+    private let destinationLabel = UILabel()
     private let pills = UIStackView()
     private let pillsRow = UIStackView()
     private let countLabel = UILabel()
@@ -172,6 +173,11 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        destinationLabel.font = .scaled(.caption1)
+        destinationLabel.adjustsFontForContentSizeCategory = true
+        destinationLabel.numberOfLines = 0
+        destinationLabel.lineBreakMode = .byWordWrapping
+        destinationLabel.isHidden = true
         iconView.contentMode = .scaleAspectFit
         iconView.setContentHuggingPriority(.required, for: .horizontal)
         pills.spacing = 4
@@ -198,6 +204,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         column.alignment = .fill
         column.spacing = 5
         column.addArrangedSubview(topRow)
+        column.addArrangedSubview(destinationLabel)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minTapHeight)
@@ -230,6 +237,9 @@ final class ModelPickerHeaderView: UICollectionReusableView {
 
     func configure(recentWith palette: ThemePalette) {
         configureText("Recent", palette: palette)
+        destinationLabel.text = nil
+        destinationLabel.isHidden = true
+        column.setCustomSpacing(5, after: topRow)
         iconView.isHidden = true
         pills.isHidden = true
         controls.isHidden = true
@@ -241,6 +251,8 @@ final class ModelPickerHeaderView: UICollectionReusableView {
 
     func configure(
         provider: String,
+        destination: ModelDestination? = nil,
+        hostLabel: String = "This server",
         badges: [ProviderQuota.ProviderBadge],
         modelCount: Int,
         hasVisibleModels: Bool,
@@ -252,6 +264,18 @@ final class ModelPickerHeaderView: UICollectionReusableView {
     ) {
         let name = providerDisplayLabel(provider)
         configureText(name, palette: palette)
+        let destinationText = destination?.displayLabel(providerTitle: name, hostLabel: hostLabel)
+        if let destinationText, !destinationText.isEmpty {
+            destinationLabel.text = destinationText
+            destinationLabel.font = .scaled(.caption1)
+            destinationLabel.textColor = palette.ui.comment
+            destinationLabel.isHidden = false
+            column.setCustomSpacing(2, after: topRow)
+        } else {
+            destinationLabel.text = nil
+            destinationLabel.isHidden = true
+            column.setCustomSpacing(5, after: topRow)
+        }
         iconView.isHidden = false
         iconView.image = EntityIcon.image(.provider(provider), size: Self.iconSize)
         pills.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -283,7 +307,10 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         self.onToggle = toggles ? onToggle : nil
         let base = toggles ? (isCollapsed ? "Expand \(name) models" : "Collapse \(name) models") : name
         let quota = badges.map(\.accessibilityLabel).joined(separator: ", ")
-        accessibilityLabel = quota.isEmpty ? base : "\(base), quota \(quota)"
+        var labelParts = [base]
+        if let destinationText, !destinationText.isEmpty { labelParts.append(destinationText) }
+        if !quota.isEmpty { labelParts.append("quota \(quota)") }
+        accessibilityLabel = labelParts.joined(separator: ", ")
         accessibilityTraits = toggles ? .button : .header
         placePills(availableWidth: nil)
     }

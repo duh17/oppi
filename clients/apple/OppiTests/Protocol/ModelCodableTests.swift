@@ -197,12 +197,59 @@ struct ModelInfoCodableTests {
             "provider": "anthropic",
             "contextWindow": 200000,
             "thinkingLevels": ["off", "low", "high", "not-a-level"],
-            "isDefault": true
+            "isDefault": true,
+            "destination": { "kind": "cloud", "name": "Anthropic" }
         }
         """
         let model = try JSONDecoder().decode(ModelInfo.self, from: json.data(using: .utf8)!)
         #expect(model.thinkingLevels == [.off, .low, .high])
         #expect(model.isDefault)
+        #expect(model.destination == ModelDestination(kind: .cloud, name: "Anthropic"))
+        #expect(model.destination?.displayLabel(providerTitle: "Anthropic") == "Cloud service")
+        #expect(model.destination?.displayLabel(providerTitle: "Work Gateway") == "Cloud service: Anthropic")
+        #expect(model.destination?.displayLabel() == "Cloud service: Anthropic")
+    }
+
+    @Test func decodeCommittedModelProvidersFixtureAndUnknownDestinationKind() throws {
+        struct Fixture: Decodable {
+            let models: [ModelInfo]
+            let providers: [ProviderAuthProviderStatus]
+        }
+
+        let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("model-providers.json"))
+        #expect(fixture.models.count >= 4)
+        #expect(fixture.providers.count >= 4)
+
+        let modelKinds = Set(fixture.models.compactMap { $0.destination?.kind })
+        let providerKinds = Set(fixture.providers.compactMap { $0.destination?.kind })
+        #expect(modelKinds == [.host, .network, .cloud])
+        #expect(providerKinds == [.host, .network, .cloud])
+
+        let openRouterModel = try #require(fixture.models.first { $0.provider == "openrouter" })
+        #expect(openRouterModel.destination == ModelDestination(
+            kind: .cloud,
+            name: "OpenRouter",
+            forwardsTo: .modelHost
+        ))
+        #expect(openRouterModel.destination?.displayLabel(providerTitle: "OpenRouter") == "Cloud service · forwards to the model's provider")
+        #expect(openRouterModel.destination?.displayLabel(providerTitle: "Custom Proxy") == "Cloud service: OpenRouter · forwards to the model's provider")
+
+        let hostModel = try #require(fixture.models.first { $0.destination?.kind == .host })
+        #expect(hostModel.destination?.displayLabel(hostLabel: "This server") == "This server")
+        #expect(hostModel.destination?.displayLabel(hostLabel: "This iPhone") == "This iPhone")
+
+        let networkModel = try #require(fixture.models.first { $0.destination?.kind == .network })
+        #expect(networkModel.destination?.displayLabel() == "Your network: mac-studio.local")
+
+        let futureJSON = """
+        { "kind": "enclave", "name": "Private Enclave", "forwardsTo": "futureRelay" }
+        """
+        let future = try JSONDecoder().decode(ModelDestination.self, from: Data(futureJSON.utf8))
+        #expect(future == ModelDestination(kind: .unknown("enclave"), name: "Private Enclave", forwardsTo: .unknown("futureRelay")))
+        #expect(future.displayLabel() == "Private Enclave")
+        let reencoded = try JSONEncoder().encode(future)
+        let roundTripped = try JSONDecoder().decode(ModelDestination.self, from: reencoded)
+        #expect(roundTripped == future)
     }
 }
 

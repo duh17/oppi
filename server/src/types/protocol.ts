@@ -1198,6 +1198,22 @@ export interface ConversationStreamOlder {
 
 export type ModelAuthKind = "subscription" | "local" | "apiKey";
 
+export type ModelDestinationKind = "host" | "network" | "cloud";
+
+export type ModelDestinationForwarding = "modelHost";
+
+/**
+ * Where text sent to a model or provider goes, carried as structured data so clients
+ * own all wording without parsing server-generated English.
+ */
+export interface ModelDestination {
+  kind: ModelDestinationKind;
+  /** Host name (for `host`), network host (for `network`), or service name (for `cloud`). */
+  name: string;
+  /** Present when the service routes requests onward (for example, to the model's host). */
+  forwardsTo?: ModelDestinationForwarding;
+}
+
 /** Model row returned by GET /models. */
 export interface ModelInfo {
   id: string;
@@ -1207,6 +1223,7 @@ export interface ModelInfo {
   authKind?: ModelAuthKind;
   thinkingLevels?: ThinkingLevel[];
   isDefault?: boolean;
+  destination?: ModelDestination;
 }
 
 // ── Server info capabilities (GET /server/info) ──

@@ -14,7 +14,11 @@ import type { Storage } from "./storage.js";
 import type { Session } from "./types.js";
 import type { ModelInfo } from "./types/protocol.js";
 import { createLogger } from "./logger.js";
-import { modelCandidatesFromRegistry, type ModelResolutionCandidate } from "./model-resolution.js";
+import {
+  destinationForProvider,
+  modelCandidatesFromRegistry,
+  type ModelResolutionCandidate,
+} from "./model-resolution.js";
 
 // ─── Types ───
 
@@ -67,6 +71,7 @@ function candidateToModelInfo(
   defaultModel?: DefaultModelRef,
 ): ModelInfo {
   const thinkingLevels = getSupportedThinkingLevels(candidate.model as Model<Api>);
+  const baseUrl = (candidate.model as { baseUrl?: string }).baseUrl;
   return {
     id: candidate.canonicalId,
     name: candidate.name,
@@ -75,6 +80,7 @@ function candidateToModelInfo(
     ...(candidate.authKind ? { authKind: candidate.authKind } : {}),
     ...(thinkingLevels.length > 0 ? { thinkingLevels } : {}),
     ...(matchesDefaultModel(candidate, defaultModel) ? { isDefault: true } : {}),
+    destination: destinationForProvider(candidate.provider, { baseUrl }),
   };
 }
 

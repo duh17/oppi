@@ -270,6 +270,23 @@ struct ProviderRowConfiguration: UIContentConfiguration {
     let action: ProviderRowAction
     let themeID: ThemeID
     let now: Date
+    let hostLabel: String
+
+    init(
+        provider: ProviderAuthProviderStatus,
+        usage: ProviderUsage?,
+        action: ProviderRowAction,
+        themeID: ThemeID,
+        now: Date,
+        hostLabel: String = "This server"
+    ) {
+        self.provider = provider
+        self.usage = usage
+        self.action = action
+        self.themeID = themeID
+        self.now = now
+        self.hostLabel = hostLabel
+    }
 
     func makeContentView() -> UIView & UIContentView {
         ProviderRowContentView(configuration: self)
@@ -282,6 +299,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
     private let icon = UIImageView()
     private let nameLabel = UILabel()
     private let credentialLabel = UILabel()
+    private let destinationLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let actionButton = UIButton(type: .system)
     private let quotaStack = UIStackView()
@@ -326,6 +344,10 @@ private final class ProviderRowContentView: UIView, UIContentView {
         credentialLabel.font = .preferredFont(forTextStyle: .caption1)
         credentialLabel.adjustsFontForContentSizeCategory = true
         credentialLabel.numberOfLines = 0
+        destinationLabel.font = .preferredFont(forTextStyle: .caption1)
+        destinationLabel.adjustsFontForContentSizeCategory = true
+        destinationLabel.numberOfLines = 0
+        destinationLabel.isHidden = true
         // The plan sits beside the name, not on a row of its own.
         planPill.setContentHuggingPriority(.required, for: .horizontal)
         planPill.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -335,13 +357,17 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameRow.axis = .horizontal
         nameRow.alignment = .center
         nameRow.spacing = 6
-        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel])
+        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel, destinationLabel])
         text.axis = .vertical
         text.spacing = 2
 
         actionButton.addAction(UIAction { [weak self] _ in self?.onAction?() }, for: .primaryActionTriggered)
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         actionButton.setContentHuggingPriority(.required, for: .horizontal)
+        // Drive visibility explicitly through `setHidden` so `startAnimating`/`stopAnimating`
+        // never mutate `isHidden` on a `UIStackView` arranged subview behind our back.
+        spinner.hidesWhenStopped = false
+        spinner.isHidden = true
         spinner.setContentHuggingPriority(.required, for: .horizontal)
         let trailing = UIStackView(arrangedSubviews: [spinner, actionButton])
         trailing.axis = .horizontal
@@ -352,8 +378,11 @@ private final class ProviderRowContentView: UIView, UIContentView {
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
         }
+        statusSpinner.hidesWhenStopped = false
+        statusSpinner.isHidden = true
         statusIcon.image = .scaledSymbol("exclamationmark.triangle.fill", style: .caption1)
         statusIcon.contentMode = .scaleAspectFit
+        statusIcon.isHidden = true
         for view in [statusSpinner, statusIcon] as [UIView] {
             view.setContentHuggingPriority(.required, for: .horizontal)
             view.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -401,7 +430,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
             text.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: textInset),
             text.topAnchor.constraint(equalTo: header.topAnchor),
             text.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            text.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
+            text.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -8),
             trailing.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: text.centerYAnchor),
             trailing.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor),
@@ -426,25 +455,52 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameLabel.textColor = palette.ui.fg
         credentialLabel.text = Self.statusText(provider)
         credentialLabel.textColor = provider.authenticated ? palette.green : palette.comment
-        applyAction(configuration.action, palette: palette, providerId: provider.id, name: provider.name)
+        let destinationText = provider.destination?.displayLabel(
+            providerTitle: provider.name,
+            hostLabel: configuration.hostLabel
+        )
+        UIView.performWithoutAnimation {
+            if let destinationText, !destinationText.isEmpty {
+                destinationLabel.text = destinationText
+                destinationLabel.textColor = palette.ui.comment
+                Self.setHidden(destinationLabel, false)
+                destinationLabel.accessibilityIdentifier = "server.modelProviders.\(provider.id).destination"
+            } else {
+                destinationLabel.text = nil
+                Self.setHidden(destinationLabel, true)
+                destinationLabel.accessibilityIdentifier = nil
+            }
+            applyAction(configuration.action, palette: palette, providerId: provider.id, name: provider.name)
+        }
         applyUsage(configuration.usage, provider: provider, palette: palette, now: configuration.now)
+        setNeedsLayout()
+    }
+
+    /// Guards `UIStackView` arranged subviews against UIKit's cumulative `isHidden` animation bug,
+    /// where redundant or rapid `isHidden` writes during a diffable reconfigure can leave `spinner`
+    /// visible beside the action button or `quotaStack` hidden after moving sections.
+    private static func setHidden(_ view: UIView, _ hidden: Bool) {
+        if view.isHidden != hidden {
+            view.isHidden = hidden
+        }
     }
 
     private func applyAction(_ action: ProviderRowAction, palette: ThemePalette, providerId: String, name: String) {
-        spinner.isHidden = true
-        spinner.stopAnimating()
-        actionButton.isHidden = false
         onAction = nil
+        let isBusy: Bool
+        let showButton: Bool
         switch action {
         case .noAction:
-            actionButton.isHidden = true
+            isBusy = false
+            showButton = false
             setMenu(nil, providerId: providerId)
         case .busy:
-            actionButton.isHidden = true
+            isBusy = true
+            showButton = false
             setMenu(nil, providerId: providerId)
-            spinner.isHidden = false
-            spinner.startAnimating()
         case .menu(let menu):
+            isBusy = false
+            showButton = true
             var config = UIButton.Configuration.plain()
             config.image = .scaledSymbol("ellipsis.circle", style: .title3)
             config.baseForegroundColor = palette.ui.comment
@@ -457,6 +513,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
             actionButton.accessibilityLabel = "Manage \(name)"
             actionButton.accessibilityIdentifier = "server.modelProviders.\(providerId).manage"
         case .connect(let title, let enabled, let menu, let action):
+            isBusy = false
+            showButton = true
             var config = UIButton.Configuration.bordered()
             config.title = title
             config.buttonSize = .small
@@ -475,30 +533,42 @@ private final class ProviderRowContentView: UIView, UIContentView {
             actionButton.accessibilityLabel = "\(title), \(name)"
             actionButton.accessibilityIdentifier = "server.modelProviders.\(providerId).connect"
         }
+        Self.setHidden(spinner, !isBusy)
+        if isBusy {
+            if !spinner.isAnimating { spinner.startAnimating() }
+        } else {
+            if spinner.isAnimating { spinner.stopAnimating() }
+        }
+        Self.setHidden(actionButton, !showButton)
     }
 
     private func applyUsage(_ usage: ProviderUsage?, provider: ProviderAuthProviderStatus, palette: ThemePalette, now: Date) {
-        quotaStack.isHidden = usage == nil
         let quota = usage?.quota
-
         let plan = quota?.planLabel
-        planPill.isHidden = plan == nil
-        // A reused cell must not leave a hidden pill for VoiceOver.
-        planPill.isAccessibilityElement = plan != nil
-        nameRow.accessibilityElements = plan != nil ? [nameLabel, planPill] : [nameLabel]
-        if let plan {
-            planPill.apply(text: plan, tone: palette.ui.blue, emphasis: .tinted, palette: palette)
-            planPill.accessibilityTraits = .staticText
-            planPill.accessibilityLabel = "\(provider.name) plan \(plan)"
-            planPill.accessibilityIdentifier = "provider.quota.\(provider.id).plan"
-        } else {
-            planPill.accessibilityLabel = nil
+        UIView.performWithoutAnimation {
+            Self.setHidden(quotaStack, usage == nil)
+            Self.setHidden(planPill, plan == nil)
+            // A reused cell must not leave a hidden pill for VoiceOver.
+            planPill.isAccessibilityElement = plan != nil
+            nameRow.accessibilityElements = plan != nil ? [nameLabel, planPill] : [nameLabel]
+            if let plan {
+                planPill.apply(text: plan, tone: palette.ui.blue, emphasis: .tinted, palette: palette)
+                planPill.accessibilityTraits = .staticText
+                planPill.accessibilityLabel = "\(provider.name) plan \(plan)"
+                planPill.accessibilityIdentifier = "provider.quota.\(provider.id).plan"
+            } else {
+                planPill.accessibilityLabel = nil
+            }
+            if let usage {
+                applyStatusLine(usage.statusLine, provider: provider, palette: palette)
+            } else {
+                if statusSpinner.isAnimating { statusSpinner.stopAnimating() }
+                Self.setHidden(statusSpinner, true)
+                Self.setHidden(statusIcon, true)
+                Self.setHidden(statusRow, true)
+            }
         }
-        guard let usage else {
-            statusSpinner.stopAnimating()
-            return
-        }
-        applyStatusLine(usage.statusLine, provider: provider, palette: palette)
+        guard usage != nil else { return }
 
         // Keyed by window, so a refreshed window keeps its view and its bar slides.
         let windows = quota?.detailWindows ?? []
@@ -518,37 +588,40 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
 
         let credit = quota?.creditLines ?? []
-        footnoteLabel.text = credit.joined(separator: "\n")
-        footnoteLabel.textColor = palette.ui.comment
-        footnoteLabel.isHidden = credit.isEmpty
+        UIView.performWithoutAnimation {
+            footnoteLabel.text = credit.joined(separator: "\n")
+            footnoteLabel.textColor = palette.ui.comment
+            Self.setHidden(footnoteLabel, credit.isEmpty)
+        }
     }
 
     /// A warning has its icon and color; guidance is grey; loading spins.
     private func applyStatusLine(_ line: ProviderUsageLine?, provider: ProviderAuthProviderStatus, palette: ThemePalette) {
-        statusRow.isHidden = line == nil
+        Self.setHidden(statusRow, line == nil)
         guard let line else {
-            statusSpinner.stopAnimating()
+            if statusSpinner.isAnimating { statusSpinner.stopAnimating() }
+            Self.setHidden(statusSpinner, true)
             return
         }
         statusLabel.text = line.text
         statusRow.accessibilityIdentifier = "provider.quota.\(provider.id).status"
         switch line {
         case .loading:
-            statusSpinner.isHidden = false
-            statusSpinner.startAnimating()
-            statusIcon.isHidden = true
+            Self.setHidden(statusSpinner, false)
+            if !statusSpinner.isAnimating { statusSpinner.startAnimating() }
+            Self.setHidden(statusIcon, true)
             statusLabel.textColor = palette.ui.comment
             statusRow.accessibilityLabel = "\(provider.name) usage: \(line.text)"
         case .note:
-            statusSpinner.stopAnimating()
-            statusSpinner.isHidden = true
-            statusIcon.isHidden = true
+            if statusSpinner.isAnimating { statusSpinner.stopAnimating() }
+            Self.setHidden(statusSpinner, true)
+            Self.setHidden(statusIcon, true)
             statusLabel.textColor = palette.ui.comment
             statusRow.accessibilityLabel = "\(provider.name) usage: \(line.text)"
         case .warning:
-            statusSpinner.stopAnimating()
-            statusSpinner.isHidden = true
-            statusIcon.isHidden = false
+            if statusSpinner.isAnimating { statusSpinner.stopAnimating() }
+            Self.setHidden(statusSpinner, true)
+            Self.setHidden(statusIcon, false)
             statusIcon.tintColor = palette.ui.orange
             statusLabel.textColor = palette.ui.orange
             statusRow.accessibilityLabel = "Warning: \(provider.name) usage: \(line.text)"

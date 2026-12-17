@@ -371,6 +371,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(provider.name), AnyHashable(provider.authenticated),
                 AnyHashable(provider.credentialType?.rawValue), AnyHashable(provider.expiresAt),
                 AnyHashable(provider.maskedKey), AnyHashable(provider.supportsApiKey), AnyHashable(provider.oauth != nil),
+                AnyHashable(provider.destination),
                 AnyHashable(usage(for: provider)),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
@@ -428,12 +429,17 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case .provider(let id):
             ListScreen.staticRow(cell)
             guard let provider = statuses.first(where: { $0.id == id }) else { return }
+            let activeServerId = server?.id ?? target.serverId
+            let hostLabel = DeviceHostIdentity.isDeviceHost(activeServerId)
+                ? DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
+                : String(localized: "This server")
             cell.contentConfiguration = ProviderRowConfiguration(
                 provider: provider,
                 usage: usage(for: provider),
                 action: rowAction(for: provider),
                 themeID: root.themeStore.activeThemeID,
-                now: Date()
+                now: Date(),
+                hostLabel: hostLabel
             )
         case .allConnected:
             ListScreen.staticRow(cell)

@@ -20,6 +20,10 @@ import {
   serializeMediaInfoFixture,
 } from "../tests/media-info-fixtures.js";
 import {
+  MODEL_PROVIDERS_SNAPSHOT_FILE,
+  serializeModelProvidersFixture,
+} from "../tests/model-providers-fixtures.js";
+import {
   SCHEDULE_CALENDAR_SNAPSHOT_FILE,
   serializeScheduleCalendarFixture,
 } from "../tests/schedule-calendar-fixtures.js";
@@ -76,6 +80,8 @@ const fixtures = [
   { path: ROUTES_SNAPSHOT_PATH, content: serializeRouteFixture() },
   // The media-info body shape the client decodes.
   { path: MEDIA_INFO_SNAPSHOT_FILE, content: serializeMediaInfoFixture() },
+  // Canonical GET /models and GET /provider-auth/status payloads including destination.
+  { path: MODEL_PROVIDERS_SNAPSHOT_FILE, content: serializeModelProvidersFixture() },
   // One schedule calendar answer, every entry shape.
   { path: SCHEDULE_CALENDAR_SNAPSHOT_FILE, content: serializeScheduleCalendarFixture() },
   // The plugin screen vocabulary and its stream, from the MCP Servers plugin's real pages.

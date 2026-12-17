@@ -65,6 +65,13 @@ struct DeviceHostStorage: Sendable, Equatable {
         hostMetadataRootURL.appendingPathComponent("default-model.json", isDirectory: false).standardizedFileURL
     }
 
+    /// Cached OpenRouter `/models/user` allowed model ids (never stores credentials).
+    var openRouterAllowedModelsURL: URL {
+        hostMetadataRootURL
+            .appendingPathComponent("openrouter-allowed-models.json", isDirectory: false)
+            .standardizedFileURL
+    }
+
     /// Workspace folder URL inside `workspacesRootURL` (visible in Files under On My iPhone › Oppi).
     func workspaceURL(folderName: String) -> URL {
         let safe = Self.sanitizedFolderName(folderName)

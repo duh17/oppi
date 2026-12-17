@@ -15,7 +15,8 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "PiDe
 actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     struct Configuration: Sendable {
         var credentialStore: any DeviceProviderCredentialStoring
-        /// Overrides the Anthropic API endpoint (tests point this at a local stub server).
+        /// Overrides the API base URL for every built-in provider registered in the runtime
+        /// (tests point this at a local stub server).
         var baseURL: String?
         var partialIntervalMs: Int?
         /// Tests only: awaited before a session runtime's `open`, `configure` and `close` calls so a
@@ -44,6 +45,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
     private struct OpenRequest: Codable {
         let model: ModelRef
+        let providers: [String]
         let thinkingLevel: String?
         let baseUrl: String?
         let partialIntervalMs: Int?
@@ -679,6 +681,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             do {
                 let openRequest = OpenRequest(
                     model: modelRef,
+                    providers: PiDeviceCatalog.builtInProviderIds,
                     thinkingLevel: thinkingLevel,
                     baseUrl: config.baseURL,
                     partialIntervalMs: config.partialIntervalMs,

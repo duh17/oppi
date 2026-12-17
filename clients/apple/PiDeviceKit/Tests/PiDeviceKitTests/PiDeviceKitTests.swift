@@ -1141,6 +1141,114 @@ struct PiDeviceKitTests {
         #expect(defaultModel.thinkingLevels?.contains("high") == true)
     }
 
+    @Test func bundledOpenRouterCatalogMatchesPiAi() async throws {
+        let openrouterModels = try PiDeviceCatalog.openrouterModels()
+        #expect(openrouterModels.count >= 100)
+        #expect(openrouterModels.allSatisfy { $0.provider == "openrouter" })
+        #expect(!PiDeviceCatalog.defaultOpenRouterModelId.hasPrefix("~"))
+        let defaultOpenRouter = try #require(
+            openrouterModels.first { $0.id == PiDeviceCatalog.defaultOpenRouterModelId }
+        )
+        #expect(defaultOpenRouter.contextWindow >= 200_000)
+        let all = try PiDeviceCatalog.allModels()
+        let anthropic = try PiDeviceCatalog.models(forProvider: "anthropic")
+        #expect(all.count == anthropic.count + openrouterModels.count)
+
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let runtime = try await PiRuntime(configuration: sandbox.configuration)
+        let jsAnthropic = Set(try jsonStringArray(try await runtime.call("providerModels", "anthropic")))
+        let jsOpenRouter = Set(try jsonStringArray(try await runtime.call("providerModels", "openrouter")))
+        #expect(Set(anthropic.map(\.id)) == jsAnthropic)
+        #expect(Set(openrouterModels.map(\.id)) == jsOpenRouter)
+        await runtime.tearDown(retainDatabase: false)
+    }
+
+    @Test func openrouterStubFullTurnWritesFileViaOpenAICompletions() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+
+        let openRouterModelId = "~deepseek/deepseek-flash-latest"
+        let expectedText = "hi\n"
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try OpenAICompletionsSSE.toolCall(
+                completionId: "chatcmpl_or_1",
+                model: openRouterModelId,
+                toolCallId: "call_or_write_hello",
+                toolName: "write",
+                arguments: ["path": "hello.txt", "content": expectedText]
+            ), chunkDelayMs: 5),
+            .sse(try OpenAICompletionsSSE.text(
+                completionId: "chatcmpl_or_2",
+                model: openRouterModelId,
+                chunks: ["Wrote ", "hello.txt."]
+            ), chunkDelayMs: 5),
+        ])
+        defer { stub.stop() }
+
+        let stubKey = "sk-or-v1-stub-test-key"
+        let requestedProviders = MutableValue<[String]>([])
+        var config = sandbox.configuration
+        config.credentialProvider = { providerId in
+            requestedProviders.set(requestedProviders.get() + [providerId])
+            guard providerId == "openrouter" else { return nil }
+            return credentialJSON(["type": "api_key", "key": stubKey])
+        }
+
+        let recorder = Recorder()
+        let runtime = try await PiRuntime(configuration: config, onLog: recorder.onLog, onEvent: recorder.onEvent)
+        _ = try await runtime.call("open", try jsonString([
+            "providers": ["anthropic", "openrouter"],
+            "model": ["provider": "openrouter", "modelId": openRouterModelId],
+            "baseUrl": stub.baseURL,
+            "partialIntervalMs": 1,
+        ]))
+
+        let submitted = try json(try await runtime.call("submit", "Write hello.txt containing hi", "or-stub-turn-1"))
+        let submissionId = try #require(submitted["submissionId"] as? String)
+        let settled = try json(try await runtime.call("wait", submissionId))
+        recorder.finish()
+        #expect(settled["status"] as? String == "done", "\(settled) \(recorder.warnings)")
+
+        // File written by OpenRouter openai-completions tool call exists with exact contents.
+        let written = try String(contentsOf: sandbox.workspace.appendingPathComponent("hello.txt"), encoding: .utf8)
+        #expect(written == expectedText)
+
+        // Both HTTP requests hit OpenAI chat completions over URLSession with Bearer auth.
+        let requests = stub.requests
+        #expect(requests.count == 2)
+        #expect(requests[0].method == "POST")
+        #expect(requests[0].path.hasSuffix("/chat/completions"), "unexpected path: \(requests[0].path)")
+        #expect(requests[0].headers["authorization"] == "Bearer \(stubKey)")
+        #expect(requestedProviders.get().allSatisfy { $0 == "openrouter" })
+
+        let firstBody = try #require(requests[0].jsonBody)
+        #expect(firstBody["stream"] as? Bool == true)
+        #expect(firstBody["model"] as? String == openRouterModelId)
+        let toolNames = Set((firstBody["tools"] as? [[String: Any]] ?? []).compactMap {
+            ($0["function"] as? [String: Any])?["name"] as? String
+        })
+        #expect(toolNames.isSuperset(of: ["read", "write", "edit", "ls", "find", "grep"]), "unexpected tools: \(toolNames)")
+
+        // Second request carried the tool result back to OpenRouter.
+        let secondBodyString = String(decoding: requests[1].body, as: UTF8.self)
+        #expect(secondBodyString.contains("call_or_write_hello"))
+        #expect(secondBodyString.contains("Successfully wrote to hello.txt"))
+
+        // Switching mid-session to Anthropic succeeds because both providers were registered in open().
+        _ = try await runtime.call("configure", try jsonString([
+            "model": ["provider": "anthropic", "modelId": PiDeviceCatalog.defaultAnthropicModelId],
+        ]))
+
+        // Transcript persists and never leaks the OpenRouter API key.
+        let transcript = try await runtime.call("transcript")
+        #expect(transcript.contains("Wrote hello.txt."))
+        #expect(!transcript.contains(stubKey))
+
+        _ = try await runtime.call("close")
+        await runtime.tearDown(retainDatabase: false)
+    }
+
     // MARK: 4c. Abort a running session
 
     @Test func abortStopsAnInFlightTurn() async throws {

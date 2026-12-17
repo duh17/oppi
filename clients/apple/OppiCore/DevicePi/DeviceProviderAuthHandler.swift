@@ -60,15 +60,18 @@ struct DeviceProviderAuthHandler: Sendable {
     private let credentialStore: any DeviceProviderCredentialStoring
     private let catalogSource: any DeviceModelCatalogSource
     private let onCredentialsChanged: (@Sendable () async -> Void)?
+    private let onProviderCredentialChanged: (@Sendable (_ providerId: String, _ hasCredential: Bool) async -> Void)?
 
     init(
         credentialStore: any DeviceProviderCredentialStoring,
         catalogSource: any DeviceModelCatalogSource,
-        onCredentialsChanged: (@Sendable () async -> Void)? = nil
+        onCredentialsChanged: (@Sendable () async -> Void)? = nil,
+        onProviderCredentialChanged: (@Sendable (_ providerId: String, _ hasCredential: Bool) async -> Void)? = nil
     ) {
         self.credentialStore = credentialStore
         self.catalogSource = catalogSource
         self.onCredentialsChanged = onCredentialsChanged
+        self.onProviderCredentialChanged = onProviderCredentialChanged
     }
 
     // MARK: - Typed Operations
@@ -104,7 +107,8 @@ struct DeviceProviderAuthHandler: Sendable {
                     authenticated: credential != nil,
                     credentialType: credential?.kind.providerAuthType,
                     expiresAt: credential?.expiresAt.map(Double.init),
-                    maskedKey: nil
+                    maskedKey: nil,
+                    destination: info?.destination
                 )
             }
             .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
@@ -132,6 +136,7 @@ struct DeviceProviderAuthHandler: Sendable {
         } catch let error as DeviceCredentialStoreError {
             throw DeviceProviderAuthError.storage(error)
         }
+        await onProviderCredentialChanged?(normalizedProviderId, true)
         await onCredentialsChanged?()
     }
 
@@ -146,6 +151,7 @@ struct DeviceProviderAuthHandler: Sendable {
         } catch let error as DeviceCredentialStoreError {
             throw DeviceProviderAuthError.storage(error)
         }
+        await onProviderCredentialChanged?(normalizedProviderId, false)
         await onCredentialsChanged?()
     }
 

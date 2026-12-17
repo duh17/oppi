@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// Builds PiDeviceKit's JavaScript bundle and Anthropic model catalog JSON: pi-durable, pi-ai (Anthropic and faux
-// providers) and pi-schema at the versions server/package-lock.json pins, plus the device runtime in ../js, as one
-// classic script for JavaScriptCore.
+// Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
+// (Anthropic, OpenRouter, and faux providers) and pi-schema at the versions server/package-lock.json pins,
+// plus the device runtime in ../js, as one classic script for JavaScriptCore.
 //
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js,
-//                                                                  anthropic-models.json, and ../bundle.lock
+//                                                                  <provider>-models.json, and ../bundle.lock
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check  rebuild in memory; exit 1 when the checked-in
-//                                                                  bundle, catalog, or lock differs
+//                                                                  bundle, any catalog, or lock differs
 //
 // Run `node server/scripts/ensure-installed-deps.mjs` first: the bundle comes from server/node_modules.
 import { createHash } from "node:crypto";
@@ -19,7 +19,6 @@ const repoRoot = join(packageDir, "..", "..", "..");
 const serverModules = join(repoRoot, "server", "node_modules");
 const resourcesDir = join(packageDir, "Sources", "PiDeviceKit", "Resources");
 const bundlePath = join(resourcesDir, "pi-device.js");
-const catalogPath = join(resourcesDir, "anthropic-models.json");
 const lockPath = join(packageDir, "bundle.lock");
 
 // Packages whose code lands in the bundle; each must match server/package-lock.json.
@@ -29,6 +28,7 @@ const pinned = [
 	"@earendil-works/pi-schema",
 	"@earendil-works/chord",
 	"@anthropic-ai/sdk",
+	"openai",
 ];
 
 function fail(message: string): never {
@@ -53,22 +53,30 @@ for (const name of pinned) {
 	versions[name] = locked;
 }
 
+type ProviderFactory = () => {
+	getModels: () => Array<{
+		id: string;
+		name: string;
+		provider: string;
+		contextWindow?: number;
+	}>;
+};
+
 const esbuild = (await import(join(serverModules, "esbuild", "lib", "main.js"))) as typeof import("esbuild");
 const piAi = (await import(join(serverModules, "@earendil-works", "pi-ai", "dist", "index.js"))) as {
 	getSupportedThinkingLevels: (model: unknown) => string[];
 };
 const piAiAnthropic = (await import(
 	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "anthropic.js")
-)) as {
-	anthropicProvider: () => {
-		getModels: () => Array<{
-			id: string;
-			name: string;
-			provider: string;
-			contextWindow?: number;
-		}>;
-	};
-};
+)) as { anthropicProvider: ProviderFactory };
+const piAiOpenRouter = (await import(
+	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "openrouter.js")
+)) as { openrouterProvider: ProviderFactory };
+
+const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> = [
+	{ id: "anthropic", factory: piAiAnthropic.anthropicProvider },
+	{ id: "openrouter", factory: piAiOpenRouter.openrouterProvider },
+];
 
 async function build(minify: boolean): Promise<string> {
 	const result = await esbuild.build({
@@ -94,9 +102,8 @@ async function build(minify: boolean): Promise<string> {
 	return result.outputFiles[0]?.text ?? fail("esbuild produced no output");
 }
 
-function buildCatalog(): string {
-	const models = piAiAnthropic
-		.anthropicProvider()
+function buildCatalog(factory: ProviderFactory): string {
+	const models = factory()
 		.getModels()
 		.map((model) => {
 			const thinkingLevels = piAi.getSupportedThinkingLevels(model);
@@ -114,16 +121,30 @@ function buildCatalog(): string {
 
 const raw = await build(false);
 const minified = await build(true);
-const catalog = buildCatalog();
 const sha256 = createHash("sha256").update(minified).digest("hex");
-const catalogSha256 = createHash("sha256").update(catalog).digest("hex");
+
+const builtCatalogs: Array<{ id: string; path: string; content: string; sha256: string; bytes: number }> = [];
+const catalogLocks: Record<string, { sha256: string; bytes: number }> = {};
+for (const entry of builtInProviders) {
+	const content = buildCatalog(entry.factory);
+	const catalogSha256 = createHash("sha256").update(content).digest("hex");
+	const bytes = Buffer.byteLength(content);
+	builtCatalogs.push({
+		id: entry.id,
+		path: join(resourcesDir, `${entry.id}-models.json`),
+		content,
+		sha256: catalogSha256,
+		bytes,
+	});
+	catalogLocks[entry.id] = { sha256: catalogSha256, bytes };
+}
+
 const lock = `${JSON.stringify(
 	{
 		sha256,
 		bytes: Buffer.byteLength(minified),
 		unminifiedBytes: Buffer.byteLength(raw),
-		catalogSha256,
-		catalogBytes: Buffer.byteLength(catalog),
+		catalogs: catalogLocks,
 		esbuild: esbuild.version,
 		versions,
 	},
@@ -133,15 +154,20 @@ const lock = `${JSON.stringify(
 
 if (process.argv.includes("--check")) {
 	const current = existsSync(bundlePath) ? readFileSync(bundlePath, "utf8") : "";
-	const currentCatalog = existsSync(catalogPath) ? readFileSync(catalogPath, "utf8") : "";
 	const currentLock = existsSync(lockPath) ? readFileSync(lockPath, "utf8") : "";
-	if (current !== minified || currentCatalog !== catalog || currentLock !== lock) {
+	const catalogStale = builtCatalogs.some((catalog) => {
+		const existing = existsSync(catalog.path) ? readFileSync(catalog.path, "utf8") : "";
+		return existing !== catalog.content;
+	});
+	if (current !== minified || catalogStale || currentLock !== lock) {
 		fail("the checked-in bundle or model catalog is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts");
 	}
 	process.stdout.write(`bundle up to date: sha256 ${sha256}\n`);
 } else {
 	writeFileSync(bundlePath, minified);
-	writeFileSync(catalogPath, catalog);
+	for (const catalog of builtCatalogs) {
+		writeFileSync(catalog.path, catalog.content);
+	}
 	writeFileSync(lockPath, lock);
 	process.stdout.write(lock);
 }

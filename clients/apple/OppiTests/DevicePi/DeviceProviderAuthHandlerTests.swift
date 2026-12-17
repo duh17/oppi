@@ -78,7 +78,8 @@ struct DeviceProviderAuthHandlerTests {
                 authenticated: false,
                 credentialType: nil,
                 expiresAt: nil,
-                maskedKey: nil
+                maskedKey: nil,
+                destination: DeviceProviderDescriptor.anthropicDefault.destination
             ),
         ])
 
@@ -112,7 +113,8 @@ struct DeviceProviderAuthHandlerTests {
                 authenticated: true,
                 credentialType: .apiKey,
                 expiresAt: nil,
-                maskedKey: nil
+                maskedKey: nil,
+                destination: DeviceProviderDescriptor.anthropicDefault.destination
             ),
         ])
 
@@ -302,6 +304,40 @@ struct DeviceProviderAuthHandlerTests {
         let afterStatus = try await client.listProviderAuthStatus()
         #expect(afterStatus.first?.authenticated == false)
         #expect(try await client.listModels().isEmpty)
+    }
+
+    @Test func openRouterCredentialChangeFiresPerProviderCallbackAndReportsDestination() async throws {
+        let store = makeStore()
+        defer { cleanup(store) }
+
+        let events = Mutex<[(String, Bool)]>([])
+        let source = StubCatalogSource(
+            providers: [.anthropicDefault, .openRouterDefault],
+            models: []
+        )
+        let handler = DeviceProviderAuthHandler(
+            credentialStore: store,
+            catalogSource: source,
+            onProviderCredentialChanged: { providerId, hasCredential in
+                events.withLock { $0.append((providerId, hasCredential)) }
+            }
+        )
+
+        let statuses = try await handler.listStatus()
+        #expect(statuses.map(\.id) == ["anthropic", "openrouter"])
+        let openRouter = try #require(statuses.first { $0.id == "openrouter" })
+        #expect(openRouter.destination == ModelDestination(
+            kind: .cloud,
+            name: "OpenRouter",
+            forwardsTo: .modelHost
+        ))
+
+        try await handler.setAPIKey(providerId: "openrouter", key: "sk-or-v1-test-key")
+        try await handler.removeCredential(providerId: "openrouter")
+        let recorded = events.withLock { $0 }
+        #expect(recorded.count == 2)
+        #expect(recorded[0] == ("openrouter", true))
+        #expect(recorded[1] == ("openrouter", false))
     }
 
     private func requestBodyData(from request: URLRequest) -> Data? {

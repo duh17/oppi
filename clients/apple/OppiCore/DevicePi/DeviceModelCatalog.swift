@@ -1,4 +1,5 @@
 import Foundation
+import PiDeviceKit
 
 /// Transport-agnostic HTTP response produced by on-device host route handlers.
 ///
@@ -42,15 +43,60 @@ struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
     let name: String
     let supportsApiKey: Bool
     let oauth: ProviderAuthOAuthCapabilities?
+    let destination: ModelDestination?
+    /// Fixed provider-local default model id used when no user default is saved
+    /// (for example, `"claude-sonnet-5-5"` for Anthropic or `"anthropic/claude-sonnet-5.5"`
+    /// for OpenRouter), so session creation never picks a floating alias or blocks on the network.
+    let defaultModelId: String?
 
-    /// Default provider per owner decision 2026-12-16: Anthropic with API key first;
-    /// subscription sign-in (OAuth) next.
+    init(
+        id: String,
+        name: String,
+        supportsApiKey: Bool,
+        oauth: ProviderAuthOAuthCapabilities?,
+        destination: ModelDestination? = nil,
+        defaultModelId: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.supportsApiKey = supportsApiKey
+        self.oauth = oauth
+        self.destination = destination
+        self.defaultModelId = defaultModelId
+    }
+
+    /// Anthropic API-key provider for This iPhone.
     static let anthropicDefault = Self(
         id: "anthropic",
         name: "Anthropic",
         supportsApiKey: true,
-        oauth: nil
+        oauth: nil,
+        destination: ModelDestination(kind: .cloud, name: "Anthropic"),
+        defaultModelId: PiDeviceCatalog.defaultAnthropicModelId
     )
+
+    /// OpenRouter API-key provider for This iPhone.
+    static let openRouterDefault = Self(
+        id: "openrouter",
+        name: "OpenRouter",
+        supportsApiKey: true,
+        oauth: nil,
+        destination: ModelDestination(
+            kind: .cloud,
+            name: "OpenRouter",
+            forwardsTo: .modelHost
+        ),
+        defaultModelId: PiDeviceCatalog.defaultOpenRouterModelId
+    )
+}
+
+/// Optional per-provider model allow-list filter (for example, OpenRouter's `GET /models/user`).
+/// Returning `nil` keeps the provider's full bundled catalog.
+protocol DeviceModelCatalogPersonalizing: Sendable {
+    func allowedModelIds(for providerId: String) async -> Set<String>?
+    /// Returns any already-cached allow-list without performing a network request.
+    func cachedAllowedModelIds(for providerId: String) async -> Set<String>?
+    func clearCache(for providerId: String) async
 }
 
 /// Optional default model pointer (matching the server's `DefaultModelRef`).
@@ -77,25 +123,30 @@ protocol DeviceModelCatalogSource: Sendable {
 }
 
 /// Filters a `DeviceModelCatalogSource` to providers that currently have a stored
-/// credential in `DeviceProviderCredentialStoring`, normalizing entries to the exact
+/// credential in `DeviceProviderCredentialStoring`, applying optional per-provider
+/// personalization (such as OpenRouter's `/models/user`), and normalizing entries to the exact
 /// `GET /models` response shape expected by `APIClient.listModels()` and `ModelPickerViewController`.
 ///
-/// Only reads credential metadata (`list()`); secret values never enter catalog building.
+/// Catalog building itself only reads credential metadata (`list()`); secret values never enter
+/// response payloads or caches.
 struct DeviceModelCatalog: Sendable {
     private static let fallbackContextWindow = 200_000
 
     private let source: any DeviceModelCatalogSource
     private let credentialStore: any DeviceProviderCredentialStoring
     private let defaultModel: (@Sendable () -> DeviceDefaultModelRef?)?
+    private let personalizer: (any DeviceModelCatalogPersonalizing)?
 
     init(
         source: any DeviceModelCatalogSource,
         credentialStore: any DeviceProviderCredentialStoring,
-        defaultModel: (@Sendable () -> DeviceDefaultModelRef?)? = nil
+        defaultModel: (@Sendable () -> DeviceDefaultModelRef?)? = nil,
+        personalizer: (any DeviceModelCatalogPersonalizing)? = nil
     ) {
         self.source = source
         self.credentialStore = credentialStore
         self.defaultModel = defaultModel
+        self.personalizer = personalizer
     }
 
     func listModelsResponse() async throws -> DeviceModelsResponse {
@@ -108,8 +159,28 @@ struct DeviceModelCatalog: Sendable {
             uniquingKeysWith: { first, _ in first }
         )
 
+        let providers = try await source.supportedProviders()
+        let providersById = Dictionary(
+            providers.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var allowedIdsByProvider: [String: Set<String>] = [:]
+        if let personalizer {
+            for providerId in credentialsByProvider.keys {
+                if let allowed = await personalizer.allowedModelIds(for: providerId) {
+                    allowedIdsByProvider[providerId] = allowed
+                }
+            }
+        }
+
         let rawModels = try await source.catalogModels()
-        let configuredDefault = defaultModel?()
+        let effectiveDefault = defaultModel?() ?? Self.fallbackDefaultModel(
+            providers: providers,
+            authenticatedProviderIds: Set(credentialsByProvider.keys),
+            rawModels: rawModels,
+            allowedIdsByProvider: allowedIdsByProvider
+        )
 
         var seenIds: Set<String> = []
         var models: [ModelInfo] = []
@@ -117,16 +188,114 @@ struct DeviceModelCatalog: Sendable {
             guard let credential = credentialsByProvider[raw.provider] else {
                 continue
             }
+            if let allowedIds = allowedIdsByProvider[raw.provider], !allowedIds.contains(raw.id) {
+                continue
+            }
             let normalized = Self.normalize(
                 raw,
                 credential: credential,
-                defaultModel: configuredDefault
+                providerDescriptor: providersById[raw.provider],
+                defaultModel: effectiveDefault
             )
             if seenIds.insert(normalized.id).inserted {
                 models.append(normalized)
             }
         }
         return DeviceModelsResponse(models: models)
+    }
+
+    /// Resolves the canonical `provider/modelId` for a new session without touching the network
+    /// or picking a floating `~...-latest` alias.
+    func defaultModelIdForNewSession() async throws -> String? {
+        if let configured = defaultModel?() {
+            let provider = configured.provider.trimmingCharacters(in: .whitespacesAndNewlines)
+            let modelId = configured.modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !provider.isEmpty, !modelId.isEmpty {
+                return modelId.hasPrefix("\(provider)/") ? modelId : "\(provider)/\(modelId)"
+            }
+        }
+
+        let credentials = try credentialStore.list()
+        guard !credentials.isEmpty else { return nil }
+        let authenticatedProviderIds = Set(credentials.map(\.providerId))
+
+        let providers = try await source.supportedProviders()
+        var cachedAllowedIdsByProvider: [String: Set<String>] = [:]
+        if let personalizer {
+            for providerId in authenticatedProviderIds {
+                if let allowed = await personalizer.cachedAllowedModelIds(for: providerId) {
+                    cachedAllowedIdsByProvider[providerId] = allowed
+                }
+            }
+        }
+
+        let rawModels = try await source.catalogModels()
+        if let fallback = Self.fallbackDefaultModel(
+            providers: providers,
+            authenticatedProviderIds: authenticatedProviderIds,
+            rawModels: rawModels,
+            allowedIdsByProvider: cachedAllowedIdsByProvider
+        ) {
+            return "\(fallback.provider)/\(fallback.modelId)"
+        }
+
+        let availableModels = rawModels.filter { model in
+            guard authenticatedProviderIds.contains(model.provider) else { return false }
+            if let allowedIds = cachedAllowedIdsByProvider[model.provider] {
+                return allowedIds.contains(model.id)
+            }
+            return true
+        }
+        guard !availableModels.isEmpty else { return nil }
+        let chosen = availableModels.first(where: \.isDefault)
+            ?? availableModels.first(where: { !$0.id.hasPrefix("~") })
+            ?? availableModels.first
+        return chosen.map { "\($0.provider)/\($0.id)" }
+    }
+
+    private static func fallbackDefaultModel(
+        providers: [DeviceProviderDescriptor],
+        authenticatedProviderIds: Set<String>,
+        rawModels: [ModelInfo],
+        allowedIdsByProvider: [String: Set<String>]
+    ) -> DeviceDefaultModelRef? {
+        for provider in providers where authenticatedProviderIds.contains(provider.id) {
+            guard let modelId = provider.defaultModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !modelId.isEmpty else {
+                continue
+            }
+            if let allowedIds = allowedIdsByProvider[provider.id], !allowedIds.contains(modelId) {
+                let allowedModels = rawModels.filter {
+                    $0.provider == provider.id && allowedIds.contains($0.id)
+                }
+                if let chosen = Self.fallbackAllowedModel(in: allowedModels, providerId: provider.id) {
+                    return DeviceDefaultModelRef(provider: provider.id, modelId: chosen.id)
+                }
+                continue
+            }
+            return DeviceDefaultModelRef(provider: provider.id, modelId: modelId)
+        }
+        return nil
+    }
+
+    /// When a provider's default model is excluded by its allow-list (for example, an OpenRouter
+    /// zero-data-retention policy), prefer the first allowed Anthropic Sonnet for OpenRouter,
+    /// else the first allowed model (avoiding floating `~...-latest` aliases when possible).
+    private static func fallbackAllowedModel(
+        in allowedModels: [ModelInfo],
+        providerId: String
+    ) -> ModelInfo? {
+        guard !allowedModels.isEmpty else { return nil }
+        if providerId == OpenRouterModelPersonalizer.providerId,
+           let sonnet = allowedModels.first(where: { Self.isOpenRouterAnthropicSonnet($0.id) }) {
+            return sonnet
+        }
+        return allowedModels.first(where: { !$0.id.hasPrefix("~") }) ?? allowedModels.first
+    }
+
+    private static func isOpenRouterAnthropicSonnet(_ modelId: String) -> Bool {
+        let lower = modelId.lowercased()
+        return lower.hasPrefix("anthropic/") && lower.contains("sonnet") && !lower.contains(":batch")
     }
 
     /// Mountable HTTP handler for `GET /models`. Returns `nil` for other routes.
@@ -148,6 +317,7 @@ struct DeviceModelCatalog: Sendable {
     private static func normalize(
         _ raw: ModelInfo,
         credential: DeviceProviderCredentialMetadata,
+        providerDescriptor: DeviceProviderDescriptor?,
         defaultModel: DeviceDefaultModelRef?
     ) -> ModelInfo {
         let canonicalId = "\(raw.provider)/\(raw.id)"
@@ -175,7 +345,8 @@ struct DeviceModelCatalog: Sendable {
             contextWindow: contextWindow,
             thinkingLevels: thinkingLevels,
             isDefault: isDefault,
-            authKind: credential.kind.modelAuthKind
+            authKind: credential.kind.modelAuthKind,
+            destination: raw.destination ?? providerDescriptor?.destination
         )
     }
 

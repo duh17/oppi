@@ -7,11 +7,11 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 - `Sources/PiDeviceKit/PiRuntime.swift` — `JSContext` host bridge (`fetch` over `URLSession`, timers, `crypto.getRandomValues`, SQLite, confined filesystem)
 - `Sources/PiDeviceKit/NativeSQLite.swift` — system `libsqlite3` adapter (WAL mode, statement cache)
 - `Sources/PiDeviceKit/ConfinedFileSystem.swift` — workspace-confined file operations (blocks `..`, outside absolute paths, and escaping/dangling symlinks)
-- `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled Anthropic model catalog (`Resources/anthropic-models.json`)
+- `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled built-in model catalogs (`Resources/anthropic-models.json`, `Resources/openrouter-models.json`)
 - `Sources/PiDeviceKit/Resources/pi-device.js` — checked-in esbuild bundle (`bundle.lock` pins versions and SHA-256)
-- `Sources/PiDeviceKit/Resources/anthropic-models.json` — pinned Anthropic model catalog emitted from `@earendil-works/pi-ai`
+- `Sources/PiDeviceKit/Resources/anthropic-models.json`, `Resources/openrouter-models.json` — pinned built-in model catalogs emitted from `@earendil-works/pi-ai`
 - `js/` — TypeScript runtime shims (`runtime.ts`), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), and Pi session entrypoint (`pi.ts`)
-- `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js`, `Resources/anthropic-models.json`, and `bundle.lock` from `server/node_modules`
+- `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js`, `<provider>-models.json`, and `bundle.lock` from `server/node_modules`
 
 ## Host API
 

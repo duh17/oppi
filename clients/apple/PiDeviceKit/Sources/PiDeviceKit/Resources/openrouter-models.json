@@ -1,0 +1,4966 @@
+{
+	"models": [
+		{
+			"id": "~anthropic/claude-fable-latest",
+			"name": "Anthropic: Claude Fable Latest",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~anthropic/claude-haiku-latest",
+			"name": "Anthropic: Claude Haiku Latest",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~anthropic/claude-opus-latest",
+			"name": "Anthropic: Claude Opus Latest",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~anthropic/claude-sonnet-latest",
+			"name": "Anthropic: Claude Sonnet Latest",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~deepseek/deepseek-flash-latest",
+			"name": "DeepSeek: DeepSeek Flash Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~deepseek/deepseek-flash-latest:tee",
+			"name": "DeepSeek: DeepSeek Flash Latest (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~deepseek/deepseek-pro-latest",
+			"name": "DeepSeek: DeepSeek Pro Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~deepseek/deepseek-v4-flash-latest",
+			"name": "DeepSeek: DeepSeek V4 Flash Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~google/gemini-carbon-latest",
+			"name": "Google: Gemini Carbon Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "~google/gemini-flash-latest",
+			"name": "Google: Gemini Flash Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "~google/gemini-hydrogen-latest",
+			"name": "Google: Gemini Hydrogen Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "~google/gemini-neon-latest",
+			"name": "Google: Gemini Neon Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "~google/gemini-pro-latest",
+			"name": "Google: Gemini Pro Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "~moonshotai/kimi-latest",
+			"name": "MoonshotAI: Kimi Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~moonshotai/kimi-pro-latest",
+			"name": "MoonshotAI: Kimi Pro Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~openai/gpt-astra-latest",
+			"name": "OpenAI: GPT Astra Latest",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~openai/gpt-luna-latest",
+			"name": "OpenAI: GPT Luna Latest",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~openai/gpt-mini-latest",
+			"name": "OpenAI: GPT Mini Latest",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "~openai/gpt-sol-latest",
+			"name": "OpenAI: GPT Sol Latest",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~openai/gpt-terra-latest",
+			"name": "OpenAI: GPT Terra Latest",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "~recursive/flint-latest:free",
+			"name": "Recursive: Flint Latest (free)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "~x-ai/grok-latest",
+			"name": "xAI: Grok Latest",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "~z-ai/glm-flash-latest",
+			"name": "Z.ai: GLM Flash Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~z-ai/glm-flash-latest:tee",
+			"name": "Z.ai: GLM Flash Latest (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "~z-ai/glm-latest",
+			"name": "Z.ai: GLM Latest",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "aion-labs/aion-2.0",
+			"name": "AionLabs: Aion-2.0",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "aion-labs/aion-3.0",
+			"name": "AionLabs: Aion-3.0",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "aion-labs/aion-3.0-mini",
+			"name": "AionLabs: Aion-3.0-Mini",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "aion-labs/aion-3.5",
+			"name": "AionLabs: Aion 3.5",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "aion-labs/aion-3.5-mini",
+			"name": "AionLabs: Aion 3.5 Mini",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "amazon/ergo-1.0",
+			"name": "Amazon Ergo",
+			"provider": "openrouter",
+			"contextWindow": 1048568,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "amazon/ergo-1.0:tee",
+			"name": "Amazon Ergo (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "amazon/nova-2-lite-v1",
+			"name": "Amazon: Nova 2 Lite",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "amazon/nova-lite-v1",
+			"name": "Amazon: Nova Lite 1.0",
+			"provider": "openrouter",
+			"contextWindow": 300000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "amazon/nova-micro-v1",
+			"name": "Amazon: Nova Micro 1.0",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "amazon/nova-pro-v1",
+			"name": "Amazon: Nova Pro 1.0",
+			"provider": "openrouter",
+			"contextWindow": 300000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5",
+			"name": "Anthropic: Claude Fable 5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5:batch",
+			"name": "Anthropic: Claude Fable 5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5.1",
+			"name": "Anthropic: Claude Fable 5.1",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5.1:batch",
+			"name": "Anthropic: Claude Fable 5.1 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5.2",
+			"name": "Anthropic: Claude Fable 5.2",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-fable-5.2:batch",
+			"name": "Anthropic: Claude Fable 5.2 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-haiku-4.5",
+			"name": "Anthropic: Claude Haiku 4.5",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-haiku-4.5:batch",
+			"name": "Anthropic: Claude Haiku 4.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-haiku-5.5",
+			"name": "Anthropic: Claude Haiku 5.5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-haiku-5.5:batch",
+			"name": "Anthropic: Claude Haiku 5.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-mythos-5",
+			"name": "Anthropic: Claude Mythos 5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-mythos-5.1",
+			"name": "Anthropic: Claude Mythos 5.1",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-mythos-5.2",
+			"name": "Anthropic: Claude Mythos 5.2",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.1",
+			"name": "Anthropic: Claude Opus 4.1",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.1:batch",
+			"name": "Anthropic: Claude Opus 4.1 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.5",
+			"name": "Anthropic: Claude Opus 4.5",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.5:batch",
+			"name": "Anthropic: Claude Opus 4.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.6",
+			"name": "Anthropic: Claude Opus 4.6",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.6:batch",
+			"name": "Anthropic: Claude Opus 4.6 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.7",
+			"name": "Anthropic: Claude Opus 4.7",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.7:batch",
+			"name": "Anthropic: Claude Opus 4.7 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.8",
+			"name": "Anthropic: Claude Opus 4.8",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-4.8:batch",
+			"name": "Anthropic: Claude Opus 4.8 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-5",
+			"name": "Anthropic: Claude Opus 5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-5:batch",
+			"name": "Anthropic: Claude Opus 5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-5.5",
+			"name": "Anthropic: Claude Opus 5.5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-opus-5.5:batch",
+			"name": "Anthropic: Claude Opus 5.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-4.5",
+			"name": "Anthropic: Claude Sonnet 4.5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-4.6",
+			"name": "Anthropic: Claude Sonnet 4.6",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-4.6:batch",
+			"name": "Anthropic: Claude Sonnet 4.6 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-5",
+			"name": "Anthropic: Claude Sonnet 5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-5:batch",
+			"name": "Anthropic: Claude Sonnet 5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-5.5",
+			"name": "Anthropic: Claude Sonnet 5.5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "anthropic/claude-sonnet-5.5:batch",
+			"name": "Anthropic: Claude Sonnet 5.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "auto",
+			"name": "Auto",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "baidu/ernie-5.5-flash-preview",
+			"name": "Baidu: ERNIE-5.5-Flash-Preview",
+			"provider": "openrouter",
+			"contextWindow": 1024000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "baidu/ernie-light-dt-1.0-intl",
+			"name": "Baidu: ERNIE-Light-DT-1.0",
+			"provider": "openrouter",
+			"contextWindow": 1024000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "bytedance-seed/seed-2-1-turbo",
+			"name": "ByteDance Seed: Seed 2.1 Turbo",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "bytedance-seed/seed-2.0-lite",
+			"name": "ByteDance Seed: Seed-2.0-Lite",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "bytedance-seed/seed-2.0-mini",
+			"name": "ByteDance Seed: Seed-2.0-Mini",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "cohere/command-a",
+			"name": "Cohere: Command A",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "cohere/command-a-plus",
+			"name": "Cohere: Command A+",
+			"provider": "openrouter",
+			"contextWindow": 192000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "cohere/command-r-08-2024",
+			"name": "Cohere: Command R (08-2024)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "cohere/command-r-plus-08-2024",
+			"name": "Cohere: Command R+ (08-2024)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "cohere/command-r7b-12-2024",
+			"name": "Cohere: Command R7B (12-2024)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-chat",
+			"name": "DeepSeek: DeepSeek V3",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-chat-v3-0324",
+			"name": "DeepSeek: DeepSeek V3 0324",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-chat-v3.1",
+			"name": "DeepSeek: DeepSeek V3.1",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-r1-0528",
+			"name": "DeepSeek: R1 0528",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v3.1-terminus",
+			"name": "DeepSeek: DeepSeek V3.1 Terminus",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v3.2",
+			"name": "DeepSeek: DeepSeek V3.2",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v3.2-exp",
+			"name": "DeepSeek: DeepSeek V3.2 Exp",
+			"provider": "openrouter",
+			"contextWindow": 163840,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-flash",
+			"name": "DeepSeek: DeepSeek V4 Flash 0423",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-flash-0731",
+			"name": "DeepSeek: DeepSeek V4 Flash 0731",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-flash-0731:batch",
+			"name": "DeepSeek: DeepSeek V4 Flash 0731 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-flash-vision-exp",
+			"name": "DeepSeek: DeepSeek V4 Flash Vision Exp",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-pro",
+			"name": "DeepSeek: DeepSeek V4 Pro 0423",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4-pro-0813",
+			"name": "DeepSeek: DeepSeek V4 Pro 0813",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4.1-flash",
+			"name": "DeepSeek: DeepSeek V4.1 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4.1-flash-1017",
+			"name": "DeepSeek: DeepSeek V4.1 Flash 1017",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4.1-flash-1017:batch",
+			"name": "DeepSeek: DeepSeek V4.1 Flash 1017 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4.1-flash-1017:tee",
+			"name": "DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "deepseek/deepseek-v4.1-flash:batch",
+			"name": "DeepSeek: DeepSeek V4.1 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "elorian/glimpse",
+			"name": "Elorian: Glimpse",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "fireworks/ember-1",
+			"name": "Fireworks: Ember-1",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "google/gemini-2.5-flash-lite",
+			"name": "Google: Gemini 2.5 Flash Lite",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-2.5-pro-preview",
+			"name": "Google: Gemini 2.5 Pro Preview 06-05",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3-flash-preview",
+			"name": "Google: Gemini 3 Flash Preview",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3-flash-preview:batch",
+			"name": "Google: Gemini 3 Flash Preview (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3-pro-image",
+			"name": "Google: Nano Banana Pro (Gemini 3 Pro Image)",
+			"provider": "openrouter",
+			"contextWindow": 65536,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-flash-lite",
+			"name": "Google: Gemini 3.1 Flash Lite",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-flash-lite-preview",
+			"name": "Google: Gemini 3.1 Flash Lite Preview",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-flash-lite:batch",
+			"name": "Google: Gemini 3.1 Flash Lite (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-pro-preview",
+			"name": "Google: Gemini 3.1 Pro Preview",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-pro-preview-customtools",
+			"name": "Google: Gemini 3.1 Pro Preview Custom Tools",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.1-pro-preview:batch",
+			"name": "Google: Gemini 3.1 Pro Preview (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.5-flash",
+			"name": "Google: Gemini 3.5 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.5-flash-lite",
+			"name": "Google: Gemini 3.5 Flash Lite",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.5-flash-lite:batch",
+			"name": "Google: Gemini 3.5 Flash Lite (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.5-flash:batch",
+			"name": "Google: Gemini 3.5 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.6-flash",
+			"name": "Google: Gemini 3.6 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.6-flash:batch",
+			"name": "Google: Gemini 3.6 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.7-flash",
+			"name": "Google: Gemini 3.7 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.7-flash:batch",
+			"name": "Google: Gemini 3.7 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.8-flash",
+			"name": "Google: Gemini 3.8 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-3.8-flash:batch",
+			"name": "Google: Gemini 3.8 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-4-argon",
+			"name": "Google: Gemini 4 Argon",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-4-argon:batch",
+			"name": "Google: Gemini 4 Argon (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-4-carbon",
+			"name": "Google: Gemini 4 Carbon",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-4-carbon:batch",
+			"name": "Google: Gemini 4 Carbon (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-4-hydrogen",
+			"name": "Google: Gemini 4 Hydrogen",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "google/gemini-4-hydrogen:batch",
+			"name": "Google: Gemini 4 Hydrogen (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "google/gemini-4-neon",
+			"name": "Google: Gemini 4 Neon",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "google/gemini-4-neon:batch",
+			"name": "Google: Gemini 4 Neon (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "google/gemini-nano-banana-2.1",
+			"name": "Google: Nano Banana 2.1",
+			"provider": "openrouter",
+			"contextWindow": 65536,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-nano-banana-2.1:batch",
+			"name": "Google: Nano Banana 2.1 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 65536,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemini-nano-banana-3",
+			"name": "Google: Nano Banana 3",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-3-12b-it",
+			"name": "Google: Gemma 3 12B",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "google/gemma-3-27b-it",
+			"name": "Google: Gemma 3 27B",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "google/gemma-4-26b-a4b-it",
+			"name": "Google: Gemma 4 26B A4B ",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-4-26b-a4b-it:free",
+			"name": "Google: Gemma 4 26B A4B  (free)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-4-26b-a4b-it:tee",
+			"name": "Google: Gemma 4 26B A4B  (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-4-31b-it",
+			"name": "Google: Gemma 4 31B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-4-31b-it:free",
+			"name": "Google: Gemma 4 31B (free)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "google/gemma-4-31b-it:tee",
+			"name": "Google: Gemma 4 31B (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "ibm-granite/granite-4.2-8b",
+			"name": "IBM: Granite 4.2 8B",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/ling-3.0-flash",
+			"name": "inclusionAI: Ling 3.0 Flash",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/ling-3.0-flash-vl",
+			"name": "inclusionAI: Ling 3.0 Flash VL",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/ling-3.1-flash",
+			"name": "inclusionAI: Ling 3.1 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/ling-3.2-air",
+			"name": "inclusionAI: Ling 3.2 Air",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/ling-3.2-flash",
+			"name": "inclusionAI: Ling 3.2 Flash",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "inclusionai/lingsante-3.1-air-vl",
+			"name": "inclusionAI: LingSante 3.1 Air VL",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "kt/midm-k-3.0-pro",
+			"name": "KT: Mi:dm K 3.0 Pro",
+			"provider": "openrouter",
+			"contextWindow": 261795,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "liquid/lfm-2.5-24b-a2b",
+			"name": "LiquidAI: LFM2.5-24B-A2B",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "liquid/lfm-3-1.7b",
+			"name": "LiquidAI: LFM3-1.7B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "liquid/lfm-3-1.7b:free",
+			"name": "LiquidAI: LFM3-1.7B (free)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "meta-llama/llama-3.1-70b-instruct",
+			"name": "Meta: Llama 3.1 70B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "meta-llama/llama-3.1-8b-instruct",
+			"name": "Meta: Llama 3.1 8B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "meta-llama/llama-3.3-70b-instruct",
+			"name": "Meta: Llama 3.3 70B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "meta-llama/llama-4-maverick",
+			"name": "Meta: Llama 4 Maverick",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "meta-llama/llama-4-scout",
+			"name": "Meta: Llama 4 Scout",
+			"provider": "openrouter",
+			"contextWindow": 327680,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "meta/muse-ember",
+			"name": "Meta: Muse Ember",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "meta/muse-ember-1.1:free",
+			"name": "Meta: Muse Ember 1.1 (free)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "meta/muse-glimmer-30b",
+			"name": "Meta: Muse Glimmer 30B",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-glimmer-30b:batch",
+			"name": "Meta: Muse Glimmer 30B (batch)",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-spark-1.1",
+			"name": "Meta: Muse Spark 1.1",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-spark-1.2",
+			"name": "Meta: Muse Spark 1.2",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-spark-1.2-contributor",
+			"name": "Meta: Muse Spark 1.2 Contributor",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-spark-1.3",
+			"name": "Meta: Muse Spark 1.3",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "meta/muse-spark-1.3-contributor",
+			"name": "Meta: Muse Spark 1.3 Contributor",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "meta/muse-spark-open",
+			"name": "Meta: Muse Spark Open",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "meta/muse-wonder",
+			"name": "Meta: Muse Wonder",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "minimax/minimax-m2.5",
+			"name": "MiniMax: MiniMax M2.5",
+			"provider": "openrouter",
+			"contextWindow": 65536,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "minimax/minimax-m2.7",
+			"name": "MiniMax: MiniMax M2.7",
+			"provider": "openrouter",
+			"contextWindow": 196608,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "minimax/minimax-m3",
+			"name": "MiniMax: MiniMax M3",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "minimax/minimax-m3:batch",
+			"name": "MiniMax: MiniMax M3 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "minimax/minimax-m3.1-flash",
+			"name": "MiniMax: MiniMax M3.1 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "minimax/minimax-m4",
+			"name": "MiniMax: MiniMax M4",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "mistralai/codestral-2508",
+			"name": "Mistral: Codestral 2508",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/codestral-2508:batch",
+			"name": "Mistral: Codestral 2508 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/ministral-14b-2512",
+			"name": "Mistral: Ministral 3 14B 2512",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/ministral-3b-2512",
+			"name": "Mistral: Ministral 3 3B 2512",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/ministral-8b-2512",
+			"name": "Mistral: Ministral 3 8B 2512",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/ministral-8b-2512:batch",
+			"name": "Mistral: Ministral 3 8B 2512 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/mistral-large-2512",
+			"name": "Mistral: Mistral Large 3 2512",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/mistral-large-2512:batch",
+			"name": "Mistral: Mistral Large 3 2512 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/mistral-large-4-0",
+			"name": "Mistral: Mistral Large 4",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "mistralai/mistral-medium-3-5",
+			"name": "Mistral: Mistral Medium 3.5",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "mistralai/mistral-medium-3-5:batch",
+			"name": "Mistral: Mistral Medium 3.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "mistralai/mistral-nemo",
+			"name": "Mistral: Mistral Nemo",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/mistral-small-2603",
+			"name": "Mistral: Mistral Small 4",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "mistralai/mistral-small-2603:batch",
+			"name": "Mistral: Mistral Small 4 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "mistralai/mistral-small-3.1-24b-instruct",
+			"name": "Mistral: Mistral Small 3.1 24B",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/mistral-small-3.2-24b-instruct",
+			"name": "Mistral: Mistral Small 3.2 24B",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "mistralai/voxtral-small-24b-2507",
+			"name": "Mistral: Voxtral Small 24B 2507",
+			"provider": "openrouter",
+			"contextWindow": 32768,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k2.5",
+			"name": "MoonshotAI: Kimi K2.5",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k2.6",
+			"name": "MoonshotAI: Kimi K2.6",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k2.7-code",
+			"name": "MoonshotAI: Kimi K2.7 Code",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k3",
+			"name": "MoonshotAI: Kimi K3",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k3:batch",
+			"name": "MoonshotAI: Kimi K3 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k3.1-pro",
+			"name": "MoonshotAI: Kimi K3.1 Pro",
+			"provider": "openrouter",
+			"contextWindow": 770000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "moonshotai/kimi-k3.1-pro:batch",
+			"name": "MoonshotAI: Kimi K3.1 Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "motif-technologies/motif-3",
+			"name": "Motif Technologies: Motif 3",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3-nano-30b-a3b",
+			"name": "NVIDIA: Nemotron 3 Nano 30B A3B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+			"name": "NVIDIA: Nemotron 3 Nano Omni (free)",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3-super-120b-a12b",
+			"name": "NVIDIA: Nemotron 3 Super",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3-ultra-550b-a55b",
+			"name": "NVIDIA: Nemotron 3 Ultra",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+			"name": "NVIDIA: Nemotron 3 Ultra (free)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3.5-lightning",
+			"name": "NVIDIA: Nemotron 3.5 Lightning",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3.5-lightning:free",
+			"name": "NVIDIA: Nemotron 3.5 Lightning (free)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3.5-super-vl",
+			"name": "NVIDIA: Nemotron 3.5 Super VL",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "nvidia/nemotron-3.5-super-vl:free",
+			"name": "NVIDIA: Nemotron 3.5 Super VL (free)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-4.1",
+			"name": "OpenAI: GPT-4.1",
+			"provider": "openrouter",
+			"contextWindow": 1047576,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4.1-mini",
+			"name": "OpenAI: GPT-4.1 Mini",
+			"provider": "openrouter",
+			"contextWindow": 1047576,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4.1-mini:batch",
+			"name": "OpenAI: GPT-4.1 Mini (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1047576,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4.1-nano",
+			"name": "OpenAI: GPT-4.1 Nano",
+			"provider": "openrouter",
+			"contextWindow": 1047576,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4.1:batch",
+			"name": "OpenAI: GPT-4.1 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1047576,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o",
+			"name": "OpenAI: GPT-4o",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-2024-05-13",
+			"name": "OpenAI: GPT-4o (2024-05-13)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-2024-08-06",
+			"name": "OpenAI: GPT-4o (2024-08-06)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-2024-11-20",
+			"name": "OpenAI: GPT-4o (2024-11-20)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-mini",
+			"name": "OpenAI: GPT-4o-mini",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-mini-2024-07-18",
+			"name": "OpenAI: GPT-4o-mini (2024-07-18)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o-mini:batch",
+			"name": "OpenAI: GPT-4o-mini (batch)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-4o:batch",
+			"name": "OpenAI: GPT-4o (batch)",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-5",
+			"name": "OpenAI: GPT-5",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5-mini",
+			"name": "OpenAI: GPT-5 Mini",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5-nano",
+			"name": "OpenAI: GPT-5 Nano",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5.1",
+			"name": "OpenAI: GPT-5.1",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5.1-codex",
+			"name": "OpenAI: GPT-5.1-Codex",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5.1-codex-max",
+			"name": "OpenAI: GPT-5.1-Codex-Max",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.1-codex-mini",
+			"name": "OpenAI: GPT-5.1-Codex-Mini",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5.1:batch",
+			"name": "OpenAI: GPT-5.1 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2",
+			"name": "OpenAI: GPT-5.2",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2-chat",
+			"name": "OpenAI: GPT-5.2 Chat",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2-codex",
+			"name": "OpenAI: GPT-5.2-Codex",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2-pro",
+			"name": "OpenAI: GPT-5.2 Pro",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2-pro:batch",
+			"name": "OpenAI: GPT-5.2 Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.2:batch",
+			"name": "OpenAI: GPT-5.2 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.3-codex",
+			"name": "OpenAI: GPT-5.3-Codex",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4",
+			"name": "OpenAI: GPT-5.4",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-mini",
+			"name": "OpenAI: GPT-5.4 Mini",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-mini:batch",
+			"name": "OpenAI: GPT-5.4 Mini (batch)",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-nano",
+			"name": "OpenAI: GPT-5.4 Nano",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-nano:batch",
+			"name": "OpenAI: GPT-5.4 Nano (batch)",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-pro",
+			"name": "OpenAI: GPT-5.4 Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4-pro:batch",
+			"name": "OpenAI: GPT-5.4 Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.4:batch",
+			"name": "OpenAI: GPT-5.4 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.5",
+			"name": "OpenAI: GPT-5.5",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.5-pro",
+			"name": "OpenAI: GPT-5.5 Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.5-pro:batch",
+			"name": "OpenAI: GPT-5.5 Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.5:batch",
+			"name": "OpenAI: GPT-5.5 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-cyber",
+			"name": "OpenAI: GPT-5.6 Cyber",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-luna",
+			"name": "OpenAI: GPT-5.6 Luna",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-luna-pro",
+			"name": "OpenAI: GPT-5.6 Luna Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-luna-pro:batch",
+			"name": "OpenAI: GPT-5.6 Luna Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-luna:batch",
+			"name": "OpenAI: GPT-5.6 Luna (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-sol",
+			"name": "OpenAI: GPT-5.6 Sol",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-sol-pro",
+			"name": "OpenAI: GPT-5.6 Sol Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-sol-pro:batch",
+			"name": "OpenAI: GPT-5.6 Sol Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-sol:batch",
+			"name": "OpenAI: GPT-5.6 Sol (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-terra",
+			"name": "OpenAI: GPT-5.6 Terra",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-terra-pro",
+			"name": "OpenAI: GPT-5.6 Terra Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-terra-pro:batch",
+			"name": "OpenAI: GPT-5.6 Terra Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-5.6-terra:batch",
+			"name": "OpenAI: GPT-5.6 Terra (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-astra",
+			"name": "OpenAI: GPT-6 Astra",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-astra-pro",
+			"name": "OpenAI: GPT-6 Astra Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-astra-pro:batch",
+			"name": "OpenAI: GPT-6 Astra Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-astra:batch",
+			"name": "OpenAI: GPT-6 Astra (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-luna",
+			"name": "OpenAI: GPT-6 Luna",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-luna-pro",
+			"name": "OpenAI: GPT-6 Luna Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-luna-pro:batch",
+			"name": "OpenAI: GPT-6 Luna Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-luna:batch",
+			"name": "OpenAI: GPT-6 Luna (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-sol",
+			"name": "OpenAI: GPT-6 Sol",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-sol-pro",
+			"name": "OpenAI: GPT-6 Sol Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-sol-pro:batch",
+			"name": "OpenAI: GPT-6 Sol Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6-sol:batch",
+			"name": "OpenAI: GPT-6 Sol (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-sol",
+			"name": "OpenAI: GPT-6.1 Sol",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-sol-pro",
+			"name": "OpenAI: GPT-6.1 Sol Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-sol-pro:batch",
+			"name": "OpenAI: GPT-6.1 Sol Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-sol:batch",
+			"name": "OpenAI: GPT-6.1 Sol (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-terra",
+			"name": "OpenAI: GPT-6.1 Terra",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-terra-pro",
+			"name": "OpenAI: GPT-6.1 Terra Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-terra-pro:batch",
+			"name": "OpenAI: GPT-6.1 Terra Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.1-terra:batch",
+			"name": "OpenAI: GPT-6.1 Terra (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-astra",
+			"name": "OpenAI: GPT-6.2 Astra",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-astra-pro",
+			"name": "OpenAI: GPT-6.2 Astra Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-astra-pro:batch",
+			"name": "OpenAI: GPT-6.2 Astra Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-astra:batch",
+			"name": "OpenAI: GPT-6.2 Astra (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-sol",
+			"name": "OpenAI: GPT-6.2 Sol",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-sol-pro",
+			"name": "OpenAI: GPT-6.2 Sol Pro",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-sol-pro:batch",
+			"name": "OpenAI: GPT-6.2 Sol Pro (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.2-sol:batch",
+			"name": "OpenAI: GPT-6.2 Sol (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.3-astra",
+			"name": "OpenAI: GPT-6.3 Astra",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-6.3-astra:batch",
+			"name": "OpenAI: GPT-6.3 Astra (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1050000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "openai/gpt-audio",
+			"name": "OpenAI: GPT Audio",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-audio-mini",
+			"name": "OpenAI: GPT Audio Mini",
+			"provider": "openrouter",
+			"contextWindow": 128000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-chat-latest",
+			"name": "OpenAI: GPT Chat Latest",
+			"provider": "openrouter",
+			"contextWindow": 400000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "openai/gpt-oss-120b",
+			"name": "OpenAI: gpt-oss-120b",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-oss-120b:batch",
+			"name": "OpenAI: gpt-oss-120b (batch)",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-oss-20b",
+			"name": "OpenAI: gpt-oss-20b",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-oss-20b:batch",
+			"name": "OpenAI: gpt-oss-20b (batch)",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openai/gpt-oss-safeguard-20b",
+			"name": "OpenAI: gpt-oss-safeguard-20b",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/auto",
+			"name": "Auto Router",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/auto-beta",
+			"name": "Auto Router (Beta)",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/auto-code",
+			"name": "Auto Code",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/free",
+			"name": "Free Models Router",
+			"provider": "openrouter",
+			"contextWindow": 200000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/fusion",
+			"name": "OpenRouter: Fusion",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "openrouter/pareto-code",
+			"name": "Pareto Code Router",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "particle-ai/particle-1",
+			"name": "Particle AI: Particle-1",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "perceptron/perceptron-mk1.5",
+			"name": "Perceptron: Perceptron Mk1.5",
+			"provider": "openrouter",
+			"contextWindow": 36864,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "prism-ml/ternary-bonsai-2-27b",
+			"name": "PrismML: Ternary Bonsai 2 27B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "prism-ml/ternary-bonsai-2-9b",
+			"name": "PrismML: Ternary Bonsai 2 9B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen-2.5-72b-instruct",
+			"name": "Qwen2.5 72B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 32768,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen-plus",
+			"name": "Qwen: Qwen-Plus",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-14b",
+			"name": "Qwen: Qwen3 14B",
+			"provider": "openrouter",
+			"contextWindow": 40960,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3-235b-a22b-2507",
+			"name": "Qwen: Qwen3 235B A22B Instruct 2507",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-30b-a3b",
+			"name": "Qwen: Qwen3 30B A3B",
+			"provider": "openrouter",
+			"contextWindow": 40960,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3-30b-a3b-instruct-2507",
+			"name": "Qwen: Qwen3 30B A3B Instruct 2507",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-32b",
+			"name": "Qwen: Qwen3 32B",
+			"provider": "openrouter",
+			"contextWindow": 40960,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3-coder",
+			"name": "Qwen: Qwen3 Coder 480B A35B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-coder-30b-a3b-instruct",
+			"name": "Qwen: Qwen3 Coder 30B A3B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-coder-flash",
+			"name": "Qwen: Qwen3 Coder Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-coder-next",
+			"name": "Qwen: Qwen3 Coder Next",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-next-80b-a3b-instruct",
+			"name": "Qwen: Qwen3 Next 80B A3B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-vl-235b-a22b-instruct",
+			"name": "Qwen: Qwen3 VL 235B A22B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-vl-30b-a3b-instruct",
+			"name": "Qwen: Qwen3 VL 30B A3B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3-vl-8b-instruct",
+			"name": "Qwen: Qwen3 VL 8B Instruct",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-122b-a10b",
+			"name": "Qwen: Qwen3.5-122B-A10B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-27b",
+			"name": "Qwen: Qwen3.5-27B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-27b:tee",
+			"name": "Qwen: Qwen3.5-27B (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-35b-a3b",
+			"name": "Qwen: Qwen3.5-35B-A3B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-397b-a17b",
+			"name": "Qwen: Qwen3.5 397B A17B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-9b",
+			"name": "Qwen: Qwen3.5-9B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-flash-02-23",
+			"name": "Qwen: Qwen3.5-Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-plus-02-15",
+			"name": "Qwen: Qwen3.5 Plus 2026-02-15",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.5-plus-20260420",
+			"name": "Qwen: Qwen3.5 Plus 2026-04-20",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.6-27b",
+			"name": "Qwen: Qwen3.6 27B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.6-27b:tee",
+			"name": "Qwen: Qwen3.6 27B (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.6-35b-a3b",
+			"name": "Qwen: Qwen3.6 35B A3B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.6-flash",
+			"name": "Qwen: Qwen3.6 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.6-plus",
+			"name": "Qwen: Qwen3.6 Plus",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.7-flash",
+			"name": "Qwen: Qwen3.7 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.7-max",
+			"name": "Qwen: Qwen3.7 Max",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.7-plus",
+			"name": "Qwen: Qwen3.7 Plus",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.7-plus:batch",
+			"name": "Qwen: Qwen3.7 Plus (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-2.4t-a95b",
+			"name": "Qwen: Qwen3.8 2.4T A95B",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-27b",
+			"name": "Qwen: Qwen3.8 27B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-27b:batch",
+			"name": "Qwen: Qwen3.8 27B (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-27b:tee",
+			"name": "Qwen: Qwen3.8 27B (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-flash",
+			"name": "Qwen: Qwen3.8 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-max-0902",
+			"name": "Qwen: Qwen3.8 Max (0902)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-max-0902:batch",
+			"name": "Qwen: Qwen3.8 Max (0902) (batch)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-max-prime",
+			"name": "Qwen: Qwen3.8 Max Prime",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen3.8-omni-flash",
+			"name": "Qwen: Qwen3.8 Omni Flash",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "qwen/qwen4-35b-a3b",
+			"name": "Qwen: Qwen4 35B A3B",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen4-35b-a3b:tee",
+			"name": "Qwen: Qwen4 35B A3B (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "qwen/qwen4-max",
+			"name": "Qwen: Qwen4 Max",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "radixark/daisyrose-27b",
+			"name": "RadixArk: DaisyRose 27B",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"xhigh"
+			]
+		},
+		{
+			"id": "recursive/flint-v1.1:free",
+			"name": "Recursive: Flint 1.1 (free)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "reflection/beam-1.0-501b-a23b",
+			"name": "Reflection: Beam 1.0 501B A23B",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "rekaai/reka-edge",
+			"name": "Reka Edge",
+			"provider": "openrouter",
+			"contextWindow": 16384,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "relace/relace-search",
+			"name": "Relace: Relace Search",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "sakana/fugu-max",
+			"name": "Sakana: Fugu Max",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "sakana/fugu-ultra",
+			"name": "Sakana: Fugu Ultra",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "sakana/fugu-ultra-v2",
+			"name": "Sakana: Fugu Ultra v2",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "sakana/sakana-namazu",
+			"name": "Sakana: Sakana Namazu",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"high"
+			]
+		},
+		{
+			"id": "scaledown/toolcall:free",
+			"name": "ScaleDown: Toolcall (free)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off"
+			]
+		},
+		{
+			"id": "stepfun/step-3.7-flash",
+			"name": "StepFun: Step 3.7 Flash",
+			"provider": "openrouter",
+			"contextWindow": 256000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "stepfun/step-5",
+			"name": "StepFun: Step 5",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "tencent/hy4",
+			"name": "Tencent: Hy4",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"high"
+			]
+		},
+		{
+			"id": "tencent/hy4-flash",
+			"name": "Tencent: Hy4 flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling",
+			"name": "Thinking Machines: Inkling",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling-2-mini",
+			"name": "Thinking Machines: Inkling 2 Mini",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling-2-mini:tee",
+			"name": "Thinking Machines: Inkling 2 Mini (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 262144,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling-2-small",
+			"name": "Thinking Machines: Inkling 2 Small",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling-small",
+			"name": "Thinking Machines: Inkling Small",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "thinkingmachines/inkling-small:batch",
+			"name": "Thinking Machines: Inkling Small (batch)",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "typesafe/jev-router",
+			"name": "TypeSafe: Jev Router",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "upstage/solar-mini-4-5",
+			"name": "Upstage: Solar Mini 4.5",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "upstage/solar-pro-4-contributor",
+			"name": "Upstage: Solar Pro 4 Contributor",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "upstage/solar-pro4",
+			"name": "Upstage: Solar Pro 4",
+			"provider": "openrouter",
+			"contextWindow": 524288,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.20",
+			"name": "SpaceXSI: Grok 4.20",
+			"provider": "openrouter",
+			"contextWindow": 2000000,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.3",
+			"name": "SpaceXSI: Grok 4.3",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.3:batch",
+			"name": "SpaceXSI: Grok 4.3 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"off",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.5",
+			"name": "SpaceXSI: Grok 4.5",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.6",
+			"name": "SpaceXSI: Grok 4.6",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.6:batch",
+			"name": "SpaceXSI: Grok 4.6 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.7",
+			"name": "SpaceXSI: Grok 4.7",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "x-ai/grok-4.7:batch",
+			"name": "SpaceXSI: Grok 4.7 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 500000,
+			"thinkingLevels": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "xiaomi/mimo-v2.6-flash",
+			"name": "Xiaomi: MiMo-V2.6-Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "xiaomi/mimo-v2.6-flash-mopd",
+			"name": "Xiaomi: MiMo-V2.6-Flash-MOPD",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "xiaomi/mimo-v2.6-pro",
+			"name": "Xiaomi: MiMo-V2.6-Pro",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "xiaomi/mimo-v2.6-pro-ultraspeed",
+			"name": "Xiaomi: MiMo-V2.6-Pro-UltraSpeed",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.5",
+			"name": "Z.ai: GLM 4.5",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.5-air",
+			"name": "Z.ai: GLM 4.5 Air",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.5v",
+			"name": "Z.ai: GLM 4.5V",
+			"provider": "openrouter",
+			"contextWindow": 65536,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.6",
+			"name": "Z.ai: GLM 4.6",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.6v",
+			"name": "Z.ai: GLM 4.6V",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.7",
+			"name": "Z.ai: GLM 4.7",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-4.7-flash",
+			"name": "Z.ai: GLM 4.7 Flash",
+			"provider": "openrouter",
+			"contextWindow": 131072,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-5",
+			"name": "Z.ai: GLM 5",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-5-turbo",
+			"name": "Z.ai: GLM 5 Turbo",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.1",
+			"name": "Z.ai: GLM 5.1",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.1:tee",
+			"name": "Z.ai: GLM 5.1 (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.2",
+			"name": "Z.ai: GLM 5.2",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"off",
+				"high",
+				"xhigh"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3",
+			"name": "Z.ai: GLM 5.3",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-flash",
+			"name": "Z.ai: GLM 5.3 Flash",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-flash:batch",
+			"name": "Z.ai: GLM 5.3 Flash (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048575,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-flash:tee",
+			"name": "Z.ai: GLM 5.3 Flash (TEE)",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-flashx",
+			"name": "Z.ai: GLM 5.3 FlashX",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-flashx-legal",
+			"name": "Z.ai: GLM 5.3 FlashX Legal",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3-prime",
+			"name": "Z.ai: GLM 5.3 Prime",
+			"provider": "openrouter",
+			"contextWindow": 1000000,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.3:batch",
+			"name": "Z.ai: GLM 5.3 (batch)",
+			"provider": "openrouter",
+			"contextWindow": 1048575,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5.4",
+			"name": "Z.ai: GLM 5.4",
+			"provider": "openrouter",
+			"contextWindow": 1048576,
+			"thinkingLevels": [
+				"low",
+				"high",
+				"max"
+			]
+		},
+		{
+			"id": "z-ai/glm-5v-turbo",
+			"name": "Z.ai: GLM 5V Turbo",
+			"provider": "openrouter",
+			"contextWindow": 202752,
+			"thinkingLevels": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high"
+			]
+		}
+	]
+}

@@ -97,6 +97,46 @@ describe("ModelCatalog", () => {
       expect(models[1].id).toBe("openai/gpt-5.3-codex");
       expect(models[0].thinkingLevels).toEqual(["off"]);
       expect(models[0].isDefault).toBeUndefined();
+      expect(models[0].destination).toEqual({
+        kind: "cloud",
+        name: "Anthropic",
+      });
+      expect(models[1].destination).toEqual({
+        kind: "cloud",
+        name: "OpenAI",
+      });
+    });
+
+    it("labels loopback models as host and OpenRouter models with forwarding note", () => {
+      const localModel: TestModel = {
+        id: "qwen4-35b-a3b",
+        name: "Qwen4 35B A3B",
+        provider: "omlx",
+        contextWindow: 131072,
+        baseUrl: "http://127.0.0.1:8444/v1",
+      };
+      const openRouterModel: TestModel = {
+        id: "anthropic/claude-sonnet-4.6",
+        name: "Anthropic: Claude Sonnet 4.6",
+        provider: "openrouter",
+        contextWindow: 200000,
+        baseUrl: "https://openrouter.ai/api/v1",
+      };
+      const registry = makeRegistry([openRouterModel], [openRouterModel, localModel]);
+      const catalog = new ModelCatalog(registry, makeStorage());
+
+      catalog.refresh();
+
+      const byId = new Map(catalog.getAll().map((model) => [model.id, model]));
+      expect(byId.get("omlx/qwen4-35b-a3b")?.destination).toEqual({
+        kind: "host",
+        name: "This server",
+      });
+      expect(byId.get("openrouter/anthropic/claude-sonnet-4.6")?.destination).toEqual({
+        kind: "cloud",
+        name: "OpenRouter",
+        forwardsTo: "modelHost",
+      });
     });
 
     it("marks the Pi default only when Pi names both halves", () => {

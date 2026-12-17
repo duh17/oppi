@@ -6,6 +6,7 @@
   "files": [
     "tests/protocol-fixtures.ts",
     "tests/route-fixtures.ts",
+    "tests/model-providers-fixtures.ts",
     "tests/screens-fixtures.ts",
     "tests/live-streams-fixtures.ts",
     "tests/conversation-stream-fixtures.ts",

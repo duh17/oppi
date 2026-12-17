@@ -21,6 +21,7 @@ let package = Package(
             resources: [
                 .copy("Resources/pi-device.js"),
                 .copy("Resources/anthropic-models.json"),
+                .copy("Resources/openrouter-models.json"),
             ],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),

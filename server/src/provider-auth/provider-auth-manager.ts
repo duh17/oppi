@@ -3,6 +3,7 @@ import { CredentialSynchronizationError, type ModelRuntime } from "@earendil-wor
 
 import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
+import { destinationForProvider, prettifyProviderName } from "../model-resolution.js";
 import { isLoopbackHostname } from "../request-trust.js";
 import { openBrowser as defaultOpenBrowser } from "./browser-launcher.js";
 import { ProviderAuthFlowStore, createDeferred, type Deferred } from "./flow-store.js";
@@ -18,23 +19,6 @@ import {
 } from "./types.js";
 
 const log = createLogger({ base: { component: "provider_auth" } });
-
-const PROVIDER_NAME_OVERRIDES: Record<string, string> = {
-  anthropic: "Anthropic",
-  "openai-codex": "ChatGPT (Codex)",
-  "github-copilot": "GitHub Copilot",
-  "google-gemini-cli": "Google Gemini CLI",
-  "google-antigravity": "Google Antigravity",
-  "google-ai-ultra": "Google AI Ultra",
-  openai: "OpenAI",
-  google: "Google",
-  deepseek: "DeepSeek",
-  mistral: "Mistral",
-  groq: "Groq",
-  xai: "xAI",
-  openrouter: "OpenRouter",
-  zai: "Z.ai",
-};
 
 type ProviderAuthRuntime = Pick<
   ModelRuntime,
@@ -52,15 +36,13 @@ export interface ProviderAuthManagerOptions {
   terminalFlowRetentionMs?: number;
 }
 
-function prettifyProviderName(providerId: string): string {
-  const override = PROVIDER_NAME_OVERRIDES[providerId];
-  if (override) return override;
-
-  return providerId
-    .split(/[-_]/g)
-    .filter((part) => part.length > 0)
-    .map((part) => part[0].toUpperCase() + part.slice(1))
-    .join(" ");
+function providerBaseUrl(provider: Provider): string | undefined {
+  if (provider.baseUrl) return provider.baseUrl;
+  const models = provider.getModels?.();
+  if (!models || models.length === 0) return undefined;
+  const first = models[0]?.baseUrl;
+  if (!first) return undefined;
+  return models.every((model) => model.baseUrl === first) ? first : undefined;
 }
 
 function redactSensitiveError(message: string): string {
@@ -113,9 +95,10 @@ export class ProviderAuthManager {
 
     const providers = new Map<string, ProviderAuthProviderInfo>();
     for (const provider of this.modelRuntime.getProviders()) {
+      const name = provider.name || prettifyProviderName(provider.id);
       providers.set(provider.id, {
         id: provider.id,
-        name: provider.name || prettifyProviderName(provider.id),
+        name,
         supportsApiKey: provider.auth.apiKey?.login !== undefined,
         oauth: provider.auth.oauth
           ? {
@@ -126,15 +109,21 @@ export class ProviderAuthManager {
               mayPromptForInput: true,
             }
           : undefined,
+        destination: destinationForProvider(provider.id, {
+          providerName: name,
+          baseUrl: providerBaseUrl(provider),
+        }),
       });
     }
 
     for (const providerId of this.getKnownApiKeyProviderIds()) {
       if (providers.has(providerId)) continue;
+      const name = prettifyProviderName(providerId);
       providers.set(providerId, {
         id: providerId,
-        name: prettifyProviderName(providerId),
+        name,
         supportsApiKey: true,
+        destination: destinationForProvider(providerId, { providerName: name }),
       });
     }
 
@@ -160,11 +149,13 @@ export class ProviderAuthManager {
       .map((providerId) => {
         const info = providers.find((provider) => provider.id === providerId);
         const credential = credentials.get(providerId);
+        const name = prettifyProviderName(providerId);
         return {
           ...(info ?? {
             id: providerId,
-            name: prettifyProviderName(providerId),
+            name,
             supportsApiKey: true,
+            destination: destinationForProvider(providerId, { providerName: name }),
           }),
           authenticated: credential !== undefined,
           ...(credential ? { credentialType: credential.type } : {}),

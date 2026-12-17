@@ -722,6 +722,117 @@ extension Session: Codable {
     }
 }
 
+/// Where text sent to a model or provider goes, supplied by the host as structured parts
+/// (`ModelInfo.destination` and `ProviderAuthProviderStatus.destination`) so clients compose
+/// UI labels and consent sentences without embedding pre-formatted strings.
+struct ModelDestination: Codable, Sendable, Equatable, Hashable {
+    enum Kind: Sendable, Equatable, Hashable, Codable {
+        case host
+        case network
+        case cloud
+        case unknown(String)
+
+        init(rawValue: String) {
+            switch rawValue {
+            case "host": self = .host
+            case "network": self = .network
+            case "cloud": self = .cloud
+            default: self = .unknown(rawValue)
+            }
+        }
+
+        var rawValue: String {
+            switch self {
+            case .host: "host"
+            case .network: "network"
+            case .cloud: "cloud"
+            case .unknown(let value): value
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+
+    enum Forwarding: Sendable, Equatable, Hashable, Codable {
+        case modelHost
+        case unknown(String)
+
+        init(rawValue: String) {
+            switch rawValue {
+            case "modelHost": self = .modelHost
+            default: self = .unknown(rawValue)
+            }
+        }
+
+        var rawValue: String {
+            switch self {
+            case .modelHost: "modelHost"
+            case .unknown(let value): value
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+
+    let kind: Kind
+    /// Host name (for `.host`), network host (for `.network`), or service name (for `.cloud`).
+    let name: String
+    /// Present when the service routes requests onward (for example, to the model's host).
+    let forwardsTo: Forwarding?
+
+    init(kind: Kind, name: String, forwardsTo: Forwarding? = nil) {
+        self.kind = kind
+        self.name = name
+        self.forwardsTo = forwardsTo
+    }
+
+    /// Composed one-line label for provider rows and model picker section headers:
+    /// - `.cloud`: `"Cloud service"` when `name` matches `providerTitle`, else `"Cloud service: <name>"`
+    /// - `.host`: `hostLabel` from the active host (`"This iPhone"` / `"This server"`), falling back to `name`
+    /// - `.network`: `"Your network: <name>"`
+    /// - `.unknown`: `"<name>"`
+    /// Appends `" · forwards to the model's provider"` when `forwardsTo == .modelHost`.
+    func displayLabel(providerTitle: String? = nil, hostLabel: String? = nil) -> String? {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = forwardsTo == .modelHost ? " · forwards to the model's provider" : ""
+        switch kind {
+        case .host:
+            let cleanHost = hostLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = cleanHost.flatMap { $0.isEmpty ? nil : $0 } ?? cleanName
+            guard !resolved.isEmpty else { return nil }
+            return resolved + suffix
+        case .network:
+            guard !cleanName.isEmpty else { return nil }
+            return "Your network: \(cleanName)\(suffix)"
+        case .cloud:
+            guard !cleanName.isEmpty else { return nil }
+            let cleanTitle = providerTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchesTitle = cleanTitle.map {
+                !$0.isEmpty && $0.caseInsensitiveCompare(cleanName) == .orderedSame
+            } ?? false
+            let base = matchesTitle ? "Cloud service" : "Cloud service: \(cleanName)"
+            return base + suffix
+        case .unknown:
+            guard !cleanName.isEmpty else { return nil }
+            return cleanName + suffix
+        }
+    }
+}
+
 /// Model info returned by `GET /models`.
 struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     let id: String
@@ -733,6 +844,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     /// How the server reaches the model: `subscription`, `apiKey`, or `local` for one on the
     /// server's own machine (a loopback endpoint).
     let authKind: String?
+    /// Where text sent to this model goes, supplied by the host for picker section headers.
+    let destination: ModelDestination?
 
     init(
         id: String,
@@ -741,7 +854,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         contextWindow: Int,
         thinkingLevels: [ThinkingLevel]? = nil,
         isDefault: Bool = false,
-        authKind: String? = nil
+        authKind: String? = nil,
+        destination: ModelDestination? = nil
     ) {
         self.id = id
         self.name = name
@@ -750,6 +864,7 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         self.thinkingLevels = thinkingLevels
         self.isDefault = isDefault
         self.authKind = authKind
+        self.destination = destination
     }
 
     init(from decoder: Decoder) throws {
@@ -765,9 +880,10 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         }
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         authKind = try c.decodeIfPresent(String.self, forKey: .authKind)
+        destination = try c.decodeIfPresent(ModelDestination.self, forKey: .destination)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind
+        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination
     }
 }

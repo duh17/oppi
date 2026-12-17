@@ -25,6 +25,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         let models: [ModelInfo]
         /// All the provider's models, not just those a search shows.
         let modelCount: Int
+        let destination: ModelDestination?
     }
 
     /// The presenter's current model; a live presenter updates it in place.
@@ -276,16 +277,27 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             filtered = models
         }
         let grouped = Dictionary(grouping: filtered, by: \.provider)
-        let counts = Dictionary(grouping: models, by: \.provider).mapValues(\.count)
+        let allByProvider = Dictionary(grouping: models, by: \.provider)
+        let counts = allByProvider.mapValues(\.count)
         let shown: [String] = query.isEmpty ? Array(counts.keys) : Array(grouped.keys)
         let providers = ModelPickerProviderOrdering.sortProviders(shown, recentModels: recentModels)
         return providers.map { provider in
             ProviderGroup(
                 provider: provider,
                 models: grouped[provider] ?? [],
-                modelCount: counts[provider] ?? grouped[provider]?.count ?? 0
+                modelCount: counts[provider] ?? grouped[provider]?.count ?? 0,
+                destination: Self.uniformDestination(for: allByProvider[provider] ?? [])
             )
         }
+    }
+
+    /// Returns the shared destination only when every model in `models` carries the exact same
+    /// non-nil destination, preventing mixed-endpoint providers (e.g. loopback + cloud) from
+    /// showing a misleading header label.
+    static func uniformDestination(for models: [ModelInfo]) -> ModelDestination? {
+        guard let first = models.first?.destination else { return nil }
+        guard models.allSatisfy({ $0.destination == first }) else { return nil }
+        return first
     }
 
     private func isCollapsed(_ provider: String) -> Bool {
@@ -328,8 +340,15 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             guard let group = groups.first(where: { $0.provider == provider }) else { return }
             let badges = providerQuotas?.providerBadges(for: provider, relativeTo: quotaReferenceDate) ?? []
             let collapsed = isCollapsed(provider)
+            let hostLabel = if let apiClient, DeviceHostIdentity.isDeviceHost(apiClient.baseURL) {
+                DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
+            } else {
+                String(localized: "This server")
+            }
             header.configure(
                 provider: provider,
+                destination: group.destination,
+                hostLabel: hostLabel,
                 badges: badges,
                 modelCount: group.modelCount,
                 hasVisibleModels: !group.models.isEmpty,

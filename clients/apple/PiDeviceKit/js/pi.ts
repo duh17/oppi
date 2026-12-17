@@ -4,6 +4,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Credential, type CredentialStore, createModels, type Message } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import {
 	type FauxResponseStep,
 	fauxAssistantMessage,
@@ -282,6 +283,8 @@ type FauxStep =
 /** The store and the workspace folder are the host's (`PiRuntime.Configuration`), not the script's. */
 type OpenConfig = {
 	model: { provider: string; modelId: string };
+	/** Built-in provider ids enabled by the host; defaults to every bundled built-in provider. */
+	providers?: string[];
 	thinkingLevel?: AgentChange["thinkingLevel"];
 	faux?: FauxStep[];
 	baseUrl?: string;
@@ -430,8 +433,14 @@ const Workspace = defineExtension({
 	],
 });
 
-function configuredAnthropicProvider(baseUrl: string | undefined) {
-	const base = anthropicProvider();
+type BuiltInProvider = ReturnType<typeof anthropicProvider> | ReturnType<typeof openrouterProvider>;
+
+const BUILT_IN_PROVIDERS: Record<string, () => BuiltInProvider> = {
+	anthropic: anthropicProvider,
+	openrouter: openrouterProvider,
+};
+
+function configuredProvider(base: BuiltInProvider, baseUrl: string | undefined): BuiltInProvider {
 	if (!baseUrl) return base;
 	return {
 		...base,
@@ -440,7 +449,7 @@ function configuredAnthropicProvider(baseUrl: string | undefined) {
 		...(base.getAllModels
 			? { getAllModels: () => base.getAllModels!().map((model) => ({ ...model, baseUrl })) }
 			: {}),
-	};
+	} as BuiltInProvider;
 }
 
 async function open(json: string): Promise<string> {
@@ -450,7 +459,15 @@ async function open(json: string): Promise<string> {
 		credentials: new HostCredentialStore(),
 		authContext: { env: async () => undefined, fileExists: async () => false },
 	});
-	models.setProvider(configuredAnthropicProvider(config.baseUrl));
+	const enabledProviders =
+		Array.isArray(config.providers) && config.providers.length > 0
+			? config.providers
+			: Object.keys(BUILT_IN_PROVIDERS);
+	for (const providerId of enabledProviders) {
+		const factory = BUILT_IN_PROVIDERS[providerId];
+		if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
+		models.setProvider(configuredProvider(factory(), config.baseUrl));
+	}
 	if (config.faux) {
 		const faux = fauxProvider({ provider: "faux", models: [{ id: config.model.modelId }] });
 		faux.setResponses(config.faux.map(fauxStep));
@@ -616,11 +633,17 @@ async function close(): Promise<string> {
 	return "{}";
 }
 
-async function anthropicModels(): Promise<string> {
-	const ids = anthropicProvider()
+async function providerModels(providerId: string): Promise<string> {
+	const factory = BUILT_IN_PROVIDERS[providerId];
+	if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
+	const ids = factory()
 		.getModels()
 		.map((model) => model.id);
 	return JSON.stringify(ids);
+}
+
+async function anthropicModels(): Promise<string> {
+	return providerModels("anthropic");
 }
 
 // Internal test API only; not part of PiDevice and not reachable through agent tools.
@@ -637,4 +660,5 @@ globalThis.PiDevice = {
 	resume,
 	close,
 	anthropicModels,
+	providerModels,
 };

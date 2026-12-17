@@ -8,7 +8,13 @@ extension AISharingConsent.Recipient {
             modelId: modelId,
             catalog: catalog.map {
                 AISharingConsent.CatalogModel(
-                    id: $0.id, provider: $0.provider, isDefault: $0.isDefault, isLocal: $0.authKind == "local"
+                    id: $0.id,
+                    provider: $0.provider,
+                    isDefault: $0.isDefault,
+                    isLocal: $0.authKind == "local",
+                    destination: $0.destination.map {
+                        AISharingConsent.Destination(kind: $0.kind.rawValue, name: $0.name, forwardsTo: $0.forwardsTo?.rawValue)
+                    }
                 )
             }
         )
@@ -48,7 +54,8 @@ enum AISharingConsentPrompt {
                 return false
             case .ask(let recipient):
                 guard let presenter = (screen ?? frontController()).map(Router.topPresenter(from:)) else { return false }
-                guard await AISharingConsentSheetViewController.ask(about: recipient, from: presenter) else {
+                let host = AISharingConsentSheetViewController.Copy.Host.forServerId(serverId)
+                guard await AISharingConsentSheetViewController.ask(about: recipient, host: host, from: presenter) else {
                     return false
                 }
                 consent.grant(recipient, serverId: serverId)
@@ -68,12 +75,36 @@ enum AISharingConsentPrompt {
     }
 }
 
-/// The disclosure and the choice: who gets the content, what is sent, and that the person's own
-/// server forwards it under that service's terms. Allow, Not Now, or Privacy Policy (which, like
-/// the push disclosure's, closes without allowing and opens the policy).
+/// The disclosure and the choice: who gets the content, what is sent, and how the active host
+/// (This iPhone/iPad or a paired server) sends it under that service's terms. Allow, Not Now,
+/// or Privacy Policy (which, like the push disclosure's, closes without allowing and opens the
+/// policy).
 @MainActor
 final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
     enum Copy {
+        /// Which host sends the content to the AI service.
+        enum Host: Equatable, Sendable {
+            /// On-device Pi host (for example, "This iPhone" or "This iPad").
+            case device(name: String)
+            /// A remote paired Oppi server.
+            case pairedServer
+
+            @MainActor
+            static func forServerId(_ serverId: String) -> Self {
+                if DeviceHostIdentity.isDeviceHost(serverId) {
+                    return .device(name: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel()))
+                }
+                return .pairedServer
+            }
+
+            /// Lowercases only the leading character ("This iPhone" -> "this iPhone") so
+            /// Apple device names keep their capitalization mid-sentence.
+            fileprivate static func midSentenceName(_ name: String) -> String {
+                guard let first = name.first else { return name }
+                return first.lowercased() + name.dropFirst()
+            }
+        }
+
         static func title(for recipient: AISharingConsent.Recipient) -> String {
             switch recipient.kind {
             case .modelProvider:
@@ -85,32 +116,90 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
             }
         }
 
-        static func message(for recipient: AISharingConsent.Recipient) -> String {
+        static func message(
+            for recipient: AISharingConsent.Recipient,
+            host: Host = .pairedServer
+        ) -> String {
             let name = recipient.name
-            let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
             switch recipient.kind {
-            case .modelProvider where recipient.isOnServerComputer:
-                return String(localized: """
-                Your server sends what you give this session to \(name) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-                \(name) runs on the same computer as your server, not at a third party.
-                """) + "\n\n" + settings
             case .modelProvider:
-                return String(localized: """
-                Your server sends what you give this session to \(name), a third-party AI model provider, to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-                Your server uses its own \(name) account, and \(name) handles this content under its terms and privacy policy.
-                """) + "\n\n" + settings
+                return modelProviderMessage(recipient, name: name, host: host)
             case .dictation:
+                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
                 return voiceMessage(
                     recipient,
                     what: String(localized: "While you dictate, Oppi streams your voice to your server, which sends it to \(name) to turn it into text.")
                 ) + "\n\n" + settings
             case .liveVoice:
+                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
                 return voiceMessage(
                     recipient,
                     what: String(localized: "During a Live Voice call, Oppi streams your voice to your server, which sends it to \(name). What you say becomes messages to your agent, and the agent's spoken replies go back through it.")
                 ) + "\n\n" + settings
+            }
+        }
+
+        /// Resolves the target name and forwarding flag from structured `destination` data
+        /// without parsing server text or branching on provider names.
+        private static func destinationTarget(
+            for recipient: AISharingConsent.Recipient,
+            fallbackName: String,
+            allowHostName: Bool
+        ) -> (name: String, forwardsToModelHost: Bool) {
+            let dest = recipient.destination?.normalized
+            // Only trust a `kind == "host"` name when `authKind == "local"` (`allowHostName`).
+            let usableDest = (dest?.kind == "host" && !allowHostName) ? nil : dest
+            let targetName = usableDest?.name ?? fallbackName
+            return (targetName, usableDest?.forwardsToModelHost == true)
+        }
+
+        private static func modelProviderMessage(
+            _ recipient: AISharingConsent.Recipient,
+            name: String,
+            host: Host
+        ) -> String {
+            let dest = recipient.destination?.normalized
+            let allowHostName = (host == .pairedServer) && recipient.isOnServerComputer
+            let target = destinationTarget(
+                for: recipient,
+                fallbackName: name,
+                allowHostName: allowHostName
+            )
+            let forwardSentence = target.forwardsToModelHost
+                ? " " + String(localized: "\(target.name) passes it to the company that runs the model you pick.")
+                : ""
+
+            switch host {
+            case .device(let deviceName):
+                let deviceRef = Host.midSentenceName(deviceName)
+                let settings = String(localized: "Oppi asks once for each service on \(deviceRef). You can withdraw this in Settings > Privacy & Security.")
+                return String(localized: """
+                \(deviceName) sends what you give this session to \(target.name), a third-party AI service, using your \(target.name) key stored on \(deviceRef).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+
+                \(target.name) handles this content under its terms and privacy policy.
+                """) + "\n\n" + settings
+
+            case .pairedServer:
+                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+                if recipient.isOnServerComputer {
+                    let localTarget: String = if let dest,
+                                                 dest.kind != "host",
+                                                 dest.name.caseInsensitiveCompare(name) != .orderedSame {
+                        "\(name) (\(target.name))"
+                    } else {
+                        name
+                    }
+                    return String(localized: """
+                    Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+
+                    \(name) runs on the same computer as your server, not at a third party.
+                    """) + "\n\n" + settings
+                }
+                return String(localized: """
+                Your server sends what you give this session to \(target.name), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+
+                Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.
+                """) + "\n\n" + settings
             }
         }
 
@@ -125,16 +214,42 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         }
     }
 
+    static let contentDetentIdentifier = UISheetPresentationController.Detent.Identifier("aiConsent.content")
+
+    private static let scrollTopPadding: CGFloat = 24
+    private static let contentButtonsSpacing: CGFloat = 16
+    private static let buttonsBottomPadding: CGFloat = 12
+
     private let recipient: AISharingConsent.Recipient
+    private let host: Copy.Host
     private var answer: CheckedContinuation<Bool, Never>?
+    private let scrollView = UIScrollView()
+    private let contentStack = UIStackView()
+    private let buttonsStack = UIStackView()
+    private var lastMeasuredWidth: CGFloat = 0
 
     /// Presents the sheet and returns the answer: true only for Allow.
-    static func ask(about recipient: AISharingConsent.Recipient, from presenter: UIViewController) async -> Bool {
+    static func ask(
+        about recipient: AISharingConsent.Recipient,
+        host: Copy.Host = .pairedServer,
+        from presenter: UIViewController
+    ) async -> Bool {
         await withCheckedContinuation { continuation in
-            let sheet = AISharingConsentSheetViewController(recipient: recipient, answer: continuation)
+            let sheet = AISharingConsentSheetViewController(recipient: recipient, host: host, answer: continuation)
             sheet.modalPresentationStyle = .pageSheet
             if let controller = sheet.sheetPresentationController {
-                controller.detents = [.medium(), .large()]
+                let contentDetent = UISheetPresentationController.Detent.custom(
+                    identifier: Self.contentDetentIdentifier
+                ) { [weak sheet, weak presenter] context in
+                    guard let sheet else { return context.maximumDetentValue }
+                    let width = sheet.view.bounds.width > 0
+                        ? sheet.view.bounds.width
+                        : (presenter?.view.bounds.width ?? 393)
+                    let needed = sheet.preferredSheetHeight(forWidth: width)
+                    return min(needed, context.maximumDetentValue)
+                }
+                controller.detents = [contentDetent, .large()]
+                controller.selectedDetentIdentifier = Self.contentDetentIdentifier
                 controller.prefersGrabberVisible = true
             }
             sheet.presentationController?.delegate = sheet
@@ -142,14 +257,47 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         }
     }
 
-    private init(recipient: AISharingConsent.Recipient, answer: CheckedContinuation<Bool, Never>) {
+    private init(
+        recipient: AISharingConsent.Recipient,
+        host: Copy.Host,
+        answer: CheckedContinuation<Bool, Never>
+    ) {
         self.recipient = recipient
+        self.host = host
         self.answer = answer
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// The sheet height (excluding bottom safe area) needed so the entire disclosure fits above Allow.
+    func preferredSheetHeight(forWidth width: CGFloat) -> CGFloat {
+        loadViewIfNeeded()
+        let currentMargins = view.directionalLayoutMargins.leading + view.directionalLayoutMargins.trailing
+        let horizontalMargins = view.window != nil ? currentMargins : max(currentMargins, 40)
+        let contentWidth = max(width - horizontalMargins, 200)
+        let targetSize = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
+        let contentHeight = contentStack.systemLayoutSizeFitting(
+            targetSize,
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let buttonsHeight = buttonsStack.systemLayoutSizeFitting(
+            targetSize,
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let topInset = view.window != nil ? view.safeAreaInsets.top : 0
+        return ceil(
+            topInset
+                + Self.scrollTopPadding
+                + contentHeight
+                + Self.contentButtonsSpacing
+                + buttonsHeight
+                + Self.buttonsBottomPadding
+        )
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -173,7 +321,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         titleLabel.accessibilityIdentifier = "aiConsent.title"
 
         let messageLabel = UILabel()
-        messageLabel.text = Copy.message(for: recipient)
+        messageLabel.text = Copy.message(for: recipient, host: host)
         messageLabel.font = .preferredFont(forTextStyle: .body)
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = palette.ui.fg
@@ -207,38 +355,53 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         })
         policy.accessibilityIdentifier = "aiConsent.privacyPolicy"
 
-        let content = UIStackView(arrangedSubviews: [icon, titleLabel, messageLabel])
-        content.axis = .vertical
-        content.spacing = 14
-        content.setCustomSpacing(8, after: icon)
+        for arranged in [icon, titleLabel, messageLabel] as [UIView] {
+            contentStack.addArrangedSubview(arranged)
+        }
+        contentStack.axis = .vertical
+        contentStack.spacing = 14
+        contentStack.setCustomSpacing(8, after: icon)
 
-        let buttons = UIStackView(arrangedSubviews: [allow, notNow, policy])
-        buttons.axis = .vertical
-        buttons.spacing = 4
+        for arranged in [allow, notNow, policy] as [UIView] {
+            buttonsStack.addArrangedSubview(arranged)
+        }
+        buttonsStack.axis = .vertical
+        buttonsStack.spacing = 4
 
-        let scroll = UIScrollView()
-        scroll.alwaysBounceVertical = false
-        for subview in [scroll, buttons] as [UIView] {
+        scrollView.alwaysBounceVertical = false
+        for subview in [scrollView, buttonsStack] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
-        content.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(content)
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
 
         let margins = view.layoutMarginsGuide
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
-            scroll.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -16),
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
-            buttons.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-            buttons.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            buttons.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Self.scrollTopPadding),
+            scrollView.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: buttonsStack.topAnchor, constant: -Self.contentButtonsSpacing),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor),
+            buttonsStack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            buttonsStack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            buttonsStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Self.buttonsBottomPadding),
         ])
+
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.sheetPresentationController?.invalidateDetents()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = view.bounds.width
+        guard width > 0, abs(width - lastMeasuredWidth) > 0.5 else { return }
+        lastMeasuredWidth = width
+        sheetPresentationController?.invalidateDetents()
     }
 
     /// A swipe down is Not Now.

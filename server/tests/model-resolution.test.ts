@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { modelCandidatesFromRegistry, stripModelThinkingLevel } from "../src/model-resolution.js";
+import {
+  destinationForProvider,
+  modelCandidatesFromRegistry,
+  stripModelThinkingLevel,
+} from "../src/model-resolution.js";
 
 describe("local model candidates", () => {
   // Models without credentials are not "available", but a model served from this machine
@@ -84,6 +88,42 @@ describe("model thinking-level suffixes", () => {
   it("keeps unsupported suffixes in the model query", () => {
     expect(stripModelThinkingLevel("ds4/deepseek-v4-flash:turbo")).toEqual({
       model: "ds4/deepseek-v4-flash:turbo",
+    });
+  });
+});
+
+describe("destination classification", () => {
+  it.each(["http://127.0.0.1:8444/v1", "http://localhost:8080/v1", "http://[::1]:11434/v1"])(
+    "classifies loopback endpoints as host: %s",
+    (baseUrl) => {
+      expect(destinationForProvider("omlx", { providerName: "oMLX", baseUrl })).toEqual({
+        kind: "host",
+        name: "This server",
+      });
+    },
+  );
+
+  it("classifies OpenRouter as a cloud service that forwards to the model host", () => {
+    expect(destinationForProvider("openrouter", { providerName: "OpenRouter" })).toEqual({
+      kind: "cloud",
+      name: "OpenRouter",
+      forwardsTo: "modelHost",
+    });
+  });
+
+  it("classifies other cloud providers with their display name", () => {
+    expect(destinationForProvider("anthropic")).toEqual({
+      kind: "cloud",
+      name: "Anthropic",
+    });
+    expect(
+      destinationForProvider("custom-cloud", {
+        providerName: "Acme AI",
+        baseUrl: "https://api.acme.example/v1",
+      }),
+    ).toEqual({
+      kind: "cloud",
+      name: "Acme AI",
     });
   });
 });

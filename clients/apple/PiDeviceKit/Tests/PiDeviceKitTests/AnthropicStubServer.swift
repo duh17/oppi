@@ -529,3 +529,136 @@ enum AnthropicSSE {
         return frames
     }
 }
+
+/// Hand-written OpenAI Chat Completions (used by OpenRouter) SSE frame builders.
+enum OpenAICompletionsSSE {
+    static func chunk(_ payload: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        let json = String(decoding: data, as: UTF8.self)
+        return "data: \(json)\n\n"
+    }
+
+    static func toolCall(
+        completionId: String = "chatcmpl_or_tool_1",
+        model: String,
+        toolCallId: String = "call_or_write_1",
+        toolName: String,
+        arguments: [String: Any]
+    ) throws -> [String] {
+        let argsData = try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])
+        let argsJSON = String(decoding: argsData, as: UTF8.self)
+        let chunkSize = max(1, argsJSON.count / 3)
+        var argParts: [String] = []
+        var cursor = argsJSON.startIndex
+        while cursor < argsJSON.endIndex {
+            let next = argsJSON.index(cursor, offsetBy: chunkSize, limitedBy: argsJSON.endIndex) ?? argsJSON.endIndex
+            argParts.append(String(argsJSON[cursor ..< next]))
+            cursor = next
+        }
+
+        var frames: [String] = []
+        frames.append(try chunk([
+            "id": completionId,
+            "object": "chat.completion.chunk",
+            "created": 1_770_000_000,
+            "model": model,
+            "choices": [[
+                "index": 0,
+                "delta": [
+                    "role": "assistant",
+                    "tool_calls": [[
+                        "index": 0,
+                        "id": toolCallId,
+                        "type": "function",
+                        "function": [
+                            "name": toolName,
+                            "arguments": "",
+                        ],
+                    ]],
+                ],
+                "finish_reason": NSNull(),
+            ]],
+        ]))
+        for part in argParts {
+            frames.append(try chunk([
+                "id": completionId,
+                "object": "chat.completion.chunk",
+                "created": 1_770_000_000,
+                "model": model,
+                "choices": [[
+                    "index": 0,
+                    "delta": [
+                        "tool_calls": [[
+                            "index": 0,
+                            "function": ["arguments": part],
+                        ]],
+                    ],
+                    "finish_reason": NSNull(),
+                ]],
+            ]))
+        }
+        frames.append(try chunk([
+            "id": completionId,
+            "object": "chat.completion.chunk",
+            "created": 1_770_000_000,
+            "model": model,
+            "choices": [[
+                "index": 0,
+                "delta": [String: Any](),
+                "finish_reason": "tool_calls",
+            ]],
+            "usage": [
+                "prompt_tokens": 110,
+                "completion_tokens": 24,
+                "total_tokens": 134,
+                "cost": 0.00012,
+            ],
+        ]))
+        frames.append("data: [DONE]\n\n")
+        return frames
+    }
+
+    static func text(
+        completionId: String = "chatcmpl_or_text_1",
+        model: String,
+        chunks: [String]
+    ) throws -> [String] {
+        var frames: [String] = []
+        for (index, part) in chunks.enumerated() {
+            var delta: [String: Any] = ["content": part]
+            if index == 0 {
+                delta["role"] = "assistant"
+            }
+            frames.append(try chunk([
+                "id": completionId,
+                "object": "chat.completion.chunk",
+                "created": 1_770_000_000,
+                "model": model,
+                "choices": [[
+                    "index": 0,
+                    "delta": delta,
+                    "finish_reason": NSNull(),
+                ]],
+            ]))
+        }
+        frames.append(try chunk([
+            "id": completionId,
+            "object": "chat.completion.chunk",
+            "created": 1_770_000_000,
+            "model": model,
+            "choices": [[
+                "index": 0,
+                "delta": [String: Any](),
+                "finish_reason": "stop",
+            ]],
+            "usage": [
+                "prompt_tokens": 150,
+                "completion_tokens": 12,
+                "total_tokens": 162,
+                "cost": 0.00008,
+            ],
+        ]))
+        frames.append("data: [DONE]\n\n")
+        return frames
+    }
+}
