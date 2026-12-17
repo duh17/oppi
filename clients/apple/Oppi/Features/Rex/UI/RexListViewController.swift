@@ -797,7 +797,7 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
     private func manageableSession(host hostID: UUID, id: String) -> ManageableSession? {
         guard let follower = rexFollower(hostID), follower.canManage,
               case .session(let session)? = rexRows[.rexRow(host: hostID, id: id)]?.kind else { return nil }
-        let label = follower.monitor.snapshot?.sessions.first { $0.sessionID == session.sessionID }?.label
+        let label = follower.monitor.snapshot?.session(session.sessionID)?.label
         return ManageableSession(follower: follower, id: session.sessionID, name: label ?? "", paneCount: session.paneCount)
     }
 

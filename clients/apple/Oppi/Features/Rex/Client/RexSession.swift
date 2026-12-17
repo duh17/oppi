@@ -226,11 +226,13 @@ struct RexSessionState: Equatable, Sendable {
     /// The connection to Rex was lost and is opening again by itself.
     var reconnecting = false
 
-    var shownName: String { panes.first { $0.blockID == shown }?.name ?? "Terminal" }
+    /// The pane on screen, once Rex has listed it.
+    var shownPane: Pane? { panes.first { $0.blockID == shown } }
+    var shownName: String { shownPane?.name ?? "Terminal" }
     /// How the shown pane's program ended, when it has and the pane stayed.
-    var shownExit: RexPaneExit? { panes.first { $0.blockID == shown }?.exit }
+    var shownExit: RexPaneExit? { shownPane?.exit }
     /// The shown pane's default colors: what its program is told it draws on.
-    var shownTheme: RexPaneTheme { panes.first { $0.blockID == shown }?.theme ?? .builtIn }
+    var shownTheme: RexPaneTheme { shownPane?.theme ?? .builtIn }
 
     var showsMinimap: Bool { minimap.count > 1 }
     /// Where the shown pane is in strip order.

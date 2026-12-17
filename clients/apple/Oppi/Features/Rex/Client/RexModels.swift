@@ -133,8 +133,12 @@ struct RexSnapshot: Equatable, Sendable {
 
     let sessions: [Session]
 
+    func session(_ sessionID: String) -> Session? {
+        sessions.first { $0.sessionID == sessionID }
+    }
+
     func pane(session sessionID: String, block blockID: String) -> Pane? {
-        sessions.first { $0.sessionID == sessionID }?.allPanes.first { $0.blockID == blockID }
+        session(sessionID)?.allPanes.first { $0.blockID == blockID }
     }
 
     /// Panes waiting at an approval, question, or sign-in.

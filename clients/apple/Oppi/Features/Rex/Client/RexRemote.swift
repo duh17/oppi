@@ -228,12 +228,21 @@ final class RexMonitor {
     }
 
     /// The monitor a terminal of `profile` follows its Rex with: straight over
-    /// Tailscale for a Rex reached that way alone, else through the host.
-    static func forTerminal(of profile: SSHTerminalProfile?) -> RexMonitor {
+    /// Tailscale for a Rex reached that way alone, else through the host (over
+    /// Tailscale when it can, `RexRoutePlan`). A
+    /// saved host's monitor tells the Terminal tab what it found there
+    /// (`SSHTerminalRexHostStore`): a host Rex was read on gets a live Rex
+    /// section, and one with no `rex` loses it. A Rex reached over Tailscale
+    /// alone is no saved host, so nothing is recorded for it.
+    static func forTerminal(of profile: SSHTerminalProfile?, hosts: SSHTerminalRexHostStore?) -> RexMonitor {
         if let host = profile?.rexTailnet.flatMap({ RexTailnetHost(url: $0) }) {
             return RexMonitor(tailnet: host)
         }
-        return RexMonitor(directHost: profile.map(RexDirectHost.init))
+        let monitor = RexMonitor(directHost: profile.map(RexDirectHost.init))
+        if let profile, profile.rexTailnet == nil, let hosts {
+            monitor.onFinding = { hosts.record($0, on: profile) }
+        }
+        return monitor
     }
 
     /// The terminal's Rex reader: `run(over:)` on its channel, or straight
@@ -663,7 +672,7 @@ final class RexMonitor {
     /// lists it, as for a session made here.
     func createPane(in sessionID: String) async throws -> RexPaneTarget {
         let control = try openControl()
-        guard let session = snapshot?.sessions.first(where: { $0.sessionID == sessionID }) else {
+        guard let session = snapshot?.session(sessionID) else {
             throw RexClientError.unreadable("the session to add a pane to")
         }
         let layout = ["block": ["flavor": RexSessionConnection.shellFlavor]]
@@ -690,6 +699,7 @@ final class RexMonitor {
     /// Names a session. An empty label (or only white space) restores the name
     /// Rex chose when it made the session.
     func setLabel(_ label: String, ofSession id: String) async throws {
+        let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try await openControl().call("session.set_label", ["session_id": id, "label": label])
     }
 

@@ -356,7 +356,7 @@ enum SSHTerminalHostPathPolicy {
     }
 
     static func isInside(home: String, path: String) -> Bool {
-        let home = home.hasSuffix("/") && home.count > 1 ? String(home.dropLast()) : home
+        let home = trimmed(home: home)
         guard !home.isEmpty, home.hasPrefix("/") else { return false }
         return path == home || path.hasPrefix(home + "/")
     }
@@ -366,12 +366,39 @@ enum SSHTerminalHostPathPolicy {
     static func plan(status: HostPathStatus, home: String) -> SSHTerminalHostPathPlan {
         let path = status.resolvedPath
         guard status.exists else { return .refused("That path is not on the host.") }
-        guard isInside(home: home, path: path) else {
-            return .refused("Files open inside the server's home folder.")
-        }
+        guard isInside(home: home, path: path) else { return .refused(outsideHome) }
         if status.isDirectory { return .folder(path) }
         if status.isFile { return .file(path) }
         return .refused("That path is not a file or a folder.")
+    }
+
+    /// Browse Files Here: the Files browser at the shell's folder, which must
+    /// be inside the server's home like any other path.
+    static func browse(folder: String, home: String) -> SSHTerminalHostPathPlan {
+        isInside(home: home, path: folder) ? .folder(folder) : .refused(outsideHome)
+    }
+
+    /// A folder inside `home` the way the Files browser's own navigation names
+    /// a host folder: no home prefix, a trailing slash, and empty for the home
+    /// folder itself.
+    static func browserPath(folder: String, home: String) -> String {
+        let home = trimmed(home: home)
+        var relative = folder == home ? "" : String(folder.dropFirst(home.count + 1))
+        if !relative.isEmpty, !relative.hasSuffix("/") { relative += "/" }
+        return relative
+    }
+
+    /// The server's home folder from its answer for `~`: absolute, or nothing
+    /// is rooted anywhere.
+    static func home(_ status: HostPathStatus) throws -> String {
+        guard status.resolvedPath.hasPrefix("/") else { throw SSHTerminalHostFilesError.homePathInvalid }
+        return status.resolvedPath
+    }
+
+    private static let outsideHome = "Files open inside the server's home folder."
+
+    private static func trimmed(home: String) -> String {
+        home.hasSuffix("/") && home.count > 1 ? String(home.dropLast()) : home
     }
 }
 

@@ -398,6 +398,19 @@ struct SSHTerminalRexHostMemoryTests {
         #expect(!seen.hasSeenRex(on: studio), "no rex on the host: forgotten")
     }
 
+    /// A terminal's monitor remembers what it finds on a saved host; a Rex
+    /// reached over Tailscale alone is no saved host and leaves no mark.
+    @Test func aTerminalsMonitorRemembersOnlyForASavedHost() {
+        let seen = hosts.store().rexHosts
+        RexMonitor.forTerminal(of: studio, hosts: seen).onFinding?(.reached)
+        #expect(seen.hasSeenRex(on: studio))
+
+        var tailnetOnly = SSHTerminalProfile(host: "rex-box", port: 22, username: "alex", authentication: .deviceKey)
+        tailnetOnly.rexTailnet = URL(string: "https://rex-box.tail1234.ts.net")
+        RexMonitor.forTerminal(of: tailnetOnly, hosts: seen).onFinding?(.reached)
+        #expect(!seen.hasSeenRex(on: tailnetOnly))
+    }
+
     /// What the monitor tells whoever remembers: Rex read once, or why it could not be.
     @Test func aMonitorReportsReachingRexAndWhyItCouldNot() async throws {
         let monitor = RexMonitor(publishDelay: .milliseconds(20), retryDelay: { _, _ in .seconds(30) })

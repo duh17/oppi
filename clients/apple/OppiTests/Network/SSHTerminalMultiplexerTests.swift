@@ -51,6 +51,24 @@ struct SSHTerminalMultiplexerDetectionTests {
         let relative = SSHTerminalFolderTarget(serverHost: "mac-studio", folder: "relative/path")
         #expect(SSHTerminalMultiplexerKind.tmux.multiplexer.opening(relative) == nil)
     }
+
+    /// A failed open names the reason as a sentence, then the folder by its
+    /// last name and the program that refused it.
+    @Test func aFailedOpenSaysWhyThenWhatDidNotOpen() {
+        struct Refusal: LocalizedError {
+            let errorDescription: String?
+        }
+        let herdr = SSHTerminalMultiplexerKind.herdr.multiplexer
+        let target = SSHTerminalFolderTarget(serverHost: "mac-studio", folder: "/Users/alex/oppi")
+        #expect(
+            herdr.failureNotice(opening: target, error: Refusal(errorDescription: " Herdr is not running "))
+                == "Herdr is not running. oppi did not open in Herdr."
+        )
+        #expect(
+            herdr.failureNotice(opening: target, error: Refusal(errorDescription: "Is Herdr running?"))
+                == "Is Herdr running? oppi did not open in Herdr."
+        )
+    }
 }
 
 /// Herdr's plan for a folder: focus the workspace that already has a pane

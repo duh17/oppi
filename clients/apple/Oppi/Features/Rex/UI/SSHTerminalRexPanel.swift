@@ -126,15 +126,14 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
         func heading(_ id: String, _ title: String, symbol: String) -> SSHTerminalOverviewRow {
             .init(id: "\(id).heading", title: title, kind: .section(symbol: symbol), focus: nil, accessibilityID: "\(identifierPrefix).\(id)")
         }
-        let current = sessionID.flatMap { id in snapshot?.sessions.first { $0.sessionID == id } }
+        let current = sessionID.flatMap { snapshot?.session($0) }
 
         if settings.showsThisPane {
             var rows = [heading("thisPane", String(localized: "This pane"), symbol: "terminal")]
             if statusRows.isEmpty {
                 // Nothing reports status here: say what does run, where, rather
                 // than only that Rex has no record of it.
-                let shown = state.flatMap { state in state.panes.first { $0.blockID == state.shown } }
-                let pane = shown.flatMap { pane in current?.allPanes.first { $0.blockID == pane.blockID } }
+                let pane = state?.shownPane.flatMap { pane in current?.allPanes.first { $0.blockID == pane.blockID } }
                 let runs = Self.fact(pane?.command, folder: pane?.folderPath)
                 rows.append(.init(
                     id: "thisPane.none",

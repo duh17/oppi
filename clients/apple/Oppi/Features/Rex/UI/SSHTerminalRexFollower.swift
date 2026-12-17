@@ -431,7 +431,7 @@ extension SSHTerminalRexListFollowing {
 
     func rename(session sessionID: String, to label: String) async {
         await manage("Could not rename the session.") {
-            try await monitor.setLabel(label.trimmingCharacters(in: .whitespacesAndNewlines), ofSession: sessionID)
+            try await monitor.setLabel(label, ofSession: sessionID)
         }
     }
 
@@ -471,7 +471,7 @@ extension SSHTerminalRexListFollowing {
     /// longer in Rex's list.
     @discardableResult
     func open(session sessionID: String) -> Bool {
-        guard let session = monitor.snapshot?.sessions.first(where: { $0.sessionID == sessionID }),
+        guard let session = monitor.snapshot?.session(sessionID),
               let pane = session.openingPane else { return false }
         return monitor.open(.init(scope: sessionID, id: pane.blockID, isGroup: false))
     }

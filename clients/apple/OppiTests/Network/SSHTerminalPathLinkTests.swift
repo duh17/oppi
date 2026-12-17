@@ -331,6 +331,30 @@ struct SSHTerminalHostPathPolicyTests {
         )
     }
 
+    @Test func browseFilesHereOpensOnlyInsideHome() {
+        #expect(SSHTerminalHostPathPolicy.browse(folder: "/Users/alex/workspace", home: home) == .folder("/Users/alex/workspace"))
+        #expect(
+            SSHTerminalHostPathPolicy.browse(folder: "/opt/homebrew", home: home)
+                == .refused("Files open inside the server's home folder.")
+        )
+    }
+
+    /// The Files browser names host folders home-relative with a trailing
+    /// slash; a wrong mapping opens the wrong folder.
+    @Test func aFolderMapsToTheBrowsersHomeRelativePath() {
+        #expect(SSHTerminalHostPathPolicy.browserPath(folder: "/Users/alex", home: home) == "")
+        #expect(SSHTerminalHostPathPolicy.browserPath(folder: "/Users/alex", home: "/Users/alex/") == "")
+        #expect(SSHTerminalHostPathPolicy.browserPath(folder: "/Users/alex/workspace/oppi", home: home) == "workspace/oppi/")
+        #expect(SSHTerminalHostPathPolicy.browserPath(folder: "/Users/alex/workspace/", home: "/Users/alex/") == "workspace/")
+    }
+
+    @Test func aHomeThatIsNotAbsoluteRootsNothing() throws {
+        #expect(try SSHTerminalHostPathPolicy.home(status("/Users/alex", directory: true, file: false)) == home)
+        #expect(throws: SSHTerminalHostFilesError.self) {
+            try SSHTerminalHostPathPolicy.home(status("~", directory: true, file: false))
+        }
+    }
+
     /// An OSC 8 path gets the same gate as a word: Open only on a paired
     /// server and inside its home; a web page needs neither.
     @Test func openIsOfferedOnlyForAPairedServersHome() {

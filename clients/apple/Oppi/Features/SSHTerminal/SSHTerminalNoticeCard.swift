@@ -24,6 +24,10 @@ final class SSHTerminalNoticeCardView: UIView {
     private var dragOffset: CGFloat = 0
     private var reduceMotion = false
     private var notice: SSHTerminalNotice?
+    /// The notice the screen last asked for (`show`), which may still be on
+    /// its way in while the one before it folds out.
+    private var shownKey: SSHTerminalNotice.Key?
+    private var hostCaption = ""
     /// The notice under the finger when the swipe began.
     private var panBeganKey: SSHTerminalNotice.Key?
 
@@ -178,6 +182,70 @@ final class SSHTerminalNoticeCardView: UIView {
         stroke.layer.borderColor = tint.cgColor
         accessibilityLabel = "\(headline), \(host)"
         accessibilityValue = remote
+    }
+
+    /// The notice the screen shows now, nil for none. The same notice is
+    /// redrawn in place; a new one replaces the last as `collapseTransform`
+    /// says. `card` is the card's last layout frame and `glyph` the toolbar
+    /// glyph's, both in window space.
+    func show(
+        _ next: SSHTerminalNotice?, hostCaption: String, themeID: ThemeID, reduceMotion: Bool, card: CGRect, glyph: CGRect
+    ) {
+        self.hostCaption = hostCaption
+        self.reduceMotion = reduceMotion
+        if next?.key == shownKey {
+            if let next {
+                isHidden = false
+                apply(notice: next, hostCaption: hostCaption, themeID: themeID, reduceMotion: reduceMotion)
+            }
+            return
+        }
+        let previousKey = shownKey
+        shownKey = next?.key
+        let duration: TimeInterval = reduceMotion ? 0.2 : 0.35
+        guard previousKey != nil else {
+            if let next {
+                isHidden = false
+                apply(notice: next, hostCaption: hostCaption, themeID: themeID, reduceMotion: reduceMotion)
+                animateIn(duration: duration)
+            } else {
+                isHidden = true
+            }
+            return
+        }
+        let transform = reduceMotion ? CGAffineTransform.identity : Self.collapseTransform(card: card, glyph: glyph)
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+            if !reduceMotion { self.transform = transform }
+            self.alpha = 0
+        } completion: { _ in
+            self.transform = .identity
+            self.alpha = 1
+            if let next {
+                self.isHidden = false
+                self.apply(notice: next, hostCaption: self.hostCaption, themeID: themeID, reduceMotion: self.reduceMotion)
+                self.animateIn(duration: duration)
+            } else {
+                self.isHidden = true
+            }
+        }
+    }
+
+    /// The screen moved to another terminal: its next notice is a first one.
+    func forgetShown() {
+        shownKey = nil
+    }
+
+    private func animateIn(duration: TimeInterval) {
+        alpha = 0
+        if reduceMotion {
+            UIView.animate(withDuration: duration) { self.alpha = 1 }
+        } else {
+            transform = CGAffineTransform(translationX: 0, y: -24)
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                self.alpha = 1
+                self.transform = .identity
+            }
+        }
     }
 
     @objc private func tapped() {

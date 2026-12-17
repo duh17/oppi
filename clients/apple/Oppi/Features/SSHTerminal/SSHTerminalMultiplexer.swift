@@ -75,6 +75,18 @@ protocol SSHTerminalMultiplexer: Sendable {
     func opening(_ target: SSHTerminalFolderTarget) -> SSHTerminalMultiplexerOpening?
 }
 
+extension SSHTerminalMultiplexer {
+    /// What the terminal says when opening `target` failed: "Herdr is not
+    /// running. oppi did not open in Herdr." The reason leads, then the folder
+    /// by its last name and the program that refused it: a phone notice has
+    /// room for one line of each.
+    func failureNotice(opening target: SSHTerminalFolderTarget, error: any Error) -> String {
+        var reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !reason.isEmpty, !".!?".contains(reason.last ?? ".") { reason += "." }
+        return "\(reason) \(target.folderName) did not open in \(name)."
+    }
+}
+
 /// A multiplexer could not turn what the host reported into a folder.
 enum SSHTerminalMultiplexerFailure: Error, Equatable, LocalizedError {
     /// The host's home folder could not be read, so a `~` folder cannot become

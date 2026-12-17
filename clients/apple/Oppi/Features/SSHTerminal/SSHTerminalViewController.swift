@@ -151,11 +151,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var reconnectOnReturn = false
     private var attention = SSHTerminalAttention()
     private let attentionFeedback = SSHTerminalAttentionFeedback()
-    private var shownNoticeKey: SSHTerminalNotice.Key?
     /// Herdr's poll: the bar's Herdr button, its needs-you color, and the Back dot.
     private var herdrPoll: Task<Void, Never>?
     /// Rex's poll: what the Rex panel shows, the Back dot's Rex count, and how
-    /// the Terminal page learns Rex is on this host (`makeRexMonitor`).
+    /// the Terminal page learns Rex is on this host (`RexMonitor.forTerminal`).
     private var rexPoll: Task<Void, Never>?
     private var keymapTask: Task<Void, Never>?
     private var keymapToken: String?
@@ -249,7 +248,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         self.hostLabel = hostLabel
         self.session = session
         self.dictationConnection = dictationConnection
-        rex = Self.makeRexMonitor(for: session?.connectedProfile, hosts: session?.rexHosts)
+        rex = RexMonitor.forTerminal(of: session?.connectedProfile, hosts: session?.rexHosts)
         let profileID = session?.connectedProfile?.id
         let choice = profileID.map { SSHTerminalColorStore().choice(for: $0) } ?? .host
         colorChoice = choice
@@ -417,13 +416,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         pairedHomeTask = nil
         openTask?.cancel()
         openTask = nil
-        stopOverviewPolls()
-        keymapTask?.cancel()
-        keymapTask = nil
-        keymapToken = nil
-        colorTask?.cancel()
-        colorTask = nil
-        colorToken = nil
+        stopHostReads()
         attentionFeedback.cancel()
         // Leaving the screen does not close the terminal: `SSHTerminalRegistry`
         // owns the channel, and Disconnect or the host's lifecycle ends it.
@@ -524,12 +517,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         sawClosedForBackground = channel.closedForBackground
         // A notice asking for Retry cannot be retried on a connection that went
         // away, so it leaves with it.
-        if !connected, openNoticeRetry != nil {
-            openNotice = nil
-            openNoticeRetry = nil
-            openNoticeTask?.cancel()
-            openNoticeTask = nil
-        }
+        if !connected, openNoticeRetry != nil { clearOpenNotice() }
         if phase == .active { reconnectAfterReturn() }
         if !locked { reconnectAfterReturn() }
         // This pass re-runs on every update; leave once per showing. A session
@@ -558,7 +546,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             connecting: connecting || rexReconnecting, connected: connected, networkChanged: networkChanged, themeID: chromeID
         )
         updateEndedBar(ended, themeID: chromeID)
-        updateNotice(themeID: chromeID)
+        noticeCard.show(
+            visibleNotice, hostCaption: hostLabel, themeID: chromeID, reduceMotion: reduceMotion,
+            card: attention.cardFrame, glyph: attention.glyphFrame.rect
+        )
         updateCopyAndLive(themeID: chromeID)
         let dictationColors = ComposerThemeColors(palette: chromeID.palette, terminal: terminalColors)
         updateDictationTail(
@@ -825,13 +816,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         channel.rex?.isWarming = false
         syncRexPaneSeen(active: false)
         channel.cancelPendingResize()
-        stopOverviewPolls()
-        keymapTask?.cancel()
-        colorTask?.cancel()
-        keymapTask = nil
-        keymapToken = nil
-        colorTask = nil
-        colorToken = nil
+        stopHostReads()
         // The switcher can show another host's terminal: its colors, choice
         // and cache are that host's, not the one this screen opened with.
         let hostID = session?.connectedProfile?.id
@@ -840,14 +825,13 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             colorLoader = SSHTerminalColorLoader(profileID: hostID, choice: colorChoice, dark: appIsDark)
         }
         herdr = HerdrMonitor()
-        rex = Self.makeRexMonitor(for: session?.connectedProfile, hosts: session?.rexHosts)
+        rex = RexMonitor.forTerminal(of: session?.connectedProfile, hosts: session?.rexHosts)
         keymap = SSHTerminalKeymapLoader()
         attention = SSHTerminalAttention()
-        shownNoticeKey = nil
+        noticeCard.forgetShown()
         pasteNotice = nil
         copyNoticeText = nil
-        openNotice = nil
-        openNoticeRetry = nil
+        clearOpenNotice()
         pairedHome = nil
         pairedHomeTask?.cancel()
         pairedHomeTask = nil
@@ -1167,14 +1151,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // as a symbol of its own in the bar's pill.
         let showsStatus = (headline != nil || progress != nil) && barContext.showsProgramStatus
         if showsStatus {
-            statusGlyph.apply(
-                status: headline,
-                summary: rollup?.summaryText ?? "",
-                themeID: themeID,
-                reduceMotion: reduceMotion,
-                root: channel.programStatus.root.map { .init(state: $0.state, revision: $0.revision) },
-                progress: progress
-            )
+            applyProgramStatus(to: statusGlyph, rollup: rollup, themeID: themeID)
             attention.glyphFrame.rect = statusGlyph.glyphFrame.rect
         }
         let foreground = lastTerminalColors?.foreground.map(UIColor.init)
@@ -1294,15 +1271,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             }
         }
         if showsStatus, room > 0 {
-            let rollup = programRollup
-            keyboardBarStatus.apply(
-                status: rollup?.headline,
-                summary: rollup?.summaryText ?? "",
-                themeID: themeID,
-                reduceMotion: reduceMotion,
-                root: channel.programStatus.root.map { .init(state: $0.state, revision: $0.revision) },
-                progress: channel.progress.report
-            )
+            applyProgramStatus(to: keyboardBarStatus, rollup: programRollup, themeID: themeID)
             extras.append(keyboardBarStatus)
             attention.glyphFrame.rect = keyboardBarStatus.glyphFrame.rect
         }
@@ -1317,6 +1286,15 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 attentionColor: themeID.palette.ui.orange
             ),
             buttons: keyboardBarButtons
+        )
+    }
+
+    /// The program's status on the bar's status symbol or the keyboard bar's.
+    private func applyProgramStatus(to glyph: SSHTerminalStatusGlyphButton, rollup: SessionStatusRollup?, themeID: ThemeID) {
+        glyph.apply(
+            status: rollup?.headline, summary: rollup?.summaryText ?? "", themeID: themeID, reduceMotion: reduceMotion,
+            root: channel.programStatus.root.map { .init(state: $0.state, revision: $0.revision) },
+            progress: channel.progress.report
         )
     }
 
@@ -1613,63 +1591,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         endedBar.apply(text: exit.label, failed: exit.error != nil || exit.code != 0, themeID: themeID)
     }
 
-    private func updateNotice(themeID: ThemeID) {
-        let notice = visibleNotice
-        if notice?.key == shownNoticeKey {
-            if let notice {
-                noticeCard.isHidden = false
-                noticeCard.apply(notice: notice, hostCaption: hostLabel, themeID: themeID, reduceMotion: reduceMotion)
-            }
-            return
-        }
-        let previousKey = shownNoticeKey
-        shownNoticeKey = notice?.key
-        let duration: TimeInterval = reduceMotion ? 0.2 : 0.35
-        if previousKey != nil {
-            let transform = reduceMotion
-                ? CGAffineTransform.identity
-                : SSHTerminalNoticeCardView.collapseTransform(card: attention.cardFrame, glyph: attention.glyphFrame.rect)
-            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-                if self.reduceMotion {
-                    self.noticeCard.alpha = 0
-                } else {
-                    self.noticeCard.transform = transform
-                    self.noticeCard.alpha = 0
-                }
-            } completion: { _ in
-                self.noticeCard.transform = .identity
-                self.noticeCard.alpha = 1
-                if let notice {
-                    self.noticeCard.isHidden = false
-                    self.noticeCard.apply(notice: notice, hostCaption: self.hostLabel, themeID: themeID, reduceMotion: self.reduceMotion)
-                    self.animateNoticeIn(duration: duration)
-                } else {
-                    self.noticeCard.isHidden = true
-                }
-            }
-        } else if let notice {
-            noticeCard.isHidden = false
-            noticeCard.apply(notice: notice, hostCaption: hostLabel, themeID: themeID, reduceMotion: reduceMotion)
-            animateNoticeIn(duration: duration)
-        } else {
-            noticeCard.isHidden = true
-        }
-    }
-
-    private func animateNoticeIn(duration: TimeInterval) {
-        if reduceMotion {
-            noticeCard.alpha = 0
-            UIView.animate(withDuration: duration) { self.noticeCard.alpha = 1 }
-        } else {
-            noticeCard.alpha = 0
-            noticeCard.transform = CGAffineTransform(translationX: 0, y: -24)
-            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
-                self.noticeCard.alpha = 1
-                self.noticeCard.transform = .identity
-            }
-        }
-    }
-
     private func updateCopyAndLive(themeID: ThemeID) {
         copyNotice.isHidden = copyNoticeText == nil
         if let copyNoticeText {
@@ -1961,9 +1882,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 guard let self else { return [] }
                 let own = programStatusRows
                 if !own.isEmpty { return own }
-                let state = model?.state
                 return SSHTerminalRexPanelContent.statusRows(
-                    from: state?.panes.first { $0.blockID == state?.shown }?.records ?? [],
+                    from: model?.state.shownPane?.records ?? [],
                     seenAt: currentRexPaneSeenAt
                 )
             },
@@ -2036,7 +1956,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             guard target.sessionID == sessionID, let block = target.blockID else { return false }
             return try await actOnRexPane(action, block, in: sessionID)
         case .closeSession:
-            let other = rex.snapshot?.sessions.first { $0.sessionID == target.sessionID }
+            let other = rex.snapshot?.session(target.sessionID)
             let question = SSHTerminalRexPanelClose.session(
                 name: other?.displayName ?? String(localized: "Session"),
                 panes: other.map(\.allPanes)
@@ -2045,13 +1965,13 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             try await rex.destroy(session: target.sessionID)
             return false
         case .renameSession:
-            let other = rex.snapshot?.sessions.first { $0.sessionID == target.sessionID }
+            let other = rex.snapshot?.session(target.sessionID)
             guard let label = await askRexPanelName(
                 title: String(localized: "Rename Session"),
                 message: String(localized: "Leave it empty to use the name Rex chose."),
                 text: other?.label ?? "", field: "sshTerminal.rexPanel.renameSession"
             ) else { return false }
-            try await rex.setLabel(label.trimmingCharacters(in: .whitespacesAndNewlines), ofSession: target.sessionID)
+            try await rex.setLabel(label, ofSession: target.sessionID)
             return false
         case .closeOtherSessions:
             // Offered on this terminal's own session only, so the session that
@@ -2115,17 +2035,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     /// Asks before a Rex panel action that ends running work, over the panel.
     private func askRexPanel(_ close: SSHTerminalRexPanelClose, action: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            var answered = false
-            // Weak: the escape hatch below is held by this screen, and an alert
-            // handler that held the screen would keep it alive with it.
-            let answer: (Bool) -> Void = { [weak self] yes in
-                guard !answered else { return }
-                answered = true
-                self?.pendingRexPanelAnswer = nil
-                continuation.resume(returning: yes)
-            }
-            pendingRexPanelAnswer = { answer(false) }
+        await askOverRexPanel(unanswered: false) { answer in
             Confirmation(
                 title: close.title, message: close.message, actionTitle: action, style: .alert,
                 actionIdentifier: "sshTerminal.rexPanel.close.confirm"
@@ -2135,20 +2045,32 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     /// The name the person types for a session; nil when they cancel.
     private func askRexPanelName(title: String, message: String, text: String, field: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            var answered = false
-            let answer: (String?) -> Void = { [weak self] name in
-                guard !answered else { return }
-                answered = true
-                self?.pendingRexPanelAnswer = nil
-                continuation.resume(returning: name)
-            }
-            pendingRexPanelAnswer = { answer(nil) }
+        await askOverRexPanel(unanswered: nil) { answer in
             TextPrompt(
                 title: title, message: message, placeholder: String(localized: "Name"), text: text,
                 actionTitle: String(localized: "Rename"),
                 fieldIdentifier: field + ".field", actionIdentifier: field + ".confirm"
             ).present(from: self, onSubmit: { answer($0) }, onCancel: { answer(nil) })
+        }
+    }
+
+    /// One question over the Rex panel, answered once: by its own buttons, or
+    /// with `unanswered` when it goes with this screen (`pendingRexPanelAnswer`).
+    private func askOverRexPanel<Answer: Sendable>(
+        unanswered: Answer, present: (@escaping (Answer) -> Void) -> Void
+    ) async -> Answer {
+        await withCheckedContinuation { continuation in
+            var answered = false
+            // Weak: the escape hatch below is held by this screen, and an alert
+            // handler that held the screen would keep it alive with it.
+            let answer: (Answer) -> Void = { [weak self] value in
+                guard !answered else { return }
+                answered = true
+                self?.pendingRexPanelAnswer = nil
+                continuation.resume(returning: value)
+            }
+            pendingRexPanelAnswer = { answer(unanswered) }
+            present(answer)
         }
     }
 
@@ -2226,84 +2148,73 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     }
 
     private func openHostPath(_ path: String, line: SourceLineAnchor?, placement: PaneOpenPlacement?) {
-        guard let server = pairedServer, let root = AppRootEnvironment.near(self),
-              let api = root.coordinator.apiClient(for: server.id) else {
+        guard let files = pairedFiles else {
             showOpenNotice("This host is not a paired Oppi server, so its files can only be copied.")
             return
         }
         showOpenNotice("Opening \(path.split(separator: "/").last.map(String.init) ?? path)…")
-        startOpenTask { [weak self] in
-            guard let self else { return }
-            do {
-                let home = try await Self.hostHome(api: api)
-                guard !Task.isCancelled else { return }
-                self.pairedHome = home
-                guard let target = SSHTerminalHostPathPolicy.absolute(path, home: home) else {
-                    self.showOpenNotice("That path cannot be resolved on the host.")
-                    return
-                }
-                let status = try await api.getHostPathStatus(path: target)
-                guard !Task.isCancelled else { return }
-                switch SSHTerminalHostPathPolicy.plan(status: status, home: home) {
-                case .file(let file):
-                    self.showHostFile(serverId: server.id, path: file, line: line, root: root, placement: placement)
-                case .folder(let folder):
-                    self.showHostFolder(serverId: server.id, folder: folder, home: home, root: root, placement: placement)
-                case .refused(let reason):
-                    self.showOpenNotice(reason)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.showOpenNotice("That path could not be opened on the host.")
+        openOnPairedServer(files, line: line, placement: placement, failure: "That path could not be opened on the host.") { home in
+            guard let target = SSHTerminalHostPathPolicy.absolute(path, home: home) else {
+                return .refused("That path cannot be resolved on the host.")
             }
+            return SSHTerminalHostPathPolicy.plan(status: try await files.api.getHostPathStatus(path: target), home: home)
         }
     }
 
     /// The folder the shell reported: the Files browser at it, on its server.
     private func browseFilesHere() {
-        guard let server = pairedServer, let root = AppRootEnvironment.near(self),
-              let api = root.coordinator.apiClient(for: server.id) else { return }
+        guard let files = pairedFiles else { return }
         let folder = channel.workingDirectory
-        startOpenTask { [weak self] in
-            guard let self else { return }
-            do {
-                let home = try await Self.hostHome(api: api)
-                guard !Task.isCancelled else { return }
-                self.pairedHome = home
-                guard SSHTerminalHostPathPolicy.isInside(home: home, path: folder) else {
-                    self.showOpenNotice("Files open inside the server's home folder.")
-                    return
-                }
-                self.showHostFolder(serverId: server.id, folder: folder, home: home, root: root, placement: nil)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.showOpenNotice("The server's home folder could not be read.")
-            }
+        openOnPairedServer(files, line: nil, placement: nil, failure: "The server's home folder could not be read.") { home in
+            SSHTerminalHostPathPolicy.browse(folder: folder, home: home)
         }
     }
 
+    private typealias PairedFiles = (server: PairedServer, api: APIClient, root: AppRootEnvironment)
+
+    /// The paired server's file routes, when this host is one.
+    private var pairedFiles: PairedFiles? {
+        guard let server = pairedServer, let root = AppRootEnvironment.near(self),
+              let api = root.coordinator.apiClient(for: server.id) else { return nil }
+        return (server, api, root)
+    }
+
+    /// Reads the server's home, asks `resolve` what to open inside it, and
+    /// shows that file or folder, or why not (`failure` when a read fails).
     /// One Open or Browse at a time, and never after the screen was left: a
     /// second choice replaces the first, and Back before the lookup finishes
     /// does not push onto the screen below.
-    private func startOpenTask(_ work: @escaping @MainActor () async -> Void) {
+    private func openOnPairedServer(
+        _ files: PairedFiles, line: SourceLineAnchor?, placement: PaneOpenPlacement?, failure: String,
+        resolve: @escaping @MainActor (_ home: String) async throws -> SSHTerminalHostPathPlan
+    ) {
         openTask?.cancel()
         openTaskGeneration &+= 1
         let generation = openTaskGeneration
         openTask = Task { [weak self] in
-            await work()
-            guard let self, self.openTaskGeneration == generation else { return }
-            self.openTask = nil
+            guard let self else { return }
+            defer { if openTaskGeneration == generation { openTask = nil } }
+            do {
+                let home = try SSHTerminalHostPathPolicy.home(await files.api.getHostPathStatus(path: "~"))
+                guard !Task.isCancelled else { return }
+                pairedHome = home
+                let plan = try await resolve(home)
+                guard !Task.isCancelled else { return }
+                switch plan {
+                case .file(let file):
+                    showHostFile(serverId: files.server.id, path: file, line: line, root: files.root, placement: placement)
+                case .folder(let folder):
+                    showHostFolder(serverId: files.server.id, folder: folder, home: home, root: files.root, placement: placement)
+                case .refused(let reason):
+                    showOpenNotice(reason)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                showOpenNotice(failure)
+            }
         }
-    }
-
-    private static func hostHome(api: APIClient) async throws -> String {
-        let status = try await api.getHostPathStatus(path: "~")
-        guard status.resolvedPath.hasPrefix("/") else { throw SSHTerminalHostFilesError.homePathInvalid }
-        return status.resolvedPath
     }
 
     /// The viewer opens a file through its own server, at the link's line.
@@ -2322,10 +2233,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private func showHostFolder(
         serverId: String, folder: String, home: String, root: AppRootEnvironment, placement: PaneOpenPlacement?
     ) {
-        let trimmedHome = home.hasSuffix("/") && home.count > 1 ? String(home.dropLast()) : home
-        var relative = folder == trimmedHome ? "" : String(folder.dropFirst(trimmedHome.count + 1))
-        if !relative.isEmpty, !relative.hasSuffix("/") { relative += "/" }
-        let target = FileBrowserNavTarget.hostHome(serverId: serverId, path: relative)
+        let target = FileBrowserNavTarget.hostHome(
+            serverId: serverId, path: SSHTerminalHostPathPolicy.browserPath(folder: folder, home: home)
+        )
         show(PaneOpenContent(folder: target), kind: .folder, placement: placement) { [weak self] in
             self?.leaveKeyboardForSheet()
             return FileBrowserViewController(root: root, target: target)
@@ -2353,10 +2263,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// The server's home folder, fetched once per terminal so the hold menu
     /// can tell an owner-host path from one the file routes cannot reach.
     private func refreshPairedHome() {
-        guard pairedHome == nil, pairedHomeTask == nil, let server = pairedServer,
-              let api = AppRootEnvironment.near(self)?.coordinator.apiClient(for: server.id) else { return }
+        guard pairedHome == nil, pairedHomeTask == nil, let api = pairedFiles?.api else { return }
         pairedHomeTask = Task { [weak self] in
-            let home = try? await Self.hostHome(api: api)
+            let home = try? SSHTerminalHostPathPolicy.home(await api.getHostPathStatus(path: "~"))
             guard let self else { return }
             self.pairedHomeTask = nil
             guard let home else { return }
@@ -2383,6 +2292,13 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             }
         }
         setNeedsUpdateProperties()
+    }
+
+    private func clearOpenNotice() {
+        openNotice = nil
+        openNoticeRetry = nil
+        openNoticeTask?.cancel()
+        openNoticeTask = nil
     }
 
     // MARK: - Paste
@@ -2539,9 +2455,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     ) {
         // Whatever this notice said is answered by this attempt, which reports
         // its own result when it finishes.
-        openNotice = nil
-        openNoticeRetry = nil
-        openNoticeTask?.cancel()
+        clearOpenNotice()
         setNeedsUpdateProperties()
         Task { [weak self] in
             guard let self else { return }
@@ -2550,10 +2464,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 showOpenNotice("Opened \(target.folderLabel) in \(multiplexer.name).")
                 await herdr.refresh(on: channel)
             } catch {
-                // The reason leads, and the folder is its last name: a phone
-                // notice has room for one line of each.
                 showOpenNotice(
-                    Self.failureNotice(target: target, multiplexer: multiplexer, error: error),
+                    multiplexer.failureNotice(opening: target, error: error),
                     retry: { [weak self] in
                         guard let self, channel.connected else { return }
                         openFolderInMultiplexer(target, multiplexer: multiplexer, run: run)
@@ -2563,33 +2475,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         }
     }
 
-    /// "Herdr is not running. oppi did not open in Herdr." — the reason first,
-    /// then the folder by its own name and the program that refused it.
-    private static func failureNotice(
-        target: SSHTerminalFolderTarget,
-        multiplexer: any SSHTerminalMultiplexer,
-        error: any Error
-    ) -> String {
-        var reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !reason.isEmpty, !".!?".contains(reason.last ?? ".") { reason += "." }
-        return "\(reason) \(target.folderName) did not open in \(multiplexer.name)."
-    }
-
-    /// A terminal's Rex monitor tells the Terminal tab what it found on the
-    /// host (`SSHTerminalRexHostStore`): a host Rex was read on gets a live Rex
-    /// section there, and one with no `rex` loses it. It reaches the host's
-    /// Rex over Tailscale when it can (`RexRoutePlan`).
-    /// A Rex reached over Tailscale alone is no saved host: it is followed
-    /// straight over Tailscale and nothing is recorded for it.
-    static func makeRexMonitor(for profile: SSHTerminalProfile?, hosts: SSHTerminalRexHostStore?) -> RexMonitor {
-        if profile?.rexTailnet != nil { return RexMonitor.forTerminal(of: profile) }
-        let monitor = RexMonitor(directHost: profile.map(RexDirectHost.init))
-        if let profile, let hosts {
-            monitor.onFinding = { hosts.record($0, on: profile) }
-        }
-        return monitor
-    }
-
     private func stopOverviewPolls() {
         herdrPoll?.cancel()
         herdrPoll = nil
@@ -2597,17 +2482,23 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         rexPoll = nil
     }
 
+    /// Everything read from the host stops: Herdr and Rex polls, the keymap,
+    /// and the colors. Each reads again on the next pass that needs it.
+    private func stopHostReads() {
+        stopOverviewPolls()
+        keymapTask?.cancel()
+        keymapTask = nil
+        keymapToken = nil
+        colorTask?.cancel()
+        colorTask = nil
+        colorToken = nil
+    }
+
     private func updatePolling() {
         // Herdr, Rex, and keymaps load again when you return; they do not run off
         // screen, or in a pane that is covered or parked.
         guard isSeen else {
-            stopOverviewPolls()
-            keymapTask?.cancel()
-            keymapTask = nil
-            keymapToken = nil
-            colorTask?.cancel()
-            colorTask = nil
-            colorToken = nil
+            stopHostReads()
             return
         }
         if channel.connected {

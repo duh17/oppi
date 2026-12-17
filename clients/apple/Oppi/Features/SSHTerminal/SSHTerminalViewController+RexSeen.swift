@@ -67,7 +67,7 @@ extension SSHTerminalViewController {
     func rexPillStatus(headline: SessionStatusKind?, progress: SSHTerminalProgressReport?) -> SSHTerminalRexPillStatus {
         guard rexPanelSettings.showsStatusOnIcon else { return .none }
         let state = channel.rex?.state
-        let shownStatus = state?.panes.first { $0.blockID == state?.shown }?.status(seenAt: currentRexPaneSeenAt)
+        let shownStatus = state?.shownPane?.status(seenAt: currentRexPaneSeenAt)
         return SSHTerminalRexPillStatus(
             // The terminal's own OSC 7501 reports, else what Rex reports for the pane.
             headline: headline ?? shownStatus,
