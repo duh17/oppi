@@ -289,7 +289,10 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             color: colors.blue
         )
         localButton.configuration = Self.localConfiguration(colors: colors)
-        if let builtIn = root.coordinator.serverStore.builtInServer {
+        // Follows the This iPhone experiment while the screen is up.
+        let builtIn = root.coordinator.serverStore.builtInServer
+        deviceHostButton.isHidden = builtIn == nil
+        if let builtIn {
             deviceHostButton.configuration = Self.deviceHostConfiguration(serverName: builtIn.name, colors: colors)
         }
         applyLeaveButton(colors: colors)
@@ -365,14 +368,12 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             choiceButtons.append((cta, button))
         }
         if mode == .initial {
-            if root.coordinator.serverStore.builtInServer != nil {
-                deviceHostButton.accessibilityIdentifier = "onboarding.deviceHost"
-                deviceHostButton.accessibilityHint = String(
-                    localized: "Opens a local workspace on this device with no computer paired"
-                )
-                deviceHostButton.addAction(UIAction { [weak self] _ in self?.startOnThisDevice() }, for: .primaryActionTriggered)
-                choicesStack.addArrangedSubview(deviceHostButton)
-            }
+            deviceHostButton.accessibilityIdentifier = "onboarding.deviceHost"
+            deviceHostButton.accessibilityHint = String(
+                localized: "Opens a local workspace on this device with no computer paired"
+            )
+            deviceHostButton.addAction(UIAction { [weak self] _ in self?.startOnThisDevice() }, for: .primaryActionTriggered)
+            choicesStack.addArrangedSubview(deviceHostButton)
             localButton.accessibilityIdentifier = "onboarding.local"
             localButton.accessibilityHint = String(
                 localized: "Use dictation on this device now. You can connect a computer later."

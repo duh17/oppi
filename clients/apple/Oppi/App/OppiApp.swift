@@ -208,22 +208,21 @@ final class OppiApp {
         FeatureEducationTips.configure()
         LocalHTTPCache.disableDiskCacheAndPurgeLeftovers()
         FileBrowserViewOptionsStore.removeRetiredKeys()
-        let deviceHostServer = PlatformCapabilities.onDeviceHost ? DeviceHostIdentity.pairedServer() : nil
-        let deviceHostTransport = PlatformCapabilities.onDeviceHost ? DeviceHostTransport.makeAppDefault() : nil
         let serverStore: ServerStore
         #if DEBUG
         if LocalServerSocketPath.debugDataDirOverride() != nil {
-            serverStore = ServerStore(inMemoryOnlyForLocalQA: true, builtInServer: deviceHostServer)
+            serverStore = ServerStore(inMemoryOnlyForLocalQA: true)
         } else {
-            serverStore = ServerStore(builtInServer: deviceHostServer)
+            serverStore = ServerStore()
         }
         #else
-        serverStore = ServerStore(builtInServer: deviceHostServer)
+        serverStore = ServerStore()
         #endif
+        // This iPhone's host is built and listed only while `PlatformCapabilities.onDeviceHost`.
         let coordinator = ConnectionCoordinator(
             serverStore: serverStore,
             seenStorage: SessionSeenLedgerStorage(defaults: .standard),
-            deviceHostTransport: deviceHostTransport
+            deviceHost: DeviceHostProvision.appDefault()
         )
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
@@ -255,6 +254,16 @@ final class OppiApp {
         // An invite or a background pairing deny can arrive before launch has
         // read the pairing list; acting on an unread store would miss servers.
         opener.awaitPairedServers = { [weak self] in await self?.loadPairedServers() }
+        // This iPhone turned off: the window shows the server the coordinator moved to,
+        // or, with none paired, onboarding (the local home once chosen).
+        coordinator.onDeviceHostHidden = { [weak coordinator, weak navigation] in
+            guard let coordinator, let navigation else { return }
+            if let serverId = coordinator.activeServerId {
+                navigation.recordChosenServer(serverId)
+            } else if coordinator.serverStore.pairedRemoteServerCount == 0 {
+                navigation.app.showOnboarding = true
+            }
+        }
     }
 
     /// The window's root: a debug harness chosen by launch arguments, else the app.

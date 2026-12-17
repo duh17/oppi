@@ -385,6 +385,25 @@ enum SettingsCatalog {
         )
     )
 
+    /// This iPhone (This iPad on iPad, `deviceName`): Pi running inside the app with no
+    /// server. Off, the host is hidden and never built, and its data stays on the device;
+    /// the coordinator follows a flip at once (`SettingsStore.liveAfterWrite`). The Mac
+    /// has no in-process host, so its page leaves the row out.
+    static func experimentDeviceHost(deviceName: String) -> SettingDeclaration<Bool> {
+        SettingDeclaration(
+            id: experimentDeviceHostId,
+            key: AppPreferenceStore.Experiments.deviceHostKey,
+            storage: .device(perServer: false),
+            default: AppPreferenceStore.Experiments.enabledDefault,
+            copy: SettingCopy(
+                title: deviceName,
+                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key. While off, \(deviceName) is hidden; its sessions, workspaces, and keys stay on this device for when you turn it on again.")
+            )
+        )
+    }
+
+    static let experimentDeviceHostId = "settings.experiments.deviceHost"
+
     /// The calendars whose events Schedules leaves out. Stored as the hidden ones, so a
     /// calendar added later shows until it is hidden.
     static let calendarEventsHiddenCalendars = SettingDeclaration<[String]>(
@@ -514,6 +533,7 @@ enum SettingsCatalog {
         terminalFindsTailnetRex.descriptor,
         experimentCalendarEvents.descriptor,
         experimentLiveActivity.descriptor,
+        experimentDeviceHost(deviceName: String(localized: "This iPhone")).descriptor,
         calendarEventsHiddenCalendars.descriptor,
         serverMetricsEnabled.descriptor,
         mobileOutputGuideEnabled.descriptor,

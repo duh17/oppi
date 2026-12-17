@@ -409,6 +409,161 @@ struct DeviceHostPiRuntimeTests {
         await reopened.closeRuntime()
     }
 
+    @Test("Turning This iPhone off mid-turn stops the turn, and the next host resumes it without re-running the tool")
+    func shutDownMidTurnStopsTheTurnAndKeepsItResumable() async throws {
+        let stalledSignal = RuntimeAsyncSignal()
+        let disconnectedSignal = RuntimeAsyncSignal()
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.toolUse(
+                messageId: "msg_off_1",
+                model: Self.defaultModelId,
+                toolCallId: "toolu_note",
+                toolName: "write",
+                input: ["path": "note.txt", "content": "written before off"]
+            ), chunkDelayMs: 2),
+            .sse(try AnthropicSSE.partialText(
+                messageId: "msg_off_2",
+                model: Self.defaultModelId,
+                chunks: ["Before ", "off..."]
+            ), chunkDelayMs: 2, stallAfterChunks: true, onStalled: { stalledSignal.signal() },
+               onDisconnect: { disconnectedSignal.signal() }),
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_off_3",
+                model: Self.defaultModelId,
+                chunks: ["Resumed ", "after on."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let fixture = try await Fixture(baseURL: stub.baseURL)
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let sessionId = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Off Mid-Turn",
+            engine: .durable
+        ).session.id
+        let folder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        let noteURL = folder.appendingPathComponent("note.txt")
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let socketId = UUID()
+        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-1"}"#)
+        await fixture.server.receiveWebSocketText(
+            id: socketId,
+            text: #"{"type":"prompt","requestId":"p-1","message":"Write note.txt and confirm"}"#
+        )
+        #expect(await stalledSignal.wait(timeoutSeconds: 15), "stub never reached mid-stream stall")
+        try await Task.sleep(for: .milliseconds(80))
+
+        await fixture.transport.shutDown()
+
+        // The provider stream is dropped and no new request starts: the turn stopped in memory.
+        #expect(await disconnectedSignal.wait(timeoutSeconds: 10), "turn kept its provider stream after off")
+        #expect(await fixture.runtime.openSessionIdsForTesting().isEmpty)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(stub.requests.count == 2)
+        #expect(try String(contentsOf: noteURL, encoding: .utf8) == "written before off")
+        try "edited while off".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        // On again: a new host over the same storage resumes the turn from its durable state.
+        let reopened = try await Fixture(rootDir: fixture.rootDir, baseURL: stub.baseURL)
+        await reopened.server.prepareIfNeeded()
+        let finished = await Self.waitUntil(timeout: .seconds(20)) {
+            guard let transcript = try? await reopened.runtime.sessionTranscript(id: sessionId),
+                  transcript.summary.status == .ready else { return false }
+            return transcript.entries.contains { Self.text(of: $0).contains("Resumed after on.") }
+        }
+        #expect(finished, "turn stopped by off did not resume on the next host")
+        #expect(try String(contentsOf: noteURL, encoding: .utf8) == "edited while off")
+        #expect(stub.requests.count == 3)
+        await reopened.closeRuntime()
+    }
+
+    @Test("Turning This iPhone off while its host prepares opens and resumes nothing afterwards")
+    func shutDownDuringPrepareOpensAndResumesNothing() async throws {
+        let stalledSignal = RuntimeAsyncSignal()
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.partialText(
+                messageId: "msg_prep_1",
+                model: Self.defaultModelId,
+                chunks: ["Before ", "kill..."]
+            ), chunkDelayMs: 2, stallAfterChunks: true, onStalled: { stalledSignal.signal() }),
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_prep_2",
+                model: Self.defaultModelId,
+                chunks: ["Resumed ", "once."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        // A turn cut off by a kill, so the next host's prepare resumes it.
+        let killed = try await Fixture(baseURL: stub.baseURL)
+        defer { killed.clearKeychainAndFiles() }
+        try killed.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let sessionId = try await killed.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Off During Prepare",
+            engine: .durable
+        ).session.id
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let socketId = UUID()
+        #expect(await killed.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
+        await killed.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-1"}"#)
+        await killed.server.receiveWebSocketText(
+            id: socketId,
+            text: #"{"type":"prompt","requestId":"p-1","message":"Say something"}"#
+        )
+        #expect(await stalledSignal.wait(timeoutSeconds: 15), "stub never reached mid-stream stall")
+        try await Task.sleep(for: .milliseconds(80))
+        await killed.server.stop()
+        await killed.runtime.simulateProcessKillForTesting()
+
+        // Turn off while the new host's prepare is held at its first `openWorkspace`.
+        let gate = RuntimeCallGate()
+        let host = try await Fixture(rootDir: killed.rootDir, baseURL: stub.baseURL, gate: gate)
+        let held = gate.hold("openWorkspace")
+        let prepare = Task { await host.server.prepareIfNeeded() }
+        #expect(await held.entered.wait())
+        let shutDown = Task { await host.transport.shutDown() }
+        let stopped = await Self.waitUntil(timeout: .seconds(5)) { await host.server.isStopped }
+        #expect(stopped, "the host did not stop while its prepare was held")
+        held.release.signal()
+        await shutDown.value
+        await prepare.value
+        let health = DeviceHostHTTPRequest(
+            method: "GET",
+            url: try #require(URL(string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/health")),
+            headers: [:],
+            body: nil
+        )
+        #expect(await host.server.handleHTTP(health).statusCode == 503)
+
+        #expect(!gate.calls.contains("open"), "a session opened after off: \(gate.calls)")
+        #expect(await host.runtime.openSessionIdsForTesting().isEmpty)
+        #expect(try await host.runtime.listSessions(workspaceId: nil).isEmpty)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(stub.requests.count == 1)
+
+        // The interrupted turn is still on disk for the next host.
+        let reopened = try await Fixture(rootDir: killed.rootDir, baseURL: stub.baseURL)
+        await reopened.server.prepareIfNeeded()
+        let finished = await Self.waitUntil(timeout: .seconds(20)) {
+            guard let transcript = try? await reopened.runtime.sessionTranscript(id: sessionId),
+                  transcript.summary.status == .ready else { return false }
+            return transcript.entries.contains { Self.text(of: $0).contains("Resumed once.") }
+        }
+        #expect(finished, "interrupted turn did not resume after the host stopped mid-prepare")
+        #expect(stub.requests.count == 2)
+        await reopened.closeRuntime()
+    }
+
     @Test("Delete aborts active turn, removes per-session SQLite store files, and session does not resurrect on reopen")
     func deleteRemovesStoreFilesAndDoesNotResurrectAfterReopen() async throws {
         let stalledSignal = RuntimeAsyncSignal()

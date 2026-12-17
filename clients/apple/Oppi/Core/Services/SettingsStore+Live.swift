@@ -85,6 +85,9 @@ extension SettingsStore {
             case SettingsCatalog.experimentLiveActivity.id:
                 // Server Settings redraws from the store; the cards and servers follow here.
                 coordinator?.liveActivityExperimentChanged()
+            case SettingsCatalog.experimentDeviceHostId:
+                // This iPhone's host starts and joins the server list, or stops and leaves it.
+                coordinator?.deviceHostExperimentChanged()
             case SettingsCatalog.sessionIconSize.id:
                 // Every session row asks the size again on this signal: the rows
                 // on screen redraw at the new size where they are, and a row

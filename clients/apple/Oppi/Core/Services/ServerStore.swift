@@ -43,9 +43,9 @@ final class ServerStore {
     #if DEBUG
     @ObservationIgnored private let inMemoryOnly: Bool
     #endif
-    /// Optional built-in local host (e.g. "This iPhone" on iOS). Present in `servers`
-    /// once loaded, never persisted to Keychain or the shared paired-server index,
-    /// and never removed by `remove(id:)`.
+    /// Optional built-in local host (e.g. "This iPhone" on iOS), set while its experiment
+    /// is on (`setBuiltInServer`). Present in `servers` once loaded, never persisted to
+    /// Keychain or the shared paired-server index, and never removed by `remove(id:)`.
     private(set) var builtInServer: PairedServer?
     /// Called after the servers' WireGuard bindings change: a server added or
     /// removed with one, or bound elsewhere. Its argument is the servers that
@@ -57,12 +57,10 @@ final class ServerStore {
         loadServers: @escaping () throws -> PairedServerKeychain.Read<PairedServer> = KeychainService.loadServers,
         saveServer: @escaping (PairedServer, _ replacingStoredDeviceCredential: Bool) throws -> Void = {
             try KeychainService.saveServer($0, replacingStoredDeviceCredential: $1)
-        },
-        builtInServer: PairedServer? = nil
+        }
     ) {
         self.loadServers = loadServers
         self.saveServer = saveServer
-        self.builtInServer = builtInServer
         #if DEBUG
         self.inMemoryOnly = false
         #endif
@@ -83,11 +81,10 @@ final class ServerStore {
     #if DEBUG
     /// Isolated in-memory store for DEBUG QA runs targeting a throwaway
     /// `OPPI_LOCAL_DATA_DIR`, so live Keychain and UserDefaults are never touched.
-    init(inMemoryOnlyForLocalQA: Bool, builtInServer: PairedServer? = nil) {
+    init(inMemoryOnlyForLocalQA: Bool) {
         self.inMemoryOnly = inMemoryOnlyForLocalQA
         self.loadServers = { PairedServerKeychain.Read(records: [], unreadableIds: []) }
         self.saveServer = { _, _ in }
-        self.builtInServer = builtInServer
     }
     #endif
 
@@ -114,6 +111,20 @@ final class ServerStore {
         } catch {
             loadState = .unavailable
             logger.error("Paired servers unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Shows the built-in host as `server`, or takes it out of `servers` with nil. Only
+    /// the list changes: nothing is persisted or deleted, so showing it again brings back
+    /// the same host.
+    func setBuiltInServer(_ server: PairedServer?) {
+        let previousId = builtInServer?.id
+        builtInServer = server
+        if let previousId, previousId != server?.id {
+            servers.removeAll { $0.id == previousId }
+        }
+        if let server, loadState == .loaded, !servers.contains(where: { $0.id == server.id }) {
+            servers.append(server)
         }
     }
 

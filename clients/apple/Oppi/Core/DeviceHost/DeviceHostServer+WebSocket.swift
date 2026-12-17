@@ -5,13 +5,15 @@ import Foundation
 extension DeviceHostServer {
     // MARK: - WebSocket Routing
 
-    /// Connect an in-process WebSocket. Returns false when the path is unknown/refused.
+    /// Connect an in-process WebSocket. Returns false when the path is unknown/refused or
+    /// the host is stopped.
     func connectWebSocket(
         id: UUID,
         url: URL,
         send: @escaping FrameSink
     ) async -> Bool {
         await prepareIfNeeded()
+        guard !isStopped else { return false }
         let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path
         let segments = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
 

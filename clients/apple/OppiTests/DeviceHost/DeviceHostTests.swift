@@ -63,6 +63,14 @@ struct DeviceHostTests {
             self.apiClient = apiClient
         }
 
+        /// This fixture's host as the app's provision for `server`, on while `isEnabled`.
+        func provision(
+            _ server: PairedServer,
+            isEnabled: @escaping @MainActor () -> Bool = { true }
+        ) -> DeviceHostProvision {
+            DeviceHostProvision(server: server, makeTransport: { [transport] in transport }, isEnabled: isEnabled)
+        }
+
         func cleanup(removeFiles: Bool = true) async {
             await server.stop()
             await runtime.close()
@@ -1036,10 +1044,10 @@ struct DeviceHostTests {
             let remoteServer = try #require(PairedServer(from: remoteCreds, sortOrder: 0))
             let store = ServerStore(
                 loadServers: { .init(records: [remoteServer], unreadableIds: []) },
-                saveServer: { _, _ in },
-                builtInServer: deviceServer
+                saveServer: { _, _ in }
             )
             store.load()
+            store.setBuiltInServer(deviceServer)
             #expect(store.builtInServer?.id == DeviceHostIdentity.serverId)
             #expect(store.servers.map(\.id) == [remoteServer.id, DeviceHostIdentity.serverId])
             #expect(store.pairedRemoteServers.map(\.id) == [remoteServer.id])
@@ -1054,7 +1062,7 @@ struct DeviceHostTests {
 
             let coordinator = ConnectionCoordinator(
                 serverStore: store,
-                deviceHostTransport: fixture.transport
+                deviceHost: fixture.provision(deviceServer)
             )
             let connection = await coordinator.ensureConnectionReady(for: deviceServer)
             #expect(connection.apiClient != nil)
@@ -1157,11 +1165,10 @@ struct DeviceHostTests {
             let deviceServer = DeviceHostIdentity.makePairedServer()
             let store = ServerStore(
                 loadServers: { .init(records: [], unreadableIds: []) },
-                saveServer: { _, _ in },
-                builtInServer: deviceServer
+                saveServer: { _, _ in }
             )
             store.load()
-            let coordinator = ConnectionCoordinator(serverStore: store, deviceHostTransport: fixture.transport)
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHost: fixture.provision(deviceServer))
             let connection = await coordinator.ensureConnectionReady(for: deviceServer)
             await connection.refreshWorkspaceAndSessionLists(force: true)
 
@@ -1238,11 +1245,10 @@ struct DeviceHostTests {
             let deviceServer = DeviceHostIdentity.makePairedServer()
             let store = ServerStore(
                 loadServers: { .init(records: [], unreadableIds: []) },
-                saveServer: { _, _ in },
-                builtInServer: deviceServer
+                saveServer: { _, _ in }
             )
             store.load()
-            let coordinator = ConnectionCoordinator(serverStore: store, deviceHostTransport: fixture.transport)
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHost: fixture.provision(deviceServer))
             let connection = await coordinator.ensureConnectionReady(for: deviceServer)
             await connection.refreshWorkspaceAndSessionLists(force: true)
 
@@ -1479,6 +1485,157 @@ struct DeviceHostTests {
         }
     }
 
+    // MARK: - This iPhone Experiment
+
+    /// The experiment switch and the hosts it builds, in order.
+    @MainActor
+    private final class DeviceHostSwitch {
+        var isOn: Bool
+        private var transports: [DeviceHostTransport]
+        private(set) var builds = 0
+
+        init(isOn: Bool, transports: [DeviceHostTransport]) {
+            self.isOn = isOn
+            self.transports = transports
+        }
+
+        func provision(_ server: PairedServer) -> DeviceHostProvision {
+            DeviceHostProvision(
+                server: server,
+                makeTransport: { [self] in
+                    builds += 1
+                    return transports.removeFirst()
+                },
+                isEnabled: { [self] in isOn }
+            )
+        }
+    }
+
+    private static func remoteServer() throws -> PairedServer {
+        try #require(PairedServer(from: ServerCredentials(
+            host: "studio.local",
+            port: 7749,
+            token: "tok",
+            name: "Studio Mac",
+            scheme: .http,
+            serverFingerprint: "sha256:remote-experiment"
+        )))
+    }
+
+    @Test("This iPhone is off by default: no host is built and no row is listed; on, it is listed and served as before")
+    func deviceHostExperimentGatesHostAndRow() async throws {
+        #expect(SettingsCatalog.experimentDeviceHost(deviceName: "This iPhone").default == false)
+        let fixture = try Fixture()
+        do {
+            let builtIn = DeviceHostIdentity.makePairedServer()
+            let remote = try Self.remoteServer()
+
+            let offStore = ServerStore(loadServers: { .init(records: [remote], unreadableIds: []) }, saveServer: { _, _ in })
+            offStore.load()
+            let off = DeviceHostSwitch(isOn: false, transports: [fixture.transport])
+            let offCoordinator = ConnectionCoordinator(serverStore: offStore, deviceHost: off.provision(builtIn))
+            #expect(off.builds == 0)
+            #expect(offCoordinator.deviceHostTransport == nil)
+            #expect(offStore.builtInServer == nil)
+            #expect(offStore.servers.map(\.id) == [remote.id])
+            #expect(!offCoordinator.restoreActiveServer(builtIn.id))
+            #expect(await offCoordinator.ensureConnectionReady(for: builtIn).apiClient == nil)
+            #expect(offCoordinator.connections[builtIn.id] == nil)
+            // Nothing asked the host for anything: it never prepared its workspaces.
+            #expect(!FileManager.default.fileExists(atPath: fixture.storage.workspacesRegistryURL.path))
+
+            let onStore = ServerStore(loadServers: { .init(records: [remote], unreadableIds: []) }, saveServer: { _, _ in })
+            onStore.load()
+            let on = DeviceHostSwitch(isOn: true, transports: [fixture.transport])
+            let onCoordinator = ConnectionCoordinator(serverStore: onStore, deviceHost: on.provision(builtIn))
+            #expect(on.builds == 1)
+            #expect(onCoordinator.deviceHostTransport === fixture.transport)
+            #expect(onStore.servers.map(\.id) == [remote.id, builtIn.id])
+            #expect(onStore.pairedRemoteServers.map(\.id) == [remote.id])
+            let connection = await onCoordinator.ensureConnectionReady(for: builtIn)
+            #expect(connection.transportKind == .inProcess)
+            #expect(try await #require(connection.apiClient).listWorkspaces().map(\.id) == [DeviceHostIdentity.defaultWorkspaceId])
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("Turning This iPhone off stops its host and hides it without deleting anything; on again shows it all")
+    func deviceHostExperimentFlipKeepsData() async throws {
+        let first = try Fixture()
+        let second = try Fixture(rootDir: first.rootDir)
+        do {
+            let builtIn = DeviceHostIdentity.makePairedServer()
+            let remote = try Self.remoteServer()
+            let store = ServerStore(loadServers: { .init(records: [remote], unreadableIds: []) }, saveServer: { _, _ in })
+            store.load()
+            let experiment = DeviceHostSwitch(isOn: true, transports: [first.transport, second.transport])
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHost: experiment.provision(builtIn))
+            // The paired server the window moves to is unreachable here: fail fast.
+            coordinator._serverInfoBootstrapForTesting = { api, deadline in
+                guard DeviceHostIdentity.isDeviceHost(await api.baseURL) else { throw URLError(.cannotConnectToHost) }
+                return try await api.serverInfo(bootstrapDeadline: deadline)
+            }
+            var hidden = 0
+            coordinator.onDeviceHostHidden = { hidden += 1 }
+
+            #expect(coordinator.restoreActiveServer(builtIn.id))
+            let connection = await coordinator.ensureConnectionReady(for: builtIn)
+            let api = try #require(connection.apiClient)
+            try await api.setProviderAPIKey(providerId: "anthropic", key: "sk-ant-kept-0000")
+            let createURL = try #require(URL(string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces"))
+            let created = await first.server.handleHTTP(DeviceHostHTTPRequest(
+                method: "POST",
+                url: createURL,
+                headers: ["Content-Type": "application/json"],
+                body: Data(#"{"name":"Kept"}"#.utf8)
+            ))
+            #expect(created.statusCode == 201)
+            let folder = try #require(await first.server.workspaceFolderURL())
+            let note = folder.appendingPathComponent("note.md")
+            try Data("kept".utf8).write(to: note)
+
+            // Off: the row and connection go, the window moves to the paired server, and the
+            // stopped host answers nothing, while every file it stored stays.
+            experiment.isOn = false
+            await coordinator.deviceHostExperimentChanged().value
+            #expect(coordinator.deviceHostTransport == nil)
+            #expect(store.builtInServer == nil)
+            #expect(store.servers.map(\.id) == [remote.id])
+            #expect(coordinator.connections[builtIn.id] == nil)
+            #expect(coordinator.activeServerId == remote.id)
+            #expect(hidden == 1)
+            await #expect(throws: (any Error).self) { try await api.listWorkspaces() }
+            // A chat still holding the closed connection opens sockets only in process, and
+            // the stopped host refuses them: nothing falls back to the network.
+            #expect(connection.transportKind == .inProcess)
+            #expect(connection.deviceHostWebSocketFactory != nil)
+            let streamURL = try #require(URL(string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/app/events/stream"))
+            #expect(!(await first.server.connectWebSocket(id: UUID(), url: streamURL) { _ in }))
+            #expect(FileManager.default.fileExists(atPath: note.path))
+            #expect(FileManager.default.fileExists(atPath: first.storage.workspacesRegistryURL.path))
+
+            // On again: a new host over the same storage shows the workspace, file and key.
+            experiment.isOn = true
+            await coordinator.deviceHostExperimentChanged().value
+            #expect(experiment.builds == 2)
+            #expect(coordinator.deviceHostTransport === second.transport)
+            #expect(store.servers.map(\.id) == [remote.id, builtIn.id])
+            let reopened = try #require(await coordinator.ensureConnectionReady(for: builtIn).apiClient)
+            #expect(try await reopened.listWorkspaces().map(\.name).contains("Kept"))
+            #expect(try await reopened.listProviderAuthStatus().first { $0.id == "anthropic" }?.authenticated == true)
+            #expect(FileManager.default.fileExists(atPath: note.path))
+            await second.cleanup()
+            await first.cleanup()
+        } catch {
+            await second.cleanup()
+            await first.cleanup()
+            throw error
+        }
+    }
+
     @Test("Built-in host is skipped by removeServer fallback and inactive remote server preparation")
     func builtInHostSkippedByRemoveServerFallbackAndInactivePreparation() async throws {
         let fixture = try Fixture()
@@ -1495,11 +1652,10 @@ struct DeviceHostTests {
             let remote = try #require(PairedServer(from: remoteCreds))
             let store = ServerStore(
                 loadServers: { .init(records: [remote], unreadableIds: []) },
-                saveServer: { _, _ in },
-                builtInServer: builtIn
+                saveServer: { _, _ in }
             )
             store.load()
-            let coordinator = ConnectionCoordinator(serverStore: store, deviceHostTransport: fixture.transport)
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHost: fixture.provision(builtIn))
             let navigation = SceneNavigation()
             #expect(navigation.chooseServer(remote.id, coordinator: coordinator))
 
@@ -1684,11 +1840,10 @@ struct DeviceHostTests {
             let builtIn = DeviceHostIdentity.makePairedServer()
             let store = ServerStore(
                 loadServers: { .init(records: [], unreadableIds: []) },
-                saveServer: { _, _ in },
-                builtInServer: builtIn
+                saveServer: { _, _ in }
             )
             store.load()
-            let coordinator = ConnectionCoordinator(serverStore: store, deviceHostTransport: fixture.transport)
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHost: fixture.provision(builtIn))
             let model = WorkspaceCreateModel(server: builtIn, coordinator: coordinator)
             model.start()
             defer { model.stop() }

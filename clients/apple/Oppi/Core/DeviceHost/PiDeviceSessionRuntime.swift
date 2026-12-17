@@ -24,7 +24,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         var baseURL: String?
         var partialIntervalMs: Int?
         /// Tests only: awaited before a session runtime's `open`, `configure` and `close` calls so a
-        /// test can hold a session mid-open, mid-configure or mid-close and race other calls against it.
+        /// test can hold a session mid-open, mid-configure or mid-close and race other calls against it;
+        /// also before `openWorkspace` (with the workspace id), to hold the host's prepare there.
         var beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)?
 
         init(
@@ -154,6 +155,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     // MARK: - DeviceSessionRuntime
 
     func openWorkspace(_ config: DeviceRuntimeWorkspaceConfig) async throws {
+        await configuration.beforeRuntimeCallForTesting?(config.workspaceId, "openWorkspace")
         if workspaces[config.workspaceId] != nil { return }
 
         let fileManager = FileManager.default

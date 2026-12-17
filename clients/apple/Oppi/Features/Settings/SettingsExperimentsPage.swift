@@ -18,10 +18,14 @@ import UIKit
 /// Live Voice shows only while a server could take a call: hidden once every server
 /// whose capabilities loaded lacks `capabilities.liveVoice`, shown before any has
 /// loaded. Hiding it keeps the stored choice for a server that offers it later.
+///
+/// This iPhone (This iPad on iPad; `SettingsCatalog.experimentDeviceHost`) runs Pi in
+/// the app with no server. The coordinator starts or stops its host as the switch
+/// flips; the Mac, which has no in-process host, leaves the row out.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
-    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity }
+    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, deviceHost }
     enum Item: Hashable, Sendable {
-        case liveVoice, calendarEvents, liveActivity
+        case liveVoice, calendarEvents, liveActivity, deviceHost
         /// Which calendars Schedules shows; with access only.
         case calendars
         /// Access was refused: opens Oppi's page in the system Settings.
@@ -99,6 +103,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
+            PlatformCapabilities.onDeviceHost,
         ].count { $0 }
     }
 
@@ -119,7 +124,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
                 footer: calendarFooter,
                 items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
             ),
-        ] + liveActivitySection
+        ] + liveActivitySection + deviceHostSection
     }
 
     /// Left out once every loaded server lacks Live Voice (`serverOffersLiveVoice`).
@@ -143,6 +148,24 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         )]
     }
 
+    /// The Mac has no in-process host (`PlatformCapabilities.deviceHostAvailable`).
+    private var deviceHostSection: [ListSection<Section, Item>] {
+        guard PlatformCapabilities.deviceHostAvailable else { return [] }
+        let deviceHost = Self.deviceHost
+        return [ListSection(
+            .deviceHost,
+            footer: deviceHost.copy.footer,
+            items: settingRows(deviceHost, .deviceHost) { .failure($0) }
+        )]
+    }
+
+    /// Titled with this device's name: This iPhone, or This iPad.
+    private static var deviceHost: SettingDeclaration<Bool> {
+        SettingsCatalog.experimentDeviceHost(
+            deviceName: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
+        )
+    }
+
     /// Calendars with access; the way back to access when it was refused.
     private var calendarRows: [Item] {
         guard let settings, DeviceCalendar.isEnabled(settings) else { return [] }
@@ -164,6 +187,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         case .liveVoice: AnyHashable(isOn(AppPreferences.Experiments.liveVoiceKey))
         case .calendarEvents: settingInputs(SettingsCatalog.experimentCalendarEvents)
         case .liveActivity: settingInputs(SettingsCatalog.experimentLiveActivity)
+        case .deviceHost: settingInputs(Self.deviceHost)
         case .calendars: AnyHashable([
             settingInputs(SettingsCatalog.calendarEventsHiddenCalendars), AnyHashable(deviceCalendar.calendars().map(\.id)),
         ])
@@ -211,7 +235,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
-        case .liveVoice, .calendarEvents, .liveActivity:
+        case .liveVoice, .calendarEvents, .liveActivity, .deviceHost:
             super.dequeue(item, at: indexPath)
         case .calendars: collectionView.dequeueConfiguredReusableCell(using: calendarsRow, for: indexPath, item: item)
         case .calendarAccess: collectionView.dequeueConfiguredReusableCell(using: calendarAccessRow, for: indexPath, item: item)
@@ -235,6 +259,8 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             settingToggleRow(cell, SettingsCatalog.experimentCalendarEvents)
         case .liveActivity:
             settingToggleRow(cell, SettingsCatalog.experimentLiveActivity)
+        case .deviceHost:
+            settingToggleRow(cell, Self.deviceHost)
         case .liveVoice:
             toggleRow(cell, title: String(localized: "Live Voice"), isOn: isOn(AppPreferences.Experiments.liveVoiceKey), identifier: "settings.experiments.liveVoice") { [weak self] in
                 self?.set(AppPreferences.Experiments.liveVoiceKey, $0)

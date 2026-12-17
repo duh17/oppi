@@ -100,7 +100,7 @@ An Incognito session is left out of server search, and the app asks the server t
 
 ## This iPhone
 
-**This iPhone** (**This iPad** on iPad) runs Pi inside the app with no server paired. The app runs Pi in Apple's JavaScriptCore from code built into the app and downloads no code to run. The agent's tools read, write, edit, list, and search files only inside the session's workspace folder. They have no shell and cannot reach files outside that folder.
+**This iPhone** (**This iPad** on iPad) runs Pi inside the app with no server paired. It is an experiment, off until you turn on **Settings → Experiments → This iPhone**; while it is off, nothing of it runs and it is hidden, and the sessions, workspaces, and keys it already stored stay on the device. The app runs Pi in Apple's JavaScriptCore from code built into the app and downloads no code to run. The agent's tools read, write, edit, list, and search files only inside the session's workspace folder. They have no shell and cannot reach files outside that folder.
 
 - **On the device:** each session's history is a database in the app's Application Support folder, and deleting the session deletes it. Workspace folders are in the app's Documents folder, which the Files app shows under **On My iPhone › Oppi**.
 - **Provider keys:** the Anthropic or OpenRouter API key you enter is stored in this device's Keychain (`AfterFirstUnlockThisDeviceOnly`), is not synced, and is read for each request. Oppi's developer never receives it.

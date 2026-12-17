@@ -354,6 +354,27 @@ final class DeviceHostWebSocketBridge {
     }
 }
 
+/// What the app needs to offer "This iPhone": its server-list record, how to build its
+/// host, and whether it runs now (`PlatformCapabilities.onDeviceHost`).
+/// `ConnectionCoordinator` builds the host and lists it only while that is true.
+@MainActor
+struct DeviceHostProvision {
+    let server: PairedServer
+    let makeTransport: @MainActor () -> DeviceHostTransport
+    let isEnabled: @MainActor () -> Bool
+
+    /// iOS and iPadOS: the app's own host behind the device's experiment switch. Nil on
+    /// the Mac, which has no in-process host.
+    static func appDefault() -> Self? {
+        guard PlatformCapabilities.deviceHostAvailable else { return nil }
+        return Self(
+            server: DeviceHostIdentity.pairedServer(),
+            makeTransport: { DeviceHostTransport.makeAppDefault() },
+            isEnabled: { PlatformCapabilities.onDeviceHost }
+        )
+    }
+}
+
 /// Owns an in-process `DeviceHostServer` and provides the narrow `APIClient` +
 /// `PersistentWebSocketTransport` factories that `ConnectionCoordinator` and `ServerConnection`
 /// plug in for `"This iPhone"`.
@@ -369,6 +390,17 @@ final class DeviceHostTransport {
 
     deinit {
         DeviceHostURLProtocolRegistry.shared.unregister(key: registryKey)
+    }
+
+    /// The experiment turned off: in-process requests stop reaching the host, its sockets
+    /// and side calls end, a prepare in flight finishes without opening or resuming more,
+    /// and only then the runtime closes each open session's store. Closing stops a running
+    /// turn in memory; what is on disk stays, and the turn resumes when a new host
+    /// prepares, as after a kill. The stopped host refuses every later request and socket.
+    func shutDown() async {
+        DeviceHostURLProtocolRegistry.shared.unregister(key: registryKey)
+        await server.stop()
+        await server.runtime.close()
     }
 
     func makeAPIClient(

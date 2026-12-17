@@ -303,6 +303,7 @@ enum AppPreferenceStore {
     enum Experiments {
         static let calendarEventsKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents"
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
+        static let deviceHostKey = "\(AppIdentifiers.subsystem).experiments.deviceHost"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
         static let calendarEventsHiddenKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents.hidden"
@@ -317,6 +318,11 @@ enum AppPreferenceStore {
         static var liveActivityEnabled: Bool { liveActivityEnabled(in: .standard) }
 
         static func liveActivityEnabled(in defaults: UserDefaults) -> Bool { flag(liveActivityKey, in: defaults) }
+
+        /// This iPhone: Pi running inside the app with no server (the in-process device
+        /// host). While off, it is hidden and never built; its sessions, workspaces and
+        /// keys stay on the device for when it is turned on again.
+        static var deviceHostEnabled: Bool { flag(deviceHostKey) }
 
         /// Nothing stored means the default; anything stored reads as a bool, so a
         /// launch argument's `-key YES` (a test's switch) counts too.

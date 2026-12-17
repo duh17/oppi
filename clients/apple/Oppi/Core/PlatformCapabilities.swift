@@ -37,10 +37,16 @@ enum PlatformCapabilities {
     /// On-device Cohere dictation and its model downloads are iOS/iPadOS only in v1.
     static let cohereDictation = !isMacCatalyst
 
-    /// In-process on-device Oppi host ("This iPhone" / "This iPad"): iOS and iPadOS only;
-    /// Mac Catalyst runs a full local server via `BundledServerAgent` instead of the in-process host.
+    /// Whether this build can run the in-process on-device Oppi host ("This iPhone" /
+    /// "This iPad"): iOS and iPadOS only; Mac Catalyst runs a full local server via
+    /// `BundledServerAgent` instead. Settings › Experiments offers its switch here.
+    static let deviceHostAvailable = !isMacCatalyst
+
+    /// The in-process host runs: the build can (`deviceHostAvailable`) and its experiment
+    /// is on (`SettingsCatalog.experimentDeviceHost`, off by default). The one gate: the
+    /// host and its server-list row exist only while this is true.
     static var onDeviceHost: Bool {
-        !isMacCatalyst
+        deviceHostAvailable && AppPreferenceStore.Experiments.deviceHostEnabled
     }
 
     /// Where a link the person consented to open in an Ask card goes. iOS shows

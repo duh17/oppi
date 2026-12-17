@@ -68,7 +68,7 @@
     ]
   },
   "appStoreReviewDetail": {
-    "$comment": "Notes written for build 63. These statements need build 63 (and the review server running a matching oppi-server); check each against what lands: (1) the code pairs up to 3 devices; (2) Oppi says it is connecting while the server wakes; (3) Remove Server asks to confirm; (4) Oppi hides Terminal, Rex, Sandbox, Model Providers sign-in, voice and local models, or says why, when the server does not provide them; (5) This iPhone (Use This iPhone on first launch, Anthropic and OpenRouter, the consent sheet) and the sandboxed HTML page viewer with bundled three.js need a build that includes 9ad3b216b. Fills: review code, code expiry date.",
+    "$comment": "Notes written for build 63. These statements need build 63 (and the review server running a matching oppi-server); check each against what lands: (1) the code pairs up to 3 devices; (2) Oppi says it is connecting while the server wakes; (3) Remove Server asks to confirm; (4) Oppi hides Terminal, Rex, Sandbox, Model Providers sign-in, voice and local models, or says why, when the server does not provide them; (5) This iPhone (off by default behind Settings > Experiments > This iPhone; once on, Use This iPhone on first launch, Anthropic and OpenRouter, the consent sheet) and the sandboxed HTML page viewer with bundled three.js need a build that includes 9ad3b216b. Fills: review code, code expiry date.",
     "demoAccountRequired": false,
     "notes": [
       "Oppi is a native app for Pi, the open-source MIT coding agent (pi.dev), on the user's own Mac or Linux server or, with no server, in the app (This iPhone). No account; no desktop mirroring.",
@@ -97,7 +97,7 @@
       "",
       "NOTES",
       "- Paired server: agent commands, tools, and extensions run there; extension panels are native views from server data.",
-      "- This iPhone (first launch: Use This iPhone): Pi runs in JavaScriptCore from code in the app; no code is downloaded. Tools only read, write, edit, list and search files in the workspace folder in the app container; no shell. Text goes only to the provider the user picks (Anthropic or OpenRouter), with their own key (Keychain), after they allow it.",
+      "- This iPhone (Settings > Experiments > This iPhone, off by default): Pi runs in JavaScriptCore from code in the app; no code is downloaded. Tools only read, write, edit, list and search files in the workspace folder in the app container; no shell. Text goes only to the provider the user picks (Anthropic or OpenRouter), with their own key (Keychain), after they allow it.",
       "- Agent-written HTML pages open in a sandboxed WKWebView: no network, app privileges, or persistent storage; it reads only its own folder (custom scheme); outside links ask first. Scripts can use only libraries in the app bundle (three.js). Charts use bundled Vega offline. Cohere Nano weights (Apache 2.0) download only on request.",
       "- No public content, other users, or catalog. Model providers apply their own filtering.",
       "- Third-party AI: Oppi names each model or voice provider and asks before first use (here: OpenRouter). Withdraw in Settings > Privacy & Security.",

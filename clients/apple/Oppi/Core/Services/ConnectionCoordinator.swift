@@ -256,8 +256,16 @@ final class ConnectionCoordinator {
     #endif
 
     private let lanDiscovery: LANDiscovery
-    /// In-process device host transport for `"This iPhone"` (iOS only).
-    @ObservationIgnored let deviceHostTransport: DeviceHostTransport?
+    /// What `"This iPhone"` needs (iOS and iPadOS only); nil where there is none.
+    @ObservationIgnored private let deviceHost: DeviceHostProvision?
+    /// The in-process host, built only while its experiment is on; nil while off.
+    @ObservationIgnored private(set) var deviceHostTransport: DeviceHostTransport?
+    /// The last experiment flip still being applied; the next one waits for it, so a host
+    /// never starts on the stores an earlier one is still closing.
+    @ObservationIgnored private var deviceHostChange: Task<Void, Never>?
+    /// Runs after This iPhone left the server list while the app was running, so the
+    /// app can move its window off it (`OppiApp`).
+    @ObservationIgnored var onDeviceHostHidden: (@MainActor () -> Void)?
     private let deviceCredentialRefreshSaver: DeviceCredentialRefreshSaver
     /// Waits between automatic retries of a first setup that failed retryably.
     /// Tests replace it to run the backoff on their own clock.
@@ -296,7 +304,7 @@ final class ConnectionCoordinator {
         fileBrowserCache: FileBrowserCache = .shared,
         seenStorage: SessionSeenLedgerStorage? = nil,
         setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) },
-        deviceHostTransport: DeviceHostTransport? = nil
+        deviceHost: DeviceHostProvision? = nil
     ) {
         self.serverStore = serverStore
         self.wireGuardProfiles = wireGuardProfiles
@@ -306,7 +314,7 @@ final class ConnectionCoordinator {
         self.seenStorage = seenStorage
         self.lanDiscovery = lanDiscovery
         self.setUploadClient = setUploadClient
-        self.deviceHostTransport = deviceHostTransport
+        self.deviceHost = deviceHost
         deviceCredentialRefreshSaver = DeviceCredentialRefreshSaver(
             save: { [serverStore] serverId, expectedDeviceId, result in
                 try serverStore.persistDeviceCredentialRefresh(
@@ -330,6 +338,9 @@ final class ConnectionCoordinator {
         }
         serverStore.onWireGuardBindingsChange = { [weak self] reboundServerIds in
             self?.trackWireGuardChange { await self?.handleWireGuardBindingsChange(reboundServerIds: reboundServerIds) }
+        }
+        if let deviceHost, deviceHost.isEnabled() {
+            showDeviceHost(deviceHost)
         }
     }
 
@@ -1209,6 +1220,52 @@ final class ConnectionCoordinator {
         }
     }
 
+    // MARK: - This iPhone Experiment
+
+    /// The This iPhone experiment changed: on builds the host and lists it; off stops
+    /// the host and takes it out of the list, keeping everything it stored. Flips apply
+    /// in order; the returned task ends when this one has.
+    @discardableResult
+    func deviceHostExperimentChanged() -> Task<Void, Never> {
+        let previous = deviceHostChange
+        let change = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, let deviceHost = self.deviceHost else { return }
+            if deviceHost.isEnabled() {
+                self.showDeviceHost(deviceHost)
+            } else {
+                await self.hideDeviceHost()
+            }
+        }
+        deviceHostChange = change
+        return change
+    }
+
+    private func showDeviceHost(_ deviceHost: DeviceHostProvision) {
+        guard deviceHostTransport == nil else { return }
+        deviceHostTransport = deviceHost.makeTransport()
+        serverStore.setBuiltInServer(deviceHost.server)
+    }
+
+    /// Closes the host's connection as removing a server does, but deletes nothing: its
+    /// caches, sessions, workspaces, keys and settings stay for when it shows again. A
+    /// chat of it still open elsewhere stays on screen, disconnected.
+    private func hideDeviceHost() async {
+        guard let transport = deviceHostTransport, let id = serverStore.builtInServer?.id else { return }
+        deviceHostTransport = nil
+        selectionRevision += 1
+        serverStore.setBuiltInServer(nil)
+        serverSettings[id] = nil
+        serverLifetimes[id] = UUID()
+        // A chat still holding the closed connection keeps its in-process factory; the
+        // stopped host refuses its sockets and requests at once.
+        _ = await closeConnection(id)
+        LiveActivityManager.shared.serverStopped(id)
+        await transport.shutDown()
+        await leaveRemovedActiveServer(id)
+        onDeviceHostHidden?()
+    }
+
     // MARK: - Server Lifecycle
 
     @discardableResult
@@ -1306,26 +1363,7 @@ final class ConnectionCoordinator {
         serverSettings[id] = nil
         let removedLifetime = UUID()
         serverLifetimes[id] = removedLifetime
-        connectionPreparationTasks.removeValue(forKey: id)?.task.cancel()
-        preparingServerIds.remove(id)
-        retryPreparationAfterBoundaryServerIds.remove(id)
-        endInitialSetupRetry(id)
-        connections[id]?.route.endRebuildRetryForRemoval()
-        // Remove identity before suspension so a re-pair cannot observe or reuse it.
-        let removedConnection = connections.removeValue(forKey: id)
-        removedConnection?.onAPIClientChanged = nil
-        if id == activeServerId {
-            setUploadClient(nil)
-        }
-        // The call holds the microphone on its own socket; with the server gone there is no
-        // chat left to end it from.
-        await liveVoiceCalls?.endCall(serverId: id)
-        if let conn = removedConnection {
-            conn.cancelListRefreshWork()
-            conn.disconnectSession()
-            conn.disconnectStream()
-            conn.disconnectAppEventStream()
-        }
+        let removedConnection = await closeConnection(id)
 
         logger.warning("Removed server \(id.prefix(16), privacy: .public)")
 
@@ -1351,14 +1389,44 @@ final class ConnectionCoordinator {
         await PushRegistration.shared.disable(serverId: id, api: nil, relay: removedConnection?.pushRelay)
         PushDiscovery.forget(serverId: id)
         await purgeLocalData(for: id, connection: removedConnection)
+        await leaveRemovedActiveServer(id)
+    }
 
-        // If we removed the active server, switch to the first remaining paired remote server.
+    /// Ends a server's connection work and takes its connection out of the pool:
+    /// preparation, retries, its Live Voice call, and its streams. Returns the closed
+    /// connection.
+    private func closeConnection(_ id: String) async -> ServerConnection? {
+        connectionPreparationTasks.removeValue(forKey: id)?.task.cancel()
+        preparingServerIds.remove(id)
+        retryPreparationAfterBoundaryServerIds.remove(id)
+        endInitialSetupRetry(id)
+        connections[id]?.route.endRebuildRetryForRemoval()
+        // Remove identity before suspension so a re-pair cannot observe or reuse it.
+        let removedConnection = connections.removeValue(forKey: id)
+        removedConnection?.onAPIClientChanged = nil
         if id == activeServerId {
-            activeServerId = nil
-            if let firstServer = serverStore.pairedRemoteServers.first {
-                _ = restoreActiveServer(firstServer.id)
-                await prepareSelectedServerShell(for: firstServer)
-            }
+            setUploadClient(nil)
+        }
+        // The call holds the microphone on its own socket; with the server gone there is no
+        // chat left to end it from.
+        await liveVoiceCalls?.endCall(serverId: id)
+        if let conn = removedConnection {
+            conn.cancelListRefreshWork()
+            conn.disconnectSession()
+            conn.disconnectStream()
+            conn.disconnectAppEventStream()
+        }
+        return removedConnection
+    }
+
+    /// A server that left the list was the active one: switch to the first remaining
+    /// paired remote server, or to none.
+    private func leaveRemovedActiveServer(_ id: String) async {
+        guard id == activeServerId else { return }
+        activeServerId = nil
+        if let firstServer = serverStore.pairedRemoteServers.first {
+            _ = restoreActiveServer(firstServer.id)
+            await prepareSelectedServerShell(for: firstServer)
         }
     }
 
@@ -1601,11 +1669,6 @@ final class ConnectionCoordinator {
 
     // MARK: - Cross-Server Queries
 
-    struct SessionLookupResult {
-        let serverId: String
-        let connection: ServerConnection
-    }
-
     // periphery:ignore - used by ConnectionCoordinatorTests via @testable import
     /// All sessions across all servers, ordered by last activity.
     var allSessions: [Session] {
@@ -1635,90 +1698,9 @@ final class ConnectionCoordinator {
         wireGuardTunnels.stopAll()
     }
 
-    /// Find a session by ID across all servers.
-    func findSession(id: String) -> SessionLookupResult? {
-        for (serverId, conn) in connections where conn.sessionStore.session(id: id) != nil {
-            return SessionLookupResult(serverId: serverId, connection: conn)
-        }
-        return nil
-    }
-
-    /// Test seam: replace generic `GET /sessions/:id` during deep-link resolve.
+    /// Test seam: replace generic `GET /sessions/:id` during deep-link resolve
+    /// (`ConnectionCoordinator+SessionLookup.swift`).
     var _getSessionRecordForTesting: ((_ serverId: String, _ sessionId: String) async throws -> Session)?
-
-    /// Resolve a deep-linked session from cache, then from hinted-server HTTP.
-    /// Servers to try for `GET /sessions/:id` when the row is not cached.
-    /// Active server first, then any server that already has this ask in memory.
-    /// Do not probe the rest of the pairing list on the tap path.
-    func findOrFetchSession(id: String) async -> SessionLookupResult? {
-        if case .found(let result) = await lookupSession(id: id) { return result }
-        return nil
-    }
-
-    /// How `lookupSession` ended.
-    enum SessionLookup {
-        case found(SessionLookupResult)
-        /// Every server asked answered, and none has the session.
-        case notFound
-        /// A server could not be asked, or failed, so the session may still exist.
-        case unreachable
-    }
-
-    /// `findOrFetchSession` that tells a session no server has from a server that did not answer.
-    func lookupSession(id: String) async -> SessionLookup {
-        if let found = findSession(id: id) {
-            return .found(found)
-        }
-
-        let hintedServerIds = SessionDeepLinkSessionResolution.fetchServerIds(
-            activeServerId: activeServerId,
-            serverIdsWithPendingAsk: connections.compactMap { serverId, connection in
-                connection.askRequestStore.hasPending(for: id) ? serverId : nil
-            }
-        )
-
-        var couldNotAsk = false
-        for serverId in hintedServerIds where connections[serverId] != nil {
-            switch await fetchSession(id: id, on: serverId) {
-            case .found(let result): return .found(result)
-            case .notFound: continue
-            case .unreachable: couldNotAsk = true
-            }
-        }
-
-        return couldNotAsk ? .unreachable : .notFound
-    }
-
-    /// `lookupSession` on one named server only, for a pane entry, which
-    /// names the server its session lives on: another server's answer says
-    /// nothing about it.
-    func lookupSession(id: String, on serverId: String) async -> SessionLookup {
-        if let connection = connections[serverId], connection.sessionStore.session(id: id) != nil {
-            return .found(SessionLookupResult(serverId: serverId, connection: connection))
-        }
-        return await fetchSession(id: id, on: serverId)
-    }
-
-    /// `GET /sessions/:id` on one server; a found record lands in its store.
-    private func fetchSession(id: String, on serverId: String) async -> SessionLookup {
-        guard let connection = connections[serverId] else { return .unreachable }
-        do {
-            let session: Session
-            if let fetchHook = _getSessionRecordForTesting {
-                session = try await fetchHook(serverId, id)
-            } else if let api = await apiClientReady(for: serverId) {
-                session = try await api.getSessionRecord(sessionId: id)
-            } else {
-                return .unreachable
-            }
-            connection.sessionStore.upsert(session)
-            return .found(SessionLookupResult(serverId: serverId, connection: connection))
-        } catch {
-            if case APIError.server(let status, _) = error, status == 404 { return .notFound }
-            if case APIError.codedServer(let status, _, _) = error, status == 404 { return .notFound }
-            return .unreachable
-        }
-    }
 
     /// Get the connection for a specific server.
     func connection(for serverId: String) -> ServerConnection? {
@@ -1738,23 +1720,4 @@ final class ConnectionCoordinator {
         activeServerId = serverId
     }
     #endif
-}
-
-/// Servers to try for an `oppi://session/<id>` URL that names no server.
-/// Active server first, then any server that already has this ask in memory.
-/// Do not probe the rest of the pairing list on the tap path.
-enum SessionDeepLinkSessionResolution {
-    static func fetchServerIds(
-        activeServerId: String?,
-        serverIdsWithPendingAsk: [String]
-    ) -> [String] {
-        var ids: [String] = []
-        if let activeServerId, !activeServerId.isEmpty {
-            ids.append(activeServerId)
-        }
-        for serverId in serverIdsWithPendingAsk where !ids.contains(serverId) {
-            ids.append(serverId)
-        }
-        return ids
-    }
 }

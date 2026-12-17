@@ -137,6 +137,8 @@ actor DeviceHostServer {
     var appEventSockets: [UUID: AppEventSocket] = [:]
     private var eventPumpTask: Task<Void, Never>?
     private var prepareTask: Task<Void, Error>?
+    /// Set once by `stop()`: the host never prepares, opens or resumes anything again.
+    private(set) var isStopped = false
 
     init(
         displayName: String = "This iPhone",
@@ -202,6 +204,7 @@ actor DeviceHostServer {
     /// Ensure persisted + default workspaces exist, start pumping runtime events, and resume any
     /// interrupted turns. Clears `prepareTask` on failure so subsequent calls can retry.
     func prepareIfNeeded() async {
+        guard !isStopped else { return }
         if let existing = prepareTask {
             do {
                 try await existing.value
@@ -223,7 +226,10 @@ actor DeviceHostServer {
         }
     }
 
+    /// Checks `isStopped` after every `await`: a host stopped meanwhile opens and resumes
+    /// nothing more, so a closed runtime is never refilled.
     private func prepare() async throws {
+        guard !isStopped else { return }
         // Start pumping runtime events before opening/resuming so revived events are never dropped.
         if eventPumpTask == nil {
             let stream = runtime.events()
@@ -268,6 +274,7 @@ actor DeviceHostServer {
                 sessionsDirectoryURL: sessionsDir,
                 systemPrompt: item.systemPrompt
             ))
+            guard !isStopped else { return }
             let workspace = Self.makeWorkspaceModel(from: item, folderURL: folderURL)
             loadedWorkspaces[item.id] = LocalWorkspace(
                 workspace: workspace,
@@ -288,6 +295,7 @@ actor DeviceHostServer {
         // Seed mapper for every loaded session BEFORE resuming interrupted turns so resumed
         // completion frames always see `wasRunning == true`.
         let existingSessions = try await runtime.listSessions(workspaceId: nil)
+        guard !isStopped else { return }
         for summary in existingSessions {
             mapper.seedSession(
                 sessionId: summary.id,
@@ -297,16 +305,22 @@ actor DeviceHostServer {
         }
 
         for workspaceId in loadedOrder {
+            guard !isStopped else { return }
             try await runtime.resumeInterruptedSessions(workspaceId: workspaceId)
         }
     }
 
-    func stop() {
+    /// Stops the host for good: sockets and side calls end, and a prepare in flight is
+    /// awaited, so once this returns nothing opens or resumes on the runtime again and the
+    /// caller can close it.
+    func stop() async {
+        isStopped = true
         eventPumpTask?.cancel()
         eventPumpTask = nil
         localAssist.cancelAll()
         sessionSockets.removeAll()
         appEventSockets.removeAll()
+        _ = try? await prepareTask?.value
     }
 
     /// Workspace folder URL for `workspaceId` (for Files visibility & tests).
@@ -325,6 +339,7 @@ actor DeviceHostServer {
 
     func handleHTTP(_ request: DeviceHostHTTPRequest) async -> DeviceHostHTTPResponse {
         await prepareIfNeeded()
+        guard !isStopped else { return .error(503, message: "This device's host is off") }
 
         let method = request.method.uppercased()
         let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
