@@ -53,6 +53,40 @@ function jpegBytes(): Buffer {
   ]);
 }
 
+function zipBytes(entryName: string, payload: Buffer, compressionMethod: 0 | 8 = 0): Buffer {
+  const nameBuf = Buffer.from(entryName, "utf8");
+  const localHeader = Buffer.alloc(30 + nameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0); // local file header signature
+  localHeader.writeUInt16LE(20, 4); // version needed
+  localHeader.writeUInt16LE(0, 6); // general purpose bit flag
+  localHeader.writeUInt16LE(compressionMethod, 8);
+  localHeader.writeUInt32LE(payload.length, 18); // compressed size
+  localHeader.writeUInt32LE(payload.length, 22); // uncompressed size
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  localHeader.writeUInt16LE(0, 28); // extra field length
+  nameBuf.copy(localHeader, 30);
+
+  const centralHeader = Buffer.alloc(46 + nameBuf.length);
+  centralHeader.writeUInt32LE(0x02014b50, 0); // central dir signature
+  centralHeader.writeUInt16LE(20, 4); // version made by
+  centralHeader.writeUInt16LE(20, 6); // version needed
+  centralHeader.writeUInt16LE(compressionMethod, 10);
+  centralHeader.writeUInt32LE(payload.length, 20);
+  centralHeader.writeUInt32LE(payload.length, 24);
+  centralHeader.writeUInt16LE(nameBuf.length, 28);
+  nameBuf.copy(centralHeader, 46);
+
+  const centralOffset = localHeader.length + payload.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // end of central dir signature
+  eocd.writeUInt16LE(1, 8); // entries on this disk
+  eocd.writeUInt16LE(1, 10); // total entries
+  eocd.writeUInt32LE(centralHeader.length, 12);
+  eocd.writeUInt32LE(centralOffset, 16);
+
+  return Buffer.concat([localHeader, payload, centralHeader, eocd]);
+}
+
 describe("local upload store", () => {
   let root: string;
 
@@ -736,4 +770,253 @@ describe("local upload store", () => {
       }),
     ).rejects.toBeInstanceOf(UploadStoreError);
   });
+
+  it("accepts valid USDZ uploads and rejects plain or malformed zips declared as USDZ", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-store-usdz-"));
+    const config: UploadStoreConfigResolved = {
+      rootPath: root,
+      maxFileBytes: 1024 * 1024,
+      maxTurnBytes: 2 * 1024 * 1024,
+      unusedTtlMs: 60_000,
+      retainedTtlMs: 120_000,
+      allowedMimeTypes: [],
+    };
+    const usdaPayload = Buffer.from('#usda 1.0\ndef Xform "Root" {}\n', "utf8");
+    const longUsdcName = "scanned-objects/desk-lamp-reconstruction-2026-12-17/final-model.usdc";
+    const validCases = [
+      { name: "scan-2026-12-17-142305.usdz", body: zipBytes("scene.usda", usdaPayload, 0) },
+      { name: "MODEL.USDZ", body: zipBytes(longUsdcName, Buffer.from("PXR-USDC", "ascii"), 0) },
+    ];
+
+    for (const item of validCases) {
+      const record = await createUploadRecord({
+        config,
+        workspaceId: "ws-1",
+        name: item.name,
+        mimeType: "model/vnd.usdz+zip",
+        sizeBytes: item.body.length,
+        purpose: "chat_attachment",
+      });
+      const completed = await writeUploadContent({
+        config,
+        workspaceId: "ws-1",
+        uploadId: record.id,
+        req: makeRequest(item.body),
+      });
+      expect(completed.status).toBe("complete");
+      expect(completed.mimeType).toBe("model/vnd.usdz+zip");
+      expect(completed.detectedMimeType).toBe("model/vnd.usdz+zip");
+    }
+
+    const rejectedCases = [
+      {
+        name: "plain-deflated.usdz",
+        body: zipBytes("a.txt", Buffer.from("hello"), 8),
+        detected: "application/zip",
+      },
+      {
+        name: "plain-stored.usdz",
+        body: zipBytes("a.txt", Buffer.from("hello"), 0),
+        detected: "application/zip",
+      },
+      {
+        name: "deflated-usda.usdz",
+        body: zipBytes("scene.usda", usdaPayload, 8),
+        detected: "application/zip",
+      },
+      {
+        name: "wrong-extension.txt",
+        body: zipBytes("scene.usda", usdaPayload, 0),
+        detected: "application/zip",
+      },
+      {
+        name: "not-a-zip.usdz",
+        body: Buffer.from("definitely not a zip container", "utf8"),
+        detected: "application/octet-stream",
+      },
+    ];
+
+    for (const item of rejectedCases) {
+      const record = await createUploadRecord({
+        config,
+        workspaceId: "ws-1",
+        name: item.name,
+        mimeType: "model/vnd.usdz+zip",
+        sizeBytes: item.body.length,
+        purpose: "chat_attachment",
+      });
+      await expect(
+        writeUploadContent({
+          config,
+          workspaceId: "ws-1",
+          uploadId: record.id,
+          req: makeRequest(item.body),
+        }),
+      ).rejects.toMatchObject({
+        status: 415,
+        message: `Upload MIME type mismatch: declared model/vnd.usdz+zip, detected ${item.detected}`,
+      });
+    }
+  });
+
+  it("validates DOCX and EPUB zip-container uploads by extension and structure", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-store-containers-"));
+    const config: UploadStoreConfigResolved = {
+      rootPath: root,
+      maxFileBytes: 1024 * 1024,
+      maxTurnBytes: 2 * 1024 * 1024,
+      unusedTtlMs: 60_000,
+      retainedTtlMs: 120_000,
+      allowedMimeTypes: [],
+    };
+
+    const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const docxBody = zipBytes("[Content_Types].xml", Buffer.from("<Types/>"), 8);
+
+    const docxOk = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "report.docx",
+      mimeType: docxMime,
+      sizeBytes: docxBody.length,
+      purpose: "chat_attachment",
+    });
+    const docxCompleted = await writeUploadContent({
+      config,
+      workspaceId: "ws-1",
+      uploadId: docxOk.id,
+      req: makeRequest(docxBody),
+    });
+    expect(docxCompleted.status).toBe("complete");
+    expect(docxCompleted.mimeType).toBe(docxMime);
+
+    const docxWrongExt = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "report.txt",
+      mimeType: docxMime,
+      sizeBytes: docxBody.length,
+      purpose: "chat_attachment",
+    });
+    await expect(
+      writeUploadContent({
+        config,
+        workspaceId: "ws-1",
+        uploadId: docxWrongExt.id,
+        req: makeRequest(docxBody),
+      }),
+    ).rejects.toMatchObject({
+      status: 415,
+      message: `Upload MIME type mismatch: declared ${docxMime}, detected application/zip`,
+    });
+
+    const epubBody = zipBytes("mimetype", Buffer.from("application/epub+zip"), 0);
+    const epubOk = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "book.epub",
+      mimeType: "application/epub+zip",
+      sizeBytes: epubBody.length,
+      purpose: "chat_attachment",
+    });
+    const epubCompleted = await writeUploadContent({
+      config,
+      workspaceId: "ws-1",
+      uploadId: epubOk.id,
+      req: makeRequest(epubBody),
+    });
+    expect(epubCompleted.status).toBe("complete");
+    expect(epubCompleted.mimeType).toBe("application/epub+zip");
+
+    const epubBadStructure = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "book.epub",
+      mimeType: "application/epub+zip",
+      sizeBytes: docxBody.length,
+      purpose: "chat_attachment",
+    });
+    await expect(
+      writeUploadContent({
+        config,
+        workspaceId: "ws-1",
+        uploadId: epubBadStructure.id,
+        req: makeRequest(docxBody),
+      }),
+    ).rejects.toMatchObject({
+      status: 415,
+      message: "Upload MIME type mismatch: declared application/epub+zip, detected application/zip",
+    });
+
+    // Undeclared octet-stream zip still detects as application/zip and succeeds.
+    const octetRecord = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "archive.bin",
+      mimeType: "application/octet-stream",
+      sizeBytes: docxBody.length,
+      purpose: "chat_attachment",
+    });
+    const octetCompleted = await writeUploadContent({
+      config,
+      workspaceId: "ws-1",
+      uploadId: octetRecord.id,
+      req: makeRequest(docxBody),
+    });
+    expect(octetCompleted.status).toBe("complete");
+    expect(octetCompleted.mimeType).toBe("application/zip");
+  });
+
+  it.each([
+    ["sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+    ["deck.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+    ["notes.odt", "application/vnd.oasis.opendocument.text"],
+    ["table.ods", "application/vnd.oasis.opendocument.spreadsheet"],
+    ["slides.odp", "application/vnd.oasis.opendocument.presentation"],
+    ["places.kmz", "application/vnd.google-earth.kmz"],
+    ["part.3mf", "model/3mf"],
+  ])(
+    "accepts zipped %s as %s and rejects it under another extension or as non-zip bytes",
+    async (name, mimeType) => {
+      root = mkdtempSync(join(tmpdir(), "oppi-upload-store-container-"));
+      const config: UploadStoreConfigResolved = {
+        rootPath: root,
+        maxFileBytes: 1024 * 1024,
+        maxTurnBytes: 2 * 1024 * 1024,
+        unusedTtlMs: 60_000,
+        retainedTtlMs: 120_000,
+        allowedMimeTypes: [],
+      };
+      const zipBody = zipBytes("content.xml", Buffer.from("<doc/>"), 8);
+      const upload = async (fileName: string, body: Buffer) => {
+        const record = await createUploadRecord({
+          config,
+          workspaceId: "ws-1",
+          name: fileName,
+          mimeType,
+          sizeBytes: body.length,
+          purpose: "chat_attachment",
+        });
+        return writeUploadContent({
+          config,
+          workspaceId: "ws-1",
+          uploadId: record.id,
+          req: makeRequest(body),
+        });
+      };
+
+      const completed = await upload(name, zipBody);
+      expect(completed.status).toBe("complete");
+      expect(completed.mimeType).toBe(mimeType);
+
+      await expect(upload("renamed.zip", zipBody)).rejects.toMatchObject({
+        status: 415,
+        message: `Upload MIME type mismatch: declared ${mimeType}, detected application/zip`,
+      });
+      await expect(upload(name, Buffer.from("not a zip"))).rejects.toMatchObject({
+        status: 415,
+        message: `Upload MIME type mismatch: declared ${mimeType}, detected application/octet-stream`,
+      });
+    },
+  );
 });

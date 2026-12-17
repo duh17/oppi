@@ -202,6 +202,67 @@ function isUploadExpired(record: UploadRecord, now = Date.now()): boolean {
   return record.expiresAt <= now;
 }
 
+const HEADER_SNIFF_BYTES = 512;
+const ZIP_LOCAL_FILE_HEADER_MIN_BYTES = 30;
+const ZIP_COMPRESSION_STORED = 0;
+
+interface ZipLocalEntryHeader {
+  compressionMethod: number;
+  name: string;
+}
+
+interface ZipContainerSpec {
+  readonly extensions: readonly string[];
+  readonly verify?: (entry: ZipLocalEntryHeader) => boolean;
+}
+
+const USDZ_ENTRY_EXTENSIONS = new Set([".usd", ".usda", ".usdc"]);
+
+function readFirstZipEntryHeader(header: Buffer): ZipLocalEntryHeader | null {
+  if (header.length < ZIP_LOCAL_FILE_HEADER_MIN_BYTES) {
+    return null;
+  }
+  const compressionMethod = header.readUInt16LE(8);
+  const nameLength = header.readUInt16LE(26);
+  if (nameLength === 0 || ZIP_LOCAL_FILE_HEADER_MIN_BYTES + nameLength > header.length) {
+    return null;
+  }
+  const name = header
+    .subarray(ZIP_LOCAL_FILE_HEADER_MIN_BYTES, ZIP_LOCAL_FILE_HEADER_MIN_BYTES + nameLength)
+    .toString("utf8");
+  return { compressionMethod, name };
+}
+
+function isUsdzFirstEntry(entry: ZipLocalEntryHeader): boolean {
+  return (
+    entry.compressionMethod === ZIP_COMPRESSION_STORED &&
+    USDZ_ENTRY_EXTENSIONS.has(extname(entry.name).toLowerCase())
+  );
+}
+
+function isEpubFirstEntry(entry: ZipLocalEntryHeader): boolean {
+  return entry.compressionMethod === ZIP_COMPRESSION_STORED && entry.name === "mimetype";
+}
+
+const ZIP_CONTAINER_SPECS = new Map<string, ZipContainerSpec>([
+  ["model/vnd.usdz+zip", { extensions: [".usdz"], verify: isUsdzFirstEntry }],
+  [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    { extensions: [".docx"] },
+  ],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", { extensions: [".xlsx"] }],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    { extensions: [".pptx"] },
+  ],
+  ["application/epub+zip", { extensions: [".epub"], verify: isEpubFirstEntry }],
+  ["application/vnd.oasis.opendocument.text", { extensions: [".odt"] }],
+  ["application/vnd.oasis.opendocument.spreadsheet", { extensions: [".ods"] }],
+  ["application/vnd.oasis.opendocument.presentation", { extensions: [".odp"] }],
+  ["application/vnd.google-earth.kmz", { extensions: [".kmz"] }],
+  ["model/3mf", { extensions: [".3mf"] }],
+]);
+
 const SNIFFED_BINARY_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -238,6 +299,8 @@ function detectMimeType(header: Buffer, declaredMimeType?: string, name?: string
   if (header.length >= 5 && header.subarray(0, 5).toString("ascii") === "%PDF-") {
     return "application/pdf";
   }
+  const ext = extname(name ?? "").toLowerCase();
+  const normalizedDeclaredMimeType = normalizeMimeType(declaredMimeType);
   if (
     header.length >= 4 &&
     header[0] === 0x50 &&
@@ -245,20 +308,31 @@ function detectMimeType(header: Buffer, declaredMimeType?: string, name?: string
     header[2] === 0x03 &&
     header[3] === 0x04
   ) {
+    const container = ZIP_CONTAINER_SPECS.get(normalizedDeclaredMimeType);
+    if (container && container.extensions.includes(ext)) {
+      if (!container.verify) {
+        return normalizedDeclaredMimeType;
+      }
+      const firstEntry = readFirstZipEntryHeader(header);
+      if (firstEntry && container.verify(firstEntry)) {
+        return normalizedDeclaredMimeType;
+      }
+    }
     return "application/zip";
   }
   if (header.length >= 2 && header[0] === 0x1f && header[1] === 0x8b) {
     return "application/gzip";
   }
-  const ext = extname(name ?? "").toLowerCase();
-  const normalizedDeclaredMimeType = normalizeMimeType(declaredMimeType);
   if (
     (ext === ".heic" || ext === ".heif") &&
     normalizedDeclaredMimeType !== "application/octet-stream"
   ) {
     return normalizedDeclaredMimeType;
   }
-  if (SNIFFED_BINARY_MIME_TYPES.has(normalizedDeclaredMimeType)) {
+  if (
+    SNIFFED_BINARY_MIME_TYPES.has(normalizedDeclaredMimeType) ||
+    ZIP_CONTAINER_SPECS.has(normalizedDeclaredMimeType)
+  ) {
     return "application/octet-stream";
   }
   return normalizedDeclaredMimeType;
@@ -488,8 +562,8 @@ export async function writeUploadContent(args: {
         );
         return;
       }
-      if (headerBytes < 64) {
-        const head = buffer.subarray(0, 64 - headerBytes);
+      if (headerBytes < HEADER_SNIFF_BYTES) {
+        const head = buffer.subarray(0, HEADER_SNIFF_BYTES - headerBytes);
         headerChunks.push(head);
         headerBytes += head.length;
       }
