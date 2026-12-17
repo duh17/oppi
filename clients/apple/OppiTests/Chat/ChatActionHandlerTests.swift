@@ -361,7 +361,7 @@ struct ChatActionHandlerTests {
             _ = handler.sendPrompt(
                 text: "Hello", attachments: [], isBusy: false,
                 connection: connection, reducer: reducer, sessionId: "s1",
-                onAsyncFailure: { text, _ in returnedToComposer.append(text) }
+                onAsyncFailure: { text, _, _ in returnedToComposer.append(text) }
             )
         }
 
@@ -427,7 +427,7 @@ struct ChatActionHandlerTests {
                 sessionId: "s1",
                 onDispatchStarted: { if leaves { handler.cleanup() } },
                 onSendSucceeded: { outcome.value = "succeeded" },
-                onAsyncFailure: { _, _ in outcome.value = "failed" }
+                onAsyncFailure: { _, _, _ in outcome.value = "failed" }
             )
 
             #expect(await waitForTestCondition(timeout: .seconds(3)) { await outcome.value != nil })
@@ -516,7 +516,7 @@ struct ChatActionHandlerTests {
             reducer: pipe.reducer,
             sessionId: "s1",
             onSendSucceeded: { callbacks.succeeded += 1 },
-            onAsyncFailure: { _, _ in callbacks.failed += 1 }
+            onAsyncFailure: { _, _, _ in callbacks.failed += 1 }
         )
 
         #expect(await waitForTestCondition(timeoutMs: 1_000) {
@@ -565,7 +565,7 @@ struct ChatActionHandlerTests {
             reducer: pipe.reducer,
             sessionId: "s1",
             onSendSucceeded: { callbacks.succeeded += 1 },
-            onAsyncFailure: { _, _ in callbacks.failed += 1 }
+            onAsyncFailure: { _, _, _ in callbacks.failed += 1 }
         )
 
         #expect(await waitForTestCondition(timeoutMs: 1_000) {

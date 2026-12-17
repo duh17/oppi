@@ -85,7 +85,7 @@ final class ChatActionHandler {
         sessionManager: ChatSessionManager? = nil,
         onDispatchStarted: (() -> Void)? = nil,
         onSendSucceeded: (() -> Void)? = nil,
-        onAsyncFailure: ((_ text: String, _ attachments: [ChatAttachmentRef]) -> Void)? = nil,
+        onAsyncFailure: ((_ text: String, _ attachments: [ChatAttachmentRef], _ error: Error) -> Void)? = nil,
         onNeedsReconnect: (() -> Void)? = nil
     ) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -150,7 +150,7 @@ final class ChatActionHandler {
                         sessionId: sessionId,
                         reducer: reducer
                     )
-                    onAsyncFailure?(text, attachments)
+                    onAsyncFailure?(text, attachments, readinessError)
                     return
                 }
                 let optimisticQueueItem = preDispatchQueueItem ?? enqueueOptimisticItem()
@@ -210,7 +210,7 @@ final class ChatActionHandler {
                     if Self.isReconnectableSendError(error) {
                         onNeedsReconnect?()
                     }
-                    onAsyncFailure?(text, attachments)
+                    onAsyncFailure?(text, attachments, error)
                     self.showSendFailure(error, prefix: "\(errorPrefix) failed", sessionId: sessionId, reducer: reducer)
                 }
             }
@@ -237,7 +237,7 @@ final class ChatActionHandler {
                         sessionId: sessionId,
                         reducer: reducer
                     )
-                    onAsyncFailure?(text, attachments)
+                    onAsyncFailure?(text, attachments, readinessError)
                     self.isSending = false
                     return
                 }
@@ -281,7 +281,7 @@ final class ChatActionHandler {
                     if Self.isReconnectableSendError(error) {
                         onNeedsReconnect?()
                     }
-                    onAsyncFailure?(text, attachments)
+                    onAsyncFailure?(text, attachments, error)
                     if let messageId {
                         reducer.removeItem(id: messageId)
                     }

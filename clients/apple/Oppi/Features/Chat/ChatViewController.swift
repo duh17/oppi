@@ -254,6 +254,15 @@ final class ChatViewController: UIViewController {
         model = ChatScreenModel()
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
+        // A reader opened from this chat sends its staged comments here.
+        reviewComments.sendStaged = ReviewCommentStashSendAction(
+            title: { String(localized: "Send") },
+            perform: { [weak self] sheet in
+                // Not `self?.… ?? failure`: optional chaining flattens a sent nil into the failure.
+                guard let self else { return Self.stagedCommentsFailedMessage }
+                return await self.sendStagedReviewComments(from: sheet)
+            }
+        )
     }
 
     @available(*, unavailable)

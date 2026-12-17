@@ -252,13 +252,14 @@ extension ChatViewController {
 
     /// Asks, when this device has not allowed it yet, for the AI services a send on this
     /// session reaches: its model's provider (with no model yet, the server's default).
-    func requestAISharing(liveVoice: Bool = false) async -> Bool {
+    /// `screen` is where the ask shows: the chat, or a sheet over a reader that covers it.
+    func requestAISharing(liveVoice: Bool = false, from screen: UIViewController? = nil) async -> Bool {
         await AISharingConsentPrompt.requestModelSharing(
             modelId: session?.model,
             liveVoice: liveVoice,
             serverId: resolvedServerId,
             connection: connection,
-            from: self
+            from: screen ?? self
         )
     }
 
@@ -875,6 +876,110 @@ extension ChatViewController {
         )
     }
 
+    /// The staged comments as context items: they travel beside the message, and the
+    /// server renders them for the model.
+    private func stagedReviewCommentContext() -> [PromptContextItem] {
+        let timelineItems = reducer.items
+        return reviewComments.contextItems(
+            currentSourceRevision: { comment in
+                SemanticCommentFreshness.currentRevision(for: comment, timelineItems: timelineItems)
+            }
+        )
+    }
+
+    /// The Send of a reader's comments sheet: the staged comments go to this chat as a
+    /// message of their own, as the composer sends them with no words typed, and steer or
+    /// follow up as the composer would while the agent works. The composer's draft stays
+    /// where it is, unsent. Nil once the server took them; otherwise why they stayed.
+    func sendStagedReviewComments(from sheet: UIViewController) async -> String? {
+        guard reviewComments.stagedCount > 0 else { return nil }
+        // A composer send in flight already holds these comments.
+        guard !composerIsSending else { return Self.stagedCommentsBusyMessage }
+        guard await requestAISharing(from: sheet) else { return Self.stagedCommentsNotAllowedMessage }
+        let failure = await Self.sendStagedReviewComments(
+            reviewComments,
+            context: stagedReviewCommentContext(),
+            actionHandler: actionHandler,
+            isBusy: sessionManager.isBusy,
+            busyStreamingBehavior: model.busyStreamingBehavior,
+            connection: connection,
+            reducer: reducer,
+            sessionId: sessionId,
+            sessionStore: sessionStore,
+            sessionManager: sessionManager,
+            onDispatchStarted: { [scrollController = self.scrollController] in
+                DispatchQueue.main.async { scrollController.requestScrollToBottom() }
+            }
+        )
+        if failure == nil {
+            TransientConfirmationPill.show(String(localized: "Comments Sent"), in: sheet.view)
+        }
+        return failure
+    }
+
+    static let stagedCommentsBusyMessage = String(localized: "A message is still sending. Send the comments once it has gone.")
+    static let stagedCommentsNotAllowedMessage = String(localized: "Not sent: this chat's AI service is not allowed on this device yet.")
+    static let stagedCommentsFailedMessage = String(localized: "The comments were not sent. They are still staged.")
+
+    /// Why a send failed, in the composer's words for its own failures (`ChatActionHandler`):
+    /// the sheet over a reader hides the chat, where the composer shows them.
+    static func stagedCommentsFailureMessage(_ error: Error) -> String {
+        if let refusal = TurnRefusalNotice(sendError: error) { return refusal.message }
+        if error is TurnSendUnconfirmedError {
+            return String(localized: "Couldn't confirm the comments were delivered. They are still staged; check the conversation before sending them again.")
+        }
+        return String(localized: "Not sent: \(error.localizedDescription) The comments are still staged.")
+    }
+
+    /// Sends `context`, the staged comments of `comments`, to `sessionId` through the
+    /// composer's dispatch with no text, and clears exactly those comments once the server
+    /// acknowledges them. A refusal or a failed send keeps every comment staged.
+    static func sendStagedReviewComments(
+        _ comments: ChatReviewCommentsController,
+        context: [PromptContextItem],
+        actionHandler: ChatActionHandler,
+        isBusy: Bool,
+        busyStreamingBehavior: StreamingBehavior,
+        connection: ServerConnection,
+        reducer: TimelineReducer,
+        sessionId: String,
+        sessionStore: SessionStore? = nil,
+        sessionManager: ChatSessionManager? = nil,
+        onDispatchStarted: (() -> Void)? = nil
+    ) async -> String? {
+        guard !context.isEmpty else { return nil }
+        if let refusal = connection.promptContextSendRefusal(context) { return refusal }
+        guard !actionHandler.isSending else { return stagedCommentsBusyMessage }
+        let ids = comments.stagedCommentIds
+        return await withCheckedContinuation { continuation in
+            // Taken: exactly one of the two answers runs.
+            _ = actionHandler.sendPrompt(
+                text: "",
+                attachments: [],
+                context: context,
+                isBusy: isBusy,
+                busyStreamingBehavior: busyStreamingBehavior,
+                connection: connection,
+                reducer: reducer,
+                sessionId: sessionId,
+                sessionStore: sessionStore,
+                sessionManager: sessionManager,
+                onDispatchStarted: onDispatchStarted,
+                onSendSucceeded: {
+                    comments.clearSent(ids: ids)
+                    continuation.resume(returning: nil)
+                },
+                onAsyncFailure: { _, _, error in continuation.resume(returning: stagedCommentsFailureMessage(error)) },
+                onNeedsReconnect: { sessionManager?.reconnect() }
+            )
+            // Refused: neither answer runs. The text to restore is empty either way for a send
+            // with no words, so the refusal shows as a send that never started.
+            if !actionHandler.isSending {
+                continuation.resume(returning: stagedCommentsBusyMessage)
+            }
+        }
+    }
+
     // swiftlint:disable:next function_body_length
     func sendPrompt(
         draftClearance: ChatComposerDraftController.SubmissionDraftClearance = .afterSuccess
@@ -931,13 +1036,7 @@ extension ChatViewController {
 
         let originalInputText = composerDraftController.text
         let originalPendingRepoPointers = composerDraftController.repoPointers
-        let timelineItems = reducer.items
-        // Staged comments travel as context items; the server renders them for the model.
-        let context = reviewComments.contextItems(
-            currentSourceRevision: { comment in
-                SemanticCommentFreshness.currentRevision(for: comment, timelineItems: timelineItems)
-            }
-        )
+        let context = stagedReviewCommentContext()
         // A server that takes no context items, or comments past its limits, stops the send
         // here: nothing is sent, and the draft and comments stay as they are.
         if let refusal = connection.promptContextSendRefusal(context) {
@@ -1028,7 +1127,7 @@ extension ChatViewController {
                         sentReviewComments.clearSent(ids: stagedReviewCommentIds)
                         self?.dismissKeyboardAfterSuccessfulComposerSubmissionIfIdle()
                     },
-                    onAsyncFailure: { [weak self] _, _ in
+                    onAsyncFailure: { [weak self] _, _, _ in
                         self?.composerDraftController.failSubmission(submission)
                     },
                     onNeedsReconnect: {

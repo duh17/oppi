@@ -507,5 +507,6 @@ private final class PreviewReviewCommentStash: ReviewCommentStashHandling {
     var stagedCount: Int { 0 }
     func update(_ comment: ReviewComment, body: String) -> String? { nil }
     func delete(_ comment: ReviewComment) {}
+    var sendStaged: ReviewCommentStashSendAction? { nil }
 }
 #endif

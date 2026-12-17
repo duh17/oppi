@@ -4,6 +4,9 @@ import Observation
 @MainActor @Observable
 final class ChatReviewCommentsController: ReviewCommentStashHandling {
     private let store: ReviewCommentStore
+    /// Set by the chat that owns these comments, so a reader's comments sheet sends them
+    /// to it; nil for a stash with no chat (a control document, a terminal).
+    var sendStaged: ReviewCommentStashSendAction?
 
     init(store: ReviewCommentStore = ReviewCommentStore()) {
         self.store = store

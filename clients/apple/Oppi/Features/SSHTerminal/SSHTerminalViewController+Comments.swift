@@ -162,10 +162,10 @@ extension SSHTerminalViewController {
             stash: comments,
             send: ReviewCommentStashSendAction(
                 title: { [weak self] in self?.commentDelivery.title ?? SSHTerminalCommentDelivery.send.title },
-                perform: { [weak self] in
-                    guard let self, let sheet = self.commentsSheet else { return }
-                    self.sendsCommentsAfterSheet = true
-                    Router.finish(sheet)
+                perform: { [weak self] _ in
+                    // The sheet closes on this answer; the send runs once it has gone.
+                    self?.sendsCommentsAfterSheet = true
+                    return nil
                 }
             ),
             onClose: { [weak self] in

@@ -287,7 +287,7 @@ struct ChatActionHandlerReconnectTests {
             connection: connection,
             reducer: reducer,
             sessionId: "s1",
-            onAsyncFailure: { text, _ in
+            onAsyncFailure: { text, _, _ in
                 restoredText = text
             }
         )
@@ -440,7 +440,7 @@ struct ChatActionHandlerReconnectTests {
             connection: connection,
             reducer: reducer,
             sessionId: "s1",
-            onAsyncFailure: { text, _ in
+            onAsyncFailure: { text, _, _ in
                 restoredText = text
             },
             onNeedsReconnect: {
@@ -580,7 +580,7 @@ struct ChatActionHandlerReconnectTests {
             connection: connection,
             reducer: reducer,
             sessionId: "s1",
-            onAsyncFailure: { text, _ in
+            onAsyncFailure: { text, _, _ in
                 restoredText = text
             },
             onNeedsReconnect: {

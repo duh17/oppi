@@ -13,9 +13,17 @@ enum ReviewCommentStashChrome {
 final class ReviewCommentStashListView: UIView {
     var onRequestEdit: ((ReviewComment) -> Void)?
     var onDelete: ((ReviewComment) -> Void)?
+    /// Off while the comments are being sent: a row can then be neither edited nor removed.
+    var actionsEnabled = true {
+        didSet {
+            guard actionsEnabled != oldValue else { return }
+            for row in rows { row.actionsEnabled = actionsEnabled }
+        }
+    }
 
     private let chrome: ReviewCommentStashChrome
     private let stack = UIStackView()
+    private var rows: [ReviewCommentStashRowView] = []
     private var shown: [ReviewComment] = []
     private var shownTheme: ThemeID?
 
@@ -44,11 +52,14 @@ final class ReviewCommentStashListView: UIView {
         shownTheme = themeID
         let palette = themeID.palette
         for view in stack.arrangedSubviews { view.removeFromSuperview() }
+        rows = []
         let inset: CGFloat = chrome == .drawer ? 0 : 16
         for (index, comment) in sorted.enumerated() {
             let row = ReviewCommentStashRowView(comment: comment, among: comments, palette: palette)
             row.onEdit = { [weak self] in self?.onRequestEdit?(comment) }
             row.onDelete = { [weak self] in self?.onDelete?(comment) }
+            row.actionsEnabled = actionsEnabled
+            rows.append(row)
             stack.addArrangedSubview(Self.padded(row, horizontal: inset, vertical: 4))
             if index < sorted.count - 1 {
                 let divider = UIView()
@@ -81,6 +92,10 @@ final class ReviewCommentStashListView: UIView {
 private final class ReviewCommentStashRowView: UIView {
     var onEdit: (() -> Void)?
     var onDelete: (() -> Void)?
+    private var actions: [UIControl] = []
+    var actionsEnabled = true {
+        didSet { for action in actions { action.isEnabled = actionsEnabled } }
+    }
 
     init(comment: ReviewComment, among comments: [ReviewComment], palette: ThemePalette) {
         super.init(frame: .zero)
@@ -152,6 +167,7 @@ private final class ReviewCommentStashRowView: UIView {
         body.accessibilityValue = comment.body
         body.addAction(UIAction { [weak self] _ in self?.onEdit?() }, for: .touchUpInside)
         stack.addArrangedSubview(body)
+        actions = [edit, delete, body]
 
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -181,12 +197,14 @@ private final class ReviewCommentStashRowView: UIView {
 
 // MARK: - Sheet
 
-/// The sheet's way to send what is staged, for a screen whose bar sends them too (the
-/// terminal's Send). `title` is read on every pass of the sheet, so it follows what a tap
-/// would do now; `perform` closes the sheet itself when it needs the screen under it.
+/// The sheet's way to send what is staged: the terminal's Send, or the chat the comments
+/// were staged from (`ChatReviewCommentsController.sendStaged`). `title` is read on every
+/// pass of the sheet, so it follows what a tap would do now. `perform` gets the sheet, to
+/// present over and confirm from, and answers nil once the comments are on their way: the
+/// sheet then closes. Otherwise it answers why not; the sheet shows it and the comments stay.
 struct ReviewCommentStashSendAction {
     let title: () -> String
-    let perform: () -> Void
+    let perform: (_ sheet: UIViewController) async -> String?
 }
 
 /// The staged review comments in a sheet, at the root of a router navigation
@@ -211,6 +229,9 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
     private let editor = ReviewCommentStashViewController.makeEditorList()
     private let commentText = UITextView()
     private let errorLabel = UILabel()
+    /// Why the last Send did not go, above the list; hidden otherwise.
+    private let sendErrorLabel = UILabel()
+    private var isSending = false
     private lazy var saveItem: UIBarButtonItem = {
         let item = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.save() })
         item.style = .prominent
@@ -236,6 +257,15 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         item.accessibilityIdentifier = "reviewComments.stash.send"
         return item
     }()
+    /// In Send's place while the comments are on their way, as other sheets show a save.
+    private lazy var sendingItem: UIBarButtonItem = {
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.startAnimating()
+        spinner.accessibilityLabel = "Sending"
+        let item = UIBarButtonItem(customView: spinner)
+        item.accessibilityIdentifier = "reviewComments.stash.sending"
+        return item
+    }()
     private lazy var closeItem: UIBarButtonItem = {
         let item = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.onClose()
@@ -244,8 +274,8 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         return item
     }()
 
-    /// `editing` opens straight on that comment's editor. `send` adds the screen's Send
-    /// beside the list.
+    /// `editing` opens straight on that comment's editor. `send` adds Send beside the
+    /// list; without it the sheet only edits and removes.
     init(
         stash: any ReviewCommentStashHandling,
         editing: ReviewComment? = nil,
@@ -268,10 +298,32 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         Telemetry.record(AppFeatureOpen(feature: .reviewCommentStash))
         navigationItem.largeTitleDisplayMode = .never
         list.onRequestEdit = { [weak self] in self?.beginEditing($0) }
-        list.onDelete = { [weak self] in self?.stash.delete($0) }
-        list.translatesAutoresizingMaskIntoConstraints = false
+        list.onDelete = { [weak self] comment in
+            // A comment on its way can no longer be taken back.
+            guard let self, !self.isSending else { return }
+            self.stash.delete(comment)
+        }
         scrollView.alwaysBounceVertical = false
-        scrollView.addSubview(list)
+        for label in [errorLabel, sendErrorLabel] {
+            label.font = .preferredFont(forTextStyle: .caption1)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+        }
+        sendErrorLabel.accessibilityIdentifier = "reviewComments.stash.sendError"
+        let sendErrorRow = UIView()
+        sendErrorRow.isHidden = true
+        sendErrorLabel.translatesAutoresizingMaskIntoConstraints = false
+        sendErrorRow.addSubview(sendErrorLabel)
+        NSLayoutConstraint.activate([
+            sendErrorLabel.topAnchor.constraint(equalTo: sendErrorRow.topAnchor, constant: 8),
+            sendErrorLabel.bottomAnchor.constraint(equalTo: sendErrorRow.bottomAnchor),
+            sendErrorLabel.leadingAnchor.constraint(equalTo: sendErrorRow.leadingAnchor, constant: 16),
+            sendErrorLabel.trailingAnchor.constraint(equalTo: sendErrorRow.trailingAnchor, constant: -16),
+        ])
+        let listPage = UIStackView(arrangedSubviews: [sendErrorRow, list])
+        listPage.axis = .vertical
+        listPage.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(listPage)
 
         // Registrations exist before the list asks for a cell.
         _ = (editorRowRegistration, editorHeaderRegistration)
@@ -282,9 +334,6 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         commentText.backgroundColor = .clear
         commentText.accessibilityLabel = "Review comment text"
         commentText.delegate = self
-        errorLabel.font = .preferredFont(forTextStyle: .caption1)
-        errorLabel.adjustsFontForContentSizeCategory = true
-        errorLabel.numberOfLines = 0
         commentText.heightAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
 
         // The editor ends at the keyboard, so the comment field scrolls clear of it.
@@ -302,11 +351,11 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
             ])
         }
         NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            list.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),
-            list.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            list.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            list.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            listPage.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            listPage.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),
+            listPage.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            listPage.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            listPage.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
         if let editingComment { showEditor(for: editingComment) }
     }
@@ -344,7 +393,10 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         navigationItem.scrollEdgeAppearance = appearance
         navigationItem.compactAppearance = appearance
         list.apply(comments: comments, themeID: themeID)
+        list.actionsEnabled = !isSending
         errorLabel.textColor = palette.ui.red
+        sendErrorLabel.textColor = palette.ui.red
+        sendErrorLabel.superview?.isHidden = sendErrorLabel.text == nil
         // The theme's accent, as the app root's SwiftUI tint gave the sheet.
         view.tintColor = palette.ui.blue
         for item in [cancelItem, closeItem] { item.tintColor = palette.ui.blue }
@@ -359,17 +411,42 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
             navigationItem.rightBarButtonItem = saveItem
         } else if let send, !comments.isEmpty {
             // The action carries the title: a bar item built from one draws its title.
-            sendItem.primaryAction = UIAction(title: send.title()) { [weak self] _ in self?.send?.perform() }
-            navigationItem.rightBarButtonItem = sendItem
+            sendItem.primaryAction = UIAction(title: send.title()) { [weak self] _ in self?.performSend() }
+            navigationItem.rightBarButtonItem = isSending ? sendingItem : sendItem
         } else {
             navigationItem.rightBarButtonItem = nil
         }
         if isEditing { updateSaveEnabled() }
     }
 
+    // MARK: Sending
+
+    /// One send at a time: a spinner holds Send's place and the rows cannot be edited or
+    /// removed until the answer, then the sheet closes or shows why the comments stayed.
+    private func performSend() {
+        guard let send, !isSending else { return }
+        isSending = true
+        sendErrorLabel.text = nil
+        setNeedsUpdateProperties()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let failure = await send.perform(self)
+            self.isSending = false
+            if let failure {
+                self.sendErrorLabel.text = failure
+                UIAccessibility.post(notification: .announcement, argument: failure)
+                self.setNeedsUpdateProperties()
+            } else {
+                self.onClose()
+            }
+        }
+    }
+
     // MARK: Editing
 
     private func beginEditing(_ comment: ReviewComment) {
+        // An edit made now would be lost when the sent comments clear.
+        guard !isSending else { return }
         showEditor(for: comment)
         commentText.becomeFirstResponder()
     }

@@ -123,14 +123,15 @@ final class ReviewCommentStashFloatingButton {
     }
 
     /// Replaces an open comments sheet with a fresh one; the sheet reads the
-    /// stash itself, so edits and removals show while it is up.
+    /// stash itself, so edits and removals show while it is up. Its Send goes to
+    /// the chat the comments were staged from; a stash with no chat has none.
     func openSheet() {
         guard let stash, let presenter else { return }
         // The router presents from the window's front-most controller, which is
         // not the presenter when it is embedded, so the sheet is tracked by its
         // own presentation rather than by `presentedViewController`.
         openedSheet?.dismiss(animated: false)
-        let sheet = ReviewCommentStashViewController(stash: stash, onClose: { [weak self] in
+        let sheet = ReviewCommentStashViewController(stash: stash, send: stash.sendStaged, onClose: { [weak self] in
             self?.closeSheet()
         })
         // A form sheet, like the composer's and Guided Control's stash sheets.

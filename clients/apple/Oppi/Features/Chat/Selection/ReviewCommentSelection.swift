@@ -7,6 +7,8 @@ protocol ReviewCommentStashHandling: AnyObject {
     var stagedCount: Int { get }
     func update(_ comment: ReviewComment, body: String) -> String?
     func delete(_ comment: ReviewComment)
+    /// Sends what is staged to the chat it was staged from; nil where no chat takes them.
+    var sendStaged: ReviewCommentStashSendAction? { get }
 }
 
 @MainActor

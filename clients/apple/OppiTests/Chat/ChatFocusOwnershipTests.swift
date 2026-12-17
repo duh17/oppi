@@ -917,7 +917,7 @@ struct ChatFocusOwnershipTests {
             sessionId: harness.sessionId,
             sessionStore: harness.sessionStore,
             sessionManager: harness.manager,
-            onAsyncFailure: { text, _ in restoredText = text }
+            onAsyncFailure: { text, _, _ in restoredText = text }
         )
 
         #expect(await waitForTestCondition(timeoutMs: 12_000) {
