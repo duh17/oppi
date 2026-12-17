@@ -57,6 +57,23 @@ interface PiDeviceNative {
 	fsFdInfo(fd: number): unknown;
 	fsFdRead(fd: number, offset: number, length: number): Uint8Array;
 	fsFdClose(fd: number): void;
+
+	/** The host's codemode settings as JSON (`{ memoryLimitBytes }`), or null when codemode is off. */
+	codemodeConfig(): string | null;
+	/**
+	 * Starts a codemode VM with pi-codemode's `VmStartData` (JSON) on a worker of its own and returns its id.
+	 * `onMessage` gets each protocol message as JSON; `onFailure` a failure outside the protocol (the compute budget
+	 * or wall-clock cap ran out, the app aborted the script). Throws when the host already runs its maximum.
+	 */
+	codemodeStart(
+		dataJson: string,
+		onMessage: (json: string) => void,
+		onFailure: (kind: "timeout" | "aborted" | "sandbox", message: string) => void,
+	): number;
+	/** Delivers a host-to-worker protocol message (JSON) to a running VM. */
+	codemodePost(id: number, json: string): void;
+	/** Stops a VM; its callbacks fire no more. */
+	codemodeStop(id: number): void;
 }
 
 declare var __native: PiDeviceNative;

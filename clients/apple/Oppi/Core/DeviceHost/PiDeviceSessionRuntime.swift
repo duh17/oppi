@@ -23,10 +23,16 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// (tests point this at a local stub server).
         var baseURL: String?
         var partialIntervalMs: Int?
-        /// Tests only: awaited before a session runtime's `open`, `configure` and `close` calls so a
-        /// test can hold a session mid-open, mid-configure or mid-close and race other calls against it;
-        /// also before `openWorkspace` (with the workspace id), to hold the host's prepare there.
+        /// Tests only: awaited before a session runtime's `open`, `configure`, `close` and `tearDown`
+        /// calls so a test can hold a session mid-open, mid-configure, mid-close or mid-tearDown and
+        /// race other calls against it; also before `openWorkspace` (with the workspace id), to hold
+        /// the host's prepare there.
         var beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)?
+        /// Codemode limits for every session's runtime; nil leaves the `codemode` tool out.
+        var codemodeLimits: CodemodeLimits?
+        /// DEBUG demos only: scripted model steps (PiDeviceKit's `faux` open config, JSON) that every session runs
+        /// on the faux provider instead of its model, so a simulator shows real tool calls with no key or network.
+        var fauxStepsJSON: String?
 
         init(
             credentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
@@ -34,7 +40,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             baseURL: String? = nil,
             partialIntervalMs: Int? = nil,
-            beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil
+            beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil,
+            codemodeLimits: CodemodeLimits? = nil,
+            fauxStepsJSON: String? = nil
         ) {
             self.credentialStore = credentialStore
             self.customEndpointsProvider = customEndpointsProvider
@@ -42,6 +50,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             self.baseURL = baseURL
             self.partialIntervalMs = partialIntervalMs
             self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
+            self.codemodeLimits = codemodeLimits
+            self.fauxStepsJSON = fauxStepsJSON
         }
     }
 
@@ -60,6 +70,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let baseUrl: String?
         let partialIntervalMs: Int?
         let workspacePrompt: String?
+        let faux: JSONValue?
     }
 
     private struct ConfigureRequest: Codable {
@@ -143,6 +154,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     private var attachedSessions: Set<String> = []
     private var deletedSessions: Set<String> = []
     private var activeOperations: [String: Int] = [:]
+    /// Sessions stopped in the background while a codemode script ran; reopened and resumed on return.
+    private var suspendedSessions: Set<String> = []
 
     init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -637,6 +650,52 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         Set(openSessions.keys)
     }
 
+    // MARK: - Background
+
+    /// The app is about to be suspended while codemode scripts run: stops every open session that runs one, as a
+    /// kill would. Its store keeps the turn and the script's journal (pi-durable's codemode journal), so
+    /// `resumeSuspendedSessions` replays finished nested calls without running them again. Returns how many stopped.
+    @discardableResult
+    func suspendCodemodeSessions() async -> Int {
+        var stoppedIds: [String] = []
+        let candidates = Array(openSessions)
+        for (sessionId, handle) in candidates where await handle.runtime.runningCodemodeScripts() > 0 {
+            guard openSessions[sessionId]?.runtime === handle.runtime else { continue }
+            openSessions.removeValue(forKey: sessionId)
+            suspendedSessions.insert(sessionId)
+            handle.eventConsumer.cancel()
+            handle.internalContinuation.finish()
+            closingSessionTasks[sessionId] = Task {
+                await self.configuration.beforeRuntimeCallForTesting?(sessionId, "tearDown")
+                await handle.runtime.tearDown(retainDatabase: false)
+            }
+            stoppedIds.append(sessionId)
+        }
+        for sessionId in stoppedIds {
+            await awaitClosing(sessionId: sessionId)
+        }
+        return stoppedIds.count
+    }
+
+    /// Back from the background: reopens the sessions `suspendCodemodeSessions` stopped and resumes their turns.
+    func resumeSuspendedSessions() async {
+        let suspended = suspendedSessions
+        suspendedSessions.removeAll()
+        for sessionId in suspended where summaries[sessionId] != nil && !deletedSessions.contains(sessionId) {
+            pinOperation(sessionId: sessionId)
+            do {
+                let handle = try await ensureOpenSession(sessionId: sessionId)
+                _ = try await handle.runtime.call("resume")
+            } catch {
+                logger.error(
+                    "Failed to resume session \(sessionId, privacy: .public) after the background: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+        }
+    }
+
     /// Test helper: abruptly tears down open runtimes without calling `close` or checkpointing
     /// SQLite, simulating an OS kill mid-turn so a fresh runtime can prove durable resume.
     func simulateProcessKillForTesting() async {
@@ -704,7 +763,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     workspace: workspace.config.workspaceURL,
                     store: storeURL,
                     credentialProvider: credentialProvider,
-                    proxyRouteProvider: config.proxyRouteProvider
+                    proxyRouteProvider: config.proxyRouteProvider,
+                    codemode: config.codemodeLimits
                 ),
                 onLog: Self.logHandler,
                 onEvent: { name, json in
@@ -714,14 +774,16 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
             do {
                 let customEndpoints = config.customEndpointsProvider?() ?? []
+                let faux = config.fauxStepsJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
                 let openRequest = OpenRequest(
-                    model: modelRef,
+                    model: faux == nil ? modelRef : ModelRef(provider: "faux", modelId: modelRef.modelId),
                     providers: PiDeviceCatalog.builtInProviderIds,
                     customEndpoints: customEndpoints.isEmpty ? nil : customEndpoints,
                     thinkingLevel: thinkingLevel,
                     baseUrl: config.baseURL,
                     partialIntervalMs: config.partialIntervalMs,
-                    workspacePrompt: workspaces[workspace.config.workspaceId]?.config.systemPrompt
+                    workspacePrompt: workspaces[workspace.config.workspaceId]?.config.systemPrompt,
+                    faux: faux
                 )
                 let openData = try JSONEncoder().encode(openRequest)
                 await config.beforeRuntimeCallForTesting?(sessionId, "open")

@@ -382,10 +382,14 @@ struct DeviceHostProvision {
 final class DeviceHostTransport {
     let server: DeviceHostServer
     private let registryKey: String
+    private var codemodeLifecycle: DeviceCodemodeLifecycle?
 
     init(server: DeviceHostServer) {
         self.server = server
         registryKey = DeviceHostURLProtocolRegistry.shared.register(server)
+        if let runtime = server.runtime as? PiDeviceSessionRuntime {
+            codemodeLifecycle = DeviceCodemodeLifecycle(runtime: runtime)
+        }
     }
 
     deinit {
@@ -399,6 +403,8 @@ final class DeviceHostTransport {
     /// prepares, as after a kill. The stopped host refuses every later request and socket.
     func shutDown() async {
         DeviceHostURLProtocolRegistry.shared.unregister(key: registryKey)
+        codemodeLifecycle?.stop()
+        codemodeLifecycle = nil
         await server.stop()
         await server.runtime.close()
     }
@@ -443,7 +449,8 @@ final class DeviceHostTransport {
     }
 
     /// Default in-process host for the app. The DEBUG scripted runtime is kept for the
-    /// simulator demo behind an explicit launch argument (`-oppi.deviceHostScriptedRuntime YES`).
+    /// simulator demo behind an explicit launch argument (`-oppi.deviceHostScriptedRuntime YES`);
+    /// `-oppi.deviceHostFauxSteps <json>` runs real Pi on the faux provider with those model steps.
     static func makeAppDefault() -> DeviceHostTransport {
         let model = DeviceHostIdentity.currentDeviceModel()
         let name = DeviceHostIdentity.displayName(deviceModel: model)
@@ -452,6 +459,7 @@ final class DeviceHostTransport {
         let proxyProvider: @Sendable (String) -> PiRuntimeProxyRoute? = { host in
             DeviceHostTailnetProxy.route(forHost: host)
         }
+        let codemodeLimits = DeviceCodemodeLifecycle.limits
         let runtime: any DeviceSessionRuntime
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "oppi.deviceHostScriptedRuntime") {
@@ -459,13 +467,16 @@ final class DeviceHostTransport {
         } else {
             runtime = PiDeviceSessionRuntime(configuration: .init(
                 customEndpointsProvider: { endpointStore.list() },
-                proxyRouteProvider: proxyProvider
+                proxyRouteProvider: proxyProvider,
+                codemodeLimits: codemodeLimits,
+                fauxStepsJSON: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxSteps")
             ))
         }
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
             customEndpointsProvider: { endpointStore.list() },
-            proxyRouteProvider: proxyProvider
+            proxyRouteProvider: proxyProvider,
+            codemodeLimits: codemodeLimits
         ))
         #endif
         let server = DeviceHostServer(

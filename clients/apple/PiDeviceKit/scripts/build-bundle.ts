@@ -1,12 +1,15 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
 // (Anthropic, OpenRouter, and faux providers) and pi-schema at the versions server/package-lock.json pins,
-// plus the device runtime in ../js, as one classic script for JavaScriptCore.
+// plus the device runtime in ../js, as one classic script for JavaScriptCore. Also builds the codemode
+// worker (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and copies
+// quickjs-wasi's quickjs.wasm, pinned by SHA-256 in bundle.lock.
 //
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js,
+//                                                                  codemode-worker.js, quickjs.wasm,
 //                                                                  <provider>-models.json, and ../bundle.lock
-//   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check  rebuild in memory; exit 1 when the checked-in
-//                                                                  bundle, any catalog, or lock differs
+//   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check  rebuild in memory; exit 1 when a checked-in
+//                                                                  bundle, the wasm, any catalog, or lock differs
 //
 // Run `node server/scripts/ensure-installed-deps.mjs` first: the bundle comes from server/node_modules.
 import { createHash } from "node:crypto";
@@ -19,6 +22,8 @@ const repoRoot = join(packageDir, "..", "..", "..");
 const serverModules = join(repoRoot, "server", "node_modules");
 const resourcesDir = join(packageDir, "Sources", "PiDeviceKit", "Resources");
 const bundlePath = join(resourcesDir, "pi-device.js");
+const workerPath = join(resourcesDir, "codemode-worker.js");
+const wasmPath = join(resourcesDir, "quickjs.wasm");
 const lockPath = join(packageDir, "bundle.lock");
 
 // Packages whose code lands in the bundle; each must match server/package-lock.json.
@@ -27,6 +32,8 @@ const pinned = [
 	"@earendil-works/pi-ai",
 	"@earendil-works/pi-schema",
 	"@earendil-works/chord",
+	"@earendil-works/pi-codemode",
+	"quickjs-wasi",
 	"@anthropic-ai/sdk",
 	"openai",
 ];
@@ -78,10 +85,10 @@ const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> 
 	{ id: "openrouter", factory: piAiOpenRouter.openrouterProvider },
 ];
 
-async function build(minify: boolean): Promise<string> {
+async function build(entry: string, minify: boolean): Promise<string> {
 	const result = await esbuild.build({
 		absWorkingDir: repoRoot,
-		entryPoints: [join(packageDir, "js", "entry.ts")],
+		entryPoints: [join(packageDir, "js", entry)],
 		bundle: true,
 		write: false,
 		format: "iife",
@@ -119,9 +126,15 @@ function buildCatalog(factory: ProviderFactory): string {
 	return `${JSON.stringify({ models }, null, "\t")}\n`;
 }
 
-const raw = await build(false);
-const minified = await build(true);
-const sha256 = createHash("sha256").update(minified).digest("hex");
+function sha256Of(content: string | Uint8Array): string {
+	return createHash("sha256").update(content).digest("hex");
+}
+
+const raw = await build("entry.ts", false);
+const minified = await build("entry.ts", true);
+const sha256 = sha256Of(minified);
+const worker = await build("codemode-worker.ts", true);
+const wasm = readFileSync(join(serverModules, "quickjs-wasi", "quickjs.wasm"));
 
 const builtCatalogs: Array<{ id: string; path: string; content: string; sha256: string; bytes: number }> = [];
 const catalogLocks: Record<string, { sha256: string; bytes: number }> = {};
@@ -145,6 +158,10 @@ const lock = `${JSON.stringify(
 		bytes: Buffer.byteLength(minified),
 		unminifiedBytes: Buffer.byteLength(raw),
 		catalogs: catalogLocks,
+		codemode: {
+			worker: { sha256: sha256Of(worker), bytes: Buffer.byteLength(worker) },
+			quickjsWasm: { sha256: sha256Of(wasm), bytes: wasm.byteLength },
+		},
 		esbuild: esbuild.version,
 		versions,
 	},
@@ -159,12 +176,18 @@ if (process.argv.includes("--check")) {
 		const existing = existsSync(catalog.path) ? readFileSync(catalog.path, "utf8") : "";
 		return existing !== catalog.content;
 	});
-	if (current !== minified || catalogStale || currentLock !== lock) {
-		fail("the checked-in bundle or model catalog is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts");
+	const currentWorker = existsSync(workerPath) ? readFileSync(workerPath, "utf8") : "";
+	const currentWasm = existsSync(wasmPath) ? readFileSync(wasmPath) : Buffer.alloc(0);
+	if (current !== minified || currentWorker !== worker || !currentWasm.equals(wasm) || catalogStale || currentLock !== lock) {
+		fail(
+			"the checked-in bundle, codemode worker, quickjs.wasm, or model catalog is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts",
+		);
 	}
 	process.stdout.write(`bundle up to date: sha256 ${sha256}\n`);
 } else {
 	writeFileSync(bundlePath, minified);
+	writeFileSync(workerPath, worker);
+	writeFileSync(wasmPath, wasm);
 	for (const catalog of builtCatalogs) {
 		writeFileSync(catalog.path, catalog.content);
 	}

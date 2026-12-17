@@ -2,6 +2,7 @@ import Foundation
 import PiDeviceKit
 import Security
 import Testing
+import UIKit
 @testable import Oppi
 
 /// Collects raw in-process WebSocket frames delivered by `DeviceHostServer`.
@@ -59,6 +60,17 @@ private final class RuntimeAsyncSignal: @unchecked Sendable {
             }
             let result = await group.next() ?? false
             group.cancelAll()
+            if !result {
+                // Release parked waiters so the task group can exit on timeout instead of hanging.
+                let toResume: [CheckedContinuation<Void, Never>] = lock.withLock {
+                    let list = waiters
+                    waiters.removeAll()
+                    return list
+                }
+                for continuation in toResume {
+                    continuation.resume()
+                }
+            }
             return result
         }
     }
@@ -122,7 +134,7 @@ struct DeviceHostPiRuntimeTests {
         let apiClient: APIClient
         let environment: OppiClientEnvironment
 
-        init(rootDir: URL? = nil, baseURL: String, gate: RuntimeCallGate? = nil) async throws {
+        init(rootDir: URL? = nil, baseURL: String, gate: RuntimeCallGate? = nil, codemodeLimits: CodemodeLimits? = nil) async throws {
             let root = rootDir ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("oppi-device-pi-\(UUID().uuidString)", isDirectory: true)
             let docs = root.appendingPathComponent("Documents", isDirectory: true)
@@ -143,7 +155,8 @@ struct DeviceHostPiRuntimeTests {
                 customEndpointsProvider: { endpointStore.list() },
                 baseURL: baseURL,
                 partialIntervalMs: 1,
-                beforeRuntimeCallForTesting: hook
+                beforeRuntimeCallForTesting: hook,
+                codemodeLimits: codemodeLimits
             ))
             let server = DeviceHostServer(
                 displayName: "This iPhone",
@@ -1189,6 +1202,351 @@ struct DeviceHostPiRuntimeTests {
         #expect(bodies.first?.contains("Answer like a pirate.") == true)
         #expect(bodies.last?.contains("Answer in French.") == true, "\(bodies.last ?? "")")
         await fixture.closeRuntime()
+    }
+
+    @Test("A codemode script's nested calls reach the host's entries and frames in the server's protocol shape")
+    func codemodeNestedCallsReachTheTimeline() async throws {
+        let script = """
+        await tools.write({ path: "notes.txt", content: "from a script" });
+        const text = await tools.read({ path: "notes.txt" });
+        return text.toUpperCase();
+        """
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.toolUse(
+                messageId: "msg_codemode_1",
+                model: Self.defaultModelId,
+                toolCallId: "toolu_codemode",
+                toolName: "codemode",
+                input: ["code": script]
+            ), chunkDelayMs: 2),
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_codemode_2",
+                model: Self.defaultModelId,
+                chunks: ["Script done."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let fixture = try await Fixture(baseURL: stub.baseURL, codemodeLimits: CodemodeLimits())
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Codemode",
+            engine: .durable
+        )
+        let sessionId = created.session.id
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let frames = DeviceHostFrameLog()
+        let socketId = UUID()
+        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { frames.append($0) })
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-1"}"#)
+        await fixture.server.receiveWebSocketText(
+            id: socketId,
+            text: #"{"type":"prompt","requestId":"p-1","message":"Use a script"}"#
+        )
+
+        let finished = await Self.waitUntil(timeout: .seconds(30)) {
+            let summary = try? await fixture.runtime.sessionSummary(id: sessionId)
+            return summary?.lastMessage == "Script done." && summary?.status.isRunning == false
+        }
+        #expect(finished, "frames: \(frames.frames)")
+
+        let folder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        #expect(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8) == "from a script")
+
+        // The committed result carries `toolResult.nestedCalls` with `<callId>/c<n>` ids, as the server sends it.
+        let transcript = try #require(try await fixture.runtime.sessionTranscript(id: sessionId))
+        let result = try #require(transcript.entries.first { $0.kind == "pi.tool-result" })
+        #expect(Self.text(of: result).contains("FROM A SCRIPT"), "\(result)")
+        let calls = try #require(result.toolResult?.nestedCalls?.calls)
+        #expect(calls.map(\.id) == ["toolu_codemode/c1", "toolu_codemode/c2"])
+        #expect(calls.map(\.name) == ["write", "read"])
+        #expect(calls.allSatisfy { $0.status == "ok" })
+        #expect(result.toolResult?.outputAvailability?.complete == true)
+        #expect(result.toolResult?.outputPresentation?.statusHeader?.contains("Script") == true)
+        let callEntry = try #require(transcript.entries.first { $0.toolCalls?["toolu_codemode"] != nil })
+        #expect(callEntry.toolCalls?["toolu_codemode"]?.inputPresentation?.fields["code"]?.language == "javascript")
+
+        // The same calls went out to the attached client.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let sent = frames.frames.map { String(decoding: (try? encoder.encode($0)) ?? Data(), as: UTF8.self) }.joined()
+        #expect(sent.contains("toolu_codemode/c1") && sent.contains("toolu_codemode/c2") && sent.contains("nestedCalls"), "frames: \(frames.frames)")
+
+        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
+            let server = DeviceHostIdentity.pairedServer(deviceModel: "iPhone")
+            let connection = ServerConnection()
+            let apiFactory = fixture.transport.configure(connection, for: server.credentials)
+            _ = await connection.route.configureForUse(
+                credentials: server.credentials,
+                apiClientFactory: apiFactory ?? { APIClient(environment: $0, availabilityObserver: $1) },
+                serverInfoBootstrap: { try await $0.serverInfo(bootstrapDeadline: $1) }
+            )
+            connection.sessionStore.upsert(created.session)
+            let chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: SceneNavigation())
+            let stack = UINavigationController(rootViewController: chat)
+            let window = makeSceneWindow()
+            window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+            window.rootViewController = stack
+            window.makeKeyAndVisible()
+            defer {
+                hideTestWindow(window)
+                chat.sessionManager.cleanup()
+                connection.disconnectSession()
+            }
+            _ = await Self.waitUntil(timeout: .seconds(10)) {
+                window.layoutIfNeeded()
+                return chat.reducer.items.contains { item in
+                    if case .toolCall(_, let tool, _, _, _, _, _) = item { return tool == "codemode" }
+                    return false
+                }
+            }
+            chat.reducer.applyExtensionToolsExpanded(true)
+            try await Task.sleep(for: .milliseconds(400))
+            window.layoutIfNeeded()
+            try Self.writeWindowScreenshot(window, toDirectory: shotDir, filename: "codemode-chat.png")
+        }
+        await fixture.closeRuntime()
+    }
+
+    @Test("Suspending a running codemode session for background resumes from its journal on foreground without re-running completed calls")
+    func codemodeBackgroundSuspendResumesFromJournal() async throws {
+        let script = """
+        await tools.write({ path: "step1.txt", content: "first-life" });
+        await tools.write({ path: "step1.done", content: "1" });
+        let primes = 0;
+        for (let n = 2; n < 150000; n++) {
+          let prime = true;
+          for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+          if (prime) primes++;
+        }
+        const step2 = await tools.read({ path: "step2.txt" });
+        return "replayed:" + step2.trim() + ":" + primes;
+        """
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.toolUse(
+                messageId: "msg_bg_1",
+                model: Self.defaultModelId,
+                toolCallId: "toolu_bg_cm",
+                toolName: "codemode",
+                input: ["code": script]
+            ), chunkDelayMs: 2),
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_bg_2",
+                model: Self.defaultModelId,
+                chunks: ["Resumed from background."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let fixture = try await Fixture(
+            baseURL: stub.baseURL,
+            codemodeLimits: CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024, computeBudget: .seconds(120))
+        )
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let folder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        try "second-life\n".write(to: folder.appendingPathComponent("step2.txt"), atomically: true, encoding: .utf8)
+
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Background Codemode",
+            engine: .durable
+        )
+        let sessionId = created.session.id
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let socketId = UUID()
+        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-bg"}"#)
+        await fixture.server.receiveWebSocketText(
+            id: socketId,
+            text: #"{"type":"prompt","requestId":"p-bg","message":"Run script"}"#
+        )
+
+        let step1URL = folder.appendingPathComponent("step1.txt")
+        let step1DoneURL = folder.appendingPathComponent("step1.done")
+        let wroteStep1 = await Self.waitUntil(timeout: .seconds(20)) {
+            FileManager.default.fileExists(atPath: step1DoneURL.path)
+        }
+        #expect(wroteStep1, "script did not complete step1.txt before suspend")
+
+        let stopped = await fixture.runtime.suspendCodemodeSessions()
+        #expect(stopped == 1)
+        // Mutate step1.txt so any re-execution of the write tool on resume would overwrite it.
+        try "kept-across-replay".write(to: step1URL, atomically: true, encoding: .utf8)
+
+        await fixture.runtime.resumeSuspendedSessions()
+
+        let finished = await Self.waitUntil(timeout: .seconds(30)) {
+            let summary = try? await fixture.runtime.sessionSummary(id: sessionId)
+            return summary?.lastMessage == "Resumed from background." && summary?.status.isRunning == false
+        }
+        #expect(finished)
+        #expect(try String(contentsOf: step1URL, encoding: .utf8) == "kept-across-replay")
+        let transcript = try #require(try await fixture.runtime.sessionTranscript(id: sessionId))
+        let result = try #require(transcript.entries.first { $0.kind == "pi.tool-result" })
+        #expect(Self.text(of: result).contains("replayed:second-life"), "\(result)")
+        await fixture.closeRuntime()
+    }
+
+    @Test("Foreground return during codemode suspend teardown waits for teardown before reopening and resuming")
+    func codemodeForegroundReturnDuringSuspendTearDownWaitsAndResumes() async throws {
+        let script = """
+        await tools.write({ path: "step1.txt", content: "first-life" });
+        await tools.write({ path: "step1.done", content: "1" });
+        let primes = 0;
+        for (let n = 2; n < 150000; n++) {
+          let prime = true;
+          for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+          if (prime) primes++;
+        }
+        const step2 = await tools.read({ path: "step2.txt" });
+        return "replayed:" + step2.trim() + ":" + primes;
+        """
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.toolUse(
+                messageId: "msg_bg_race_1",
+                model: Self.defaultModelId,
+                toolCallId: "toolu_bg_race_cm",
+                toolName: "codemode",
+                input: ["code": script]
+            ), chunkDelayMs: 2),
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_bg_race_2",
+                model: Self.defaultModelId,
+                chunks: ["Resumed after mid-teardown foreground."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let gate = RuntimeCallGate()
+        let fixture = try await Fixture(
+            baseURL: stub.baseURL,
+            gate: gate,
+            codemodeLimits: CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024, computeBudget: .seconds(120))
+        )
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let folder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        try "second-life\n".write(to: folder.appendingPathComponent("step2.txt"), atomically: true, encoding: .utf8)
+
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Background Codemode Race",
+            engine: .durable
+        )
+        let sessionId = created.session.id
+        let socketURL = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let socketId = UUID()
+        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
+        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-bg-race"}"#)
+        await fixture.server.receiveWebSocketText(
+            id: socketId,
+            text: #"{"type":"prompt","requestId":"p-bg-race","message":"Run script"}"#
+        )
+
+        let step1URL = folder.appendingPathComponent("step1.txt")
+        let step1DoneURL = folder.appendingPathComponent("step1.done")
+        let wroteStep1 = await Self.waitUntil(timeout: .seconds(20)) {
+            FileManager.default.fileExists(atPath: step1DoneURL.path)
+        }
+        #expect(wroteStep1, "script did not complete step1.txt before suspend")
+
+        // Hold suspend teardown mid-flight and simulate returning to the foreground right then.
+        let tearDownHeld = gate.hold("tearDown")
+        let suspend = Task { await fixture.runtime.suspendCodemodeSessions() }
+        #expect(await tearDownHeld.entered.wait())
+
+        try "kept-across-replay".write(to: step1URL, atomically: true, encoding: .utf8)
+        let resume = Task { await fixture.runtime.resumeSuspendedSessions() }
+
+        // Resume must see the session in suspendedSessions and wait on closingSessionTasks instead
+        // of opening a second runtime on the same store while teardown is still running.
+        let reopenedDuringTearDown = await Self.waitUntil(timeout: .milliseconds(250)) {
+            gate.calls.filter { $0 == "open" }.count > 1
+        }
+        #expect(!reopenedDuringTearDown, "resume opened a second runtime mid-teardown: \(gate.calls)")
+
+        tearDownHeld.release.signal()
+        #expect(await suspend.value == 1)
+        await resume.value
+
+        let calls = gate.calls
+        let released = try #require(calls.firstIndex(of: "tearDown released"), "\(calls)")
+        #expect(calls.lastIndex(of: "open").map { $0 > released } == true, "\(calls)")
+
+        let finished = await Self.waitUntil(timeout: .seconds(30)) {
+            let summary = try? await fixture.runtime.sessionSummary(id: sessionId)
+            return summary?.lastMessage == "Resumed after mid-teardown foreground." && summary?.status.isRunning == false
+        }
+        #expect(finished)
+        #expect(try String(contentsOf: step1URL, encoding: .utf8) == "kept-across-replay")
+        let transcript = try #require(try await fixture.runtime.sessionTranscript(id: sessionId))
+        let result = try #require(transcript.entries.first { $0.kind == "pi.tool-result" })
+        #expect(Self.text(of: result).contains("replayed:second-life"), "\(result)")
+        await fixture.closeRuntime()
+    }
+
+    @Test("Codemode speed test screen completes and passes OOM check on iOS Simulator")
+    func codemodeSpeedTestPassesOnSimulator() async throws {
+        let controller = CodemodeSpeedTestViewController()
+        let stack = UINavigationController(rootViewController: controller)
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        window.layoutIfNeeded()
+        controller.run()
+
+        let finished = await Self.waitUntil(timeout: .seconds(30)) {
+            controller.report != nil
+        }
+        #expect(finished, "speed test did not finish")
+        let report = try #require(controller.report)
+        print(report.text)
+        let oomLine = try #require(report.lines.first { $0.name.contains("out of memory") }, "\(report.text)")
+        #expect(oomLine.passed == true, "\(report.text)")
+        #expect(report.lines.contains { $0.name == "Footprint after the VM exits" }, "\(report.text)")
+
+        try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+        if let wasmIndex = report.lines.firstIndex(where: { $0.name == "WebAssembly" }),
+           let cell = controller.collectionView.cellForItem(at: IndexPath(item: wasmIndex, section: 1)) as? UICollectionViewListCell,
+           let content = cell.contentConfiguration as? UIListContentConfiguration {
+            #expect(content.secondaryText == "available")
+        }
+        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
+            try Self.writeWindowScreenshot(window, toDirectory: shotDir, filename: "codemode-speed-test.png")
+        }
+    }
+
+    private static func writeWindowScreenshot(_ window: UIWindow, toDirectory shotDir: String, filename: String) throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        let image = renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let png = try #require(image.pngData())
+        try png.write(to: dirURL.appendingPathComponent(filename))
     }
 
     @Test("OpenRouter model runs a tool-call turn through DeviceHostServer and PiDeviceSessionRuntime")

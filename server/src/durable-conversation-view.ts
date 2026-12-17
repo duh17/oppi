@@ -34,7 +34,7 @@ import {
   storeToolResultAudio,
 } from "./session-attachments.js";
 import { resolveToolArguments } from "./tool-call-arguments.js";
-import { durableNestedCalls, validatedNestedCalls } from "./tool-nested-calls.js";
+import { durableNestedCalls, liveNestedCalls } from "./tool-nested-calls.js";
 import type {
   ConversationEntryCard,
   ConversationEntryView,
@@ -353,35 +353,7 @@ class LiveProjection {
   nestedCalls(slots: readonly NestedToolSlot[]): Record<string, NestedToolCalls> {
     const cached = this.nested.get(slots);
     if (cached) return cached;
-    // Parents precede their children.
-    const roots = new Map<string, string>();
-    const byRoot = new Map<string, Array<Record<string, unknown>>>();
-    for (const slot of slots) {
-      const root = roots.get(slot.parentCallId) ?? slot.parentCallId;
-      roots.set(slot.callId, root);
-      const status =
-        slot.status !== "done"
-          ? "running"
-          : slot.summary && !slot.summary.isError
-            ? "ok"
-            : // Ended without a summary: its task faulted or was orphaned.
-              "error";
-      const calls = byRoot.get(root) ?? [];
-      calls.push({
-        id: slot.callId,
-        name: slot.name,
-        status,
-        arguments: slot.arguments,
-        durationMs: slot.summary?.durationMs,
-        error: slot.summary?.error,
-      });
-      byRoot.set(root, calls);
-    }
-    const view: Record<string, NestedToolCalls> = {};
-    for (const [root, calls] of byRoot) {
-      const validated = validatedNestedCalls({ calls, complete: true });
-      if (validated) view[root] = validated;
-    }
+    const view = liveNestedCalls(slots);
     this.nested.set(slots, view);
     return view;
   }

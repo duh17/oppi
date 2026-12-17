@@ -41,19 +41,23 @@ public final class PiRuntime: @unchecked Sendable {
         /// System network interface snapshot provider used at request time to verify Tailscale
         /// connectivity for plain `http://` requests to Tailscale IP literals. Injectable for tests.
         public var networkInterfacesProvider: @Sendable () -> [PiNetworkInterfaceAddress]
+        /// Codemode limits; nil leaves the `codemode` tool out of the session.
+        public var codemode: CodemodeLimits?
 
         public init(
             workspace: URL,
             store: URL,
             credentialProvider: @escaping @Sendable (String) async throws -> String? = { _ in nil },
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
-            networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces
+            networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces,
+            codemode: CodemodeLimits? = nil
         ) {
             self.workspace = workspace
             self.store = store
             self.credentialProvider = credentialProvider
             self.proxyRouteProvider = proxyRouteProvider
             self.networkInterfacesProvider = networkInterfacesProvider
+            self.codemode = codemode
         }
     }
 
@@ -102,6 +106,8 @@ public final class PiRuntime: @unchecked Sendable {
     private var descriptors: Set<Int32> = []
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCall = 1
+    private var codemodeWorkers: [Int: CodemodeWorker] = [:]
+    private var nextCodemodeWorker = 1
 
     deinit {
         session?.invalidateAndCancel()
@@ -226,6 +232,8 @@ public final class PiRuntime: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
                 self.timers.removeAll()
+                for worker in self.codemodeWorkers.values { worker.stop() }
+                self.codemodeWorkers.removeAll()
                 for fetch in self.fetches.values { fetch.task.cancel() }
                 self.fetches.removeAll()
                 self.taskToFetchId.removeAll()
@@ -298,6 +306,7 @@ public final class PiRuntime: @unchecked Sendable {
         installFetch(native, context: context)
         installSQLite(native, context: context)
         installFiles(native, context: context)
+        installCodemode(native, context: context)
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
 
         context.evaluateScript(source, withSourceURL: sourceURL)
@@ -861,6 +870,64 @@ public final class PiRuntime: @unchecked Sendable {
         value.setValue(info.size, forProperty: "size")
         value.setValue(info.mtimeMs, forProperty: "mtimeMs")
         return value
+    }
+
+    // MARK: Codemode
+
+    /// Codemode scripts this runtime is running now.
+    public func runningCodemodeScripts() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.codemodeWorkers.count) }
+        }
+    }
+
+    private func installCodemode(_ native: JSValue, context: JSContext) {
+        let limits = configuration.codemode
+        define(native, "codemodeConfig", {
+            guard let limits else { return nil }
+            return "{\"memoryLimitBytes\":\(limits.memoryLimitBytes)}"
+        } as @convention(block) () -> String?)
+
+        define(native, "codemodeStart", { [weak self] (dataJSON: String, onMessage: JSValue, onFailure: JSValue) -> Int in
+            guard let self else { return 0 }
+            return (throwing {
+                guard let limits else { throw CodemodeWorker.Failure.missingResource("codemode limits") }
+                let id = nextCodemodeWorker
+                nextCodemodeWorker += 1
+                let message = Unchecked(value: onMessage)
+                let failure = Unchecked(value: onFailure)
+                let worker = try CodemodeWorker(limits: limits, callbacks: .init(
+                    message: { [weak self] json in
+                        self?.queue.async {
+                            guard let self, self.codemodeWorkers[id] != nil else { return }
+                            message.value.call(withArguments: [json])
+                            self.reportUncaught()
+                        }
+                    },
+                    failure: { [weak self] kind, text in
+                        self?.queue.async {
+                            guard let self, self.codemodeWorkers[id] != nil else { return }
+                            failure.value.call(withArguments: [kind, text])
+                            self.reportUncaught()
+                        }
+                    },
+                    exit: { [weak self] in
+                        self?.queue.async { self?.codemodeWorkers.removeValue(forKey: id) }
+                    }
+                ))
+                codemodeWorkers[id] = worker
+                worker.start(dataJSON: dataJSON)
+                return id
+            } as? Int) ?? 0
+        } as @convention(block) (String, JSValue, JSValue) -> Int)
+
+        define(native, "codemodePost", { [weak self] (id: Int, json: String) in
+            self?.codemodeWorkers[id]?.post(json)
+        } as @convention(block) (Int, String) -> Void)
+
+        define(native, "codemodeStop", { [weak self] (id: Int) in
+            self?.codemodeWorkers.removeValue(forKey: id)?.stop()
+        } as @convention(block) (Int) -> Void)
     }
 
     // MARK: Bytes

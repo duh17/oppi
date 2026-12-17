@@ -20,6 +20,8 @@ let package = Package(
             name: "PiDeviceKit",
             resources: [
                 .copy("Resources/pi-device.js"),
+                .copy("Resources/codemode-worker.js"),
+                .copy("Resources/quickjs.wasm"),
                 .copy("Resources/anthropic-models.json"),
                 .copy("Resources/openrouter-models.json"),
             ],

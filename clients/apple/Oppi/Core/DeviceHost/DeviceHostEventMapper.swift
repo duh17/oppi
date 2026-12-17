@@ -367,15 +367,17 @@ struct DeviceHostEventMapper: Sendable {
             guard let object = projectedMessage.objectValue,
                   let role = object["role"]?.stringValue else { continue }
 
-            if role == "toolResult", entry.toolResult == nil {
+            // PiDeviceKit's projection may already carry `toolResult.nestedCalls` (the server's own
+            // nested-call projection); the renderers' presentation joins it here, once.
+            if role == "toolResult", entry.toolResult?.outputAvailability == nil {
                 let toolName = object["toolName"]?.stringValue ?? ""
                 let isError = object["isError"]?.boolValue == true
                 let details = object["details"]?.objectValue
                 let segments = Self.toolResultSegments(name: toolName, details: details, isError: isError)
-                entry.toolResult = ConversationToolResultView(
-                    resultSegments: segments.isEmpty ? nil : segments,
-                    outputAvailability: ToolOutputAvailability(complete: true)
-                )
+                var view = entry.toolResult ?? ConversationToolResultView()
+                view.resultSegments = segments.isEmpty ? nil : segments
+                view.outputAvailability = ToolOutputAvailability(complete: true)
+                entry.toolResult = view
             } else if role == "assistant", let content = object["content"]?.arrayValue {
                 for block in content {
                     guard let block = block.objectValue,
@@ -384,7 +386,9 @@ struct DeviceHostEventMapper: Sendable {
                           let name = block["name"]?.stringValue, !name.isEmpty else { continue }
                     let arguments = block["arguments"]?.objectValue ?? [:]
                     if let view = Self.toolCallView(name: name, arguments: arguments) {
-                        calls[id] = view
+                        var merged = calls[id] ?? ConversationToolCallView()
+                        merged.callSegments = view.callSegments
+                        calls[id] = merged
                     }
                 }
             }
@@ -423,7 +427,7 @@ struct DeviceHostEventMapper: Sendable {
                           let name = block["name"]?.stringValue, !name.isEmpty else { continue }
                     let arguments = block["arguments"]?.objectValue ?? [:]
                     if let view = Self.toolCallView(name: name, arguments: arguments),
-                       let encoded = Self.encodeToJSONValue(view) {
+                       let encoded = Self.mergeToolCallView(existing: toolCalls[id], segments: view) {
                         toolCalls[id] = encoded
                     }
                 }
@@ -437,12 +441,12 @@ struct DeviceHostEventMapper: Sendable {
                       let name = slot["name"]?.stringValue, !name.isEmpty else { continue }
                 if let committed = committedCalls[callId] {
                     if let view = Self.toolCallView(name: name, arguments: committed.arguments),
-                       let encoded = Self.encodeToJSONValue(view) {
+                       let encoded = Self.mergeToolCallView(existing: toolCalls[callId], segments: view) {
                         toolCalls[callId] = encoded
                     }
-                } else if toolCalls[callId] == nil {
+                } else if toolCalls[callId]?.objectValue?["callSegments"] == nil {
                     if let view = Self.toolCallView(name: name, arguments: [:]),
-                       let encoded = Self.encodeToJSONValue(view) {
+                       let encoded = Self.mergeToolCallView(existing: toolCalls[callId], segments: view) {
                         toolCalls[callId] = encoded
                     }
                 }
@@ -646,6 +650,15 @@ struct DeviceHostEventMapper: Sendable {
     }
 
     // MARK: - Tool renderers (matches server/src/mobile-renderer-segments.ts)
+
+    private static func mergeToolCallView(
+        existing: JSONValue?,
+        segments: ConversationToolCallView
+    ) -> JSONValue? {
+        var view = existing.flatMap { Self.decode(ConversationToolCallView.self, from: $0) } ?? ConversationToolCallView()
+        view.callSegments = segments.callSegments
+        return Self.encodeToJSONValue(view)
+    }
 
     private static func toolCallView(
         name: String,

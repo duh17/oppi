@@ -46,6 +46,14 @@ import { createEditTool, createReadTool, createWriteTool } from "@earendil-works
 // Not a package export: pi-ai loads OAuth flows through a variable import a bundle cannot follow, and this is the
 // hook its own Bun binary uses to supply them statically.
 import { registerBundledOAuthFlowLoaders } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/load.js";
+// The server's own nested-call and tool-fact projections, so codemode and other built-in tools reach the timeline in the same shape.
+import {
+	BUILTIN_INPUT_PRESENTATIONS,
+	BUILTIN_OUTPUT_PRESENTATIONS,
+	resolveOutputPresentation,
+} from "../../../../server/src/mobile-renderer-facts.ts";
+import { durableNestedCallsWith, liveNestedCallsWith } from "../../../../server/src/tool-nested-calls-core.ts";
+import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
 import { validateFetchURL } from "./runtime.ts";
 import { NativeSqliteDatabase } from "./sqlite.ts";
@@ -220,34 +228,109 @@ function projectMessage(message: Message): Record<string, unknown> {
 	return view;
 }
 
+type ProjectedToolCallView = {
+	inputPresentation?: unknown;
+	outputPresentation?: unknown;
+};
+
+type ProjectedToolResultView = {
+	nestedCalls?: unknown;
+	outputPresentation?: unknown;
+};
+
 type ProjectedEntry = {
 	id: number;
 	kind: string;
 	model?: Record<string, unknown>[];
+	/** As the server's `ConversationEntryView.toolCalls`; the host merges its renderers' segments. */
+	toolCalls?: Record<string, ProjectedToolCallView>;
+	/** As the server's `ConversationEntryView.toolResult`; the host adds its renderers' presentation. */
+	toolResult?: ProjectedToolResultView;
 };
+
+/** Nested calls carry no display metadata here: the device has no mobile renderer registry. */
+const noNestedDisplay = () => undefined;
+
+function toolCallFacts(name: string): ProjectedToolCallView | undefined {
+	const inputPresentation = BUILTIN_INPUT_PRESENTATIONS[name];
+	const outputPresentation = BUILTIN_OUTPUT_PRESENTATIONS[name];
+	if (!inputPresentation && !outputPresentation) return undefined;
+	return {
+		...(inputPresentation ? { inputPresentation } : {}),
+		...(outputPresentation ? { outputPresentation } : {}),
+	};
+}
 
 function projectEntry(entry: EntryRecord): ProjectedEntry {
 	const view: ProjectedEntry = { id: entry.id, kind: entry.kind };
 	if (entry.model?.length) {
 		view.model = entry.model.map((message) => projectMessage(clientToolResult(message, entry.data)));
+		const toolCalls: Record<string, ProjectedToolCallView> = {};
+		for (const message of entry.model) {
+			if (message.role === "toolResult") {
+				const nestedCalls = durableNestedCallsWith(message.toolCallId, message.details, noNestedDisplay);
+				const outputPresentation = resolveOutputPresentation(
+					BUILTIN_OUTPUT_PRESENTATIONS[message.toolName],
+					message.details,
+				);
+				if (nestedCalls || outputPresentation) {
+					view.toolResult = {
+						...(nestedCalls ? { nestedCalls } : {}),
+						...(outputPresentation ? { outputPresentation } : {}),
+					};
+				}
+			} else if (message.role === "assistant" && Array.isArray(message.content)) {
+				for (const block of message.content) {
+					if (block.type !== "toolCall") continue;
+					const facts = toolCallFacts(block.name);
+					if (facts) toolCalls[block.id] = facts;
+				}
+			}
+		}
+		if (Object.keys(toolCalls).length > 0) view.toolCalls = toolCalls;
 	}
 	return view;
 }
 
 function projectLiveDoc(raw: unknown): Record<string, unknown> {
-	const live = asRecord(raw) as (LiveState & Record<string, unknown>) | undefined;
-	if (!live) return {};
+	const source = asRecord(raw) as (LiveState & Record<string, unknown>) | undefined;
+	if (!source) return {};
+	let live: Record<string, unknown> = source;
+	if (source.nestedTools) {
+		const { nestedTools, ...rest } = source;
+		const nestedCalls = liveNestedCallsWith(nestedTools, noNestedDisplay);
+		live = Object.keys(nestedCalls).length ? { ...rest, nestedCalls } : rest;
+	}
+	const toolCalls: Record<string, ProjectedToolCallView> = {};
 	const generation = asRecord(live.generation);
-	if (!generation) return live;
-	const message = asRecord(generation.message);
-	if (!message) return live;
-	return {
-		...live,
-		generation: {
-			...generation,
-			message: projectMessage(message as unknown as Message),
-		},
-	};
+	const message = generation ? asRecord(generation.message) : undefined;
+	if (message && Array.isArray(message.content)) {
+		for (const block of message.content) {
+			const record = asRecord(block);
+			if (record?.type !== "toolCall" || typeof record.id !== "string" || typeof record.name !== "string") continue;
+			const facts = toolCallFacts(record.name);
+			if (facts) toolCalls[record.id] = facts;
+		}
+	}
+	if (Array.isArray(source.tools)) {
+		for (const slot of source.tools) {
+			const facts = toolCallFacts(slot.name);
+			if (facts) toolCalls[slot.callId] = facts;
+		}
+	}
+	if (generation && message) {
+		live = {
+			...live,
+			generation: {
+				...generation,
+				message: projectMessage(message as unknown as Message),
+			},
+		};
+	}
+	if (Object.keys(toolCalls).length > 0) {
+		live = { ...live, toolCalls };
+	}
+	return live;
 }
 
 function projectInboxDoc(raw: unknown): {
@@ -343,6 +426,7 @@ let openConfig: OpenConfig | undefined;
 let rootSession: Session | undefined;
 // Read on every request, so a change reaches the model on its next one.
 let workspacePrompt: string | undefined;
+let codemodeState: CodemodeStatus = { available: false, reason: "PiDevice.open has not run" };
 
 function fauxStep(step: FauxStep): FauxResponseStep {
 	switch (step.type) {
@@ -632,6 +716,10 @@ async function open(json: string): Promise<string> {
 	}
 	const registry = createRegistry();
 	registry.install(Workspace);
+	const codemodeJson = __native.codemodeConfig();
+	const codemodeConfig = codemodeJson ? (JSON.parse(codemodeJson) as CodemodeHostConfig) : null;
+	codemodeState = codemodeStatus(codemodeConfig);
+	if (codemodeState.available && codemodeConfig) registry.install(deviceCodemodeExtension(codemodeConfig));
 	const openedStorage = await SqliteStorage.open(new NativeSqliteDatabase());
 	const opened = await Harness.open(
 		openedStorage,
@@ -826,6 +914,11 @@ async function anthropicModels(): Promise<string> {
 	return providerModels("anthropic");
 }
 
+/** Whether this session offers `codemode`, and why not (`{ available, reason? }`). */
+async function codemode(): Promise<string> {
+	return JSON.stringify(codemodeState);
+}
+
 // Internal test API only; not part of PiDevice and not reachable through agent tools.
 (globalThis as Record<string, unknown>).__PiDeviceInternal = { SqliteDatabase: NativeSqliteDatabase };
 globalThis.PiDevice = {
@@ -842,4 +935,5 @@ globalThis.PiDevice = {
 	close,
 	anthropicModels,
 	providerModels,
+	codemodeStatus: codemode,
 };
