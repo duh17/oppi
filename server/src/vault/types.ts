@@ -1,4 +1,5 @@
-import type { Credential } from "@earendil-works/pi-ai";
+import type { AuthEvent, AuthType, Credential } from "@earendil-works/pi-ai";
+import type { VaultErrorCode } from "./errors.js";
 
 export type VaultMode = "standard" | "vault";
 
@@ -94,6 +95,47 @@ export interface VaultMigrationState {
   journal: Record<string, string>;
 }
 
+/** JSON-serializable sign-in prompt streamed from the broker to the caller (no AbortSignal). */
+export type VaultSignInPrompt =
+  | { type: "text"; message: string; placeholder?: string }
+  | { type: "secret"; message: string; placeholder?: string }
+  | {
+      type: "select";
+      message: string;
+      options: ReadonlyArray<{ id: string; label: string; description?: string }>;
+    }
+  | { type: "manual_code"; message: string; placeholder?: string };
+
+/** Non-secret sign-in completion summary returned by the broker; never carries tokens or keys. */
+export interface VaultSignInResult {
+  providerId: string;
+  type: Credential["type"];
+}
+
+/** Control-socket request initiating an interactive sign-in inside the broker. */
+export interface VaultSignInRequest {
+  op: "signIn";
+  providerId: string;
+  method: AuthType;
+  deviceId?: string;
+  agentName?: string;
+  timeoutMs?: number;
+}
+
+/** NDJSON frames sent by the broker during a `signIn` control-socket session. */
+export type VaultSignInServerFrame =
+  | { type: "event"; event: AuthEvent }
+  | { type: "prompt"; id: string; prompt: VaultSignInPrompt }
+  | { type: "prompt_cancel"; id: string }
+  | { ok: true; result: VaultSignInResult }
+  | { ok: false; code: VaultControlErrorCode; error: string };
+
+/** NDJSON frames sent by the caller after the initial `signIn` request line. */
+export type VaultSignInClientFrame =
+  | { type: "prompt_response"; id: string; value: string }
+  | { type: "prompt_error"; id: string; error?: string }
+  | { type: "cancel"; reason?: string };
+
 export type VaultControlRequest =
   | { op: "health" }
   | { op: "put"; providerId: string; credential: Credential }
@@ -103,10 +145,10 @@ export type VaultControlRequest =
   | { op: "status" }
   | { op: "migrationState" }
   | { op: "migrationPut"; providerId: string; credential: Credential; sourceHash: string }
-  | { op: "migrationComplete" };
+  | { op: "migrationComplete" }
+  | VaultSignInRequest;
 
-export type VaultControlErrorCode =
-  "bad_request" | "refused" | "not_found" | "sign_in_again" | "unavailable" | "forbidden";
+export type VaultControlErrorCode = VaultErrorCode;
 
 export type VaultControlResponse =
   { ok: true; result: unknown } | { ok: false; code: VaultControlErrorCode; error: string };

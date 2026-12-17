@@ -1,5 +1,13 @@
 export type VaultErrorCode =
-  "bad_request" | "refused" | "not_found" | "sign_in_again" | "unavailable" | "forbidden";
+  | "bad_request"
+  | "refused"
+  | "not_found"
+  | "sign_in_again"
+  | "unavailable"
+  | "forbidden"
+  | "cancelled"
+  | "timeout"
+  | "failed";
 
 export class VaultError extends Error {
   constructor(

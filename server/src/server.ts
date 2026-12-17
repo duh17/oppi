@@ -1002,6 +1002,7 @@ export class Server {
     }
     this.providerAuth = new ProviderAuthManager({
       modelRuntime: this.modelRuntime,
+      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
       // Same global-settings id the Pi CLI uses, so both share one ChatGPT agent host.
       getDeviceId: () => SettingsManager.create(process.cwd(), agentDir).getOrCreateDeviceId(),
       getKnownApiKeyProviderIds: () => {

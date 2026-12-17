@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import type { Credential } from "@earendil-works/pi-ai";
+import type { Credential, Provider } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { VaultCertificateAuthority } from "./ca.js";
 import { VaultError } from "./errors.js";
@@ -15,6 +15,12 @@ import {
   readAdminRoutes,
   type RefusedRequest,
 } from "./routes.js";
+import {
+  runBrokerSignIn,
+  type ActiveBrokerSignIn,
+  type BrokerTestDnsLookup,
+  type BrokerTestProviderLogin,
+} from "./sign-in.js";
 import { VaultStore } from "./store.js";
 import type {
   VaultBrokerStatus,
@@ -40,6 +46,12 @@ export interface VaultBrokerOptions {
   roleUid?: number;
   testMode?: boolean;
   oauthRefresh?: (providerId: string, credential: Credential) => Promise<Credential>;
+  /** Test-only (`testMode: true` only) replacement for built-in provider `login` during `signIn`. */
+  providerLogin?: BrokerTestProviderLogin;
+  /** Test-only (`testMode: true` only) DNS lookup override for Copilot enterprise domain checks. */
+  testSignInDnsLookup?: BrokerTestDnsLookup;
+  /** Test-only (`testMode: true` only) subset/override of built-in providers the broker knows. */
+  testProviders?: readonly Provider[];
   testUpstreamOverrides?: Record<string, { host: string; port: number }>;
   testUpstreamPortOverrides?: Record<string, number>;
   testInsecureUpstream?: boolean;
@@ -67,8 +79,10 @@ export class VaultBroker {
   private readonly ca: VaultCertificateAuthority;
   private readonly proxy: VaultProxy;
   private readonly builtinRoutes: VaultRoute[];
+  private readonly providersById: ReadonlyMap<string, Provider>;
   private readonly knownProviders: string[];
   private readonly knownProviderSet: ReadonlySet<string>;
+  private readonly activeSignIns = new Map<string, ActiveBrokerSignIn>();
   private readonly waiting = new Map<string, WaitingEntry>();
   private readonly recentChanges: VaultCredentialChange[] = [];
   /** Every change since start, so changes pushed out of `recentChanges` still show. */
@@ -90,7 +104,11 @@ export class VaultBroker {
     });
     this.ca = new VaultCertificateAuthority(options.paths);
     this.now = options.now ?? Date.now;
-    const providers = builtinProviders();
+    const providers =
+      options.testMode === true && options.testProviders
+        ? [...options.testProviders]
+        : builtinProviders();
+    this.providersById = new Map(providers.map((provider) => [provider.id, provider]));
     this.knownProviders = providers.map((provider) => provider.id).sort();
     this.knownProviderSet = new Set(this.knownProviders);
     this.builtinRoutes = buildBuiltinRoutes(providers);
@@ -260,11 +278,12 @@ export class VaultBroker {
     let buffer = "";
     let handled = false;
     socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
+    const onInitialData = (chunk: string): void => {
       if (handled) return;
       buffer += chunk;
       if (Buffer.byteLength(buffer) > MAX_CONTROL_LINE) {
         handled = true;
+        socket.off("data", onInitialData);
         socket.setTimeout(0);
         socket.end(
           `${JSON.stringify({ ok: false, code: "bad_request", error: "Control request is too large" })}\n`,
@@ -274,26 +293,60 @@ export class VaultBroker {
       const newline = buffer.indexOf("\n");
       if (newline < 0) return;
       handled = true;
+      socket.off("data", onInitialData);
       socket.setTimeout(0);
       const line = buffer.slice(0, newline);
-      void this.answerControl(socket, line, uid);
-    });
+      const remainder = buffer.slice(newline + 1);
+      void this.answerControl(socket, line, remainder, uid);
+    };
+    socket.on("data", onInitialData);
     socket.on("error", () => socket.destroy());
   }
 
-  private async answerControl(socket: Socket, line: string, callerUid: number): Promise<void> {
+  private async answerControl(
+    socket: Socket,
+    line: string,
+    remainder: string,
+    callerUid: number,
+  ): Promise<void> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      socket.end(
+        `${JSON.stringify({ ok: false, code: "bad_request", error: "Invalid JSON control request" })}\n`,
+      );
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      socket.end(
+        `${JSON.stringify({ ok: false, code: "bad_request", error: "Control request must be an object" })}\n`,
+      );
+      return;
+    }
+    const request = parsed as VaultControlRequest;
+    if (request.op === "signIn") {
+      await runBrokerSignIn({
+        socket,
+        initialRemainder: remainder,
+        request,
+        callerUid,
+        providersById: this.providersById,
+        store: this.store,
+        syncCa: () => this.syncCa(),
+        activeSignIns: this.activeSignIns,
+        ...(this.options.testMode === true && this.options.providerLogin
+          ? { testProviderLogin: this.options.providerLogin }
+          : {}),
+        ...(this.options.testMode === true && this.options.testSignInDnsLookup
+          ? { testDnsLookup: this.options.testSignInDnsLookup }
+          : {}),
+      });
+      return;
+    }
+
     let response: string;
     try {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        throw new VaultError("bad_request", "Invalid JSON control request");
-      }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new VaultError("bad_request", "Control request must be an object");
-      }
-      const request = parsed as VaultControlRequest;
       const result = await this.dispatch(request, callerUid);
       response = `${JSON.stringify({ ok: true, result })}\n`;
     } catch (error) {
@@ -382,6 +435,11 @@ export class VaultBroker {
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
+    const active = [...this.activeSignIns.values()];
+    for (const signIn of active) signIn.cancel("Vault broker stopped");
+    if (active.length > 0) {
+      await Promise.allSettled(active.map((signIn) => signIn.done));
+    }
     await this.proxy.stop();
     for (const socket of this.sockets) socket.destroy();
     this.sockets.clear();

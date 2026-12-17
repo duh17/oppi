@@ -80,6 +80,11 @@ async function main(): Promise<void> {
     ? testVaultPaths(args.root ?? join(process.cwd(), ".vault-test"))
     : productionVaultPaths();
   if (!args.testMode) {
+    // OAuth callback servers inside the broker must always bind loopback only,
+    // and OAuth endpoints must never be redirected by environment overrides.
+    delete process.env.PI_OAUTH_CALLBACK_HOST;
+    delete process.env.KIMI_CODE_OAUTH_HOST;
+    delete process.env.KIMI_OAUTH_HOST;
     if (!vaultMarkerPresent(paths)) {
       throw new Error("Vault is not installed: the root-owned marker is missing");
     }

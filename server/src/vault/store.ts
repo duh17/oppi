@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
+import { isLoopbackHostname } from "../request-trust.js";
 import { VaultError } from "./errors.js";
 import {
   assertLiteralCredential,
@@ -410,6 +411,7 @@ export class VaultStore {
 
   private needsRefresh(credential: Credential, minValidityMs: number): boolean {
     if (credential.type !== "oauth") return false;
+    if (credential.refresh.length === 0) return false;
     const minimum = Math.max(5 * 60_000, minValidityMs);
     return this.now() + minimum >= credential.expires;
   }
@@ -474,6 +476,14 @@ export class VaultStore {
       .trim()
       .replace(/^proxy\./, "api.")
       .toLowerCase();
+    if (
+      isLoopbackHostname(host) ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return [];
+    }
     let origin: string;
     try {
       origin = validateRouteOrigin(`https://${host}`);

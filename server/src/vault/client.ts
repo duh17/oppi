@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from "node:net";
-import type { Credential } from "@earendil-works/pi-ai";
+import type { AuthInteraction, AuthType, Credential } from "@earendil-works/pi-ai";
 import { VaultError, VaultUnavailableError } from "./errors.js";
 import type { VaultPaths } from "./paths.js";
 import { peerUidOfSocket } from "./peer-credentials.js";
@@ -9,9 +9,23 @@ import type {
   VaultControlRequest,
   VaultControlResponse,
   VaultCredentialSummary,
+  VaultSignInClientFrame,
+  VaultSignInRequest,
+  VaultSignInResult,
+  VaultSignInServerFrame,
 } from "./types.js";
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const SIGN_IN_CANCEL_GRACE_MS = 2_500;
+
+export interface VaultSignInOptions {
+  providerId: string;
+  method: AuthType;
+  interaction: AuthInteraction;
+  deviceId?: string;
+  agentName?: string;
+  timeoutMs?: number;
+}
 
 export interface VaultBrokerClientOptions {
   socketPath: string;
@@ -186,5 +200,222 @@ export class VaultBrokerClient {
 
   async completeMigration(): Promise<void> {
     await this.request<{ completed: true }>({ op: "migrationComplete" });
+  }
+
+  /**
+   * Run an interactive sign-in flow inside the broker over the control socket. Streams events and
+   * prompts to `options.interaction`, sends answers back, and returns only `{ providerId, type }`.
+   */
+  async signIn(options: VaultSignInOptions): Promise<VaultSignInResult> {
+    const signal = options.interaction.signal;
+    if (signal?.aborted) {
+      throw new VaultError("cancelled", "Login cancelled");
+    }
+    let socket: Socket;
+    try {
+      socket = await this.connectSocket();
+    } catch (error) {
+      if (error instanceof VaultError) throw error;
+      throw new VaultUnavailableError();
+    }
+    if (signal?.aborted) {
+      socket.destroy();
+      throw new VaultError("cancelled", "Login cancelled");
+    }
+
+    return new Promise<VaultSignInResult>((resolve, reject) => {
+      let buffer = "";
+      let settled = false;
+      let clientCancelled = false;
+      let cancelGraceTimer: NodeJS.Timeout | undefined;
+      const promptControllers = new Map<string, AbortController>();
+
+      const writeClientFrame = (frame: VaultSignInClientFrame): void => {
+        if (settled || socket.destroyed || !socket.writable) return;
+        try {
+          socket.write(`${JSON.stringify(frame)}\n`);
+        } catch {
+          /* socket closed concurrently */
+        }
+      };
+
+      const abortAllPrompts = (message: string): void => {
+        for (const [id, controller] of promptControllers) {
+          promptControllers.delete(id);
+          controller.abort(new Error(message));
+        }
+      };
+
+      const cleanup = (): void => {
+        if (cancelGraceTimer) {
+          clearTimeout(cancelGraceTimer);
+          cancelGraceTimer = undefined;
+        }
+        signal?.removeEventListener("abort", onSignalAbort);
+        abortAllPrompts("Sign-in ended");
+      };
+
+      const finishOk = (result: VaultSignInResult): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        socket.end();
+        resolve(result);
+      };
+
+      const finishErr = (error: Error): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        socket.destroy();
+        reject(error);
+      };
+
+      const onSignalAbort = (): void => {
+        if (settled || clientCancelled) return;
+        clientCancelled = true;
+        abortAllPrompts("Login cancelled");
+        writeClientFrame({ type: "cancel", reason: "Login cancelled" });
+        cancelGraceTimer = setTimeout(() => {
+          finishErr(new VaultError("cancelled", "Login cancelled"));
+        }, SIGN_IN_CANCEL_GRACE_MS);
+        cancelGraceTimer.unref();
+      };
+
+      signal?.addEventListener("abort", onSignalAbort, { once: true });
+
+      const handleLine = (line: string): void => {
+        if (settled || !line.trim()) return;
+        let frame: VaultSignInServerFrame;
+        try {
+          frame = JSON.parse(line) as VaultSignInServerFrame;
+        } catch {
+          finishErr(new VaultError("unavailable", "Vault broker answered an invalid response"));
+          return;
+        }
+        if (typeof frame !== "object" || frame === null || Array.isArray(frame)) {
+          finishErr(new VaultError("unavailable", "Vault broker answered an invalid response"));
+          return;
+        }
+        if ("ok" in frame) {
+          if (!frame.ok) {
+            finishErr(new VaultError(frame.code, frame.error));
+            return;
+          }
+          const result = frame.result as Partial<VaultSignInResult> | undefined;
+          if (
+            typeof result?.providerId !== "string" ||
+            (result.type !== "oauth" && result.type !== "api_key")
+          ) {
+            finishErr(new VaultError("unavailable", "Vault broker answered an invalid response"));
+            return;
+          }
+          finishOk({ providerId: result.providerId, type: result.type });
+          return;
+        }
+        if (frame.type === "event") {
+          try {
+            options.interaction.notify(frame.event);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            writeClientFrame({ type: "cancel", reason: message });
+            finishErr(new VaultError("failed", message));
+          }
+          return;
+        }
+        if (frame.type === "prompt") {
+          const promptController = new AbortController();
+          promptControllers.set(frame.id, promptController);
+          const promptSignal = signal
+            ? AbortSignal.any([signal, promptController.signal])
+            : promptController.signal;
+          let promptPromise: Promise<string>;
+          try {
+            promptPromise = Promise.resolve(
+              options.interaction.prompt({ ...frame.prompt, signal: promptSignal }),
+            );
+          } catch (error) {
+            promptPromise = Promise.reject(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          }
+          promptPromise.then(
+            (value) => {
+              promptControllers.delete(frame.id);
+              if (settled || promptController.signal.aborted || signal?.aborted) return;
+              writeClientFrame({
+                type: "prompt_response",
+                id: frame.id,
+                value: String(value),
+              });
+            },
+            (error: unknown) => {
+              promptControllers.delete(frame.id);
+              if (settled || promptController.signal.aborted || signal?.aborted) return;
+              writeClientFrame({
+                type: "prompt_error",
+                id: frame.id,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            },
+          );
+          return;
+        }
+        if (frame.type === "prompt_cancel") {
+          const controller = promptControllers.get(frame.id);
+          if (controller) {
+            promptControllers.delete(frame.id);
+            controller.abort(new Error("Authentication prompt cancelled"));
+          }
+          return;
+        }
+        finishErr(new VaultError("unavailable", "Vault broker answered an invalid response"));
+      };
+
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        if (settled) return;
+        buffer += chunk;
+        if (Buffer.byteLength(buffer) > MAX_RESPONSE_BYTES) {
+          finishErr(new VaultError("refused", "Vault broker response is too large"));
+          return;
+        }
+        while (!settled) {
+          const newline = buffer.indexOf("\n");
+          if (newline < 0) break;
+          const line = buffer.slice(0, newline);
+          buffer = buffer.slice(newline + 1);
+          handleLine(line);
+        }
+      });
+      socket.once("error", () => {
+        if (!settled) {
+          finishErr(
+            clientCancelled
+              ? new VaultError("cancelled", "Login cancelled")
+              : new VaultUnavailableError(),
+          );
+        }
+      });
+      socket.once("close", () => {
+        if (!settled) {
+          finishErr(
+            clientCancelled
+              ? new VaultError("cancelled", "Login cancelled")
+              : new VaultUnavailableError(),
+          );
+        }
+      });
+
+      const request: VaultSignInRequest = {
+        op: "signIn",
+        providerId: options.providerId,
+        method: options.method,
+        ...(options.deviceId ? { deviceId: options.deviceId } : {}),
+        ...(options.agentName ? { agentName: options.agentName } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      };
+      socket.write(`${JSON.stringify(request)}\n`);
+    });
   }
 }

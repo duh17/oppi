@@ -136,7 +136,7 @@ export function secretFieldValues(credential: Credential): string[] {
     return values;
   }
   return [credential.access, credential.refresh].filter(
-    (value): value is string => typeof value === "string",
+    (value): value is string => typeof value === "string" && value.length > 0,
   );
 }
 
@@ -227,11 +227,16 @@ export function assertLiteralCredential(credential: Credential): void {
     if (typeof credential.access !== "string" || credential.access.length === 0) {
       throw new Error("oauth credential access must be a non-empty string");
     }
-    if (typeof credential.refresh !== "string" || credential.refresh.length === 0) {
-      throw new Error("oauth credential refresh must be a non-empty string");
-    }
     if (typeof credential.expires !== "number" || !Number.isFinite(credential.expires)) {
       throw new Error("oauth credential expires must be a finite number");
+    }
+    if (typeof credential.refresh !== "string") {
+      throw new Error("oauth credential refresh must be a string");
+    }
+    // Non-refreshable OAuth credentials (e.g. OpenRouter PKCE API key exchange) use refresh: ""
+    // with expires: Number.MAX_SAFE_INTEGER; expiring OAuth credentials still require a refresh token.
+    if (credential.refresh.length === 0 && credential.expires !== Number.MAX_SAFE_INTEGER) {
+      throw new Error("oauth credential refresh must be a non-empty string");
     }
   } else {
     throw new Error("Unsupported credential type");
@@ -269,7 +274,7 @@ export function placeholderCredential(
   const result: OAuthCredential = {
     type: "oauth",
     access: record.placeholder,
-    refresh: record.refreshPlaceholder ?? record.placeholder,
+    refresh: credential.refresh === "" ? "" : (record.refreshPlaceholder ?? record.placeholder),
     // Clears every caller's minOAuthValidityMs: pi-ai must never refresh locally through the vault.
     expires: Number.MAX_SAFE_INTEGER,
   };
@@ -327,16 +332,16 @@ export function makePlaceholderRecord(
     previousCredential.type === credential.type &&
     structuralSignature(primarySecret) === structuralSignature(existing.placeholder);
   const primary = canReusePrimary ? existing.placeholder : createPlaceholder(primarySecret);
+  const hasRefresh = credential.type === "oauth" && credential.refresh.length > 0;
   const canReuseRefresh =
     canReusePrimary &&
-    credential.type === "oauth" &&
+    hasRefresh &&
     existing?.refreshPlaceholder !== undefined &&
     structuralSignature(credential.refresh) === structuralSignature(existing.refreshPlaceholder);
-  const refreshPlaceholder =
-    credential.type === "oauth"
-      ? canReuseRefresh
-        ? existing.refreshPlaceholder
-        : createPlaceholder(credential.refresh)
-      : undefined;
+  const refreshPlaceholder = hasRefresh
+    ? canReuseRefresh
+      ? existing.refreshPlaceholder
+      : createPlaceholder(credential.refresh)
+    : undefined;
   return { placeholder: primary, ...(refreshPlaceholder ? { refreshPlaceholder } : {}) };
 }
