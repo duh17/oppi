@@ -45,7 +45,7 @@ Oppi can process the following when you use the matching feature:
 
 - Prompts, replies, tool calls, tool output, approval responses, and session metadata.
 - Files selected through the Files picker and files referenced from a paired or This iPhone workspace.
-- Photos and videos from the photo library, camera captures, and images or files shared through the Share extension.
+- Photos and videos from the photo library, camera captures, object scans (Scan Object), and images or files shared through the Share extension.
 - Microphone audio while dictation or a Live Voice call is active.
 - Model-provider credentials you enter or authorize through the paired server's provider setup, or enter for This iPhone.
 - Optional voice-reply text and audio produced by a server-side voice extension.
@@ -111,6 +111,8 @@ An Incognito session is left out of server search, and the app asks the server t
 A prompt goes over the authenticated connection to the server you paired, which can store it in session history and pass it to Pi and the selected model provider.
 
 When you select a photo, video, or file, the app holds it while preparing the turn, creates an upload on the paired server before sending, and the server validates it, stores it in the upload store, and copies it into the session's workspace attachment directory when Pi materializes the turn. Images can also go to the selected model as image input; videos stay local files and are attached as workspace files. A photo, video, or file you cancel before sending is not uploaded. The Share extension stages shared files in the app's shared container until the quick-session handoff succeeds or is cancelled, then removes them; the source app controls any copy it keeps. Saving an image to the photo library is a separate, explicit action, and Oppi does not read the photo library or camera continuously.
+
+**Scan Object** takes its photos with the camera into a temporary folder on the device and builds the 3D model there, on the device. The photos never leave the device: only the finished USDZ model is attached, and it is sent like any other file you attach, with the same [AI sharing consent](#ai-sharing-consent). The photos and the working files are deleted once the model is attached, and when you cancel or the scan fails; a scan interrupted by quitting the app is deleted when the next scan starts.
 
 ## Model providers and server extensions
 

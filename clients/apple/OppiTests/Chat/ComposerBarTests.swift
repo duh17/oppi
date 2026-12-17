@@ -2799,7 +2799,8 @@ private final class ComposerBarTestHost: ComposerBarHosting {
         capturedGate: UInt64,
         capturedLocal: UInt64,
         currentLocal: @escaping () -> UInt64,
-        onFailure: @escaping (String) -> Void
+        onFailure: @escaping (String) -> Void,
+        onImported: @escaping (Bool) -> Void
     ) {}
     func notifyFileSuggestionContext(for text: String) {}
     func restoreKeyboardFromSuppression() {}

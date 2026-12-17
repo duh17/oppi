@@ -33,6 +33,7 @@ enum PaperMarkupCanvasSession {
     enum AttachmentMenuItem: String, CaseIterable, Equatable {
         case photoLibrary = "Photo Library"
         case camera = "Camera"
+        case scanObject = "Scan Object"
         case chooseFile = "Choose File"
         case canvas = "Canvas"
 
@@ -44,6 +45,8 @@ enum PaperMarkupCanvasSession {
                 return "photo.on.rectangle"
             case .camera:
                 return "camera"
+            case .scanObject:
+                return "cube.transparent"
             case .chooseFile:
                 return "paperclip"
             case .canvas:
@@ -67,9 +70,13 @@ enum PaperMarkupCanvasSession {
         static let htmlViewerIdentifier = "fullscreen-code.annotate"
     }
 
-    static let attachmentMenuItems: [AttachmentMenuItem] = [
-        .photoLibrary, .camera, .chooseFile, .canvas,
-    ]
+    /// The + menu in its order. Scan Object only where Object Capture runs
+    /// (`ObjectScan.isSupported`).
+    static func attachmentMenuItems(offersObjectScan: Bool) -> [AttachmentMenuItem] {
+        offersObjectScan
+            ? [.photoLibrary, .camera, .scanObject, .chooseFile, .canvas]
+            : [.photoLibrary, .camera, .chooseFile, .canvas]
+    }
 
     static let writesBackToSourceFile = false
 

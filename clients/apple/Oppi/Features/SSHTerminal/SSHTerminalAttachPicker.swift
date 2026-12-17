@@ -23,13 +23,19 @@ final class SSHTerminalAttachPicker: NSObject, PHPickerViewControllerDelegate,
     var closed: () -> Void = {}
 
     func menu() -> UIMenu {
-        ComposerAttachmentPickers.menu(identifierPrefix: "sshTerminal.attach") { [weak self] item in
+        // A scan is a model for an agent, not a path to type, so the terminal
+        // offers no Scan Object.
+        ComposerAttachmentPickers.menu(
+            identifierPrefix: "sshTerminal.attach",
+            offersObjectScan: false
+        ) { [weak self] item in
             guard let self else { return }
             switch item {
             case .photoLibrary: present(ComposerAttachmentPickers.photoLibrary(delegate: self))
             case .camera: present(ComposerAttachmentPickers.camera(delegate: self))
             case .chooseFile: presentFileImporter()
             case .canvas: presentCanvas()
+            case .scanObject: break
             }
         }
     }

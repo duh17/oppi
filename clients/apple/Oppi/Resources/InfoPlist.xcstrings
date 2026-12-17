@@ -36,13 +36,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppi uses the camera to scan pairing QR codes and take photos for agent conversations."
+            "value" : "Oppi uses the camera to scan pairing and WireGuard configuration QR codes, take photos, and scan objects into 3D models for agent conversations."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppi 使用相机扫描配对二维码，并为智能体对话拍摄照片。"
+            "value" : "Oppi 使用相机扫描配对和 WireGuard 配置二维码、拍摄照片，并将物体扫描为 3D 模型，用于智能体对话。"
           }
         }
       }

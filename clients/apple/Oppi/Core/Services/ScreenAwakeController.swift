@@ -4,8 +4,8 @@ import UIKit
 /// Controls `UIApplication.isIdleTimerDisabled` for chat activity.
 ///
 /// Sole iOS writer of the idle timer. Reasons are voice capture, Install & Start
-/// on Set Up a Computer, and each connection's running sessions
-/// (`Session.holdsScreenAwake`).
+/// on Set Up a Computer, an open Scan Object screen, and each connection's
+/// running sessions (`Session.holdsScreenAwake`).
 ///
 /// Behavior:
 /// - While voice capture is active or any tracked session is running, screen
@@ -32,6 +32,7 @@ final class ScreenAwakeController {
 
     private static let voiceInputReason = "voice-input"
     private static let setupInstallReason = "setup-install"
+    private static let objectScanReason = "object-scan"
 
     private let timeoutProvider: TimeoutProvider
     private let idleTimerSetter: IdleTimerSetter
@@ -82,6 +83,11 @@ final class ScreenAwakeController {
     /// suspended app would drop.
     func setSetupInstallActive(_ isActive: Bool) {
         setReason(Self.setupInstallReason, isActive: isActive)
+    }
+
+    /// Scan Object's capture and reconstruction, which a locked device suspends.
+    func setObjectScanActive(_ isActive: Bool) {
+        setReason(Self.objectScanReason, isActive: isActive)
     }
 
     /// Replaces the running sessions one owner (a `ServerConnection`) reports, so a

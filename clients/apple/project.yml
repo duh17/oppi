@@ -311,7 +311,7 @@ targets:
         UIBackgroundModes:
           - audio
         NSSupportsLiveActivities: true
-        NSCameraUsageDescription: "Oppi uses the camera to scan pairing and WireGuard configuration QR codes and take photos for agent conversations."
+        NSCameraUsageDescription: "Oppi uses the camera to scan pairing and WireGuard configuration QR codes, take photos, and scan objects into 3D models for agent conversations."
         NSPhotoLibraryAddUsageDescription: "Oppi saves images from agent conversations to your photo library."
         NSPhotoLibraryUsageDescription: "Oppi accesses your photo library to attach photos and videos to agent conversations."
         NSLocalNetworkUsageDescription: "Oppi needs local network access to connect to your paired self-hosted server."

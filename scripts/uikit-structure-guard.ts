@@ -13,14 +13,16 @@ import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-ru
  *  - Navigation and presentation constructs (NavigationStack, .sheet(, ...),
  *    UIHostingController( calls, and UIHostingController<...> as a superclass
  *    or type are disallowed in every file, debug previews and harnesses
- *    included: SwiftUI never owns structure. The one framework leaf that has
- *    to be SwiftUI (RealityKit's RealityView in `USDZRealityCanvas`) hosts from
- *    the file that draws it and is the only entry in `allowed` below; nothing
- *    else in the app hosts SwiftUI.
+ *    included: SwiftUI never owns structure. The two framework leaves that have
+ *    to be SwiftUI (RealityKit's RealityView in `USDZRealityCanvas`, its
+ *    ObjectCaptureView in `ObjectCaptureCanvas`) host from the file that draws
+ *    them and are the only entries in `allowed` below; nothing else in the app
+ *    hosts SwiftUI.
  *  - `import SwiftUI` is an allow-list (`swiftUIImporters` below), and it counts
  *    `import Charts`, `import TipKit` and `import struct SwiftUI.X` too, because
- *    both frameworks re-export SwiftUI. Exactly three files of the app target
- *    may import it: the framework leaf (`USDZRealityCanvas`), the TipKit file
+ *    both frameworks re-export SwiftUI. Exactly four files of the app target
+ *    may import it: the framework leaves (`USDZRealityCanvas`,
+ *    `ObjectCaptureCanvas`), the TipKit file
  *    (`FeatureEducationTips`), and the Live Activity surface
  *    (`LiveActivityPresentation`). The iOS app target is UIKit everywhere else,
  *    and the debug harness is UIKit too. The theme itself is UIKit-side
@@ -309,6 +311,10 @@ const swiftUIImporters: { file: string; reason: string }[] = [
     file: "clients/apple/Oppi/Features/Chat/Timeline/Assistant/USDZRealityCanvas.swift",
     reason: "RealityKit's RealityView is SwiftUI-only: the USDZ canvas and the one UIHostingController that hosts it.",
   },
+  {
+    file: "clients/apple/Oppi/Features/ObjectScan/ObjectCaptureCanvas.swift",
+    reason: "Scan Object: RealityKit ships ObjectCaptureSession and ObjectCaptureView in its SwiftUI overlay; the session's model, the capture view, and the one UIHostingController that hosts it.",
+  },
   // The theme is UIKit-side: a token is `ThemeColor` (`UIColor`). No theme
   // file imports SwiftUI, so none is named here.
   // TipKit: the framework re-exports SwiftUI (`Text` and `Image` inside a tip),
@@ -379,6 +385,14 @@ const platformCheckOwners: { file: string; reason: string }[] = [
   {
     file: "clients/apple/Oppi/Core/Services/TailnetNodeController.swift",
     reason: "TailscaleKit has no Catalyst build.",
+  },
+  {
+    file: "clients/apple/Oppi/Features/ObjectScan/ObjectScanViewController.swift",
+    reason: "RealityKit's ObjectCaptureSession is unavailable to Catalyst.",
+  },
+  {
+    file: "clients/apple/Oppi/Features/ObjectScan/ObjectCaptureCanvas.swift",
+    reason: "RealityKit's ObjectCaptureSession and ObjectCaptureView are unavailable to Catalyst.",
   },
   {
     file: "clients/apple/Oppi/Core/Networking/WireGuardBridge.swift",
@@ -638,6 +652,12 @@ const allowed: { file: string; construct: string; count: number; reason: string 
     count: 1,
     reason: "USDZRealityCanvasHost is the RealityKit canvas's own UIKit host; RealityView cannot be UIKit.",
   },
+  {
+    file: "clients/apple/Oppi/Features/ObjectScan/ObjectCaptureCanvas.swift",
+    construct: "UIHostingController<",
+    count: 1,
+    reason: "ObjectCaptureCanvasHost is the Object Capture view's own UIKit host; ObjectCaptureView cannot be UIKit.",
+  },
 ];
 
 function walkSwiftFiles(root: string): string[] {
@@ -741,8 +761,8 @@ UIKit owns iOS app structure, modal presentation, and new views, previews and
 harnesses included. Present and push through the router (Router.present,
 Router.push, and a RouterModalPresenter slot; previews that are their own window
 root host through PreviewHost.screenStack). SwiftUI survives only in the files
-\`swiftUIImporters\` names: the framework leaf (\`USDZRealityCanvas\`), the
-TipKit file (\`FeatureEducationTips\`), and the Live Activity surface
+\`swiftUIImporters\` names: the framework leaves (\`USDZRealityCanvas\`,
+\`ObjectCaptureCanvas\`), the TipKit file (\`FeatureEducationTips\`), and the Live Activity surface
 (\`LiveActivityPresentation\`). See ${guide}.
 NavigationStack, NavigationSplitView, NavigationLink, .navigationDestination(,
 .sheet(, .fullScreenCover(, .popover(, .inspector(, UIHostingController(, and

@@ -862,10 +862,14 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     }
 
     private func attachmentMenu() -> UIMenu {
-        ComposerAttachmentPickers.menu(identifierPrefix: "expanded.attach") { [weak self] item in
+        ComposerAttachmentPickers.menu(
+            identifierPrefix: "expanded.attach",
+            offersObjectScan: ObjectScan.isSupported
+        ) { [weak self] item in
             switch item {
             case .photoLibrary: self?.presentPhotoLibrary()
             case .camera: self?.presentCamera()
+            case .scanObject: self?.presentObjectScan()
             case .chooseFile: self?.presentFileImporter()
             case .canvas: self?.presentCanvas()
             }
@@ -878,6 +882,44 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
 
     private func presentCamera() {
         present(ComposerAttachmentPickers.camera(delegate: self), animated: true)
+    }
+
+    private func presentObjectScan() {
+        let capturedLocal = localMediaImportEpoch
+        let gate = configuration.mediaImportGate?.epoch ?? 0
+        ObjectScan.start(
+            from: self,
+            onScanned: { [weak self] scan in
+                guard let self else {
+                    scan.folder.remove()
+                    return
+                }
+                ComposerShared.loadSelectedFiles(
+                    .success([scan.modelURL]),
+                    getAttachments: { [weak self] in self?.live.pendingAttachments ?? [] },
+                    setAttachments: { [weak self] value in self?.setAttachments(value) },
+                    store: configuration.composerDraftStore,
+                    shouldAccept: { [weak self] in
+                        (self?.configuration.mediaImportGate?.isCurrent(gate) ?? true)
+                            && capturedLocal == (self?.localMediaImportEpoch ?? 0)
+                    },
+                    onFailure: { [weak self] message in
+                        self?.presentAlert(title: "Couldn't Attach", message: message)
+                    },
+                    onImported: { [weak self] attached in
+                        ComposerShared.finishObjectScanImport(
+                            scan,
+                            attached: attached,
+                            getText: { self?.live.text ?? "" },
+                            setText: { self?.setComposerText($0) }
+                        )
+                    }
+                )
+            },
+            onFailure: { [weak self] message in
+                self?.presentAlert(title: "Couldn't Scan", message: message)
+            }
+        )
     }
 
     private func presentCanvas() {

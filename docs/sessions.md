@@ -78,7 +78,9 @@ None of these send to a model provider until you have allowed that provider in t
 
 ## Attach files and photos
 
-Tap **+** in the composer for **Photo Library**, **Camera**, **Choose File**, or **Canvas**. Attachments upload on send (cancel before sending to upload nothing). Images go to the model; videos and other files save into the workspace. Tap a failed-upload badge to retry. Size caps are optional ([Attachment uploads](server-admin.md#attachment-uploads)).
+Tap **+** in the composer for **Photo Library**, **Camera**, **Scan Object**, **Choose File**, or **Canvas**. Attachments upload on send (cancel before sending to upload nothing). Images go to the model; videos and other files save into the workspace. Tap a failed-upload badge to retry. Size caps are optional ([Attachment uploads](server-admin.md#attachment-uploads)).
+
+**Scan Object** (iPhone and iPad models with LiDAR, such as the Pro models; not on Mac) walks you around an object with Apple's Object Capture: tap **Continue** to find the object, **Start Capture**, and move slowly around it. When a pass completes, tap **Scan Another Side** (flip the object or keep it as it is) or **Finish**. The device then builds a USDZ model at real-world scale, which attaches like a chosen file (`scan-2026-12-17-142305.usdz`) and adds a line with its size in millimetres to your message, which you can edit before sending. Once sent, the scan opens in the [3D viewer](viewers.md#3d-models). Keep Oppi open while the model builds; **Cancel** stops at any step.
 
 ## Review what changed
 

@@ -351,6 +351,8 @@ enum ComposerShared {
         }
     }
 
+    /// Returns whether any imported attachment joined the draft.
+    @discardableResult
     static func finishPhotoLibraryImport(
         _ result: PhotoLibraryMediaImporter.ImportResult,
         getAttachments: @escaping () -> [PendingAttachment],
@@ -358,11 +360,11 @@ enum ComposerShared {
         store: ComposerDraftStore?,
         shouldAccept: @MainActor () -> Bool,
         onFailure: @MainActor (String) -> Void
-    ) {
+    ) -> Bool {
         guard shouldAccept() else {
             PhotoLibraryMediaImporter.discardImportedFiles(result.attachments, store: store)
             onFailure(photoLibraryImportRefusedMessage)
-            return
+            return false
         }
         let rejected = commitImportedAttachments(
             result.attachments,
@@ -375,6 +377,7 @@ enum ComposerShared {
         } else if let message = result.failureMessage {
             onFailure(message)
         }
+        return rejected.count < result.attachments.count
     }
 
     static func addCapturedImage(
@@ -432,28 +435,32 @@ enum ComposerShared {
         )
     }
 
+    /// `onImported` gets whether any file joined the draft.
     static func loadSelectedFiles(
         _ result: Result<[URL], Error>,
         getAttachments: @escaping () -> [PendingAttachment],
         setAttachments: @escaping ([PendingAttachment]) -> Void,
         store: ComposerDraftStore?,
         shouldAccept: @escaping @MainActor () -> Bool,
-        onFailure: @escaping @MainActor (String) -> Void
+        onFailure: @escaping @MainActor (String) -> Void,
+        onImported: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         Task { @MainActor in
-            await importSelectedFiles(
+            onImported(await importSelectedFiles(
                 result,
                 getAttachments: getAttachments,
                 setAttachments: setAttachments,
                 store: store,
                 shouldAccept: shouldAccept,
                 onFailure: onFailure
-            )
+            ))
         }
     }
 
     /// Copy Files-picked videos into the Class B draft URL off-main before the
-    /// chip. Non-video files still load as in-memory attachments.
+    /// chip. Non-video files still load as in-memory attachments. Returns
+    /// whether any file joined the draft.
+    @discardableResult
     static func importSelectedFiles(
         _ result: Result<[URL], Error>,
         getAttachments: @escaping () -> [PendingAttachment],
@@ -461,10 +468,10 @@ enum ComposerShared {
         store: ComposerDraftStore?,
         shouldAccept: @escaping @MainActor () -> Bool,
         onFailure: @escaping @MainActor (String) -> Void
-    ) async {
-        guard case .success(let urls) = result else { return }
+    ) async -> Bool {
+        guard case .success(let urls) = result else { return false }
         let imported = await importSelectedFileURLs(urls, store: store)
-        finishPhotoLibraryImport(
+        return finishPhotoLibraryImport(
             imported,
             getAttachments: getAttachments,
             setAttachments: setAttachments,
@@ -472,6 +479,26 @@ enum ComposerShared {
             shouldAccept: shouldAccept,
             onFailure: onFailure
         )
+    }
+
+    /// A finished object scan's model went through the Files import
+    /// (`loadSelectedFiles`). When it joined the draft, its size note joins the
+    /// message text, where the person can edit it before sending: an
+    /// attachment's own description to the model is only its name and
+    /// workspace path. The scan's folder (photos, checkpoint, model) goes
+    /// either way.
+    static func finishObjectScanImport(
+        _ scan: ObjectScanResult,
+        attached: Bool,
+        getText: () -> String,
+        setText: (String) -> Void
+    ) {
+        scan.folder.remove()
+        guard attached else { return }
+        let text = getText()
+        setText(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? scan.note
+            : "\(text)\n\n\(scan.note)")
     }
 
     static func importSelectedFileURLs(

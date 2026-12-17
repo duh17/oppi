@@ -8,12 +8,15 @@ import UIKit
 @Suite("PaperMarkupCanvasSession")
 @MainActor
 struct PaperMarkupCanvasSessionTests {
-    @Test("+ menu exposes Canvas with the existing attach sources")
-    func plusMenuExposesCanvasWithExistingAttachSources() {
-        let titles = PaperMarkupCanvasSession.attachmentMenuItems.map(\.title)
+    @Test("+ menu offers Scan Object after Camera only where Object Capture runs")
+    func plusMenuOffersScanObjectOnlyWhenSupported() {
+        let supported = ComposerAttachmentPickers.menu(identifierPrefix: "chat.attach", offersObjectScan: true) { _ in }
+        let unsupported = ComposerAttachmentPickers.menu(identifierPrefix: "chat.attach", offersObjectScan: false) { _ in }
 
-        #expect(titles == ["Photo Library", "Camera", "Choose File", "Canvas"])
-        #expect(PaperMarkupCanvasSession.attachmentMenuItems.contains(.canvas))
+        #expect(supported.children.map(\.title) == ["Photo Library", "Camera", "Scan Object", "Choose File", "Canvas"])
+        let scan = supported.children.compactMap { $0 as? UIAction }.first { $0.title == "Scan Object" }
+        #expect(scan?.identifier.rawValue == "chat.attach.scanObject")
+        #expect(unsupported.children.map(\.title) == ["Photo Library", "Camera", "Choose File", "Canvas"])
     }
 
     @Test("Add to Chat yields a PNG pending image and leaves composer text unchanged")

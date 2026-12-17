@@ -609,7 +609,8 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         capturedGate: UInt64,
         capturedLocal: UInt64,
         currentLocal: @escaping () -> UInt64,
-        onFailure: @escaping (String) -> Void
+        onFailure: @escaping (String) -> Void,
+        onImported: @escaping (Bool) -> Void = { _ in }
     ) {
         let gate = source?.composerMediaImportGate
         ComposerShared.loadSelectedFiles(
@@ -624,7 +625,8 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
                 Task { @MainActor in
                     onFailure(message)
                 }
-            }
+            },
+            onImported: { attached in onImported(attached) }
         )
     }
 

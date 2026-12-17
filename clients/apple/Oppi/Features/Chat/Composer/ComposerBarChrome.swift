@@ -30,13 +30,16 @@ enum ComposerAttachmentButtonPlacement {
 /// The + menu and media pickers shared by the inline and expanded composers.
 @MainActor
 enum ComposerAttachmentPickers {
-    /// Photo Library, Camera, Choose File, Canvas, in the app's menu order.
-    /// Item identifiers are `<identifierPrefix>.<item>`.
+    /// Photo Library, Camera, Scan Object (when `offersObjectScan`), Choose
+    /// File, Canvas, in the app's menu order. Item identifiers are
+    /// `<identifierPrefix>.<item>`.
     static func menu(
         identifierPrefix: String,
+        offersObjectScan: Bool,
         onSelect: @escaping (PaperMarkupCanvasSession.AttachmentMenuItem) -> Void
     ) -> UIMenu {
-        UIMenu(children: PaperMarkupCanvasSession.attachmentMenuItems.map { item in
+        let items = PaperMarkupCanvasSession.attachmentMenuItems(offersObjectScan: offersObjectScan)
+        return UIMenu(children: items.map { item in
             UIAction(
                 title: item.title,
                 image: UIImage(systemName: item.systemImage),

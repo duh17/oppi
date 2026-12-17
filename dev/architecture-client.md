@@ -30,7 +30,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 ### Rules (iOS, `clients/apple/Oppi`)
 
 1. **Every iOS view is UIKit.** Read `@Observable` stores in `updateProperties()`. Lists and settings use `UICollectionView` list layout with content configurations; bars use `navigationItem` items (`visibilityPriority`, `axisBehavior` where the Duo's vertical bars matter); sheets `UISheetPresentationController`; custom glass `UIGlassEffect`.
-2. **SwiftUI is a framework leaf, never a screen:** a file that has to draw Swift Charts, a `RealityView`, or a tip keeps its SwiftUI values and their one UIKit host in that same file, and no other file hosts SwiftUI.
+2. **SwiftUI is a framework leaf, never a screen:** a file that has to draw Swift Charts, a `RealityView`, an `ObjectCaptureView`, or a tip keeps its SwiftUI values and their one UIKit host in that same file, and no other file hosts SwiftUI.
 3. **One router presents and pushes.** `SceneNavigation` drives the window, split view, stacks, and every sheet, cover, popover, and side panel through `Oppi/App/Router.swift`. Screens use `Router.present`/`Router.push` (theme and app-root trait come from the presenter) or a `RouterModalPresenter` slot set in `updateProperties()`; `ModalPresentation` picks the style. A panel is an `AttachedLeafController` leaf in regular width, a sheet in compact. A modal root that mirrors presenter state uses `RouterScreen.liveController(_:update:)`.
 4. **Reuse the [shared building blocks](#shared-uikit-building-blocks)** before writing one.
 5. **A list cell that changes its own layout re-measures:** session lists set `selfSizingInvalidation = .enabledIncludingConstraints` and a rearranging row invalidates its intrinsic size, or lines overlap.
@@ -74,7 +74,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 
 ### The SwiftUI allow-list
 
-- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the three app-target files allowed to import SwiftUI (`USDZRealityCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `USDZRealityCanvasHost` is the only `UIHostingController` in the app; a framework leaf takes plain values (no `@Environment` or app services).
+- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the four app-target files allowed to import SwiftUI (`USDZRealityCanvas.swift`, `ObjectScan/ObjectCaptureCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `USDZRealityCanvasHost` and `ObjectCaptureCanvasHost` (Scan Object's capture view) are the only `UIHostingController`s in the app; a framework leaf takes plain values (no `@Environment` or app services).
 
 ### App services
 
