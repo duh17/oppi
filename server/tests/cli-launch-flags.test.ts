@@ -30,9 +30,9 @@ describe("Pi launch-flag helpers", () => {
   });
 
   it("rejects combining --no-tools with --no-builtin-tools", () => {
-    expect(() =>
-      resolveNoToolsFlag({ "no-tools": "true", "no-builtin-tools": "true" }),
-    ).toThrow("--no-tools and --no-builtin-tools cannot be used together");
+    expect(() => resolveNoToolsFlag({ "no-tools": "true", "no-builtin-tools": "true" })).toThrow(
+      "--no-tools and --no-builtin-tools cannot be used together",
+    );
   });
 
   it("lets explicit --thinking win over a model suffix", () => {
@@ -82,6 +82,30 @@ describe("resolveModelFlagForCli thinking suffix", () => {
     await expect(resolveModelFlagForCli(storage, "gpt-5.3-codex:high")).resolves.toEqual({
       canonicalId: "openai/gpt-5.3-codex",
       thinkingLevel: "high",
+    });
+  });
+
+  it("surfaces Credential vault unavailable instead of No enabled models when vault is down", async () => {
+    request.mockResolvedValueOnce({
+      models: [{ id: "groq/llama-3.3-70b-versatile", name: "Llama 3.3", provider: "groq" }],
+      vaultUnavailable: true,
+      vaultError: "Credential vault unavailable",
+    });
+
+    await expect(resolveModelFlagForCli(storage, "anthropic/fake-claude-1")).rejects.toMatchObject({
+      name: "VaultUnavailableError",
+      message: "Credential vault unavailable",
+    });
+
+    // A managed_elsewhere model present in the catalog still resolves even while the vault is down.
+    request.mockResolvedValueOnce({
+      models: [{ id: "groq/llama-3.3-70b-versatile", name: "Llama 3.3", provider: "groq" }],
+      vaultUnavailable: true,
+      vaultError: "Credential vault unavailable",
+    });
+
+    await expect(resolveModelFlagForCli(storage, "groq/llama-3.3-70b-versatile")).resolves.toEqual({
+      canonicalId: "groq/llama-3.3-70b-versatile",
     });
   });
 });

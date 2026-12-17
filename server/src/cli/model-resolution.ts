@@ -8,6 +8,7 @@ import {
   type ModelResolutionInfo,
 } from "../model-resolution.js";
 import type { ThinkingLevel } from "../thinking-levels.js";
+import { VaultUnavailableError } from "../vault/errors.js";
 import { localApiRequest, type LocalApiConnection } from "./local-api-client.js";
 import { writeHumanLine } from "./output.js";
 
@@ -43,11 +44,22 @@ export async function resolveModelFlagForCli(
   const trimmed = requestedModel?.trim();
   if (!trimmed) return undefined;
 
-  const result = await localApiRequest<{ models?: unknown[] }>(storage, "/models");
+  const result = await localApiRequest<{
+    models?: unknown[];
+    vaultUnavailable?: boolean;
+    vaultError?: string;
+  }>(storage, "/models");
   const models = (Array.isArray(result.models) ? result.models : []).filter(isModelInfo);
   const candidates = modelCandidatesFromModelInfo(models);
   const resolution = resolveModelRequest(trimmed, candidates);
   if (!resolution) {
+    if (result.vaultUnavailable) {
+      throw new VaultUnavailableError(
+        typeof result.vaultError === "string" && result.vaultError.trim()
+          ? result.vaultError.trim()
+          : undefined,
+      );
+    }
     throw new CliModelResolutionError(
       modelUnavailableMessage(trimmed, candidates),
       exactModelIdsForDisplay(candidates),

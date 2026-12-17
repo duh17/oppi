@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
-import { dirname, extname } from "node:path";
+import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Credential } from "@earendil-works/pi-ai";
 import {
@@ -18,12 +18,7 @@ import {
 import { VaultError } from "./errors.js";
 import type { VaultRestoreRequest } from "./restore-child.js";
 import { readVaultStoreCredentials } from "./store.js";
-import {
-  readVaultInstalledConfig,
-  vaultConfigFileTrusted,
-  vaultMarkerPresent,
-  type VaultPaths,
-} from "./paths.js";
+import { readVaultInstalledConfig, vaultConfigFileTrusted, type VaultPaths } from "./paths.js";
 import { readAdminRoutes, validateAdminRoute, writeAdminRoutes } from "./routes.js";
 import type { VaultRoute } from "./types.js";
 
@@ -224,31 +219,49 @@ async function restoreAsOwner(
   }
 }
 
+export interface VaultAccountCleanupResult {
+  /** Present when macOS refused deleting the hidden role user (e.g. TCC over SSH). */
+  leftoverRoleUser?: string;
+}
+
 export interface DisableVaultOptions {
   paths: VaultPaths;
   authPath: string;
   restoreCredentials?: boolean;
-  /** Called before reading/removing files in real custody (launchctl bootout). */
+  /** Called before reading/removing files in real custody (launchctl bootout + wait for exit). */
   stopBroker?: () => void | Promise<void>;
   /** Bun binary that runs the owner-side restore; the admin's own runtime by default. */
   restoreRuntime?: string;
+  /**
+   * Called after store, run folder, marker, and persistent files are removed: real custody
+   * removes the LaunchDaemon plist and forgets the installer package receipt.
+   */
+  cleanupDaemon?: () => void | Promise<void>;
+  /**
+   * Called last, after files, LaunchDaemon, and receipt are removed: real custody removes
+   * group memberships, the role group, and (best-effort) the hidden role user. Never aborts
+   * or undoes the disable.
+   */
+  cleanupAccounts?: () =>
+    VaultAccountCleanupResult | void | Promise<VaultAccountCleanupResult | void>;
 }
 
 export interface DisableVaultResult {
   restoredProviders: string[];
   removed: boolean;
+  leftoverRoleUser?: string;
 }
 
 /**
- * Explicit root-only opt-out. Stops the broker first so no concurrent refresh can race the
- * restore; without restoreCredentials the store is deleted and nothing is exported; with it,
- * credentials are written back to auth.json by a process running as ownerUid:ownerGroup.
+ * Explicit root-only opt-out. Order of irreversible steps:
+ * 1. Stop the broker and wait for exit (so no concurrent refresh races restore or deletion).
+ * 2. Restore credentials to auth.json as ownerUid:ownerGroup (only if restoreCredentials).
+ * 3. Remove encrypted store, run folder, installed marker, and persistent vault files.
+ * 4. Remove the LaunchDaemon plist and package receipt.
+ * 5. Clean up group membership, role group, and (best-effort) role user — never aborting.
  */
 export async function disableVault(options: DisableVaultOptions): Promise<DisableVaultResult> {
   const { paths, authPath } = options;
-  if (paths.mode === "production" && !vaultMarkerPresent(paths)) {
-    throw new Error("The credential vault is not installed");
-  }
   let owner: { uid: number; gid: number } | undefined;
   if (options.restoreCredentials) {
     if (paths.mode === "production" && !vaultConfigFileTrusted(paths)) {
@@ -260,8 +273,9 @@ export async function disableVault(options: DisableVaultOptions): Promise<Disabl
     }
     owner = { uid: config.ownerUid, gid: config.ownerGroup };
   }
-  // Stop the broker BEFORE reading the encrypted store so a live refresh cannot leave stale tokens.
+  // 1. Stop the broker BEFORE reading the encrypted store or removing any files.
   await options.stopBroker?.();
+  // 2. Restore credentials (if requested) while store and restore-child are still on disk.
   const restoredProviders: string[] = [];
   if (owner) {
     const credentials = readVaultStoreCredentials(paths);
@@ -272,13 +286,24 @@ export async function disableVault(options: DisableVaultOptions): Promise<Disabl
     });
     restoredProviders.push(...[...credentials.keys()].sort());
   }
-  rmSync(paths.markerPath, { force: true });
-  rmSync(paths.configPath, { force: true });
-  rmSync(paths.routesPath, { force: true });
-  rmSync(paths.approversPath, { force: true });
-  rmSync(paths.runtimeRoot, { recursive: true, force: true });
+  // 3. Remove store, run folder, installed marker, and remaining vault files before system cleanup.
   rmSync(paths.brokerHome, { recursive: true, force: true });
-  rmSync(paths.appDir, { recursive: true, force: true });
-  rmSync(dirname(paths.adminBinPath), { recursive: true, force: true });
-  return { restoredProviders, removed: true };
+  rmSync(paths.runtimeRoot, { recursive: true, force: true });
+  rmSync(paths.markerPath, { force: true });
+  rmSync(paths.persistentRoot, { recursive: true, force: true });
+  // 4. Remove LaunchDaemon plist and package receipt (idempotent).
+  await options.cleanupDaemon?.();
+  // 5. Account cleanup last: never abort or undo the disable.
+  let leftoverRoleUser: string | undefined;
+  try {
+    const accountCleanup = await options.cleanupAccounts?.();
+    leftoverRoleUser = accountCleanup?.leftoverRoleUser;
+  } catch {
+    /* account cleanup must never abort or undo the disable */
+  }
+  return {
+    restoredProviders,
+    removed: true,
+    ...(leftoverRoleUser ? { leftoverRoleUser } : {}),
+  };
 }

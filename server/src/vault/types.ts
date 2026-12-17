@@ -96,6 +96,8 @@ export interface VaultBrokerStatus {
   recentChanges: VaultCredentialChange[];
   /** Every change since the broker started, including those no longer in recentChanges. */
   changeCount: number;
+  /** Providers moved from auth.json whose stored credential the owner has not replaced yet. */
+  migratedProviders: string[];
   /** Number of enrolled phone approvers (0 when approvals are off or untrusted). */
   approverCount: number;
   /** True while approvers.json exists (active or untrusted fail-closed). */

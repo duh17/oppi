@@ -84,7 +84,7 @@ export async function seedModel(
   let model = resolve(session.model);
   if (session.model) {
     // A launch that requires its model fails without it, typed as classic types it.
-    enforceLaunchModelPolicy(session, model);
+    enforceLaunchModelPolicy(session, model, registry.getError());
     if (!model) log.warn("durable.model_resolve_defaulted", { model: session.model });
   }
   // Pi resolves the patterns (plain ones fuzzily, in their order), not Oppi's exact matcher.

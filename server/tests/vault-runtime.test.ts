@@ -60,6 +60,7 @@ function statusWith(knownProviders: string[]): VaultBrokerStatus {
     waitingRoutes: [],
     recentChanges: [],
     changeCount: 0,
+    migratedProviders: [],
     approverCount: 0,
     approvalsGated: false,
     pendingApprovalCount: 0,
@@ -142,6 +143,22 @@ describe("vault mode factory and combined store", () => {
 
     const runtime = await ModelRuntime.create(resolved.options);
     await expect(runtime.getAuth("anthropic")).rejects.toThrow(/Credential store read failed/);
+  });
+
+  it("records Credential vault unavailable in the model registry error when the broker is down", async () => {
+    const { paths, authPath, modelsPath } = makeRoot();
+    writeMarker(paths);
+    writeAuthJson(authPath, {
+      anthropic: { type: "api_key", key: "sk-ant-api03-REALKEY0123456789" },
+    });
+    const resolved = resolveModelRuntimeOptions({
+      authPath,
+      modelsPath,
+      vault: { paths, testMode: true },
+    });
+    const runtime = await ModelRuntime.create(resolved.options);
+    await runtime.refresh({ allowNetwork: false });
+    expect(runtime.getError()).toContain("Credential vault unavailable");
   });
 
   it("fails closed when vault config is untrusted or missing", async () => {

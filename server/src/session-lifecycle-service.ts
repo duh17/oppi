@@ -26,6 +26,7 @@ import {
 } from "./local-sessions.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { isRequiredModelUnavailableError } from "./model-resolution.js";
+import { VaultUnavailableError } from "./vault/errors.js";
 import { createLogger } from "./logger.js";
 import {
   MAX_PI_IMPORT_FILE_BYTES,
@@ -328,6 +329,9 @@ export class SessionLifecycleService {
       if (error instanceof DelegationPolicyError) {
         throw new SessionLifecycleError(error.message, 409);
       }
+      if (error instanceof VaultUnavailableError) {
+        throw new SessionLifecycleError(error.message, 409);
+      }
       throw error;
     }
 
@@ -591,6 +595,9 @@ export class SessionLifecycleService {
         await this.deps.sessions.durableAccess
           .deleteUnusedServerDurableStore(session.id)
           .catch(() => {});
+        if (error instanceof VaultUnavailableError) {
+          throw new SessionLifecycleError(error.message, 409);
+        }
         if (isRequiredModelUnavailableError(error))
           throw new SessionLifecycleError(safeErrorMessage(error), 409);
         throw error;
@@ -962,6 +969,10 @@ export class SessionLifecycleService {
           }
         });
         throw new SessionLifecycleError(error.message, 422);
+      }
+      if (error instanceof VaultUnavailableError) {
+        this.persistStartFailure(session, (target) => applyLifecycle(target, "launch_failed"));
+        throw new SessionLifecycleError(error.message, 409);
       }
       if (session.launch?.modelPolicy !== "required" || !isRequiredModelUnavailableError(error)) {
         throw error;

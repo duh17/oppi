@@ -28,6 +28,7 @@ import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
+import type { VaultModelsFreshnessResult } from "../vault/broker-health.js";
 import type {
   VaultApproveRequest,
   VaultApproveResponse,
@@ -89,6 +90,9 @@ export interface RouteContext {
   ensureSessionContextWindow: (session: Session) => Session;
   resolveWorkspaceForSession: (session: Session) => Workspace | undefined;
   refreshModelCatalog: (options?: { force?: boolean }) => Promise<void>;
+  ensureVaultModelsFresh?: (options?: {
+    requestedModel?: string;
+  }) => Promise<VaultModelsFreshnessResult>;
   getModelCatalog: () => ModelInfo[];
   getProviderQuotasStatus?: () => Promise<ProviderQuotasStatus>;
   /** Configured provider credentials (API key or refreshed OAuth token), e.g. xAI for read aloud. */

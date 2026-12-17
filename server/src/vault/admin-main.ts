@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,13 +11,13 @@ import {
   listVaultApprovers,
   removeVaultAdminRoutes,
   removeVaultApprover,
+  type VaultAccountCleanupResult,
 } from "./admin.js";
 import { vaultAdminCommand } from "./admin-command.js";
 import {
   productionVaultPaths,
   readVaultInstalledConfig,
   vaultConfigFileTrusted,
-  vaultMarkerPresent,
   type VaultPaths,
 } from "./paths.js";
 
@@ -25,6 +25,170 @@ export interface VaultAdminCliResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+}
+
+const VAULT_PLIST_PATH = "/Library/LaunchDaemons/com.oppi.vault.plist";
+const VAULT_PACKAGE_ID = "com.oppi.vault";
+const ROLE_USER = "_oppi-vault";
+const ROLE_GROUP = "oppi-vault";
+/**
+ * Short timeout for deleting the hidden role user record: OpenDirectory responds in <100ms when
+ * allowed or refused (eDSPermissionError over SSH); on macOS 27.3 without TCC approval in
+ * Terminal.app it stalls on a modal dialog, so cap the wait instead of hanging for 10s.
+ */
+const ROLE_USER_DELETE_TIMEOUT_MS = 2_000;
+
+function removeRoleUserCommand(roleUser: string): string {
+  return `/usr/bin/sudo /usr/bin/dscl . -delete /Users/${roleUser}`;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function launchdJob(): { loaded: boolean; pid?: number } {
+  const result = spawnSync("/bin/launchctl", ["print", "system/com.oppi.vault"], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  if (result.status !== 0) return { loaded: false };
+  const match = /^\s*pid = (\d+)\s*$/m.exec(result.stdout ?? "");
+  return {
+    loaded: true,
+    ...(match?.[1] ? { pid: Number(match[1]) } : {}),
+  };
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export interface StopVaultDaemonHooks {
+  bootout?: () => void;
+  inspectJob?: () => { loaded: boolean; pid?: number };
+  isPidAlive?: (pid: number) => boolean;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+}
+
+/** Stop the broker daemon and wait until launchd has unloaded it and the process has exited. */
+export async function stopVaultDaemonAndWait(hooks: StopVaultDaemonHooks = {}): Promise<void> {
+  const inspectJob = hooks.inspectJob ?? launchdJob;
+  const isPidAlive = hooks.isPidAlive ?? processAlive;
+  const sleep = hooks.sleep ?? sleepMs;
+  const now = hooks.now ?? Date.now;
+  const timeoutMs = hooks.timeoutMs ?? 10_000;
+  const pollIntervalMs = hooks.pollIntervalMs ?? 100;
+  const bootout =
+    hooks.bootout ??
+    (() => {
+      try {
+        execFileSync("/bin/launchctl", ["bootout", "system/com.oppi.vault"], {
+          stdio: "ignore",
+          timeout: 10_000,
+        });
+      } catch {
+        /* daemon was not loaded */
+      }
+    });
+
+  const seenPids = new Set<number>();
+  const before = inspectJob();
+  if (before.pid !== undefined) seenPids.add(before.pid);
+  bootout();
+  const deadline = now() + timeoutMs;
+  while (true) {
+    const current = inspectJob();
+    if (current.pid !== undefined) seenPids.add(current.pid);
+    const anyAlive = [...seenPids].some((pid) => isPidAlive(pid));
+    if (!current.loaded && !anyAlive) return;
+    if (now() >= deadline) {
+      throw new Error("Timed out waiting for the vault broker to exit");
+    }
+    await sleep(pollIntervalMs);
+  }
+}
+
+function dsclRecordExists(kind: "Users" | "Groups", name: string): boolean {
+  return (
+    spawnSync("/usr/bin/dscl", [".", "-read", `/${kind}/${name}`], {
+      stdio: "ignore",
+      timeout: 5_000,
+    }).status === 0
+  );
+}
+
+export interface CleanupRoleAccountHooks {
+  groupExists?: () => boolean;
+  deleteGroup?: () => void;
+  userExists?: () => boolean;
+  deleteUser?: () => boolean;
+}
+
+/**
+ * Best-effort account cleanup: delete the role group first (which also drops its memberships,
+ * and macOS allows this over SSH), then try deleting the hidden role user with a short timeout.
+ * Never throws; if macOS refuses or stalls on TCC approval, leaves `_oppi-vault` (harmless,
+ * reused on later enable) and reports it so the CLI prints one clear removal command.
+ */
+export function cleanupVaultRoleAccounts(
+  hooks: CleanupRoleAccountHooks = {},
+): VaultAccountCleanupResult {
+  const groupExists = hooks.groupExists ?? (() => dsclRecordExists("Groups", ROLE_GROUP));
+  const deleteGroup =
+    hooks.deleteGroup ??
+    (() => {
+      spawnSync("/usr/bin/dscl", [".", "-delete", `/Groups/${ROLE_GROUP}`], {
+        stdio: "ignore",
+        timeout: 5_000,
+      });
+    });
+  const userExists = hooks.userExists ?? (() => dsclRecordExists("Users", ROLE_USER));
+  const deleteUser =
+    hooks.deleteUser ??
+    (() => {
+      const result = spawnSync("/usr/bin/dscl", [".", "-delete", `/Users/${ROLE_USER}`], {
+        encoding: "utf8",
+        timeout: ROLE_USER_DELETE_TIMEOUT_MS,
+      });
+      return result.status === 0 && !result.error;
+    });
+
+  try {
+    if (groupExists()) {
+      deleteGroup();
+    }
+  } catch {
+    /* best effort */
+  }
+
+  try {
+    if (!userExists()) return {};
+    const deleted = deleteUser();
+    if (deleted || !userExists()) return {};
+    return { leftoverRoleUser: ROLE_USER };
+  } catch {
+    try {
+      return userExists() ? { leftoverRoleUser: ROLE_USER } : {};
+    } catch {
+      return { leftoverRoleUser: ROLE_USER };
+    }
+  }
+}
+
+/** Forget the installer package receipt so a later enable is a clean install. */
+function forgetVaultPackageReceipt(): void {
+  spawnSync("/usr/sbin/pkgutil", ["--forget", VAULT_PACKAGE_ID], {
+    stdio: "ignore",
+    timeout: 10_000,
+  });
 }
 
 function parseFlags(argv: readonly string[]): {
@@ -74,8 +238,10 @@ export async function runVaultAdminCli(
   options: {
     paths?: VaultPaths;
     allowNonRoot?: boolean;
-    stopBroker?: () => void;
+    stopBroker?: () => void | Promise<void>;
     removePlist?: () => void;
+    forgetPackageReceipt?: () => void;
+    removeRoleAccount?: () => VaultAccountCleanupResult | void;
   } = {},
 ): Promise<VaultAdminCliResult> {
   const { positional, flags } = parseFlags(argv);
@@ -190,46 +356,70 @@ export async function runVaultAdminCli(
 
     if (command === "disable") {
       requireRoot("disable", allowNonRoot);
-      if (!vaultMarkerPresent(paths)) {
-        return fail("The credential vault is not installed.");
-      }
       const restore = flags["restore-credentials"] === "true";
-      if (paths.mode === "production" && !vaultConfigFileTrusted(paths)) {
+      const configTrusted = paths.mode === "test" || vaultConfigFileTrusted(paths);
+      if (restore && !configTrusted) {
         return fail("Installed vault config is missing or not root-owned.");
       }
-      const config = readVaultInstalledConfig(paths);
+      const config = configTrusted ? readVaultInstalledConfig(paths) : undefined;
       if (restore && !config?.ownerHome) {
         return fail("Vault config has no owner home; cannot restore credentials to auth.json.");
       }
       const authPath = config?.ownerHome ? join(config.ownerHome, ".pi", "agent", "auth.json") : "";
+      const removePlist =
+        options.removePlist ??
+        (() => {
+          if (paths.mode === "production") rmSync(VAULT_PLIST_PATH, { force: true });
+        });
+      const forgetPackageReceipt =
+        options.forgetPackageReceipt ??
+        (() => {
+          if (paths.mode === "production") forgetVaultPackageReceipt();
+        });
+      const removeRoleAccount =
+        options.removeRoleAccount ??
+        (() => {
+          if (paths.mode !== "production") return {};
+          return cleanupVaultRoleAccounts();
+        });
       const result = await disableVault({
         paths,
         authPath,
         restoreCredentials: restore,
         stopBroker:
           options.stopBroker ??
-          (() => {
-            try {
-              execFileSync("/bin/launchctl", ["bootout", "system/com.oppi.vault"], {
-                stdio: "ignore",
-                timeout: 10_000,
-              });
-            } catch {
-              /* daemon was not loaded */
-            }
+          (async () => {
+            if (paths.mode !== "production") return;
+            await stopVaultDaemonAndWait();
           }),
+        cleanupDaemon: () => {
+          removePlist();
+          forgetPackageReceipt();
+        },
+        cleanupAccounts: () => {
+          try {
+            return removeRoleAccount() ?? {};
+          } catch {
+            return { leftoverRoleUser: ROLE_USER };
+          }
+        },
       });
-      if (options.removePlist) {
-        options.removePlist();
-      } else if (paths.mode === "production") {
-        rmSync("/Library/LaunchDaemons/com.oppi.vault.plist", { force: true });
-      }
-      return ok(
+      const summary =
         result.restoredProviders.length > 0
           ? `Vault disabled. Restored credentials to auth.json: ${result.restoredProviders.join(", ")}`
-          : "Vault disabled. Sign in again to each provider.",
-        { vault: result },
-      );
+          : "Vault disabled. Sign in again to each provider.";
+      const removeCommand = result.leftoverRoleUser
+        ? removeRoleUserCommand(result.leftoverRoleUser)
+        : undefined;
+      const human = result.leftoverRoleUser
+        ? `${summary}\nHidden role user ${result.leftoverRoleUser} was left (harmless; reused by a later enable). Remove it from a Terminal with permission: ${removeCommand}`
+        : summary;
+      return ok(human, {
+        vault: {
+          ...result,
+          ...(removeCommand ? { removeRoleUserCommand: removeCommand } : {}),
+        },
+      });
     }
 
     return fail(

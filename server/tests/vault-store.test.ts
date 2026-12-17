@@ -101,6 +101,73 @@ describe("vault store", () => {
     ]);
   });
 
+  it("remembers migrated providers across restarts until each is replaced or removed", async () => {
+    const paths = makePaths();
+    const store = new VaultStore(paths);
+    await store.load();
+    await store.put(
+      "anthropic",
+      { type: "api_key", key: "sk-ant-api03-MIGRATEDONE0123456789" },
+      { migratedSourceHash: "a".repeat(64) },
+    );
+    await store.put(
+      "openai",
+      { type: "api_key", key: "sk-proj-MIGRATEDTWO0123456789" },
+      { migratedSourceHash: "b".repeat(64) },
+    );
+    await store.completeMigration();
+
+    const restarted = new VaultStore(paths);
+    await restarted.load();
+    expect(restarted.migratedProviders()).toEqual(["anthropic", "openai"]);
+
+    await restarted.put("anthropic", {
+      type: "api_key",
+      key: "sk-ant-api03-REPLACEDKEY0123456789",
+    });
+    expect(restarted.migratedProviders()).toEqual(["openai"]);
+    await restarted.delete("openai");
+    expect(restarted.migratedProviders()).toEqual([]);
+
+    const again = new VaultStore(paths);
+    await again.load();
+    expect(again.migratedProviders()).toEqual([]);
+  });
+
+  it("keeps a migrated OAuth provider flagged across token refreshes until replaced", async () => {
+    const paths = makePaths();
+    let now = 1_000_000;
+    const store = new VaultStore(paths, {
+      now: () => now,
+      oauthRefresh: async (_providerId, cred) => ({
+        ...cred,
+        type: "oauth",
+        access: "refreshed-access-token-1234567890",
+        refresh: "refreshed-refresh-token-1234567890",
+        expires: now + 3_600_000,
+      }),
+    });
+    await store.load();
+    await store.put(
+      "anthropic",
+      {
+        type: "oauth",
+        access: "migrated-access-token-1234567890",
+        refresh: "migrated-refresh-token-1234567890",
+        expires: now + 60_000,
+      },
+      { migratedSourceHash: "c".repeat(64) },
+    );
+    await store.completeMigration();
+
+    await store.ensureFresh("anthropic");
+    expect(store.migratedProviders()).toEqual(["anthropic"]);
+
+    const restarted = new VaultStore(paths);
+    await restarted.load();
+    expect(restarted.migratedProviders()).toEqual(["anthropic"]);
+  });
+
   it("refuses command, template, and placeholder-echo credentials", async () => {
     const paths = makePaths();
     const store = new VaultStore(paths);

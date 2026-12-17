@@ -6,6 +6,7 @@ import {
   RequiredModelUnavailableError,
 } from "../src/model-resolution.js";
 import { enforceLaunchModelPolicy } from "../src/sdk-backend.js";
+import { VaultUnavailableError } from "../src/vault/errors.js";
 import type { Session } from "../src/types.js";
 
 function makeRequiredSession(model: string): Session {
@@ -53,5 +54,21 @@ describe("required model unavailable errors", () => {
   it("does not classify unrelated startup errors", () => {
     expect(isRequiredModelUnavailableError(new Error("transport unavailable"))).toBe(false);
     expect(isRequiredModelUnavailableMessage("transport unavailable")).toBe(false);
+  });
+
+  it("reports the unavailable vault when the required model is missing because of it", () => {
+    const session = makeRequiredSession("anthropic/fake-claude-1");
+    const modelRuntimeError =
+      "Availability refresh: Credential store read failed for anthropic: Credential vault unavailable";
+
+    let thrown: unknown;
+    try {
+      enforceLaunchModelPolicy(session, undefined, modelRuntimeError);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(VaultUnavailableError);
+    expect((thrown as Error).message).toBe("Credential vault unavailable");
   });
 });

@@ -686,7 +686,23 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
   }
 
   async function handleListModels(res: ServerResponse): Promise<void> {
-    await ctx.refreshModelCatalog();
+    const vaultCheck = await ctx.ensureVaultModelsFresh?.();
+    if (vaultCheck?.vaultUnavailable) {
+      const models = ctx.getModelCatalog();
+      if (models.length === 0) {
+        helpers.error(res, 503, vaultCheck.error ?? "Credential vault unavailable");
+        return;
+      }
+      helpers.json(res, {
+        models,
+        vaultUnavailable: true,
+        vaultError: vaultCheck.error ?? "Credential vault unavailable",
+      });
+      return;
+    }
+    if (!vaultCheck?.refreshed) {
+      await ctx.refreshModelCatalog();
+    }
     helpers.json(res, { models: ctx.getModelCatalog() });
   }
 

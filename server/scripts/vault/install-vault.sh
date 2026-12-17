@@ -52,15 +52,25 @@ OWNER_HOME="$(dscl . -read "/Users/$OWNER_NAME" NFSHomeDirectory | awk '{print $
 OWNER_GROUP="$(id -g "$OWNER_NAME")"
 
 # Allocate hidden system GID and UID in the < 500 system range with collision checks.
+# If a prior disable left _oppi-vault behind (e.g. macOS TCC refused user deletion over SSH),
+# reuse its PrimaryGroupID for oppi-vault when free so group ownership stays aligned.
 if ! dscl . -read "/Groups/$ROLE_GROUP" >/dev/null 2>&1; then
-  CANDIDATE_GID=380
-  while dscl . -list /Groups PrimaryGroupID | awk '{print $2}' | grep -qx "$CANDIDATE_GID"; do
-    CANDIDATE_GID=$((CANDIDATE_GID + 1))
-    if [ "$CANDIDATE_GID" -ge 500 ]; then
-      echo "No free system PrimaryGroupID available under 500" >&2
-      exit 1
-    fi
-  done
+  EXISTING_USER_GID=""
+  if id "$ROLE_USER" >/dev/null 2>&1; then
+    EXISTING_USER_GID="$(id -g "$ROLE_USER" 2>/dev/null || true)"
+  fi
+  if [ -n "$EXISTING_USER_GID" ] && ! dscl . -list /Groups PrimaryGroupID | awk '{print $2}' | grep -qx "$EXISTING_USER_GID"; then
+    CANDIDATE_GID="$EXISTING_USER_GID"
+  else
+    CANDIDATE_GID=380
+    while dscl . -list /Groups PrimaryGroupID | awk '{print $2}' | grep -qx "$CANDIDATE_GID"; do
+      CANDIDATE_GID=$((CANDIDATE_GID + 1))
+      if [ "$CANDIDATE_GID" -ge 500 ]; then
+        echo "No free system PrimaryGroupID available under 500" >&2
+        exit 1
+      fi
+    done
+  fi
   dscl . -create "/Groups/$ROLE_GROUP"
   dscl . -create "/Groups/$ROLE_GROUP" PrimaryGroupID "$CANDIDATE_GID"
 fi
@@ -82,10 +92,16 @@ if ! id "$ROLE_USER" >/dev/null 2>&1; then
   dscl . -create "/Users/$ROLE_USER" PrimaryGroupID "$ROLE_GROUP_ID"
   dscl . -create "/Users/$ROLE_USER" NFSHomeDirectory "$BROKER_HOME"
   dscl . -create "/Users/$ROLE_USER" IsHidden 1
-  dscl . -passwd "/Users/$ROLE_USER" '*'
+  dscl . -create "/Users/$ROLE_USER" Password '*'
+fi
+# A failed earlier run may have created the record before setting Password; fill it in.
+if ! dscl . -read "/Users/$ROLE_USER" Password 2>/dev/null | grep -q '^Password:'; then
+  dscl . -create "/Users/$ROLE_USER" Password '*'
+fi
+if [ "$(id -g "$ROLE_USER")" != "$ROLE_GROUP_ID" ]; then
+  dscl . -create "/Users/$ROLE_USER" PrimaryGroupID "$ROLE_GROUP_ID"
 fi
 ROLE_UID="$(id -u "$ROLE_USER")"
-ROLE_GROUP_ID="$(id -g "$ROLE_USER")"
 
 # The owner is in the broker group so it can connect to sockets and read the public CA.
 OWNER_WAS_MEMBER=0
@@ -120,12 +136,6 @@ if [ -d "$SCRIPT_DIR/payload" ]; then
 fi
 if [ ! -x "$APP_DIR/runtime/bun" ] || [ ! -f "$APP_DIR/server/dist/src/vault/broker-main.js" ] || [ ! -f "$APP_DIR/server/dist/src/vault/admin-main.js" ] || [ ! -f "$APP_DIR/bin/oppi-vault-admin" ]; then
   echo "Broker payload missing under $APP_DIR" >&2
-  exit 1
-fi
-NON_SYSTEM_LIBS="$(otool -L "$APP_DIR/runtime/bun" | tail -n +2 | awk '{print $1}' | grep -vE '^/usr/lib/' || true)"
-if [ -n "$NON_SYSTEM_LIBS" ]; then
-  echo "Refusing to install: $APP_DIR/runtime/bun links non-system dylibs:" >&2
-  echo "$NON_SYSTEM_LIBS" >&2
   exit 1
 fi
 chown -R root:wheel "$APP_DIR"

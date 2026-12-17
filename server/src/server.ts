@@ -178,7 +178,12 @@ import { installVaultGateway } from "./vault/gateway.js";
 import { migrateAuthJsonToVault } from "./vault/migration.js";
 import { readVaultStatus } from "./vault/status.js";
 import { VaultPushNotifier } from "./vault/push-notifier.js";
-import { VaultUnavailableError } from "./vault/errors.js";
+import {
+  ensureVaultModelsFresh as checkVaultModelsFresh,
+  VaultBrokerHealthWatcher,
+  type VaultModelsFreshnessResult,
+} from "./vault/broker-health.js";
+import { isCredentialVaultUnavailableMessage, VaultUnavailableError } from "./vault/errors.js";
 import type { VaultRouteRelay } from "./routes/types.js";
 import type { VaultStatus } from "./types/vault.js";
 import { McpService } from "./mcp-service.js";
@@ -338,9 +343,10 @@ export class Server {
   private vaultRuntime?: VaultRuntimeHandle;
   private vaultGateway?: { uninstall(): void };
   private vaultPushNotifier?: VaultPushNotifier;
+  private vaultHealthWatcher?: VaultBrokerHealthWatcher;
+  private vaultStartupHealthy = true;
   /** Experimental vault feature or root-owned marker: off with the flag off and no marker. */
   private credentialVaultEnabled = false;
-  private vaultMigratedProviders: string[] = [];
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
   private extensionProviderCatalog!: ExtensionProviderCatalog;
@@ -837,9 +843,6 @@ export class Server {
     return readVaultStatus({
       ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
       providerIds: () => this.modelRuntime?.getProviders().map((provider) => provider.id) ?? [],
-      ...(this.vaultMigratedProviders.length > 0
-        ? { migratedProviders: this.vaultMigratedProviders }
-        : {}),
     });
   }
 
@@ -888,19 +891,14 @@ export class Server {
     };
   }
 
-  private async migrateVaultCredentials(agentDir: string): Promise<void> {
+  private async migrateVaultCredentials(agentDir: string): Promise<boolean> {
     const vault = this.vaultRuntime;
-    if (!vault) return;
+    if (!vault) return true;
     try {
       const result = await migrateAuthJsonToVault({
         authPath: join(agentDir, "auth.json"),
         broker: vault.client,
       });
-      if (result.moved.length > 0) {
-        this.vaultMigratedProviders = [
-          ...new Set([...this.vaultMigratedProviders, ...result.moved]),
-        ].sort();
-      }
       log.info("vault.migrated", {
         moved: result.moved,
         managedElsewhere: result.managedElsewhere,
@@ -909,8 +907,30 @@ export class Server {
         notProtected: result.notProtected,
         failed: result.failed.length,
       });
+      return true;
     } catch (error) {
       log.warn("vault.migration_failed", { error: safeErrorMessage(error) });
+      return false;
+    }
+  }
+
+  /**
+   * The broker usually starts after the server on boot. Retry migration and refresh the model
+   * catalog once it becomes healthy so new sessions work without a server restart.
+   */
+  private async recoverVaultBroker(): Promise<void> {
+    log.info("vault.broker_recovered");
+    await this.migrateVaultCredentials(getAgentDir());
+    try {
+      // Let any pre-recovery refresh (started while the broker was down) settle so
+      // refreshModelCatalog() starts a fresh pass against the healthy broker.
+      await this.models.settled();
+      await this.refreshModelCatalog();
+      await this.models.settled();
+      this.providerQuotas.invalidate();
+      this.vaultPushNotifier?.nudge();
+    } catch (error) {
+      log.warn("vault.broker_recovered_refresh_failed", { error: safeErrorMessage(error) });
     }
   }
 
@@ -922,6 +942,28 @@ export class Server {
     // models.refresh() stays stale-while-revalidate after that.
     await this.extensionProviderCatalog.sync({ force: options?.force === true });
     await this.models.refresh();
+  }
+
+  private async ensureVaultModelsFresh(options?: {
+    requestedModel?: string;
+  }): Promise<VaultModelsFreshnessResult> {
+    const vault = this.vaultRuntime;
+    if (!vault) return { vaultUnavailable: false, refreshed: false };
+    return checkVaultModelsFresh(
+      {
+        ...(vault.configError ? { configError: vault.configError } : {}),
+        checkHealth: () =>
+          this.vaultHealthWatcher
+            ? this.vaultHealthWatcher.poll()
+            : vault.client.health().catch(() => false),
+        lastHealthy: () => this.vaultHealthWatcher?.lastHealthyState ?? this.vaultStartupHealthy,
+        getCatalog: () => this.models.getAll(),
+        getRuntimeError: () => this.modelRuntime?.getError(),
+        settled: () => this.models.settled(),
+        refreshCatalog: () => this.refreshModelCatalog(),
+      },
+      options,
+    );
   }
 
   private async initializeModelServices(): Promise<void> {
@@ -942,9 +984,11 @@ export class Server {
       this.vaultPushNotifier = new VaultPushNotifier(vaultRuntime.client, this.push, this.storage);
       await this.vaultPushNotifier.start();
     }
-    if (this.vaultRuntime) await this.migrateVaultCredentials(agentDir);
+    const vaultMigratedOk = this.vaultRuntime ? await this.migrateVaultCredentials(agentDir) : true;
     this.vaultPushNotifier?.nudge();
     this.modelRuntime = await ModelRuntime.create(runtimeOptions.options);
+    this.vaultStartupHealthy =
+      vaultMigratedOk && !isCredentialVaultUnavailableMessage(this.modelRuntime.getError());
     await registerE2EFauxProvider(this.modelRuntime);
     this.modelRegistry = new ModelRegistry(this.modelRuntime);
     this.models = new ModelCatalog(
@@ -1180,6 +1224,7 @@ export class Server {
         this.sessions.presentRestoring(this.models.ensureSessionContextWindow(session)),
       resolveWorkspaceForSession: (session) => this.resolveWorkspaceForSession(session),
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
+      ensureVaultModelsFresh: (options) => this.ensureVaultModelsFresh(options),
       getModelCatalog: () => this.models.getAll(),
       getProviderQuotasStatus: () => this.providerQuotas.status(),
       getProviderAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
@@ -1256,6 +1301,16 @@ export class Server {
 
     // Prime model catalog so first picker open is fast.
     await this.models.refresh();
+    if (this.vaultRuntime && !this.vaultRuntime.configError) {
+      this.vaultHealthWatcher = new VaultBrokerHealthWatcher(
+        this.vaultRuntime.client,
+        () => this.recoverVaultBroker(),
+        { initialHealthy: this.vaultStartupHealthy },
+      );
+      void this.vaultHealthWatcher.start().catch((error: unknown) => {
+        log.warn("vault.health_watch_failed", { error: safeErrorMessage(error) });
+      });
+    }
 
     // The old npm/Pi self-updater left this cache behind after Sparkle took over.
     // Delete it so a stale version cannot be mistaken for live status.
@@ -1414,6 +1469,7 @@ export class Server {
   }
 
   async stop(): Promise<void> {
+    this.vaultHealthWatcher?.stop();
     this.vaultPushNotifier?.stop();
     this.vaultGateway?.uninstall();
     this.drain.dispose();

@@ -589,9 +589,16 @@ export function createServerResourceRoutes(
       return;
     }
     try {
-      await ctx.refreshModelCatalog();
+      const vaultCheck = await ctx.ensureVaultModelsFresh?.({ requestedModel: model });
+      if (!vaultCheck?.refreshed && !vaultCheck?.vaultUnavailable) {
+        await ctx.refreshModelCatalog();
+      }
       const candidate = ctx.getModelCatalog().find((item) => item.id === model);
       if (!candidate) {
+        if (vaultCheck?.vaultUnavailable) {
+          helpers.error(res, 503, vaultCheck.error ?? "Credential vault unavailable");
+          return;
+        }
         error(res, helpers, "Model is not available in this server's catalog");
         return;
       }

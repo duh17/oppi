@@ -125,9 +125,9 @@ export async function readVaultStatus(input: VaultStatusInput): Promise<VaultSta
         detail: "No vault credential (environment variable or not configured)",
       };
     });
-    const migratedProviders = input.migratedProviders
-      ? [...new Set(input.migratedProviders)].sort()
-      : [];
+    const migratedProviders = [
+      ...new Set([...(broker.migratedProviders ?? []), ...(input.migratedProviders ?? [])]),
+    ].sort();
     return {
       mode: "vault",
       available: true,

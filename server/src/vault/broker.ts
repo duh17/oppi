@@ -430,6 +430,7 @@ export class VaultBroker {
       waitingRoutes: this.waitingRoutes(),
       recentChanges: this.recentChanges.map((change) => ({ ...change })),
       changeCount: this.changeCount,
+      migratedProviders: this.store.migratedProviders(),
       approverCount: approversState.approvers.length,
       approvalsGated: approversState.gated,
       ...(approversState.status === "untrusted" ? { approversError: approversState.error } : {}),

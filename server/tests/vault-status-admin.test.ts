@@ -18,7 +18,11 @@ import {
   listVaultAdminRoutes,
   removeVaultAdminRoutes,
 } from "../src/vault/admin.js";
-import { runVaultAdminCli } from "../src/vault/admin-main.js";
+import {
+  cleanupVaultRoleAccounts,
+  runVaultAdminCli,
+  stopVaultDaemonAndWait,
+} from "../src/vault/admin-main.js";
 import { PRODUCTION_VAULT_ADMIN_BIN } from "../src/vault/paths.js";
 import { cmdVault } from "../src/cli/commands/vault.js";
 import { captureCliOutput } from "../src/cli/output.js";
@@ -409,6 +413,7 @@ describe("vault admin CLI helpers", () => {
     expect(existsSync(paths.storePath)).toBe(false);
     expect(existsSync(paths.markerPath)).toBe(false);
     expect(existsSync(paths.brokerHome)).toBe(false);
+    expect(existsSync(paths.persistentRoot)).toBe(false);
   });
 
   it("restores credentials into auth.json under pi's lock with --restore-credentials", async () => {
@@ -453,6 +458,7 @@ describe("vault admin CLI helpers", () => {
     });
     expect(existsSync(paths.storePath)).toBe(false);
     expect(existsSync(paths.markerPath)).toBe(false);
+    expect(existsSync(paths.persistentRoot)).toBe(false);
   });
 
   it("refuses privileged mutations from owner-writable oppi and points at root-owned oppi-vault-admin", async () => {
@@ -721,5 +727,284 @@ describe("vault admin CLI helpers", () => {
     expect(byId.get("anthropic")?.state).toBe("protected");
     expect(byId.get("openai")?.state).toBe("not_protected");
     expect(byId.get("openai")?.detail).toContain("Extension provider credential format");
+  });
+
+  it("persists migrated providers in the broker across restart and clears each when replaced", async () => {
+    const { paths, authPath, modelsPath } = makeRoot();
+    const broker = await startBroker(paths);
+    const client = new VaultBrokerClient({
+      socketPath: paths.controlSocketPath,
+      paths,
+      testMode: true,
+    });
+    mkdirSync(dirname(authPath), { recursive: true });
+    writeFileSync(
+      authPath,
+      `${JSON.stringify({
+        anthropic: { type: "api_key", key: "sk-ant-api03-MIGRATEONE0123456789" },
+        openai: { type: "api_key", key: "sk-proj-MIGRATETWO0123456789" },
+      })}\n`,
+    );
+    const migrated = await migrateAuthJsonToVault({ authPath, broker: client });
+    expect(migrated.moved.sort()).toEqual(["anthropic", "openai"]);
+    let vault = resolveModelRuntimeOptions({
+      authPath,
+      modelsPath,
+      vault: { paths, testMode: true },
+    }).vault!;
+    let status = await readVaultStatus({ vault });
+    expect(status.rekeyRecommended).toBe(true);
+    expect(status.migratedProviders).toEqual(["anthropic", "openai"]);
+
+    await broker.stop();
+    await startBroker(paths);
+    vault = resolveModelRuntimeOptions({
+      authPath,
+      modelsPath,
+      vault: { paths, testMode: true },
+    }).vault!;
+    status = await readVaultStatus({ vault });
+    expect(status.rekeyRecommended).toBe(true);
+    expect(status.migratedProviders).toEqual(["anthropic", "openai"]);
+
+    await vault.client.put("anthropic", {
+      type: "api_key",
+      key: "sk-ant-api03-REPLACEDONE0123456789",
+    });
+    status = await readVaultStatus({ vault });
+    expect(status.rekeyRecommended).toBe(true);
+    expect(status.migratedProviders).toEqual(["openai"]);
+
+    await vault.client.put("openai", {
+      type: "api_key",
+      key: "sk-proj-REPLACEDTWO0123456789",
+    });
+    status = await readVaultStatus({ vault });
+    expect(status.rekeyRecommended).toBeUndefined();
+    expect(status.migratedProviders).toBeUndefined();
+  });
+
+  it("disable through the admin CLI removes marker and files before plist, receipt, and account cleanup", async () => {
+    const { paths } = makeRoot();
+    const store = new VaultStore(paths);
+    await store.load();
+    await store.put("anthropic", { type: "api_key", key: "sk-ant-api03-DISABLEKEY0123456789" });
+    mkdirSync(paths.runDir, { recursive: true });
+    writeOwnerConfig(paths);
+    const events: string[] = [];
+    const result = await runVaultAdminCli(["disable"], {
+      paths,
+      allowNonRoot: true,
+      stopBroker: () => {
+        events.push("stopBroker");
+        expect(existsSync(paths.markerPath)).toBe(true);
+        expect(existsSync(paths.storePath)).toBe(true);
+      },
+      removePlist: () => {
+        events.push("removePlist");
+        expect(existsSync(paths.markerPath)).toBe(false);
+        expect(existsSync(paths.persistentRoot)).toBe(false);
+        expect(existsSync(paths.runtimeRoot)).toBe(false);
+        expect(existsSync(paths.brokerHome)).toBe(false);
+      },
+      forgetPackageReceipt: () => {
+        events.push("forgetPackageReceipt");
+        expect(existsSync(paths.markerPath)).toBe(false);
+      },
+      removeRoleAccount: () => {
+        events.push("removeRoleAccount");
+        expect(existsSync(paths.markerPath)).toBe(false);
+        expect(existsSync(paths.persistentRoot)).toBe(false);
+        return {};
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("Vault disabled. Sign in again to each provider.\n");
+    expect(events).toEqual([
+      "stopBroker",
+      "removePlist",
+      "forgetPackageReceipt",
+      "removeRoleAccount",
+    ]);
+    expect(existsSync(paths.persistentRoot)).toBe(false);
+    expect(existsSync(paths.runtimeRoot)).toBe(false);
+    expect(existsSync(paths.brokerHome)).toBe(false);
+  });
+
+  it("disable finishes with exit 0 and a clear leftover line when role user deletion is refused or throws", async () => {
+    // 1. Account cleanup helper deletes the role group even when user deletion is refused.
+    const accountEvents: string[] = [];
+    const cleanupResult = cleanupVaultRoleAccounts({
+      groupExists: () => true,
+      deleteGroup: () => {
+        accountEvents.push("deleteGroup");
+      },
+      userExists: () => true,
+      deleteUser: () => {
+        accountEvents.push("deleteUser:refused");
+        return false;
+      },
+    });
+    expect(accountEvents).toEqual(["deleteGroup", "deleteUser:refused"]);
+    expect(cleanupResult).toEqual({ leftoverRoleUser: "_oppi-vault" });
+
+    // 2. CLI disable where user deletion fails/returns leftover still removes marker + folders and exits 0.
+    const { paths } = makeRoot();
+    const store = new VaultStore(paths);
+    await store.load();
+    await store.put("anthropic", { type: "api_key", key: "sk-ant-api03-DISABLEKEY0123456789" });
+    mkdirSync(paths.runDir, { recursive: true });
+    writeOwnerConfig(paths);
+    const result = await runVaultAdminCli(["disable"], {
+      paths,
+      allowNonRoot: true,
+      stopBroker: () => {},
+      removePlist: () => {},
+      forgetPackageReceipt: () => {},
+      removeRoleAccount: () => ({ leftoverRoleUser: "_oppi-vault" }),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(existsSync(paths.markerPath)).toBe(false);
+    expect(existsSync(paths.persistentRoot)).toBe(false);
+    expect(existsSync(paths.runtimeRoot)).toBe(false);
+    expect(existsSync(paths.brokerHome)).toBe(false);
+    expect(result.stdout).toContain("Vault disabled. Sign in again to each provider.");
+    expect(result.stdout).toContain(
+      "Hidden role user _oppi-vault was left (harmless; reused by a later enable). Remove it from a Terminal with permission: /usr/bin/sudo /usr/bin/dscl . -delete /Users/_oppi-vault",
+    );
+
+    // 3. Even if removeRoleAccount throws unexpectedly, disable still completes and exits 0.
+    const second = makeRoot();
+    mkdirSync(second.paths.runDir, { recursive: true });
+    const thrownResult = await runVaultAdminCli(["disable", "--json"], {
+      paths: second.paths,
+      allowNonRoot: true,
+      stopBroker: () => {},
+      removePlist: () => {},
+      forgetPackageReceipt: () => {},
+      removeRoleAccount: () => {
+        throw new Error("eDSPermissionError (-14120)");
+      },
+    });
+    expect(thrownResult.exitCode).toBe(0);
+    expect(existsSync(second.paths.markerPath)).toBe(false);
+    expect(existsSync(second.paths.persistentRoot)).toBe(false);
+    expect(existsSync(second.paths.runtimeRoot)).toBe(false);
+    expect(JSON.parse(thrownResult.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        vault: {
+          removed: true,
+          leftoverRoleUser: "_oppi-vault",
+          removeRoleUserCommand: "/usr/bin/sudo /usr/bin/dscl . -delete /Users/_oppi-vault",
+        },
+      },
+    });
+  });
+
+  it("disable recovers cleanly when rerun after a half-finished earlier disable", async () => {
+    // Half-finished state 1: plist/receipt already gone, daemon stopped, marker & folders remain.
+    const first = makeRoot();
+    const store = new VaultStore(first.paths);
+    await store.load();
+    await store.put("anthropic", { type: "api_key", key: "sk-ant-api03-HALFDISABLE0123456789" });
+    mkdirSync(first.paths.runDir, { recursive: true });
+    const firstRun = await runVaultAdminCli(["disable"], {
+      paths: first.paths,
+      allowNonRoot: true,
+      stopBroker: () => {},
+      removePlist: () => {},
+      forgetPackageReceipt: () => {},
+      removeRoleAccount: () => ({}),
+    });
+    expect(firstRun.exitCode).toBe(0);
+    expect(existsSync(first.paths.markerPath)).toBe(false);
+    expect(existsSync(first.paths.brokerHome)).toBe(false);
+    expect(existsSync(first.paths.runtimeRoot)).toBe(false);
+    expect(existsSync(first.paths.persistentRoot)).toBe(false);
+
+    // Half-finished state 2: marker and config already gone, only leftover broker/runtime dirs remain.
+    const second = makeRoot();
+    rmSync(second.paths.markerPath, { force: true });
+    rmSync(second.paths.configPath, { force: true });
+    mkdirSync(second.paths.runDir, { recursive: true });
+    mkdirSync(second.paths.storeDir, { recursive: true });
+    const secondRun = await runVaultAdminCli(["disable"], {
+      paths: second.paths,
+      allowNonRoot: true,
+      stopBroker: () => {},
+      removePlist: () => {},
+      forgetPackageReceipt: () => {},
+      removeRoleAccount: () => ({}),
+    });
+    expect(secondRun.exitCode).toBe(0);
+    expect(existsSync(second.paths.persistentRoot)).toBe(false);
+    expect(existsSync(second.paths.runtimeRoot)).toBe(false);
+    expect(existsSync(second.paths.brokerHome)).toBe(false);
+
+    // Rerunning a third time when everything is already gone is also idempotent.
+    const thirdRun = await runVaultAdminCli(["disable"], {
+      paths: second.paths,
+      allowNonRoot: true,
+      stopBroker: () => {},
+      removePlist: () => {},
+      forgetPackageReceipt: () => {},
+      removeRoleAccount: () => ({}),
+    });
+    expect(thirdRun.exitCode).toBe(0);
+  });
+
+  it("stopVaultDaemonAndWait waits until launchd unloads and every observed broker PID exits", async () => {
+    let bootoutCalls = 0;
+    let poll = 0;
+    const states: Array<{ loaded: boolean; pid?: number }> = [
+      { loaded: true, pid: 1001 }, // before bootout
+      { loaded: true, pid: 1002 }, // still loaded with restarted pid
+      { loaded: false }, // unloaded, pids still exiting
+      { loaded: false }, // pid 1001 exited, pid 1002 still exiting
+      { loaded: false }, // all exited
+    ];
+    let alivePids = new Set([1001, 1002]);
+    let sleeps = 0;
+
+    await stopVaultDaemonAndWait({
+      bootout: () => {
+        bootoutCalls += 1;
+      },
+      inspectJob: () => {
+        const state = states[Math.min(poll, states.length - 1)]!;
+        poll += 1;
+        if (poll === 4) alivePids = new Set([1002]);
+        if (poll === 5) alivePids = new Set();
+        return state;
+      },
+      isPidAlive: (pid) => alivePids.has(pid),
+      sleep: async () => {
+        sleeps += 1;
+      },
+      timeoutMs: 5_000,
+    });
+
+    expect(bootoutCalls).toBe(1);
+    expect(poll).toBe(5);
+    expect(sleeps).toBe(3);
+  });
+
+  it("stopVaultDaemonAndWait throws if the broker process never exits before the deadline", async () => {
+    let clock = 0;
+    await expect(
+      stopVaultDaemonAndWait({
+        bootout: () => {},
+        inspectJob: () => ({ loaded: false, pid: 4242 }),
+        isPidAlive: () => true,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+        now: () => clock,
+        timeoutMs: 300,
+        pollIntervalMs: 100,
+      }),
+    ).rejects.toThrow(/Timed out waiting for the vault broker to exit/);
   });
 });

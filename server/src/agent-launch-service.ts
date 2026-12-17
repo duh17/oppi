@@ -7,6 +7,7 @@ import {
 } from "./model-resolution.js";
 import { applyLifecycle } from "./session-lifecycle-state.js";
 import { resolveInitialChatModel } from "./session-model-selection.js";
+import { VaultUnavailableError } from "./vault/errors.js";
 import type { Storage } from "./storage.js";
 import type { ChatAttachmentRef, Session, SessionEngine, Workspace } from "./types.js";
 
@@ -314,6 +315,11 @@ export class AgentLaunchService {
         promptDispatch: "delivered",
       };
     } catch (error: unknown) {
+      if (error instanceof VaultUnavailableError) {
+        const failedSession = this.currentSession(session);
+        this.markLaunchComplete(failedSession, "not_sent", error.message, true);
+        throw error;
+      }
       const failure = error instanceof AgentConfigurationError ? error.toFailure() : undefined;
       if (failure) {
         // The runtime was already asked to start. Preserve the failed shell so
@@ -747,6 +753,11 @@ export class AgentLaunchService {
       const session = this.hydratedSnapshot(startedSession);
       return { kind: "existing", session, createdSession: session, promptDispatch: "delivered" };
     } catch (error: unknown) {
+      if (error instanceof VaultUnavailableError) {
+        const failedSession = this.currentSession(recovered);
+        this.markLaunchComplete(failedSession, "not_sent", error.message, true);
+        throw error;
+      }
       const failure = error instanceof AgentConfigurationError ? error.toFailure() : undefined;
       if (failure) {
         const failedSession = this.currentSession(recovered);

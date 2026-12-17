@@ -66,6 +66,8 @@ interface EncryptedFile {
   migrationCompletedAt?: number;
   /** Sorted known-provider ids the broker had when migration completed. */
   migratedKnownProviders?: string[];
+  /** Providers moved from auth.json whose credentials the owner has not replaced yet. */
+  migratedProviders?: string[];
 }
 
 const BROKER_KEY_AAD = "__broker_key__";
@@ -284,6 +286,7 @@ export class VaultStore {
   private loaded = false;
   private migrationCompletedAt: number | undefined;
   private migratedKnownProviders: string[] = [];
+  private migratedProviderIds: string[] = [];
   private writeChain: Promise<void> = Promise.resolve();
   private readonly now: () => number;
   private readonly oauthRefresh: (
@@ -318,12 +321,19 @@ export class VaultStore {
       this.migratedKnownProviders = Array.isArray(file.migratedKnownProviders)
         ? [...new Set(file.migratedKnownProviders)].sort()
         : [];
+      const migratedProviders = new Set<string>(
+        Array.isArray(file.migratedProviders)
+          ? file.migratedProviders.filter((id): id is string => typeof id === "string")
+          : [],
+      );
       for (const [providerId, encrypted] of Object.entries(file.records ?? {})) {
         const record = decryptRecord(this.key, providerId, encrypted);
         this.records.set(providerId, record);
         this.allPlaceholders.add(record.placeholder);
         if (record.refreshPlaceholder) this.allPlaceholders.add(record.refreshPlaceholder);
+        if (record.migratedSourceHash) migratedProviders.add(providerId);
       }
+      this.migratedProviderIds = [...migratedProviders].filter((id) => this.records.has(id)).sort();
       if (file.brokerKey) {
         this.brokerSeed = decryptBrokerKey(this.key, file.brokerKey);
       }
@@ -393,6 +403,7 @@ export class VaultStore {
     migratedKnownProviders = this.migratedKnownProviders,
     generationsSnapshot: ReadonlyMap<string, number> = this.generations,
     phoneRoutesSnapshot: readonly VaultRoute[] = this.storedPhoneRoutes,
+    migratedProvidersSnapshot: readonly string[] = this.migratedProviderIds,
   ): void {
     this.ensureLoaded();
     const key = this.key;
@@ -410,6 +421,9 @@ export class VaultStore {
       ...(generationsSnapshot.size > 0 ? { generations: generationsObj } : {}),
       ...(migrationCompletedAt !== undefined ? { migrationCompletedAt } : {}),
       ...(migratedKnownProviders.length > 0 ? { migratedKnownProviders } : {}),
+      ...(migratedProvidersSnapshot.length > 0
+        ? { migratedProviders: [...new Set(migratedProvidersSnapshot)].sort() }
+        : {}),
     };
     for (const [providerId, record] of snapshot) {
       file.records[providerId] = encryptRecord(key, providerId, record);
@@ -430,6 +444,12 @@ export class VaultStore {
       completedProviders: [...this.migratedKnownProviders],
       journal,
     };
+  }
+
+  /** Providers moved from auth.json that still hold the migrated credential (need rekey/re-sign). */
+  migratedProviders(): string[] {
+    this.ensureLoaded();
+    return [...this.migratedProviderIds];
   }
 
   /** Mark the migration done for `knownProviders` and drop its journal. */
@@ -640,11 +660,17 @@ export class VaultStore {
       nextRecords.set(providerId, nextRecord);
       const nextGenerations = new Map(this.generations);
       nextGenerations.set(providerId, (nextGenerations.get(providerId) ?? 0) + 1);
+      const nextMigrated = new Set(this.migratedProviderIds);
+      if (options.migratedSourceHash) nextMigrated.add(providerId);
+      else nextMigrated.delete(providerId);
+      const nextMigratedIds = [...nextMigrated].sort();
       this.persistSnapshotSync(
         nextRecords,
         this.migrationCompletedAt,
         this.migratedKnownProviders,
         nextGenerations,
+        this.storedPhoneRoutes,
+        nextMigratedIds,
       );
       if (placeholders.placeholder.length > 0) this.allPlaceholders.add(placeholders.placeholder);
       if (placeholders.refreshPlaceholder) {
@@ -652,6 +678,7 @@ export class VaultStore {
       }
       this.records.set(providerId, nextRecord);
       this.generations.set(providerId, nextGenerations.get(providerId) ?? 1);
+      this.migratedProviderIds = nextMigratedIds;
     });
     this.onNotice?.({ type: "put", providerId });
   }
@@ -664,14 +691,18 @@ export class VaultStore {
       nextRecords.delete(providerId);
       const nextGenerations = new Map(this.generations);
       nextGenerations.set(providerId, (nextGenerations.get(providerId) ?? 0) + 1);
+      const nextMigratedIds = this.migratedProviderIds.filter((id) => id !== providerId);
       this.persistSnapshotSync(
         nextRecords,
         this.migrationCompletedAt,
         this.migratedKnownProviders,
         nextGenerations,
+        this.storedPhoneRoutes,
+        nextMigratedIds,
       );
       this.records.delete(providerId);
       this.generations.set(providerId, nextGenerations.get(providerId) ?? 1);
+      this.migratedProviderIds = nextMigratedIds;
       return true;
     });
     if (deleted) {

@@ -19,9 +19,16 @@ export class VaultError extends Error {
   }
 }
 
+const CREDENTIAL_VAULT_UNAVAILABLE = "Credential vault unavailable";
+
 export class VaultUnavailableError extends VaultError {
-  constructor(message = "Credential vault unavailable") {
+  constructor(message = CREDENTIAL_VAULT_UNAVAILABLE) {
     super("unavailable", message);
     this.name = "VaultUnavailableError";
   }
+}
+
+/** Whether a wrapped model-runtime error was caused by the vault broker being unavailable. */
+export function isCredentialVaultUnavailableMessage(message: string | undefined): boolean {
+  return typeof message === "string" && message.includes(CREDENTIAL_VAULT_UNAVAILABLE);
 }
