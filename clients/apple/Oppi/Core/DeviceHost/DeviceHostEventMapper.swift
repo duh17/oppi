@@ -6,6 +6,8 @@ struct DeviceHostMappedOutput: Sendable, Equatable {
     var sessionFrames: [JSONValue] = []
     /// Frames sent over `/app/events/stream` (each decodes as `AppEventMessage`).
     var appEvents: [JSONValue] = []
+    /// A run settled without a failure or abort: the moment a server's `afterRun` hooks see.
+    var answeredRunEnded = false
 }
 
 /// Stateful per-session translator from pi-durable `view` events to Oppi's canonical durable
@@ -34,6 +36,16 @@ struct DeviceHostEventMapper: Sendable {
         var liveDoc: JSONValue = .object([:])
         var seenEntries: [Int: String] = [:]
         var committedToolCalls: [String: CommittedToolCall] = [:]
+        /// The composer suggestions of `oppi.extension-ui`, for the turn that ended with entry `after`.
+        var suggestions: (after: Int, items: [String])?
+
+        /// Drops suggestions whose turn is no longer the newest entry (the server's
+        /// `dropStaleComposerSuggestions`). True when it dropped them.
+        mutating func dropStaleSuggestions() -> Bool {
+            guard let suggestions, seenEntries.keys.max() != suggestions.after else { return false }
+            self.suggestions = nil
+            return true
+        }
     }
 
     private var states: [String: SessionState] = [:]
@@ -61,11 +73,49 @@ struct DeviceHostEventMapper: Sendable {
             state.lastRunFailureTaskId = failureTaskId
         }
         state.liveDoc = liveDoc
+        _ = state.dropStaleSuggestions()
         states[sessionId] = state
     }
 
     mutating func removeSession(_ sessionId: String) {
         states.removeValue(forKey: sessionId)
+    }
+
+    // MARK: - oppi.extension-ui (mirrors server/src/durable-ui.ts `DurableUIClientDoc`)
+
+    /// The session's `oppi.extension-ui` client view, for a snapshot.
+    func extensionUIDoc(sessionId: String) -> JSONValue {
+        Self.extensionUIView(suggestions: states[sessionId]?.suggestions?.items ?? [])
+    }
+
+    /// Shows `items` as the session's composer suggestions for the turn that ended with entry
+    /// `after` and returns the update frame; nil, changing nothing, when `after` is no longer the
+    /// newest entry (the server's `setComposerSuggestions`).
+    mutating func setSuggestions(_ items: [String], after: Int, sessionId: String) -> JSONValue? {
+        guard var state = states[sessionId], state.seenEntries.keys.max() == after else { return nil }
+        state.suggestions = items.isEmpty ? nil : (after, items)
+        states[sessionId] = state
+        return Self.updateFrame(
+            conversationId: state.conversationId,
+            entries: nil,
+            docs: [Self.extensionUIDocKind: Self.replaceOps(Self.extensionUIView(suggestions: items))]
+        )
+    }
+
+    static let extensionUIDocKind = "oppi.extension-ui"
+
+    /// The client view: no requests or notifications on this device, and `suggestions` only when
+    /// there are some.
+    static func extensionUIView(suggestions: [String]) -> JSONValue {
+        var view: [String: JSONValue] = ["requests": .object([:]), "notifications": .object([:])]
+        if !suggestions.isEmpty {
+            view["suggestions"] = .array(suggestions.map { .object(["text": .string($0)]) })
+        }
+        return .object(view)
+    }
+
+    private static func replaceOps(_ value: JSONValue) -> JSONValue {
+        .array([.array([.string("r"), value])])
     }
 
     /// Translate one raw `(name, json)` event into wire-ready Oppi protocol frames.
@@ -133,6 +183,10 @@ struct DeviceHostEventMapper: Sendable {
         if let rawInbox = docs?["pi.inbox"] {
             let projectedInbox = Self.projectInboxDoc(rawInbox)
             docOps["pi.inbox"] = .array([.array([.string("r"), projectedInbox])])
+        }
+        // The next entry (the person's next message, say) takes the suggestions down.
+        if state.dropStaleSuggestions() {
+            docOps[Self.extensionUIDocKind] = Self.replaceOps(Self.extensionUIView(suggestions: []))
         }
 
         if let nextLive {
@@ -221,6 +275,7 @@ struct DeviceHostEventMapper: Sendable {
             }
             output.sessionFrames.append(.object(["type": .string("agent_end")]))
             if !nowRunning {
+                output.answeredRunEnded = !isNewFailure
                 output.sessionFrames.append(.object(["type": .string("agent_settled")]))
                 let readySession = Self.sessionWithLifecycle(
                     session,
@@ -704,6 +759,7 @@ struct DeviceHostEventMapper: Sendable {
         entries: [ConversationEntryView],
         liveDoc: JSONValue,
         inboxDoc: JSONValue = .object(["steering": .array([]), "followUp": .array([])]),
+        extensionUIDoc: JSONValue = extensionUIView(suggestions: []),
         hasOlder: Bool = false
     ) -> JSONValue {
         let projectedEntries = Self.projectEntries(entries)
@@ -715,6 +771,7 @@ struct DeviceHostEventMapper: Sendable {
         let docs: [String: JSONValue] = [
             "pi.live": Self.projectLiveDoc(liveDoc, committedCalls: committedCalls),
             "pi.inbox": Self.projectInboxDoc(inboxDoc),
+            Self.extensionUIDocKind: extensionUIDoc,
         ]
         return .object([
             "type": .string("snapshot"),

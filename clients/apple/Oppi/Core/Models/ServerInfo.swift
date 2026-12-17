@@ -270,6 +270,18 @@ struct ServerInfo: Codable, Sendable, Equatable {
             surfaces?.serverSettings ?? true
         }
 
+        /// Whether the host loads Pi extensions from disk and lists a workspace's
+        /// (`capabilities.surfaces.piExtensions`; defaults on).
+        var offersPiExtensions: Bool {
+            surfaces?.piExtensions ?? true
+        }
+
+        /// Whether extension changes wait for a reload: plugin Reload, and a running session's
+        /// reload to take a switch (`capabilities.surfaces.reload`; defaults on).
+        var offersExtensionReload: Bool {
+            surfaces?.reload ?? true
+        }
+
         /// The server's host can boot a sandbox VM (`host.sandbox`); a server that does not say
         /// (or has not read its host yet) can.
         var offersSandbox: Bool {
@@ -351,6 +363,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         let pairingApprovals: Bool
         let git: Bool
         let serverSettings: Bool
+        /// Nil from Oppi servers, which load Pi extensions from disk.
+        var piExtensions: Bool? = nil
+        /// Nil from Oppi servers, whose extension changes wait for a reload.
+        var reload: Bool? = nil
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

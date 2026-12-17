@@ -388,6 +388,11 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         return summary
     }
 
+    func nameSessionIfUnnamed(id: String, name: String) async throws -> DeviceRuntimeSessionSummary? {
+        guard summaries[id]?.isUnnamed == true else { return nil }
+        return try await renameSession(id: id, name: name)
+    }
+
     func setModel(sessionId: String, model: String) async throws -> DeviceRuntimeSessionSummary? {
         guard let summary = summaries[sessionId],
               let workspace = workspaces[summary.workspaceId] else { return nil }

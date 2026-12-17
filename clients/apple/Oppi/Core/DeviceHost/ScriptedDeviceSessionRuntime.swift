@@ -201,6 +201,11 @@ actor ScriptedDeviceSessionRuntime: DeviceSessionRuntime {
         return node.summary
     }
 
+    func nameSessionIfUnnamed(id: String, name: String) async throws -> DeviceRuntimeSessionSummary? {
+        guard sessions[id]?.summary.isUnnamed == true else { return nil }
+        return try await renameSession(id: id, name: name)
+    }
+
     func setModel(sessionId: String, model: String) async throws -> DeviceRuntimeSessionSummary? {
         guard var node = sessions[sessionId] else { return nil }
         node.summary.model = model

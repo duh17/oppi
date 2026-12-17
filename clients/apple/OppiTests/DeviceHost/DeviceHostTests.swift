@@ -99,10 +99,12 @@ struct DeviceHostTests {
             #expect(info.capabilities?.surfaces == .init(
                 version: 1,
                 agents: false,
-                extensions: false,
+                extensions: true,
                 pairingApprovals: false,
                 git: false,
-                serverSettings: false
+                serverSettings: false,
+                piExtensions: false,
+                reload: false
             ))
             #expect(info.stats.modelCount == 0)
 
@@ -704,7 +706,7 @@ struct DeviceHostTests {
                 ("GET", "/agents"),
                 ("GET", "/schedules"),
                 ("GET", "/mcp/scopes/global/servers"),
-                ("GET", "/extensions"),
+                ("POST", "/server/resources/extensions/reload"),
                 ("GET", "/provider-auth/providers"),
                 ("GET", "/auth/pairing-approvals"),
                 ("GET", "/pins"),
@@ -1060,7 +1062,11 @@ struct DeviceHostTests {
             #expect(!connection.offers(.liveStreams))
             #expect(connection.offers(.providerAuth))
             #expect(!connection.offersAgents)
-            #expect(!connection.offersExtensions)
+            // Extensions stays: it holds the switches of the built-in on-device plugins.
+            #expect(connection.offersExtensions)
+            // ...and only those: no Pi extensions from disk, and switches that need no reload.
+            #expect(connection.serverCapabilities?.offersPiExtensions == false)
+            #expect(connection.serverCapabilities?.offersExtensionReload == false)
             #expect(!connection.offersPairingApprovals)
             #expect(!connection.offersGit)
             #expect(!connection.offersServerSettings)
@@ -1085,7 +1091,7 @@ struct DeviceHostTests {
                 isPreparing: false
             ) == "On this device")
 
-            // Sidebar hides Pinned, Agents, Schedules, Extensions while keeping All Sessions, Terminal, Rex.
+            // Sidebar hides Pinned, Agents, Schedules while keeping All Sessions, Extensions, Terminal, Rex.
             let sidebarPlaces = WorkspaceSidebarPlaces.items(
                 plugins: connection.serverCapabilities?.pluginSidebar ?? [],
                 places: connection.serverCapabilities?.pluginPlaces ?? [],
@@ -1098,7 +1104,7 @@ struct DeviceHostTests {
             #expect(!sidebarPlaces.contains(.utility(.pinned)))
             #expect(!sidebarPlaces.contains(.utility(.agents)))
             #expect(!sidebarPlaces.contains(.utility(.schedules)))
-            #expect(!sidebarPlaces.contains(.utility(.extensions)))
+            #expect(sidebarPlaces.contains(.utility(.extensions)))
             #expect(sidebarPlaces.contains(.utility(.sshTerminal)))
             #expect(sidebarPlaces.contains(.utility(.rex)))
 

@@ -133,6 +133,8 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 
 A saved [Agent](agents.md) receives every plugin it names even if disabled here.
 
+On **This iPhone**, **Extensions** lists only `composer-suggestions` and `auto-name`, both off by default. There they run on Apple's on-device model, never the session's model; while Apple Intelligence is off or unsupported, the row says so and nothing runs.
+
 **Inspecting built-in pages from the CLI:** `oppi view show <id>` prints server-drawn pages (**Skills**, **MCP Servers**, **Dictation Dictionary**, **Usage**, **Server Metrics**) as text—for example `oppi view show oppi.mcp --page server/<name>` or `--scope workspace:<id>`.
 
 ## Skills

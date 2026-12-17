@@ -52,6 +52,8 @@ struct DeviceHostHTTPResponse: Sendable {
 /// - Workspace file routes: `/workspaces/:wid/contents/...`, `/workspaces/:wid/paths`,
 ///   `/files/current?origin=workspace|session&...`, `/files/current/sidecars`
 /// - WebSockets: `/app/events/stream`, `/workspaces/:wid/sessions/:sid/stream`
+/// - `/server/resources/extensions{,/:id,/:id/enabled}` for the built-in on-device plugins
+///   (`DeviceHostServer+LocalAssist.swift`)
 ///
 /// Unknown and server-only routes (saved Agents, schedules, MCP, server dictation, push,
 /// pairing approvals, Git, host files) are refused with 404.
@@ -127,6 +129,7 @@ actor DeviceHostServer {
     var workspaces: [String: LocalWorkspace] = [:]
     private var workspaceOrder: [String] = []
     var mapper = DeviceHostEventMapper()
+    var localAssist: DeviceHostLocalAssist
     var sessionSockets: [UUID: SessionSocket] = [:]
     var appEventSockets: [UUID: AppEventSocket] = [:]
     private var eventPumpTask: Task<Void, Never>?
@@ -138,11 +141,13 @@ actor DeviceHostServer {
         runtime: any DeviceSessionRuntime,
         providerCredentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
         modelCatalogSource: any DeviceModelCatalogSource = PiDeviceCatalogModelSource(),
-        modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil
+        modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil,
+        localAssistBackend: any LocalAssistBackend = LocalAssist.systemBackend()
     ) {
         self.displayName = displayName
         self.storage = storage
         self.runtime = runtime
+        self.localAssist = DeviceHostLocalAssist(backend: localAssistBackend, settingsURL: storage.builtInPluginsURL)
         let defaultModelBox = DefaultModelBox(Self.loadPersistedDefaultModel(from: storage.defaultModelURL))
         self.defaultModelBox = defaultModelBox
         let personalizer: any DeviceModelCatalogPersonalizing = modelCatalogPersonalizer
@@ -279,6 +284,7 @@ actor DeviceHostServer {
     func stop() {
         eventPumpTask?.cancel()
         eventPumpTask = nil
+        localAssist.cancelAll()
         sessionSockets.removeAll()
         appEventSockets.removeAll()
     }
@@ -410,6 +416,11 @@ actor DeviceHostServer {
             return .json(200, data: Data("{\"names\":[]}".utf8))
 
         default:
+            if let handled = handleBuiltInPluginRoute(
+                method: method, segments: segments, plugins: query("plugins") == "true", body: request.body
+            ) {
+                return handled
+            }
             if let handled = await handleDevicePiRoute(method: method, path: percentEncodedPath, body: request.body) {
                 return handled
             }
@@ -456,10 +467,12 @@ actor DeviceHostServer {
             surfaces: .init(
                 version: 1,
                 agents: false,
-                extensions: false,
+                extensions: true,
                 pairingApprovals: false,
                 git: false,
-                serverSettings: false
+                serverSettings: false,
+                piExtensions: false,
+                reload: false
             )
         )
 
@@ -734,6 +747,7 @@ actor DeviceHostServer {
                 return .error(500, message: error.localizedDescription)
             }
             mapper.removeSession(summary.id)
+            localAssist.forget(sessionId: summary.id)
             for socketId in Array(sessionSockets.keys) where sessionSockets[socketId]?.sessionId == summary.id {
                 sessionSockets.removeValue(forKey: socketId)
             }
@@ -936,7 +950,7 @@ actor DeviceHostServer {
 
             var prompted: Bool?
             if let prompt = decoded?.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
-                try await runtime.prompt(sessionId: summary.id, text: prompt, requestId: "create-\(UUID().uuidString)")
+                try await submitPrompt(sessionId: summary.id, text: prompt, requestId: "create-\(UUID().uuidString)")
                 if let refreshed = try? await runtime.sessionSummary(id: summary.id) {
                     summary = refreshed
                 }
@@ -1050,6 +1064,7 @@ actor DeviceHostServer {
             return .error(500, message: error.localizedDescription)
         }
         mapper.removeSession(sessionId)
+        localAssist.forget(sessionId: sessionId)
         for socketId in Array(sessionSockets.keys) where sessionSockets[socketId]?.sessionId == sessionId {
             sessionSockets.removeValue(forKey: socketId)
         }

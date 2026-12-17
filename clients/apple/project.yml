@@ -191,6 +191,16 @@ targets:
       - path: Oppi/Resources/Libraries
         type: folder
         buildPhase: resources
+      # The on-device helper (This iPhone) runs the server plugins' own side-call contracts
+      # (`OppiCore/LocalAssist`): one source for their prompts and parsing.
+      - path: ../../server/plugins/auto-name/session-title.json
+        group: LocalAssistContracts
+        type: file
+        buildPhase: resources
+      - path: ../../server/plugins/composer-suggestions/composer-suggestions-contract.json
+        group: LocalAssistContracts
+        type: file
+        buildPhase: resources
       - path: OppiCore
         type: group
       - path: Shared

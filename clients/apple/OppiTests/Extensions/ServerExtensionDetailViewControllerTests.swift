@@ -217,6 +217,19 @@ struct ServerExtensionDetailViewControllerTests {
         #expect(page.selectableTexts(in: "server.extension.about.from") == ["Oppi", "/opt/oppi/plugins/ask/server.js"])
     }
 
+    @Test func aHostWhoseSwitchesApplyAtOnceSaysSoInsteadOfTheReloadHint() async throws {
+        let row = askRow(sections: [], state: .off)
+        let page = try await mount(row: row, detail: ServerExtensionDetail(summary: row), surfaces: .init(
+            version: 1, agents: false, extensions: true, pairingApprovals: false, git: false, serverSettings: false,
+            piExtensions: false, reload: false
+        ))
+        defer { page.close() }
+
+        #expect(await page.waitForCell("server.extension.enabled"))
+        #expect(page.controller.sections().first { $0.id == .serverDefault }?.footer
+            == "Applies at once, to running and new sessions.")
+    }
+
     @Test func aRequiredPluginsServerDefaultFooterSaysItIsAlwaysOn() async throws {
         let row = summary(
             id: "ask", name: "ask", kind: .builtIn, provenance: .init(kind: .builtIn, label: "Oppi"),
@@ -266,7 +279,11 @@ struct ServerExtensionDetailViewControllerTests {
 
     /// The page over `row` and its `detail`, in a window tall enough that every row
     /// is loaded.
-    private func mount(row: ServerExtensionSummary, detail: ServerExtensionDetail) async throws -> MountedDetailPage {
+    private func mount(
+        row: ServerExtensionSummary,
+        detail: ServerExtensionDetail,
+        surfaces: ServerInfo.ServerSurfacesCapability? = nil
+    ) async throws -> MountedDetailPage {
         let answers = ExtensionDetailAnswers(
             catalog: ServerExtensionCatalog(extensions: [row]), detail: detail, enabled: row
         )
@@ -279,6 +296,11 @@ struct ServerExtensionDetailViewControllerTests {
         let api = try #require(connection.apiClient)
         connection.serverResourceStore.switchServer(to: ExtensionDetailAnswers.serverId)
         await connection.serverResourceStore.load(serverId: ExtensionDetailAnswers.serverId, api: api)
+        if let surfaces {
+            var capabilities = ServerInfo.Capabilities(sessionStream: .init(version: 1), dictationStream: nil, appEventStream: .init(version: 1))
+            capabilities.surfaces = surfaces
+            connection.serverCapabilities = capabilities
+        }
         let page = ServerExtensionDetailViewController(
             target: ServerResourceDetailNavTarget(serverId: ExtensionDetailAnswers.serverId, kind: .extension, resourceId: row.id),
             root: root,

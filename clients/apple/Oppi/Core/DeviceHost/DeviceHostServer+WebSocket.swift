@@ -129,6 +129,7 @@ extension DeviceHostServer {
                 entries: transcript.entries,
                 liveDoc: transcript.liveDoc,
                 inboxDoc: transcript.inboxDoc,
+                extensionUIDoc: mapper.extensionUIDoc(sessionId: transcript.summary.id),
                 hasOlder: false
             )
             var frames = [snapshot]
@@ -177,7 +178,7 @@ extension DeviceHostServer {
                 frames.append(Self.turnAckFrame(command: "prompt", clientTurnId: clientTurnId, stage: "accepted", requestId: requestId))
             }
             do {
-                try await runtime.prompt(
+                try await submitPrompt(
                     sessionId: sessionId,
                     text: message,
                     requestId: requestId ?? UUID().uuidString,
@@ -257,14 +258,9 @@ extension DeviceHostServer {
 
         case "set_session_name":
             let name = object["name"]?.stringValue ?? ""
-            guard let updated = try? await runtime.renameSession(id: sessionId, name: name) else {
+            guard let session = await applySessionName(sessionId: sessionId, name: name) else {
                 return [Self.commandResultFrame(command: "set_session_name", requestId: requestId, success: false, error: "Session not found")]
             }
-            let session = updated.makeSession(workspaceName: workspaceName(for: workspaceId))
-            broadcastAppEvent(DeviceHostEventMapper.appSessionSummaryFrame(
-                session: session,
-                emittedAt: Date.nowMs()
-            ))
             return [
                 DeviceHostEventMapper.stateFrame(session: session),
                 Self.commandResultFrame(command: "set_session_name", requestId: requestId, success: true),
@@ -349,9 +345,12 @@ extension DeviceHostServer {
         for appEvent in mapped.appEvents {
             broadcastAppEvent(appEvent)
         }
+        if mapped.answeredRunEnded {
+            suggestAfterRun(session: session)
+        }
     }
 
-    private func broadcastSessionFrame(_ frame: JSONValue, sessionId: String) {
+    func broadcastSessionFrame(_ frame: JSONValue, sessionId: String) {
         let isConversationUpdate = frame.objectValue?["type"]?.stringValue == "update"
         guard let encoded = encodeJSON(addingSessionId(frame, sessionId: sessionId)) else { return }
         for socket in sessionSockets.values where socket.sessionId == sessionId {

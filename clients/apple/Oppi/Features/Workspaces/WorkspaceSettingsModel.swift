@@ -381,6 +381,11 @@ final class WorkspaceSettingsModel {
     }
 
     private func loadExtensions() async {
+        // A host that loads no Pi extensions has no list to ask for.
+        if connection?.serverCapabilities?.offersPiExtensions == false {
+            extensionsLoaded = true
+            return
+        }
         guard let context = context() else {
             extensionsError = String(localized: "Server is offline")
             isLoadingExtensions = false

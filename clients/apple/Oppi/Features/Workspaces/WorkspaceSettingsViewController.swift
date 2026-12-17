@@ -305,7 +305,8 @@ final class WorkspaceSettingsViewController: ListScreenController<
             ListSection<Section, Item>(.summary, items: [.summary]),
         ]
         var pages: [Item] = [.instructions, .skills]
-        if connection?.offersExtensions ?? true {
+        // A folder's Extensions are its Pi extensions: none on a host that loads none.
+        if connection?.offersExtensions ?? true, connection?.serverCapabilities?.offersPiExtensions ?? true {
             pages.append(.extensions)
         }
         // MCP Servers only while the server's MCP switch is on. A host workspace's MCP Servers is

@@ -39,6 +39,9 @@ struct DeviceRuntimeSessionSummary: Sendable, Equatable {
     var firstMessage: String?
     var lastMessage: String?
 
+    /// No name yet, or an empty one: what `auto-name` may title.
+    var isUnnamed: Bool { name?.isEmpty ?? true }
+
     func makeSession(workspaceName: String) -> Session {
         Session(
             id: id,
@@ -149,6 +152,9 @@ protocol DeviceSessionRuntime: Sendable {
     func createSession(workspaceId: String, name: String?, model: String?) async throws -> DeviceRuntimeSessionSummary
     /// Rename an existing session.
     func renameSession(id: String, name: String) async throws -> DeviceRuntimeSessionSummary?
+    /// Name a session that has none yet, in one step so a rename meanwhile is never overwritten.
+    /// Nil when the session is unknown or already named.
+    func nameSessionIfUnnamed(id: String, name: String) async throws -> DeviceRuntimeSessionSummary?
     /// Update the model on an existing session.
     func setModel(sessionId: String, model: String) async throws -> DeviceRuntimeSessionSummary?
     /// Update the thinking level on an existing session.

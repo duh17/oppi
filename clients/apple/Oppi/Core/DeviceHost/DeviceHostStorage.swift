@@ -65,6 +65,11 @@ struct DeviceHostStorage: Sendable, Equatable {
         hostMetadataRootURL.appendingPathComponent("default-model.json", isDirectory: false).standardizedFileURL
     }
 
+    /// Which built-in on-device plugins are on (`DeviceHostLocalAssist`).
+    var builtInPluginsURL: URL {
+        hostMetadataRootURL.appendingPathComponent("built-in-plugins.json", isDirectory: false).standardizedFileURL
+    }
+
     /// Cached OpenRouter `/models/user` allowed model ids (never stores credentials).
     var openRouterAllowedModelsURL: URL {
         hostMetadataRootURL

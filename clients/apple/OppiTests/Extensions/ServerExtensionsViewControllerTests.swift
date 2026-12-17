@@ -44,6 +44,56 @@ struct ServerExtensionsViewControllerTests {
         ])
     }
 
+    @Test("a host whose switches apply at once and that loads no Pi extensions offers no Reload and no Pi card")
+    func hostWithoutReloadOrPiExtensions() async throws {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.serverResourceStore.replaceExtensions(
+            [
+                ServerExtensionSummary(
+                    id: "auto-name", name: "auto-name", description: "Names a session.",
+                    kind: .builtIn, provenance: .init(kind: .builtIn, label: "Oppi"), path: nil,
+                    state: .off, loadError: nil, warnings: [], isRemovable: false, kinds: [.plugin], source: .builtIn,
+                    plugin: ServerPluginSummary(
+                        extensionName: "auto-name", required: false, enabled: false, runtimes: [], tools: [],
+                        hooks: [], sections: [], wraps: [], tasks: [], loadError: nil, kept: false
+                    )
+                ),
+            ],
+            serverId: serverId
+        )
+
+        let screen = ServerExtensionsViewController(root: root)
+        let window = try show(UINavigationController(rootViewController: screen))
+        defer { hide(window) }
+        func hasReload() -> Bool {
+            screen.navigationItem.rightBarButtonItems?.contains { $0.accessibilityIdentifier == "extensions.reload" } == true
+        }
+
+        // A server that does not say: Reload, and where Pi extensions come from.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            screen.view.layoutIfNeeded()
+            return screen.sections().contains { $0.id == .noPi }
+        })
+        #expect(hasReload())
+        #expect(screen.sections().first { $0.id == .kind(.builtIn) }?.footer
+            == "These ship with Oppi and run in durable sessions.", "no built-in here is locked on")
+
+        var capabilities = ServerInfo.Capabilities(sessionStream: .init(version: 1), dictationStream: nil, appEventStream: .init(version: 1))
+        capabilities.surfaces = .init(
+            version: 1, agents: false, extensions: true, pairingApprovals: false, git: false, serverSettings: false,
+            piExtensions: false, reload: false
+        )
+        connection.serverCapabilities = capabilities
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            screen.view.layoutIfNeeded()
+            return !hasReload() && !screen.sections().contains { $0.id == .noPi }
+        })
+        #expect(screen.sections().first { $0.id == .kind(.builtIn) }?.items == [.row("auto-name")])
+    }
+
     @Test("the screen follows the active server and loads its catalog only while it is showing")
     func reloadsWhenActiveServerChanges() async throws {
         let routes = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })

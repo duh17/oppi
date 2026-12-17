@@ -1232,7 +1232,8 @@ export interface ModelInfo {
  * Structural surfaces a host serves (`capabilities.surfaces` in `GET /server/info`).
  * Real Oppi servers report `true` for every surface; an in-process device host reports
  * `false` for server-only surfaces so clients hide them from capability metadata alone.
- * A client reads an absent `surfaces` (older servers) as all `true`.
+ * A client reads an absent `surfaces` (older servers) as all `true`, and an absent optional
+ * field as `true`; Oppi servers leave the optional fields out.
  */
 export interface ServerSurfacesCapability {
   version: 1;
@@ -1241,6 +1242,20 @@ export interface ServerSurfacesCapability {
   pairingApprovals: boolean;
   git: boolean;
   serverSettings: boolean;
+  /**
+   * The host loads Pi extensions from disk (`~/.pi/agent/extensions`, Pi settings, a folder's
+   * `.pi`) and lists a workspace's at `GET /extensions?workspaceId=`. `false` on a host whose
+   * Extensions hold only its built-ins: the app hides where Pi extensions come from and a
+   * workspace's Extensions page.
+   */
+  piExtensions?: boolean;
+  /**
+   * Extension changes wait for a reload: the host reloads plugins on
+   * `POST /server/resources/extensions/reload`, and a running session takes a switch on its
+   * reload. `false` on a host whose switches apply at once: the app offers no Reload and no
+   * reload hint.
+   */
+  reload?: boolean;
 }
 
 // ── HTTP internal-URL view (GET /…/sessions/{id}/internal-url) ──

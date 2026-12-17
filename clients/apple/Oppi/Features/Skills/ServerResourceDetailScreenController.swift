@@ -435,13 +435,16 @@ class ServerResourceDetailScreenController<
         ListSection(.summary, items: [.resource(.title)])
     }
 
-    /// The Server Default section: the switch and, after a failed save, why.
+    /// The Server Default section: the switch and, after a failed save, why. A server whose
+    /// switches apply at once (`surfaces.reload` false) says so instead of the reload hint.
     func serverDefaultSection() -> ListSection<Section, Item> {
         ListSection(
             .serverDefault,
             header: "Server Default",
             footer: state?.summary.serverDefaultNote
-                ?? "New sessions use this setting. Reload an active session to apply it now.",
+                ?? (connection?.serverCapabilities?.offersExtensionReload == false
+                    ? "Applies at once, to running and new sessions."
+                    : "New sessions use this setting. Reload an active session to apply it now."),
             items: state?.mutationError == nil ? [.resource(.enabled)] : [.resource(.enabled), .resource(.mutationError)]
         )
     }

@@ -42,6 +42,11 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         var isUnpaired: Bool
         var pluginsUnavailable: String?
         var reload: ServerPluginReloadState?
+        /// The server's extension changes wait for a reload (`surfaces.reload`): it offers Reload.
+        var offersReload: Bool
+        /// The server loads Pi extensions from disk (`surfaces.piExtensions`): an empty list says
+        /// where they come from.
+        var offersPiExtensions: Bool
         var canReload: Bool
         /// The rows' extensions by id, built once per pass.
         var resources: [String: ServerExtensionSummary]
@@ -137,6 +142,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         }
         let reload = activeServerId.flatMap { store?.pluginReload(forServer: $0) }
         let isConnected = root.windowConnection?.apiClient != nil
+        let capabilities = root.windowConnection?.serverCapabilities
         state = ViewState(
             activeServerId: activeServerId,
             server: server,
@@ -147,6 +153,8 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
             isUnpaired: root.windowConnection?.devicePairing == .rejected,
             pluginsUnavailable: activeServerId.flatMap { store?.pluginsUnavailable(forServer: $0) },
             reload: reload,
+            offersReload: capabilities?.offersExtensionReload ?? true,
+            offersPiExtensions: capabilities?.offersPiExtensions ?? true,
             canReload: isConnected && reload != .reloading,
             resources: Dictionary(
                 presentation.visibleExtensions.map { ($0.id, $0) },
@@ -156,7 +164,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         )
         super.updateProperties()
         reloadItem.isEnabled = state?.canReload == true
-        ListScreen.setBarItems(trailing: [reloadItem], leading: [], on: navigationItem)
+        ListScreen.setBarItems(trailing: state?.offersReload == false ? [] : [reloadItem], leading: [], on: navigationItem)
         search.setText(searchText)
     }
 
@@ -197,11 +205,11 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
                 sections.append(ListSection(
                     .kind(section.kind),
                     header: section.kind.rawValue,
-                    footer: ServerExtensionListPresentation.footer(for: section.kind),
+                    footer: ServerExtensionListPresentation.footer(for: section),
                     items: section.extensions.filter { shown.insert($0.id).inserted }.map { Item.row($0.id) }
                 ))
             }
-            if state.presentation.hasNoPiExtensions {
+            if state.offersPiExtensions, state.presentation.hasNoPiExtensions {
                 sections.append(ListSection(.noPi, items: [], state: ListStateRow(
                     state: .empty(
                         title: String(

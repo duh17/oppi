@@ -115,7 +115,9 @@ Your server, not Oppi, sends your content to the model provider, speech service,
 
 Answers are kept per device and per paired server: a provider name belongs to that server's Pi configuration and is sent with that server's credentials, so allowing Anthropic on one server does not allow it on another, and a changed voice backend asks again. They are stored in the app's shared preferences (so the Share extension and Siri read them) and are never sent anywhere. **Settings → Privacy & Security → AI Services** lists each allowed service with its server; withdraw one and the app asks again before it next sends there. Withdrawing does not delete what the service already received. Removing a server removes its answers.
 
-Automatic session titles come from the optional `auto-name` Pi extension, which runs on the paired server (or in terminal Pi) and sends the first message to a model through Pi's providers, the same boundary as other model calls. Oppi has no setting for it and the app generates no titles itself.
+Automatic session titles come from the optional `auto-name` Pi extension, which runs on the paired server (or in terminal Pi) and sends the first message to a model through Pi's providers, the same boundary as other model calls.
+
+On **This iPhone** (sessions the app runs itself), `auto-name` and `composer-suggestions` are built in and off until you turn them on in **Extensions**. They use only Apple's on-device model: the first message (for a title) and the end of your last message and the reply (for suggestions) stay on the device. When Apple Intelligence is off or the device does not support it, they do nothing and never fall back to the session's model.
 
 Server-side Skills, Extensions, tools, and voice features run on the paired server, and the iOS app does not download or execute server extension code. A voice extension can send text to the server's configured text-to-speech service and store the audio as a session attachment.
 

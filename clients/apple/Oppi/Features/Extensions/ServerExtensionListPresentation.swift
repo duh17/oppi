@@ -104,11 +104,13 @@ struct ServerExtensionListPresentation: Sendable, Equatable {
         resource.state == .on && resource.plugin?.required == true
     }
 
-    /// The section's one sentence, or nil for a section that needs none.
-    static func footer(for kind: ServerExtensionSectionKind) -> String? {
-        kind == .builtIn
+    /// The section's one sentence, or nil for a section that needs none. The built-ins say why
+    /// some cannot be turned off only when one cannot.
+    static func footer(for section: ServerExtensionListSection) -> String? {
+        guard section.kind == .builtIn else { return nil }
+        return section.extensions.contains { $0.plugin?.required == true }
             ? String(localized: "These ship with Oppi and run in durable sessions; the ones you can’t turn off are part of the runtime.")
-            : nil
+            : String(localized: "These ship with Oppi and run in durable sessions.")
     }
 
     var visibleExtensions: [ServerExtensionSummary] {
