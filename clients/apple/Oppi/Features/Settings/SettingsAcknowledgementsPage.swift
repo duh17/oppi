@@ -11,7 +11,7 @@ final class SettingsAcknowledgementsViewController: ListScreenController<Setting
     /// A notice file in the app bundle, in the order the page lists them. The
     /// raw value keys the row's identifier.
     enum Notice: String, CaseIterable, Hashable, Sendable {
-        case codingAgentMarks, cohereTranscribe, fonts, ghostty, gitLogo, herdrAndRexLogos, tailscaleKit, thinkingOrbs, vega
+        case codingAgentMarks, cohereTranscribe, fonts, ghostty, gitLogo, herdrAndRexLogos, tailscaleKit, thinkingOrbs, three, vega
 
         var title: String {
             switch self {
@@ -23,6 +23,7 @@ final class SettingsAcknowledgementsViewController: ListScreenController<Setting
             case .herdrAndRexLogos: String(localized: "Herdr and Rex Logos")
             case .tailscaleKit: String(localized: "TailscaleKit")
             case .thinkingOrbs: String(localized: "Thinking Orbs")
+            case .three: String(localized: "three.js")
             case .vega: String(localized: "Vega and Vega-Lite")
             }
         }
@@ -38,6 +39,7 @@ final class SettingsAcknowledgementsViewController: ListScreenController<Setting
             case .herdrAndRexLogos: "MultiplexerLogos-NOTICE.txt"
             case .tailscaleKit: "TailscaleKit-LICENSES.md"
             case .thinkingOrbs: "LICENSE"
+            case .three: "Three-LICENSES.md"
             case .vega: "VegaEngine-LICENSES.md"
             }
         }

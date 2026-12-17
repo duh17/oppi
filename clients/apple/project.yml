@@ -126,12 +126,15 @@ targets:
           - "Resources/PrivacyInfo.xcprivacy"
           # Contributor note beside the highlighter; nothing in the app reads it.
           - "Core/Formatting/SYNTAX-HIGHLIGHTING.md"
+          # Bundled web libraries, copied as a folder reference below to preserve paths.
+          - "Resources/Libraries"
           # Third-party notices, pinned as resources below.
           - "Resources/CohereTranscribe-NOTICE.txt"
           - "Resources/GhosttyVt-LICENSE.txt"
           - "Resources/GitLogo-LICENSE.txt"
           - "Resources/MultiplexerLogos-NOTICE.txt"
           - "Resources/TailscaleKit-LICENSES.md"
+          - "Resources/Three-LICENSES.md"
           - "Resources/Fonts/LICENSES.md"
           - "Resources/VegaEngine/VegaEngine-LICENSES.md"
           - "Features/Rex/Resources/RexHarnessMarks-NOTICE.txt"
@@ -159,6 +162,9 @@ targets:
       - path: Oppi/Resources/TailscaleKit-LICENSES.md
         type: file
         buildPhase: resources
+      - path: Oppi/Resources/Three-LICENSES.md
+        type: file
+        buildPhase: resources
       - path: Oppi/Resources/Fonts/LICENSES.md
         type: file
         buildPhase: resources
@@ -177,10 +183,13 @@ targets:
         group: Installer
         type: file
         buildPhase: resources
-      # Bundled library manifest for `SandboxWebHost` (`lib/` routes and import map).
+      # Bundled library manifest and web library folder for `SandboxWebHost` (`lib/` routes and import map).
       - path: ../../protocol/libraries.json
         group: Protocol
         type: file
+        buildPhase: resources
+      - path: Oppi/Resources/Libraries
+        type: folder
         buildPhase: resources
       - path: OppiCore
         type: group

@@ -20,6 +20,7 @@ struct SettingsAcknowledgementsTests {
         case .herdrAndRexLogos: ["Herdr"]
         case .tailscaleKit: ["Tailscale"]
         case .thinkingOrbs: ["MIT License", "Haplo LLC", "Jakub Antalik"]
+        case .three: ["MIT License", "three.js authors"]
         case .vega: ["University of Washington"]
         }
     }

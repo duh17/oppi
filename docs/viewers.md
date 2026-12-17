@@ -91,9 +91,46 @@ Opens native iOS formats: USD (`.usdz`, `.usd`, `.usda`, `.usdc`) and `.reality`
   - **Check before sending:** Run `oppi render <file>` (add `--width ipad` to test tablet layout; exit code `1` means a block is broken or a card). On a paired server, `oppi render` can also ask a connected app to render PNG previews (opt out in **Settings → Privacy & Security → Draw Previews for Agents**).
 - **Columns:** Wrap blocks in `::: {layout-ncol=2}` … `:::` in Markdown to lay them out in two equal columns on wide screens (automatically stacks on narrow screens; Org ignores divs).
 - **Live data:** Charts, tables, maps, and audio embeds can query server plugins via `datasource:<source>/<dataset>.<ext>` and declare interactive YAML `controls:`, `::: {.stats}` cards, and `usermeta.headline` titles. User documents wait for **Load live data**; chat replies read once unless marked live. See [Data sources](extensions/data-sources.md#in-a-document).
-- **HTML:** Previews in a sandboxed web view with no app privileges.
+- **HTML:** Previews in a sandboxed web view with no network access outside the page's own folder and no app privileges (see [HTML pages](#html-pages)).
 
 **Visual Markup:** In full-screen Mermaid or HTML previews, tap the pencil to pick a diagram node, message, or HTML element (**Pick Object** / **Pick Element**) and stage a targeted **Comment** for the agent.
+
+### HTML pages
+
+Workspace HTML files — paired server workspaces, Git revisions, session files, and **This iPhone** workspaces — open on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access outside the HTML file's own folder**. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally, and Oppi injects the bundled import map below; remote `http(s)` scripts, fetches, and external navigations are blocked. Host files outside a workspace (and session-touched files) stay in the single-document sandboxed viewer, without sibling files or bundled imports.
+
+Oppi injects an import map so workspace pages can import bundled libraries offline:
+
+- `three` — three.js r187
+- `three/addons/…` — `controls/OrbitControls.js`, `loaders/GLTFLoader.js`, `utils/BufferGeometryUtils.js`, `utils/SkeletonUtils.js`
+- `oppi/stage` — exports `stage()`, returning `{ THREE, scene, camera, renderer, controls, theme, onFrame, render, dispose }` (perspective camera, hemisphere + directional light, `OrbitControls`, `ResizeObserver`, light/dark theme). When mounted on `document.body` (the default), `stage()` fills the viewport (`height: 100%`, `margin: 0`) and switches a default block `body` to a column flex container (`flex: 1 1 0` on the canvas) so sibling HUD elements share the viewport instead of collapsing the canvas to 150 px. Renders on demand while idle; for a continuous animation or game loop, register `onFrame((dt, elapsed) => …)` (returns an unsubscribe function), call `render()` after async loads, set `controls.enabled = false` to take over keyboard/pointer/touch input, and call `dispose()` to stop the loop, detach observers/listeners, release WebGL resources, and remove the canvas.
+
+Minimal example:
+
+```html
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>:root { color-scheme: light dark; }</style>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from "three";
+    import { stage } from "oppi/stage";
+
+    const { scene, onFrame } = stage();
+    const knot = new THREE.Mesh(
+      new THREE.TorusKnotGeometry(1, 0.3, 180, 32),
+      new THREE.MeshStandardMaterial({ color: 0xe07020, metalness: 0.25, roughness: 0.35 }),
+    );
+    scene.add(knot);
+    onFrame((dt) => { knot.rotation.y += dt * 0.8; });
+  </script>
+</body>
+</html>
+```
 
 ## Edit files
 

@@ -1,32 +1,37 @@
 #!/usr/bin/env bun
 /**
- * Vendors the third-party libraries the app bundles, as `protocol/libraries.json` lists them.
- * Today that is the Vega engine the app runs for charts outside its native Vega-Lite subset
- * (`VegaEngine`): the official `vega` and `vega-lite` browser bundles and `vega-interpreter`,
- * the CSP-safe expression evaluator that keeps the engine free of `eval` and `Function`.
+ * Vendors and hashes the libraries the app bundles, as `protocol/libraries.json` lists them:
+ * third-party npm packages for JavaScriptCore (`VegaEngine`: `vega`, `vega-lite`, and
+ * `vega-interpreter`, the CSP-safe expression evaluator that keeps charts free of `eval` and
+ * `Function`) and sandboxed `oppi-view://` web views (`three` + selected addons), plus
+ * first-party repo-maintained web helpers (`oppi/stage`, hashed without an npm tarball).
  *
  *   bun clients/apple/scripts/vendor-libraries.ts           # write the files and their hashes
  *   bun clients/apple/scripts/vendor-libraries.ts --check   # exit 1 if a tracked file or hash differs
  *
- * Supply chain: each npm tarball must match the entry's pinned `integrity` before a byte of it
- * is read. Files ship as published, except `vega-interpreter`: it is published only as an ES
- * module that imports three `vega-util` names, so it is wrapped into a classic script that takes
- * them from the `vega` global (the same `vega-util` that `vega.min.js` bundles) and publishes
- * `globalThis.vegaInterpreter`; the wrap asserts the exact import and export lines, so a new
- * upstream shape fails here instead of shipping. The manifest records each shipped file's
- * SHA-256 and size, and every licence file (`VegaEngine-LICENSES.md`) records versions, hashes
- * and licence texts; all are generated together, so none can drift.
+ * Supply chain: every third-party npm tarball must match the entry's pinned `integrity` before a
+ * byte of it is read. Files ship as published or minified with `bun build --minify --no-bundle`,
+ * except `vega-interpreter`: it is published only as an ES module that imports three `vega-util`
+ * names, so it is wrapped into a classic script that takes them from the `vega` global (the same
+ * `vega-util` that `vega.min.js` bundles) and publishes `globalThis.vegaInterpreter`; the wrap
+ * asserts the exact import and export lines, so a new upstream shape fails here instead of
+ * shipping. The manifest records each shipped file's SHA-256 and size, and every third-party
+ * licence file (`VegaEngine-LICENSES.md`, `Three-LICENSES.md`) records versions, hashes and
+ * licence texts; all are generated together, so none can drift.
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 interface LibraryFile {
   /** Path under the manifest's `resources` folder. */
   path: string;
-  /** Path inside the npm tarball. */
-  source: string;
+  /** Path inside the npm tarball; omitted for first-party files maintained in the repo. */
+  source?: string;
+  /** Minify with `bun build --minify --no-bundle --target=browser`. */
+  minify?: boolean;
   sha256: string;
   bytes: number;
 }
@@ -35,10 +40,10 @@ interface Library {
   name: string;
   version: string;
   runtime: "jsc" | "web";
-  /** The npm tarball's `dist.integrity`. */
-  integrity: string;
+  /** The npm tarball's `dist.integrity`; omitted for first-party libraries. */
+  integrity?: string;
   files: LibraryFile[];
-  licence: { spdx: string; file: string };
+  licence?: { spdx: string; file: string };
   importMap: Record<string, string>;
 }
 
@@ -88,7 +93,29 @@ const BUNDLED: Array<{ name: string; version: string; integrity: string }> = [
 
 const CACHE = join(import.meta.dir, "..", ".build", "libraries");
 
-type Pin = Pick<Library, "name" | "version" | "integrity">;
+type Pin = { name: string; version: string; integrity: string };
+
+function requirePin(library: Library): Pin {
+  if (!library.integrity) {
+    throw new Error(`${library.name}@${library.version}: missing tarball integrity`);
+  }
+  return { name: library.name, version: library.version, integrity: library.integrity };
+}
+
+function minifyESM(source: string, filePath: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "oppi-vendor-min-"));
+  try {
+    const input = join(dir, basename(filePath));
+    writeFileSync(input, source);
+    return execFileSync(
+      "bun",
+      ["build", "--minify", "--no-bundle", "--target=browser", input],
+      { maxBuffer: 16 * 1024 * 1024 },
+    ).toString("utf8");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function tarball(pin: Pin): Buffer {
   const path = join(CACHE, `${pin.name}-${pin.version}.tgz`);
@@ -145,11 +172,11 @@ function vegaLicences(libraries: Library[], files: Map<string, string>, manifest
   const rows = libraries.flatMap((library) =>
     library.files.map((file) => {
       const text = files.get(join(manifest.resources, file.path)) ?? "";
-      return `| \`${basename(file.path)}\` | ${library.name} ${library.version} | ${library.licence.spdx} | ${Buffer.byteLength(text).toLocaleString("en-US")} | \`${sha256(text)}\` |`;
+      return `| \`${basename(file.path)}\` | ${library.name} ${library.version} | ${library.licence?.spdx ?? ""} | ${Buffer.byteLength(text).toLocaleString("en-US")} | \`${sha256(text)}\` |`;
     }),
   );
   const licences = libraries.map(
-    (library) => `## ${library.name} ${library.version}\n\n\`\`\`text\n${licenceText(library)}\n\`\`\``,
+    (library) => `## ${library.name} ${library.version}\n\n\`\`\`text\n${licenceText(requirePin(library))}\n\`\`\``,
   );
   const bundled = BUNDLED.map((pin) => `### ${pin.name} ${pin.version}\n\n\`\`\`text\n${licenceText(pin)}\n\`\`\``);
   return [
@@ -173,27 +200,86 @@ function vegaLicences(libraries: Library[], files: Map<string, string>, manifest
   ].join("\n");
 }
 
+/** The three.js notice for bundled web libraries. */
+function threeLicences(libraries: Library[], files: Map<string, string>, manifest: Manifest): string {
+  const rows = libraries.flatMap((library) =>
+    library.files.map((file) => {
+      const text = files.get(join(manifest.resources, file.path)) ?? "";
+      return `| \`${file.path}\` | ${library.name} ${library.version} | ${library.licence?.spdx ?? ""} | ${Buffer.byteLength(text).toLocaleString("en-US")} | \`${sha256(text)}\` |`;
+    }),
+  );
+  const licences = libraries.map(
+    (library) => `## ${library.name} ${library.version}\n\n\`\`\`text\n${licenceText(requirePin(library))}\n\`\`\``,
+  );
+  return [
+    "# three.js licence",
+    "",
+    "Oppi bundles three.js (`three`, `OrbitControls`, `GLTFLoader` and its addon utilities) for",
+    "sandboxed HTML pages (`oppi-view://`). Each file is extracted from the pinned npm tarball",
+    "and minified with `bun build --minify --no-bundle --target=browser`. Generated by",
+    `\`${SCRIPT}\` from \`protocol/libraries.json\`; edit the pins there, never these files.`,
+    "",
+    "| File | Package | Licence | Bytes | SHA-256 |",
+    "|---|---|---|---|---|",
+    ...rows,
+    "",
+    ...licences.flatMap((block) => [block, ""]),
+  ].join("\n");
+}
+
 /** How each licence file the manifest names is written, from the libraries that name it. */
 const LICENCE_FILES: Record<string, typeof vegaLicences> = {
   "VegaEngine/VegaEngine-LICENSES.md": vegaLicences,
+  "Three-LICENSES.md": threeLicences,
 };
 
 /** Every file the manifest describes, by repository path, and the manifest with their hashes. */
 function render(manifest: Manifest): Map<string, string> {
   const files = new Map<string, string>();
   for (const library of manifest.libraries) {
-    for (const file of library.files) {
-      const source = extract(library, file.source);
-      const text = library.name === "vega-interpreter" ? wrapInterpreter(source, library.version) : source;
-      files.set(join(manifest.resources, file.path), text);
-      file.sha256 = sha256(text);
-      file.bytes = Buffer.byteLength(text);
+    if (library.integrity) {
+      const pin = requirePin(library);
+      for (const file of library.files) {
+        if (!file.source) {
+          throw new Error(`${library.name}@${library.version}: ${file.path} has no tarball source`);
+        }
+        const source = extract(pin, file.source);
+        let text = source;
+        if (library.name === "vega-interpreter") {
+          text = wrapInterpreter(source, library.version);
+        } else if (file.minify) {
+          text = minifyESM(source, file.path);
+        }
+        files.set(join(manifest.resources, file.path), text);
+        file.sha256 = sha256(text);
+        file.bytes = Buffer.byteLength(text);
+      }
+    } else {
+      // First-party bundled library maintained directly in the repo: hash the tracked file.
+      for (const file of library.files) {
+        if (file.source !== undefined || file.minify !== undefined) {
+          throw new Error(
+            `${library.name}@${library.version}: ${file.path} sets source/minify without tarball integrity`,
+          );
+        }
+        const repoPath = join(manifest.resources, file.path);
+        const absPath = join(REPO, repoPath);
+        if (!existsSync(absPath)) {
+          throw new Error(`${library.name}@${library.version}: missing bundled file ${repoPath}`);
+        }
+        const text = readFileSync(absPath, "utf8");
+        file.sha256 = sha256(text);
+        file.bytes = Buffer.byteLength(text);
+      }
     }
   }
-  for (const licence of new Set(manifest.libraries.map((library) => library.licence.file))) {
+  const licencePaths = new Set(
+    manifest.libraries.flatMap((library) => (library.licence ? [library.licence.file] : [])),
+  );
+  for (const licence of licencePaths) {
     const write = LICENCE_FILES[licence];
     if (!write) throw new Error(`${licence}: no notice writer in ${SCRIPT}`);
-    const libraries = manifest.libraries.filter((library) => library.licence.file === licence);
+    const libraries = manifest.libraries.filter((library) => library.licence?.file === licence);
     files.set(join(manifest.resources, licence), write(libraries, files, manifest));
   }
   files.set("protocol/libraries.json", `${JSON.stringify(manifest, null, 2)}\n`);

@@ -16,9 +16,15 @@ export interface LibraryManifest {
     name: string;
     version: string;
     runtime: "jsc" | "web";
-    integrity: string;
-    files: Array<{ path: string; source: string; sha256: string; bytes: number }>;
-    licence: { spdx: string; file: string };
+    integrity?: string;
+    files: Array<{
+      path: string;
+      source?: string;
+      minify?: boolean;
+      sha256: string;
+      bytes: number;
+    }>;
+    licence?: { spdx: string; file: string };
     importMap: Record<string, string>;
   }>;
 }
