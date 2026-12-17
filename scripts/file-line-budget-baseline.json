@@ -65,11 +65,6 @@
       "owner": "CT1-CT2 chat timeline split",
       "reason": "Controller, diffing, and a 530-line apply(); the decision type and the scroll owner come out first."
     },
-    "clients/apple/Oppi/Features/Chat/Timeline/Rows/UserTimelineRowContent.swift": {
-      "budget": 1700,
-      "owner": "TR2 timeline media access",
-      "reason": "Row config, chrome, and the image strip; the fetcher closures move out with TR2."
-    },
     "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift": {
       "budget": 1600,
       "owner": "TR2 timeline media access",

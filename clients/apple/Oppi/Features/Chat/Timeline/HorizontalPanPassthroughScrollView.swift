@@ -102,3 +102,36 @@ final class HorizontalPanPassthroughScrollView: UIScrollView {
         return vx >= vy * horizontalIntentBias
     }
 }
+
+/// Non-scrollable UITextView that lets the outer timeline own vertical drags.
+///
+/// User rows select text for Comment; short done thinking rows enable links.
+/// A plain selectable
+/// `UITextView` still wants to begin its internal pan gesture even when
+/// scrolling is disabled, which prevents the outer chat timeline from entering
+/// a user-drag state and can trigger detached-anchor snap-back.
+final class VerticalPanPassthroughTextView: UITextView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        if !isScrollEnabled {
+            let desiredOffset = CGPoint(
+                x: -adjustedContentInset.left,
+                y: -adjustedContentInset.top
+            )
+
+            if abs(contentOffset.x - desiredOffset.x) > 0.5
+                || abs(contentOffset.y - desiredOffset.y) > 0.5 {
+                contentOffset = desiredOffset
+            }
+        }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer, !isScrollEnabled {
+            return false
+        }
+
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}

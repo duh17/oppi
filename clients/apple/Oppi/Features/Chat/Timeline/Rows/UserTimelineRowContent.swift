@@ -1,38 +1,5 @@
 import UIKit
 
-/// Non-scrollable UITextView that lets the outer timeline own vertical drags.
-///
-/// User rows select text for Comment; short done thinking rows enable links.
-/// A plain selectable
-/// `UITextView` still wants to begin its internal pan gesture even when
-/// scrolling is disabled, which prevents the outer chat timeline from entering
-/// a user-drag state and can trigger detached-anchor snap-back.
-final class VerticalPanPassthroughTextView: UITextView {
-    override func layoutSubviews() {
-        super.layoutSubviews()
-
-        if !isScrollEnabled {
-            let desiredOffset = CGPoint(
-                x: -adjustedContentInset.left,
-                y: -adjustedContentInset.top
-            )
-
-            if abs(contentOffset.x - desiredOffset.x) > 0.5
-                || abs(contentOffset.y - desiredOffset.y) > 0.5 {
-                contentOffset = desiredOffset
-            }
-        }
-    }
-
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === panGestureRecognizer, !isScrollEnabled {
-            return false
-        }
-
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
-    }
-}
-
 /// Native UIKit user row — handles text, upload badges, repo-pointer badges, and image messages.
 struct UserTimelineRowConfiguration: UIContentConfiguration {
     let text: String
@@ -141,21 +108,6 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         }
     }
 
-    private final class PathPillTapHandler: NSObject {
-        weak var owner: UserTimelineRowContentView?
-        let pill: UserMessagePathPill
-
-        init(owner: UserTimelineRowContentView, pill: UserMessagePathPill) {
-            self.owner = owner
-            self.pill = pill
-        }
-
-        @MainActor
-        @objc func handleTap() {
-            owner?.openPathPill(pill)
-        }
-    }
-
     /// The agent card's header. It is the accessible fold control (a button whose
     /// value is Expanded/Collapsed) and carries the sender's session as a custom
     /// action; touches belong to the cell, which folds on selection, so the control
@@ -204,14 +156,10 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     /// Conversation chrome only: an agent card that can fold spans the row in
     /// both states, so folding never changes its width.
     private var agentCardFullWidthConstraint: NSLayoutConstraint?
-    /// Conversation chrome only: lets the image strip hug its thumbnails up to
-    /// the row width so `outerStack.alignment = .trailing` keeps them flush with
-    /// the bubble, while overflowing strips cap at row width and scroll horizontally.
+    /// Conversation chrome only: the image strip hugs its thumbnails up to the
+    /// row width so `outerStack.alignment = .trailing` keeps them flush with the
+    /// bubble, while overflowing strips cap at row width and scroll horizontally.
     private var conversationImageStripMaxWidthConstraint: NSLayoutConstraint?
-    private var conversationImageStripHugWidthConstraint: NSLayoutConstraint?
-    private var imageStackLeadingConstraint: NSLayoutConstraint?
-    private var imageStripHeightConstraint: NSLayoutConstraint?
-    private var needsScrollImageStripToTrailingEdge = false
     /// Unwrapped width of the bubble's content, or nil when the bubble holds
     /// a table, extra markdown blocks, context cards, or an ask recap and takes
     /// the full bubble width.
@@ -252,25 +200,16 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     )
     private var extraMarkdownTextViews: [VerticalPanPassthroughTextView] = []
     private var tableBlockViews: [NativeTableBlockView] = []
-    private let imageStrip = UIScrollView()
-    private let imageStack = UIStackView()
+    private let imageStrip = UserTimelineImageStripView()
 
     /// The sender's identity mark beside its name in the card header.
     static let agentCardIconSize: CGFloat = 18
-    private static let standardThumbnailSize: CGFloat = 80
-    private static let conversationSingleThumbnailSize: CGFloat = 200
-    private static let conversationMultiThumbnailSize: CGFloat = 120
-    private static let thumbnailCornerRadius: CGFloat = TimelineBubbleStyle.thumbnailCornerRadius
-    private static let conversationThumbnailCornerRadius: CGFloat = 14
-    private static let standardImageStripLeadingInset: CGFloat = 24
     private static let maxDisplayCharacters = 12_000
     private static let maxDisplayLines = 220
     private static let truncatedDisplaySuffix = "\n\n… message truncated for display. Use Copy for full content."
     private static let slowApplyThresholdMs = 120
 
     private var currentConfiguration: UserTimelineRowConfiguration
-    private var decodeTasks: [Task<Void, Never>] = []
-    private var thumbnailViews: [UIView] = []
     private var hasAppliedConfiguration = false
     private var previousThemeID: ThemeID?
     /// What the markdown body was last rendered from. UIKit re-applies an unchanged
@@ -288,7 +227,6 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let textColor: UIColor
         let typographyRevision: UInt64
     }
-    private var pathPillTapHandlers: [PathPillTapHandler] = []
 
     private var isReviewCommentSelectionEnabled: Bool {
         currentConfiguration.interactionContext?.reviewCommentSelectionContext != nil
@@ -337,32 +275,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             trailing: 0
         )
 
-        // Image strip (horizontal scroll of thumbnails).
-        imageStrip.translatesAutoresizingMaskIntoConstraints = false
-        imageStrip.showsHorizontalScrollIndicator = false
-        imageStrip.clipsToBounds = false
-
-        imageStack.translatesAutoresizingMaskIntoConstraints = false
-        imageStack.axis = .horizontal
-        imageStack.spacing = 8
-        imageStrip.addSubview(imageStack)
-
-        let imageStackLeading = imageStack.leadingAnchor.constraint(
-            equalTo: imageStrip.contentLayoutGuide.leadingAnchor,
-            constant: Self.standardImageStripLeadingInset
-        )
-        let imageStripHeight = imageStrip.heightAnchor.constraint(equalToConstant: Self.standardThumbnailSize)
-        imageStackLeadingConstraint = imageStackLeading
-        imageStripHeightConstraint = imageStripHeight
-
-        NSLayoutConstraint.activate([
-            imageStack.topAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.topAnchor),
-            imageStackLeading,
-            imageStack.trailingAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.trailingAnchor),
-            imageStack.bottomAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.bottomAnchor),
-            imageStack.heightAnchor.constraint(equalTo: imageStrip.frameLayoutGuide.heightAnchor),
-            imageStripHeight,
-        ])
+        imageStrip.onOpenPathPill = { [weak self] pill in self?.openPathPill(pill) }
 
         // Bubble container — elevated user card; the fill marks it.
         bubbleContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -481,17 +394,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         iconLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         iconLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        messageTextView.translatesAutoresizingMaskIntoConstraints = false
-        messageTextView.isEditable = false
-        messageTextView.isScrollEnabled = false
-        messageTextView.isSelectable = false
-        messageTextView.delegate = textLinkDelegate
-        messageTextView.backgroundColor = .clear
-        messageTextView.textContainerInset = .zero
-        messageTextView.textContainer.lineFragmentPadding = 0
-        messageTextView.textContainer.lineBreakMode = .byWordWrapping
-        messageTextView.adjustsFontForContentSizeCategory = true
-        messageTextView.font = AppFont.messageBody
+        configureMarkdownTextView(messageTextView)
 
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
         bodyStack.axis = .vertical
@@ -521,11 +424,6 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         conversationImageStripMaxWidthConstraint = imageStrip.widthAnchor.constraint(
             lessThanOrEqualTo: outerStack.widthAnchor
         )
-        let imageStripHugWidth = imageStrip.frameLayoutGuide.widthAnchor.constraint(
-            equalTo: imageStrip.contentLayoutGuide.widthAnchor
-        )
-        imageStripHugWidth.priority = .defaultHigh
-        conversationImageStripHugWidthConstraint = imageStripHugWidth
         NSLayoutConstraint.activate(edges.all + [
             accentBar.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
             accentBar.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
@@ -632,11 +530,14 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let shouldRefreshImages = !hasAppliedConfiguration || imagesChanged || inlineImagePillsChanged
             || fetchChanged || attachmentFetchChanged || paletteChanged || chromeStyleChanged
         if shouldRefreshImages {
-            updateImageStrip(
+            imageStrip.update(
                 images: configuration.images,
                 inlineImagePathPills: content.inlineImagePathPills,
-                palette: palette
+                palette: palette,
+                fetchWorkspaceFileData: configuration.fetchWorkspaceFileData,
+                fetchSessionAttachment: configuration.fetchSessionAttachment
             )
+            if imageStrip.needsScrollToTrailingEdge { setNeedsLayout() }
         }
 
         previousThemeID = currentThemeID
@@ -877,9 +778,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         }
         agentCardFullWidthConstraint?.isActive = isConversation && spansRow
         conversationImageStripMaxWidthConstraint?.isActive = isConversation
-        conversationImageStripHugWidthConstraint?.isActive = isConversation
-        imageStackLeadingConstraint?.constant = isConversationUser ? 0 : Self.standardImageStripLeadingInset
-        imageStrip.clipsToBounds = isConversationUser
+        imageStrip.applyChrome(isConversation: isConversation, isConversationUser: isConversationUser)
         attachmentBadgeSpacer.isHidden = !isConversationUser
         let hasExtraBlocks = hasBlocks || !currentConfiguration.context.isEmpty || currentConfiguration.askRecap != nil
         conversationNaturalContentWidth = isConversationUser ? naturalConversationContentWidth(hasExtraBlocks: hasExtraBlocks) : nil
@@ -960,23 +859,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     override func layoutSubviews() {
         updateConversationBubbleWidth(rowWidth: bounds.width)
         super.layoutSubviews()
-        scrollImageStripToTrailingEdgeIfNeeded()
-    }
-
-    private func scrollImageStripToTrailingEdgeIfNeeded() {
-        guard needsScrollImageStripToTrailingEdge,
-              !imageStrip.isHidden,
-              bounds.width > 0 else {
-            return
-        }
-        imageStrip.layoutIfNeeded()
-        guard imageStrip.bounds.width > 0 else { return }
-        needsScrollImageStripToTrailingEdge = false
-        let targetX: CGFloat = effectiveUserInterfaceLayoutDirection == .rightToLeft
-            ? 0
-            : max(0, imageStrip.contentSize.width - imageStrip.bounds.width)
-        if abs(imageStrip.contentOffset.x - targetX) > 0.5 {
-            imageStrip.contentOffset = CGPoint(x: targetX, y: 0)
+        if bounds.width > 0 {
+            imageStrip.scrollToTrailingEdgeIfNeeded()
         }
     }
 
@@ -1090,7 +974,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
                     messageTextView.attributedText = attributed
                     messageTextView.isHidden = false
                 } else {
-                    let extra = makeExtraMarkdownTextView()
+                    let extra = VerticalPanPassthroughTextView()
+                    configureMarkdownTextView(extra)
                     extra.attributedText = attributed
                     extra.textColor = bodyTextColor(palette)
                     bodyStack.addArrangedSubview(extra)
@@ -1130,8 +1015,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         tableBlockViews.removeAll()
     }
 
-    private func makeExtraMarkdownTextView() -> VerticalPanPassthroughTextView {
-        let textView = VerticalPanPassthroughTextView()
+    /// The body's text views, the primary one and each extra block after a table, share one setup.
+    private func configureMarkdownTextView(_ textView: VerticalPanPassthroughTextView) {
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.isEditable = false
         textView.isScrollEnabled = false
@@ -1143,7 +1028,6 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         textView.textContainer.lineBreakMode = .byWordWrapping
         textView.adjustsFontForContentSizeCategory = true
         textView.font = AppFont.messageBody
-        return textView
     }
 
     private func updateReviewCommentSelectionPolicy() {
@@ -1380,425 +1264,5 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -5),
         ])
         return container
-    }
-
-    // MARK: - Image strip
-
-    private static func thumbnailSize(isConversationUser: Bool, count: Int) -> CGFloat {
-        guard isConversationUser else { return standardThumbnailSize }
-        return count <= 1 ? conversationSingleThumbnailSize : conversationMultiThumbnailSize
-    }
-
-    private func updateImageStrip(
-        images: [ImageAttachment],
-        inlineImagePathPills: [UserMessagePathPill],
-        palette: ThemePalette
-    ) {
-        // Cancel outstanding decodes.
-        for task in decodeTasks { task.cancel() }
-        decodeTasks.removeAll()
-
-        // Clear previous thumbnails.
-        for view in thumbnailViews {
-            imageStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        thumbnailViews.removeAll()
-        pathPillTapHandlers.removeAll()
-
-        let isConversationUser = self.isConversationUser
-        let totalMediaCount = images.count + inlineImagePathPills.count
-        let hasAnyInlineMedia = totalMediaCount > 0
-        imageStrip.isHidden = !hasAnyInlineMedia
-        let thumbnailSize = Self.thumbnailSize(isConversationUser: isConversationUser, count: totalMediaCount)
-        if imageStripHeightConstraint?.constant != thumbnailSize {
-            imageStripHeightConstraint?.constant = thumbnailSize
-        }
-        needsScrollImageStripToTrailingEdge = isConversationUser && hasAnyInlineMedia
-        if !needsScrollImageStripToTrailingEdge { imageStrip.contentOffset = .zero }
-        guard hasAnyInlineMedia else { return }
-
-        let borderColor = palette.ui.comment.withAlphaComponent(TimelineBubbleStyle.thumbnailBorderAlpha).cgColor
-
-        for (index, attachment) in images.enumerated() {
-            let container = makeThumbnailContainer(
-                size: thumbnailSize,
-                borderColor: borderColor,
-                accessibilityIdentifier: "chat.user.thumbnail.\(index)",
-                accessibilityLabel: "Attached image \(index + 1)",
-                // A stored reference names the image's size, so the placeholder already has
-                // its shape while the bytes are fetched.
-                aspectRatio: attachment.storedAttachmentID == nil ? nil : attachment.aspectRatio
-            )
-
-            container.isUserInteractionEnabled = true
-
-            imageStack.addArrangedSubview(container)
-            thumbnailViews.append(container)
-
-            // A committed message names a stored attachment; the slot above is already
-            // reserved at thumbnail size, so the strip never jumps when the bytes land.
-            if let attachmentID = attachment.storedAttachmentID {
-                let ownerSession = attachment.attachmentSessionId
-                // Ids are content-addressed and immutable, so a decoded thumbnail is reused
-                // instead of downloading the image again when this cell is configured.
-                if let cached = ImageDecodeCache.storedAttachmentThumbnail(
-                    for: attachmentID,
-                    sessionId: ownerSession
-                ) {
-                    installStoredThumbnail(content: .image(cached), in: container, attachment: attachment)
-                    continue
-                }
-                guard let fetch = currentConfiguration.fetchSessionAttachment else {
-                    // No API client yet: the row keeps its slot and says the image is
-                    // unavailable rather than spinning forever.
-                    installUnavailableThumbnail(in: container, palette: palette, symbolName: "photo.badge.exclamationmark")
-                    continue
-                }
-                let mimeType = attachment.mimeType
-                let task = Task { [weak self, weak container] in
-                    do {
-                        let data = try await fetch(attachmentID, ownerSession)
-                        guard !Task.isCancelled else { return }
-                        let content = await Task.detached(priority: .userInitiated) {
-                            UserTimelineImageThumbnailView.decode(data: data, mimeType: mimeType)
-                        }.value
-                        guard !Task.isCancelled, let self, let container else { return }
-                        // Keep the small decoded image, never the downloaded bytes.
-                        if case .image(let image) = content {
-                            ImageDecodeCache.storeStoredAttachmentThumbnail(image, for: attachmentID, sessionId: ownerSession)
-                        }
-                        self.installStoredThumbnail(content: content, in: container, attachment: attachment)
-                    } catch {
-                        guard !Task.isCancelled, let self, let container else { return }
-                        self.installUnavailableThumbnail(in: container, palette: palette)
-                    }
-                }
-                decodeTasks.append(task)
-                continue
-            }
-
-            if let data = Data(base64Encoded: attachment.data, options: .ignoreUnknownCharacters) {
-                installThumbnail(data: data, mimeType: attachment.mimeType, in: container, allowsFullscreen: true)
-            } else {
-                installUnavailableThumbnail(in: container, palette: palette, symbolName: "photo.badge.exclamationmark")
-            }
-        }
-
-        for (offset, pill) in inlineImagePathPills.enumerated() {
-            let container = makeThumbnailContainer(
-                size: thumbnailSize,
-                borderColor: borderColor,
-                accessibilityIdentifier: "chat.user.inline-path-thumbnail.\(offset)",
-                accessibilityLabel: pill.label
-            )
-            let tapHandler = PathPillTapHandler(owner: self, pill: pill)
-            let tap = UITapGestureRecognizer(target: tapHandler, action: #selector(PathPillTapHandler.handleTap))
-            container.addGestureRecognizer(tap)
-            container.isUserInteractionEnabled = true
-            pathPillTapHandlers.append(tapHandler)
-
-            imageStack.addArrangedSubview(container)
-            thumbnailViews.append(container)
-
-            guard let fetch = currentConfiguration.fetchWorkspaceFileData else { continue }
-            let ext = (pill.path as NSString).pathExtension.lowercased()
-            let mimeType = MediaMimeType.imageMimeType(forPathExtension: ext) ?? "application/octet-stream"
-            let task = Task { [weak self, weak container] in
-                do {
-                    let data = try await fetch(pill.path)
-                    guard !Task.isCancelled, let self, let container else { return }
-                    self.installThumbnail(data: data, mimeType: mimeType, in: container, allowsFullscreen: false)
-                } catch {
-                    guard !Task.isCancelled, let container else { return }
-                    container.subviews.forEach { $0.removeFromSuperview() }
-                    let fallback = UIImageView(image: UIImage(systemName: "photo"))
-                    fallback.translatesAutoresizingMaskIntoConstraints = false
-                    fallback.tintColor = palette.ui.comment
-                    fallback.contentMode = .scaleAspectFit
-                    container.addSubview(fallback)
-                    self?.pinThumbnailContent(fallback, in: container, inset: 18)
-                }
-            }
-            decodeTasks.append(task)
-        }
-
-        if needsScrollImageStripToTrailingEdge { setNeedsLayout() }
-    }
-
-    private func installThumbnail(data: Data, mimeType: String, in container: UIView, allowsFullscreen: Bool) {
-        container.subviews.forEach { $0.removeFromSuperview() }
-        let thumbnail = UserTimelineImageThumbnailView(fillsBounds: isConversationUser)
-        thumbnail.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(thumbnail)
-        pinThumbnailContent(thumbnail, in: container)
-        let task = Task { [weak thumbnail] in
-            let content = await Task.detached(priority: .userInitiated) {
-                UserTimelineImageThumbnailView.decode(data: data, mimeType: mimeType)
-            }.value
-            guard !Task.isCancelled, let thumbnail else { return }
-            thumbnail.apply(content, data: data, mimeType: mimeType, allowsFullscreen: allowsFullscreen)
-        }
-        decodeTasks.append(task)
-    }
-
-    /// A stored attachment's thumbnail. The view draws what was decoded; opening it fetches
-    /// the full bytes then, so scrolling past a photo never keeps its downloads in memory.
-    private func installStoredThumbnail(
-        content: UserTimelineImageThumbnailView.Content,
-        in container: UIView,
-        attachment: ImageAttachment
-    ) {
-        container.subviews.forEach { $0.removeFromSuperview() }
-        let thumbnail = UserTimelineImageThumbnailView(fillsBounds: isConversationUser)
-        thumbnail.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(thumbnail)
-        pinThumbnailContent(thumbnail, in: container)
-        let attachmentID = attachment.storedAttachmentID
-        let ownerSession = attachment.attachmentSessionId
-        let mimeType = attachment.mimeType
-        let fetch = currentConfiguration.fetchSessionAttachment
-        var onTap: (() -> Void)?
-        if let fetch, let attachmentID, !content.isFailure {
-            onTap = { [weak thumbnail] in
-                guard let thumbnail else { return }
-                Task { [weak thumbnail] in
-                    guard let data = try? await fetch(attachmentID, ownerSession),
-                          let thumbnail else { return }
-                    if ChatReaderOpenLookup.open(.imageData(data, mimeType: mimeType), from: thumbnail) {
-                        return
-                    }
-                    FullScreenImageDataPreviewPresenter.present(data: data, mimeType: mimeType, near: thumbnail)
-                }
-            }
-        }
-        thumbnail.apply(content, onTap: onTap)
-    }
-
-    private func installUnavailableThumbnail(in container: UIView, palette: ThemePalette, symbolName: String = "photo") {
-        container.subviews.forEach { $0.removeFromSuperview() }
-        let fallback = UIImageView(image: UIImage(systemName: symbolName))
-        fallback.translatesAutoresizingMaskIntoConstraints = false
-        fallback.tintColor = palette.ui.comment
-        fallback.contentMode = .scaleAspectFit
-        container.addSubview(fallback)
-        pinThumbnailContent(fallback, in: container, inset: 18)
-    }
-
-    private func makeThumbnailContainer(
-        size: CGFloat,
-        borderColor: CGColor,
-        accessibilityIdentifier: String,
-        accessibilityLabel: String,
-        aspectRatio: CGFloat? = nil
-    ) -> UIView {
-        let cornerRadius = isConversationUser ? Self.conversationThumbnailCornerRadius : Self.thumbnailCornerRadius
-        let cornerCurve: CALayerCornerCurve = isConversationUser ? .continuous : .circular
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.layer.cornerRadius = cornerRadius
-        container.layer.cornerCurve = cornerCurve
-        container.layer.borderWidth = 1
-        container.layer.borderColor = borderColor
-        container.clipsToBounds = true
-        container.backgroundColor = ThemeRuntimeState.currentPalette().bgHighlight
-        container.isAccessibilityElement = true
-        container.accessibilityIdentifier = accessibilityIdentifier
-        container.accessibilityLabel = accessibilityLabel
-        if let aspectRatio {
-            // Image aspect inside the fixed thumbnail slot: width `size`, height `size/ratio` (clamped).
-            let placeholder = UIView()
-            placeholder.translatesAutoresizingMaskIntoConstraints = false
-            placeholder.backgroundColor = ThemeRuntimeState.currentPalette().bg.withAlphaComponent(0.35)
-            placeholder.layer.cornerRadius = cornerRadius
-            placeholder.layer.cornerCurve = cornerCurve
-            placeholder.isUserInteractionEnabled = false
-            container.addSubview(placeholder)
-            let height = size / max(aspectRatio, 0.01)
-            NSLayoutConstraint.activate([
-                placeholder.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-                placeholder.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                placeholder.widthAnchor.constraint(equalToConstant: size),
-                placeholder.heightAnchor.constraint(equalToConstant: min(size, height)),
-            ])
-        }
-        let spinner = UIActivityIndicatorView(style: .medium)
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.startAnimating()
-        container.addSubview(spinner)
-        NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            container.widthAnchor.constraint(equalToConstant: size),
-            container.heightAnchor.constraint(equalToConstant: size),
-        ])
-        return container
-    }
-
-    private func pinThumbnailContent(_ view: UIView, in container: UIView, inset: CGFloat = 0) {
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: container.topAnchor, constant: inset),
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -inset),
-        ])
-    }
-}
-
-/// UIKit-only thumbnail; the row owns decode cancellation and path-pill taps.
-@MainActor
-private final class UserTimelineImageThumbnailView: UIView {
-    enum Content: Sendable {
-        case image(UIImage)
-        case animatedRaster(Data)
-        case web(String)
-        case failure
-
-        var isFailure: Bool {
-            if case .failure = self { return true }
-            return false
-        }
-    }
-
-    private let fillsBounds: Bool
-    private var onTap: (() -> Void)?
-
-    init(fillsBounds: Bool = false) {
-        self.fillsBounds = fillsBounds
-        super.init(frame: .zero)
-        let spinner = UIActivityIndicatorView(style: .medium)
-        install(spinner)
-        spinner.startAnimating()
-        isUserInteractionEnabled = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    nonisolated static func decode(data: Data, mimeType: String) -> Content {
-        let info = ImageMediaInspector.inspect(data: data, mimeType: mimeType)
-        if info.prefersWebRenderer {
-            let mime = MediaMimeType.safeImageMimeType(info.normalizedMimeType, fallback: "image/svg+xml")
-            return .web("data:\(mime);base64,\(data.base64EncodedString())")
-        }
-        if info.isAnimated {
-            return .animatedRaster(data)
-        }
-        if let image = ImageMediaInspector.downsampledImage(data: data, maxPixelSize: 512) {
-            return .image(image)
-        }
-        if MediaMimeType.isSupportedImageMimeType(info.normalizedMimeType) {
-            let mime = MediaMimeType.safeImageMimeType(info.normalizedMimeType)
-            return .web("data:\(mime);base64,\(data.base64EncodedString())")
-        }
-        return .failure
-    }
-
-    /// Renders `content` with the bytes it was decoded from: the caller keeps that data only
-    /// where it already needed it (an inline base64 image or a session file).
-    func apply(_ content: Content, data: Data, mimeType: String, allowsFullscreen: Bool) {
-        switch content {
-        case .image(let image):
-            onTap = { [weak self] in
-                guard let self else { return }
-                let resolved = UIImage(data: data) ?? image
-                if ChatReaderOpenLookup.open(.image(resolved), from: self) {
-                    return
-                }
-                ToolTimelineRowPresentationHelpers.presentFullScreenImage(resolved, from: self)
-            }
-        case .animatedRaster, .web:
-            onTap = { [weak self] in
-                guard let self else { return }
-                if ChatReaderOpenLookup.open(
-                    .imageData(data, mimeType: mimeType),
-                    from: self
-                ) {
-                    return
-                }
-                FullScreenImageDataPreviewPresenter.present(data: data, mimeType: mimeType, near: self)
-            }
-        case .failure:
-            onTap = nil
-        }
-        render(content)
-        if allowsFullscreen, onTap != nil {
-            setTap(enabled: true)
-        } else {
-            setTap(enabled: false)
-        }
-    }
-
-    /// Renders `content` without keeping the bytes it was decoded from; a tap runs `onTap`,
-    /// which fetches the full image then.
-    func apply(_ content: Content, onTap: (() -> Void)?) {
-        self.onTap = onTap
-        render(content)
-        setTap(enabled: onTap != nil)
-    }
-
-    private func render(_ content: Content) {
-        subviews.forEach { $0.removeFromSuperview() }
-        switch content {
-        case .image(let image):
-            let imageView = UIImageView(image: image)
-            imageView.contentMode = fillsBounds ? .scaleAspectFill : .scaleAspectFit
-            imageView.clipsToBounds = fillsBounds
-            install(imageView)
-        case .animatedRaster(let bytes):
-            let player = InlineAnimatedRasterView(frame: .zero)
-            player.contentMode = fillsBounds ? .scaleAspectFill : .scaleAspectFit
-            player.clipsToBounds = fillsBounds
-            player.display(data: bytes, maxPixelSize: 512)
-            install(player)
-        case .web(let dataURL):
-            let web = AnimatedImageWebContainerView()
-            web.isUserInteractionEnabled = false
-            install(web)
-            web.apply(dataURLString: dataURL)
-        case .failure:
-            let label = UILabel()
-            label.text = String(localized: "Image preview unavailable")
-            label.font = .preferredFont(forTextStyle: .caption2)
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = ThemeRuntimeState.currentPalette().comment
-            label.textAlignment = .center
-            label.numberOfLines = 3
-            let icon = UIImageView(image: UIImage(systemName: "photo.badge.exclamationmark"))
-            icon.tintColor = label.textColor
-            icon.contentMode = .scaleAspectFit
-            let stack = UIStackView(arrangedSubviews: [icon, label])
-            stack.axis = .vertical
-            stack.alignment = .center
-            stack.spacing = 4
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(stack)
-            NSLayoutConstraint.activate([
-                icon.heightAnchor.constraint(equalToConstant: 16),
-                stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            ])
-        }
-    }
-
-    /// Path-pill containers alone own their tap, for static AND animated data.
-    private func setTap(enabled: Bool) {
-        isUserInteractionEnabled = enabled
-        guard enabled else { return }
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-    }
-
-    @objc private func tapped() { onTap?() }
-
-    private func install(_ view: UIView) {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            view.topAnchor.constraint(equalTo: topAnchor),
-            view.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
     }
 }
