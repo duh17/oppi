@@ -171,6 +171,13 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
             case .pairingApproval, .deviceEnrolled, .pluginDisabled, .vaultChanged: false
             }
         }
+
+    }
+
+    /// The events this server should register this phone for: every alert the extension
+    /// opens, minus `vault_changed` while the server's `capabilities.credentialVault` is off.
+    static func registeredEvents(credentialVaultEnabled: Bool) -> [Event] {
+        Event.allCases.filter { credentialVaultEnabled || $0 != .vaultChanged }
     }
 
     enum Kind: String, Decodable, Sendable {

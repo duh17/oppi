@@ -197,7 +197,8 @@ final class ServerNotificationsController {
                 api: api,
                 serverId: serverId,
                 deviceId: deviceId,
-                relay: relay
+                relay: relay,
+                credentialVaultEnabled: connection.offersCredentialVault
             )
             self?.liveActivityStatus = failure == nil ? .idle : .failed
         }

@@ -499,6 +499,7 @@ export function normalizeConfig(
           key !== "serverDurable" &&
           key !== "serverDurableRevision" &&
           key !== "durableExtensions" &&
+          key !== "credentialVault" &&
           strictUnknown
         ) {
           errors.push(`config.experimental.${key}: unknown key`);
@@ -527,6 +528,13 @@ export function normalizeConfig(
           errors.push(parsed.error);
         } else {
           experimental.durableExtensions = parsed.switches;
+        }
+      }
+      if ("credentialVault" in obj.experimental) {
+        if (typeof obj.experimental.credentialVault !== "boolean") {
+          errors.push("config.experimental.credentialVault: expected boolean");
+        } else {
+          experimental.credentialVault = obj.experimental.credentialVault;
         }
       }
       if (Object.keys(experimental).length > 0) {

@@ -1,6 +1,18 @@
 # Credential vault install (slice 1)
 
-The vault is opt-in. Standard mode (`~/.pi/agent/auth.json`, no `sudo`) stays the default.
+The credential vault is **experimental and off by default**. Standard mode (`~/.pi/agent/auth.json`, no `sudo`) stays the default.
+
+Turn the feature on with:
+
+```bash
+oppi config set experimental.credentialVault true
+```
+
+and restart the Oppi server. The flag turns the experimental feature on. While it is off and no vault marker is installed, the app hides the vault section, enrollment/approval UI and vault push alerts, `oppi vault enable|disable|route|status` refuse with the flag's one-line message, the server runs no broker, migration, combined store or gateway, and every `/vault/*` route refuses. The root-owned `oppi-vault-admin` binary is not gated.
+
+Security: `config.json` is owner-writable, so an agent can flip the flag. Once the vault is installed (the root-owned `/Library/Application Support/OppiVault/installed` marker exists), the vault stays on and visible regardless of the flag: the server keeps vault mode and fails closed even if the flag is off or removed, the vault section, `vault_changed` push alerts and `oppi vault` keep working, and `GET /vault/status` still reports it. Disabling the vault stays an explicit root-owned `oppi-vault-admin disable` action.
+
+Known limit when turned on: the terminal `pi` CLI no longer finds keys the vault moved out of `~/.pi/agent/auth.json` — it must sign in separately, which stores a readable key in `auth.json` again. No `pi` CLI change is part of this work.
 
 ## Layout installed by `install-vault.sh`
 

@@ -172,6 +172,7 @@ import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-di
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
 import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/runtime.js";
+import { credentialVaultServerEnabled } from "./vault/feature.js";
 import { installVaultGateway } from "./vault/gateway.js";
 import { migrateAuthJsonToVault } from "./vault/migration.js";
 import { readVaultStatus } from "./vault/status.js";
@@ -336,6 +337,8 @@ export class Server {
   private vaultRuntime?: VaultRuntimeHandle;
   private vaultGateway?: { uninstall(): void };
   private vaultPushNotifier?: VaultPushNotifier;
+  /** Experimental vault feature or root-owned marker: off with the flag off and no marker. */
+  private credentialVaultEnabled = false;
   private vaultMigratedProviders: string[] = [];
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
@@ -922,20 +925,20 @@ export class Server {
 
   private async initializeModelServices(): Promise<void> {
     const agentDir = getAgentDir();
+    const vaultConfig = this.storage.getConfig();
     const runtimeOptions = resolveModelRuntimeOptions({
       authPath: join(agentDir, "auth.json"),
       modelsPath: join(agentDir, "models.json"),
     });
-    this.vaultRuntime = runtimeOptions.vault;
-    this.vaultGateway = runtimeOptions.vault
-      ? installVaultGateway(runtimeOptions.vault)
-      : undefined;
-    if (this.vaultRuntime && !this.vaultRuntime.configError) {
-      this.vaultPushNotifier = new VaultPushNotifier(
-        this.vaultRuntime.client,
-        this.push,
-        this.storage,
-      );
+    const vaultRuntime = runtimeOptions.vault;
+    this.vaultRuntime = vaultRuntime;
+    // One rule for routes and capabilities, computed once at startup: the experimental flag
+    // turns the feature on, and the root-owned installed marker keeps it on and visible even if
+    // config.json clears the flag.
+    this.credentialVaultEnabled = credentialVaultServerEnabled(vaultConfig);
+    this.vaultGateway = vaultRuntime ? installVaultGateway(vaultRuntime) : undefined;
+    if (vaultRuntime && !vaultRuntime.configError) {
+      this.vaultPushNotifier = new VaultPushNotifier(vaultRuntime.client, this.push, this.storage);
       await this.vaultPushNotifier.start();
     }
     if (this.vaultRuntime) await this.migrateVaultCredentials(agentDir);
@@ -1166,6 +1169,7 @@ export class Server {
       skillRegistry: this.skillRegistry,
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
+      credentialVaultEnabled: this.credentialVaultEnabled,
       vaultStatus: () => this.vaultStatus(),
       ...(this.vaultRuntime ? { vaultRelay: this.createVaultRelay() } : {}),
       mcp: this.mcp,

@@ -2,6 +2,7 @@ import resolvePath from "node:path";
 
 import type { ProviderAuthProviderStatus } from "../src/provider-auth/types.js";
 import type {
+  CredentialVaultCapability,
   CustomEndpointsCapability,
   ModelEndpoint,
   ModelInfo,
@@ -11,8 +12,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/model-providers.json`: the shapes `GET /models`, `GET /provider-auth/status`,
- * `capabilities.customEndpoints`, `GET /model-endpoints`, and `POST /model-endpoints/probe`
- * answer, including `destination { kind, name, forwardsTo? }`.
+ * `capabilities.customEndpoints`, `capabilities.credentialVault`, `GET /model-endpoints`, and
+ * `POST /model-endpoints/probe` answer, including `destination { kind, name, forwardsTo? }`.
  *
  * Only this serializer defines the bytes. The server test rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update`
@@ -22,12 +23,13 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const MODEL_PROVIDERS_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "model-providers.json");
 
 export const MODEL_PROVIDERS_FIXTURE_DESCRIPTION =
-  "Canonical GET /models, GET /provider-auth/status, capabilities.customEndpoints, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
+  "Canonical GET /models, GET /provider-auth/status, capabilities.customEndpoints, capabilities.credentialVault, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
 
 export interface ModelProvidersFixturePayload {
   models: ModelInfo[];
   providers: ProviderAuthProviderStatus[];
   customEndpointsCapability: CustomEndpointsCapability;
+  credentialVaultCapability: CredentialVaultCapability;
   endpoints: ModelEndpoint[];
   probeResponse: ProbeModelEndpointResponse;
 }
@@ -116,6 +118,7 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
       version: 1,
       apis: ["openai-completions", "anthropic-messages"],
     },
+    credentialVaultCapability: { version: 1 },
     endpoints: [
       {
         id: "mac-studio-omlx",

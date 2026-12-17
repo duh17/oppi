@@ -638,6 +638,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
                 shell: hostShell,
               } satisfies HostCapabilities)
             : undefined,
+        // Experimental login vault: present while the flag is on or the root-owned installed
+        // marker keeps it on. Absent means off, so clients hide the vault section,
+        // enrollment/approval UI and vault push alerts.
+        credentialVault: ctx.credentialVaultEnabled === true ? { version: 1 } : undefined,
         // Structural host surfaces: every real Oppi server serves all of them; an in-process
         // device host sets the server-only ones to false so the app hides them generically.
         surfaces: {

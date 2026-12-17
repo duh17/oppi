@@ -1215,7 +1215,7 @@ final class ConnectionCoordinator {
                 api: api,
                 serverId: connection.currentServerId,
                 deviceId: connection.credentials?.deviceCredential?.deviceId,
-                relay: relay
+                relay: relay, credentialVaultEnabled: connection.offersCredentialVault
             )
         }
     }

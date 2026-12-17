@@ -837,6 +837,7 @@ describe("vault slice 3: X-Wing sealed put, HPKE vector interoperability, and se
 
     const dispatchVault = createVaultRoutes(
       {
+        credentialVaultEnabled: true,
         vaultStatus: async () => ({
           mode: "vault",
           available: true,
@@ -1397,7 +1398,9 @@ describe("vault slice 3: root CLI file trust, display labels, migration dedupe, 
     });
 
     // Attacker pre-submits a fake migrationPut claiming the exact sourceHash of the real auth.json entry.
-    const realSourceHash = createHash("sha256").update(JSON.stringify(realCred), "utf8").digest("hex");
+    const realSourceHash = createHash("sha256")
+      .update(JSON.stringify(realCred), "utf8")
+      .digest("hex");
     const spoofedRes = await client.migrationPut(
       "anthropic",
       { type: "api_key", key: "sk-ant-api03-SPOOFEDKEY00000000001" },
@@ -1428,6 +1431,7 @@ describe("vault slice 3: root CLI file trust, display labels, migration dedupe, 
   it("returns 409 on all 7 vault relay routes in standard mode when vaultRelay is undefined", async () => {
     const dispatchVault = createVaultRoutes(
       {
+        credentialVaultEnabled: true,
         vaultStatus: async () => ({
           mode: "standard",
           available: false,

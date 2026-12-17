@@ -393,7 +393,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
             // the Router and Metrics previews build theirs.
-            let activated = coordinator.activatePreviewServer(server, apiClient: client)
+            let activated = coordinator.activatePreviewServer(
+                server,
+                apiClient: client,
+                credentialVault: VaultStatusPreviewFixture.covers(page)
+            )
             if VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage {
                 // No event stream runs in the preview; a fresh catalog sync reads as online.
                 activated.workspaceStore.markSyncSucceeded()

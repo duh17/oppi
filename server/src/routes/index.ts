@@ -33,6 +33,7 @@ import { createVaultRoutes } from "./vault.js";
 import { createE2EUIHarnessRoutes } from "./e2e-ui-harness.js";
 import { createServerResourceRoutes } from "./server-resources.js";
 import { registeredMethodsForPath } from "./registry.js";
+import { CREDENTIAL_VAULT_FLAG_OFF_MESSAGE } from "../vault/feature.js";
 
 export type { RouteContext } from "./types.js";
 
@@ -101,6 +102,13 @@ export class RouteHandler {
     if (!methods.has(method)) {
       res.writeHead(405, { "Content-Type": "application/json", Allow: [...methods].join(", ") });
       res.end(JSON.stringify({ error: "Method not allowed" }));
+      return;
+    }
+
+    // Every `/vault/*` route refuses together while the experimental flag is off and no root-owned
+    // marker is installed, so a new vault route cannot run by forgetting its own gate.
+    if (path.startsWith("/vault/") && this.ctx.credentialVaultEnabled !== true) {
+      this.helpers.error(res, 404, CREDENTIAL_VAULT_FLAG_OFF_MESSAGE);
       return;
     }
 

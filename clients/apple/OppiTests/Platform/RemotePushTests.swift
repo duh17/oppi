@@ -449,7 +449,8 @@ struct PushSendPermissionTests {
             relay: relay,
             environment: .sandbox,
             apnsToken: String(repeating: "a", count: 64),
-            client: relayClient(appAttest: appAttest)
+            client: relayClient(appAttest: appAttest),
+            credentialVaultEnabled: true
         )
     }
 
@@ -508,6 +509,32 @@ struct PushSendPermissionTests {
 
             #expect(backend.sentEvents == [[
                 "blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled", "vault_changed",
+            ]])
+        }
+    }
+
+    /// The server's credential vault is experimental and off unless `/server/info` advertises
+    /// `capabilities.credentialVault`: without it this phone does not register `vault_changed`.
+    @Test func registrationOmitsVaultChangedWhenServerDoesNotOfferVault() async throws {
+        try await withBackend {
+            try storeRelayRegistration("r_B")
+            let api = APIClient(
+                environment: OppiClientEnvironment(baseURL: Self.otherServer, bearerToken: "sk_test"),
+                configuration: configuration
+            )
+            PushRegistration.setEnabled(true, serverId: otherServerId)
+            try await PushRegistration.shared.register(
+                api: api,
+                serverId: otherServerId,
+                deviceId: "d_phone",
+                relay: relay,
+                environment: .sandbox,
+                apnsToken: String(repeating: "b", count: 64),
+                client: relayClient(appAttest: ReinstalledAppAttest()),
+                credentialVaultEnabled: false
+            )
+            #expect(backend.sentEvents == [[
+                "blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled",
             ]])
         }
     }

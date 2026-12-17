@@ -37,10 +37,11 @@ struct ModelProvidersPageTests {
         )
     }
 
-    private func makeRoot() async throws -> AppRootEnvironment {
+    private func makeRoot(credentialVault: Bool = true) async throws -> AppRootEnvironment {
         try await makeTestAppRoot(
             readyServerId: serverId,
-            apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+            apiClient: makeTestURLProtocolClient(host: "ready-server.test"),
+            serverInfo: makeTestServerInfo(credentialVault: credentialVault)
         )
     }
 
@@ -976,6 +977,44 @@ struct ModelProvidersPageTests {
         #expect(!sectionIds.contains(.vaultApprovedRoutes))
     }
 
+    @Test("vault section stays hidden and /vault/status is not called when the server flag is off")
+    func vaultSectionHiddenWithoutServerCapability() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+            vaultStatus: VaultStatus(
+                mode: .vault,
+                available: true,
+                error: nil,
+                providers: [VaultProviderStatus(providerId: "anthropic", state: .protected, detail: "In broker")],
+                routes: [],
+                waitingRoutes: [],
+                approverCount: 1,
+                approvalsGated: true
+            )
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot(credentialVault: false)
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("anthropic")) && !page.isLoading
+        })
+        #expect(!page.sections().contains { $0.id == .vault })
+        #expect(!page.sections().contains { $0.id == .vaultApprovals })
+        #expect(answers.vaultStatusRequests == 0)
+
+        // The capability landing later reveals the section and loads status.
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.serverCapabilities?.credentialVault = .init(version: 1)
+        page.setNeedsUpdateProperties()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.vaultMode) && answers.vaultStatusRequests >= 1
+        })
+    }
+
     @Test("vault mode shows mode, provider coverage, approved routes, and selectable/copyable waiting route commands")
     func vaultModeRendersReadOnlySectionsAndCopyableCommand() async throws {
         let approvalCommand = "sudo oppi vault route add --provider openai --origin https://gateway.example.com --path /v1/responses --method POST --reason \"gateway\""
@@ -1161,16 +1200,19 @@ struct ModelProvidersPageTests {
             ),
         ])
         defer { routes.end() }
-        let root = try await makeTestAppRoot(readyServers: [
-            TestReadyServer(
-                id: "vault-first", name: "Vault Server", host: "vault-server.test",
-                client: makeTestURLProtocolClient(host: "vault-server.test")
-            ),
-            TestReadyServer(
-                id: "legacy-second", name: "Legacy Server", host: "legacy-server.test",
-                client: makeTestURLProtocolClient(host: "legacy-server.test")
-            ),
-        ])
+        let root = try await makeTestAppRoot(
+            readyServers: [
+                TestReadyServer(
+                    id: "vault-first", name: "Vault Server", host: "vault-server.test",
+                    client: makeTestURLProtocolClient(host: "vault-server.test")
+                ),
+                TestReadyServer(
+                    id: "legacy-second", name: "Legacy Server", host: "legacy-server.test",
+                    client: makeTestURLProtocolClient(host: "legacy-server.test")
+                ),
+            ],
+            serverInfo: makeTestServerInfo(credentialVault: true)
+        )
         let coordinator = root.coordinator
         let first = try #require(coordinator.serverStore.servers.first)
         let second = try #require(coordinator.serverStore.servers.dropFirst().first)
@@ -2556,6 +2598,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     private let vaultApprovals: [VaultPendingApproval]
     private let lock = NSLock()
     private var statusCount = 0
+    private var vaultStatusCount = 0
     private var endpointsCount = 0
     private var putEndpointsCount = 0
     private var deleteEndpointsCount = 0
@@ -2584,6 +2627,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     }
 
     var statusRequests: Int { lock.withLock { statusCount } }
+    var vaultStatusRequests: Int { lock.withLock { vaultStatusCount } }
     var endpointListRequests: Int { lock.withLock { endpointsCount } }
     var putEndpointRequests: Int { lock.withLock { putEndpointsCount } }
     var deleteEndpointRequests: Int { lock.withLock { deleteEndpointsCount } }
@@ -2714,6 +2758,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
                 return try mockJSONResponse(status: status, json: json, for: request)
             }
         case let path? where path.hasSuffix("/vault/status"):
+            lock.withLock { vaultStatusCount += 1 }
             if let vaultStatus {
                 return try mockJSONResponse(encoding: vaultStatus, for: request)
             }

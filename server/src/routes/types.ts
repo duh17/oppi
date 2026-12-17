@@ -166,6 +166,12 @@ export interface RouteContext {
   renderPreview?: RenderPreviewBroker;
   /** Server-level warnings for `/server/info` (auto-disabled crashed plugins, safe mode). */
   serverWarnings?: () => readonly ServerStatusWarning[] | Promise<readonly ServerStatusWarning[]>;
+  /**
+   * Whether the credential vault runs on this server: `experimental.credentialVault` or a
+   * root-owned installed marker. False with the flag off and no marker, every `/vault/*` route
+   * refuses without touching vault state. Optional and defaults false so route tests opt in.
+   */
+  credentialVaultEnabled?: boolean;
   /** GET /vault/status: mode, provider coverage and approved/waiting routes. Optional in route tests. */
   vaultStatus?: () => Promise<VaultStatus>;
   /** Owner-only vault broker relay for enrollment, approvals, sealed puts, and phone route removal. */

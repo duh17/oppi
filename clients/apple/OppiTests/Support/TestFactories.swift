@@ -177,7 +177,7 @@ let testTraceCacheServerId = "sha256:test-trace-cache"
 
 /// `/server/info` of a server that streams sessions: what a test connection's
 /// setup reads in memory instead of over the network.
-func makeTestServerInfo(appEventStream: Bool = false) -> ServerInfo {
+func makeTestServerInfo(appEventStream: Bool = false, credentialVault: Bool = false) -> ServerInfo {
     ServerInfo(
         name: "Test",
         version: "1.0.0",
@@ -194,7 +194,8 @@ func makeTestServerInfo(appEventStream: Bool = false) -> ServerInfo {
         capabilities: .init(
             sessionStream: .init(version: 1),
             dictationStream: nil,
-            appEventStream: appEventStream ? .init(version: 1) : nil
+            appEventStream: appEventStream ? .init(version: 1) : nil,
+            credentialVault: credentialVault ? .init(version: 1) : nil
         ),
         stats: .init(
             workspaceCount: 0,

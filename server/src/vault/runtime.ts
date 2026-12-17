@@ -56,7 +56,9 @@ function vaultBrokerClient(
  * Build ModelRuntime.create options for one construction site. Standard mode returns exactly
  * today's authPath/modelsPath. With the root-owned marker present, returns the combined
  * CredentialStore (broker for known providers, auth.json for extension providers); any broker or
- * config failure makes the store fail closed with "Credential vault unavailable".
+ * config failure makes the store fail closed with "Credential vault unavailable". The experimental
+ * flag is deliberately not a gate here: config.json is owner-writable, so once the marker is
+ * installed vault mode stays on and fails closed even if the flag is off or removed.
  */
 export function resolveModelRuntimeOptions(input: {
   authPath: string;

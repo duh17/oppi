@@ -120,6 +120,9 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// Tracks capability transitions so a server whose `/server/info` lands after the first load
     /// immediately fetches `/model-endpoints`.
     private var lastOffersCustomEndpoints = false
+    /// Tracks the vault capability so a server whose `/server/info` lands after the first load
+    /// shows its vault section, and a server without the capability never fetches `/vault/status`.
+    private var lastOffersCredentialVault = false
     /// The attempt's last settled state, so settling reloads the providers once.
     private var attemptWasSettled = false
 
@@ -209,6 +212,17 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 setNeedsLoad()
             }
         }
+        let currentCredentialVaultCap = offersCredentialVault
+        if currentCredentialVaultCap != lastOffersCredentialVault {
+            lastOffersCredentialVault = currentCredentialVaultCap
+            if !currentCredentialVaultCap {
+                vaultStatus = nil
+                vaultPendingApprovals = []
+            }
+            if setupState != .unknown {
+                setNeedsLoad()
+            }
+        }
         super.updateProperties()
     }
 
@@ -238,6 +252,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         quotaTask?.cancel()
         errorMessage = nil
         lastOffersCustomEndpoints = offersCustomEndpoints
+        lastOffersCredentialVault = offersCredentialVault
         if let apiKeySheet { Router.finish(apiKeySheet) }
         if let endpointEditorSheet { Router.finish(endpointEditorSheet) }
     }
@@ -291,7 +306,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         // Vault status is a local read on the server: load it alongside providers so
         // an older server (404 → nil) shows nothing new, and a down broker still
         // reports "Credential vault unavailable" even when provider status fails closed.
+        // The server advertises the credential vault only while it is on: without the capability
+        // (`capabilities.credentialVault`) the app hides the section and does not ask.
+        let readsVault = offersCredentialVault
         let vault = Task { () -> VaultStatusRead in
+            guard readsVault else { return .loaded(nil) }
             do {
                 return .loaded(try await client.getVaultStatus())
             } catch {
@@ -341,7 +360,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         if case .loaded(let fetchedVault) = vaultRead {
             vaultStatus = fetchedVault
             vaultApproverHealth = keyStore.keyHealth(forServerId: serverId)
-            if let fetchedVault,
+            if readsVault,
+               let fetchedVault,
                fetchedVault.mode == .vault,
                fetchedVault.available,
                fetchedVault.approvalsGated == true || (fetchedVault.pendingApprovalCount ?? 0) > 0 {
@@ -371,7 +391,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     private var vaultSectionModel: VaultStatusSectionModel? {
-        guard let vaultStatus else { return nil }
+        guard offersCredentialVault, let vaultStatus else { return nil }
         let names = Dictionary(statuses.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let localDigests = server.map { keyStore.localSealedDigests(forServerId: $0.id) } ?? []
         return VaultStatusSectionModel(
@@ -412,6 +432,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// Whether the visible host advertises `capabilities.customEndpoints`.
     private var offersCustomEndpoints: Bool {
         loadConnection()?.offersCustomEndpoints ?? false
+    }
+
+    /// Whether the visible host advertises `capabilities.credentialVault`. Off until it does:
+    /// without it the Model Providers vault section, enrollment/approval UI and vault push alerts
+    /// stay hidden.
+    var offersCredentialVault: Bool {
+        loadConnection()?.offersCredentialVault ?? false
     }
 
     private var supportedEndpointAPIs: [CustomEndpointApi] {

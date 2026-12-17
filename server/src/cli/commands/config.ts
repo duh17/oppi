@@ -46,6 +46,10 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
+  "experimental.credentialVault": {
+    type: "boolean",
+    desc: "Experimental credential vault (login vault): off by default; the flag turns the experimental feature on. Once the root-owned vault marker is installed, the vault stays on and visible regardless of this flag, keeps vault mode enforced and fails closed even if this is off or removed (restart)",
+  },
   profile: {
     type: "string",
     desc: "Server profile: durable-only runs only durable sessions and turns off classic, Incognito, terminal Pi session import, and Oppi Mirror (default unset: everything; restart)",

@@ -269,6 +269,14 @@ export interface ServerConfig {
      * `oppi extensions enable|disable`, which the running server sees.
      */
     durableExtensions?: DurableExtensionSwitches;
+    /**
+     * Experimental login vault (the credential broker), off unless `true` (unset included). Needs
+     * a server restart. The flag turns the experimental feature on; once the root-owned installed
+     * vault marker exists, the vault stays on and visible regardless of the flag, keeps vault
+     * mode enforced and fails closed even when this is `false` or removed, and `GET /vault/status`
+     * still reports it.
+     */
+    credentialVault?: boolean;
   };
 
   /** Provider quota display options. */

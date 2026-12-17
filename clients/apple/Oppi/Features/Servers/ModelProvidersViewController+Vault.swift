@@ -91,7 +91,8 @@ extension ModelProvidersViewController {
     }
 
     func presentVaultEnrollment() {
-        guard VaultApproverKeyStore.isPlatformSupported,
+        guard offersCredentialVault,
+              VaultApproverKeyStore.isPlatformSupported,
               let serverId = server?.id,
               let api = apiClient() else { return }
         let sheet = VaultEnrollmentViewController(
@@ -106,7 +107,7 @@ extension ModelProvidersViewController {
     }
 
     func presentApprovalDetail(payloadB64: String, expectedSealedDigest: String? = nil) {
-        guard let serverId = server?.id, let api = apiClient() else { return }
+        guard offersCredentialVault, let serverId = server?.id, let api = apiClient() else { return }
         let sheet = VaultApprovalDetailViewController(
             serverId: serverId,
             payloadB64: payloadB64,

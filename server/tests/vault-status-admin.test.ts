@@ -456,7 +456,9 @@ describe("vault admin CLI helpers", () => {
   });
 
   it("refuses privileged mutations from owner-writable oppi and points at root-owned oppi-vault-admin", async () => {
-    const dummyConn = {} as Parameters<typeof cmdVault>[0];
+    const dummyConn = {
+      getConfig: () => ({ experimental: { credentialVault: true } }),
+    } as unknown as Parameters<typeof cmdVault>[0];
     const admin = `/usr/bin/sudo '${PRODUCTION_VAULT_ADMIN_BIN}'`;
     for (const [action, pos, flags, expectedFragment] of [
       ["enable", [], { package: "/tmp/OppiVault.pkg" }, "oppi-vault-install /tmp/OppiVault.pkg"],

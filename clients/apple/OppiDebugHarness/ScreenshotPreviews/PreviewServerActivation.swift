@@ -18,12 +18,14 @@ extension ConnectionCoordinator {
         apiClient: APIClient? = nil,
         durableSessions: Bool = false,
         serverMenu: [PluginScreenSidebarEntry]? = nil,
-        customEndpoints: Bool = false
+        customEndpoints: Bool = false,
+        credentialVault: Bool = false
     ) -> ServerConnection {
         let info = Self.previewServerInfo(
             durableSessions: durableSessions,
             serverMenu: serverMenu,
-            customEndpoints: customEndpoints
+            customEndpoints: customEndpoints,
+            credentialVault: credentialVault
         )
         _serverInfoBootstrapForTesting = { _, _ in info }
         _initialLANEndpointForTesting = { _ in nil }
@@ -49,7 +51,8 @@ extension ConnectionCoordinator {
     private static func previewServerInfo(
         durableSessions: Bool,
         serverMenu: [PluginScreenSidebarEntry]?,
-        customEndpoints: Bool
+        customEndpoints: Bool,
+        credentialVault: Bool
     ) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
@@ -62,6 +65,9 @@ extension ConnectionCoordinator {
                 version: 1,
                 apis: ["openai-completions", "anthropic-messages"]
             )
+        }
+        if credentialVault {
+            capabilities.credentialVault = .init(version: 1)
         }
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
         // a view as the screen of the Pinned place (`PaneRestorePinned`). A preview fixture that

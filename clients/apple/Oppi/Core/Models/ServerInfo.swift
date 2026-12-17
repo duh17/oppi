@@ -230,6 +230,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// User-configured custom model endpoints (`CustomEndpointsCapability` in `server/src/types/protocol.ts`).
         /// Hosts that advertise this capability serve `/model-endpoints*`; nil means not supported.
         var customEndpoints: CustomEndpointsCapability? = nil
+        /// Experimental credential vault (`CredentialVaultCapability` in `server/src/types/protocol.ts`).
+        /// Present while the server's credential vault is on: the experimental flag turns it on when
+        /// no vault is installed, and once the root-owned vault is installed it stays on and visible
+        /// regardless of the flag. Nil means off, so the app hides the vault section, enrollment and
+        /// approval UI and vault push alerts.
+        var credentialVault: CapabilityVersion? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -246,6 +252,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         func offers(_ feature: ServerFeature) -> Bool {
             features?[feature.rawValue] ?? feature.isOnByDefault
         }
+
+        /// Whether the server offers the experimental credential vault: absent means off.
+        var offersCredentialVault: Bool { credentialVault?.version ?? 0 >= 1 }
 
         /// Whether the server supports saved Agents (`capabilities.surfaces.agents`; defaults on).
         var offersAgents: Bool {

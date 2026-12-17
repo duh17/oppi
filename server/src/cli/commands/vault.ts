@@ -3,6 +3,10 @@ import type { VaultStatus } from "../../types/vault.js";
 import { listVaultAdminRoutes, listVaultApprovers } from "../../vault/admin.js";
 import { vaultAdminCommand, vaultInstallCommand } from "../../vault/admin-command.js";
 import { productionVaultPaths } from "../../vault/paths.js";
+import {
+  CREDENTIAL_VAULT_FLAG_OFF_MESSAGE,
+  credentialVaultServerEnabled,
+} from "../../vault/feature.js";
 import { createLocalApiCommandContext } from "../command-support.js";
 import type { LocalApiConnection } from "../local-api-client.js";
 import {
@@ -227,6 +231,10 @@ export async function cmdVault(
   signal?: AbortSignal,
 ): Promise<void> {
   const json = flags.json === "true";
+  if (!credentialVaultServerEnabled(connection.getConfig())) {
+    cliFailure(CREDENTIAL_VAULT_FLAG_OFF_MESSAGE, json);
+    return;
+  }
   const { call } = createLocalApiCommandContext(connection, json, signal);
   switch (action) {
     case "status":

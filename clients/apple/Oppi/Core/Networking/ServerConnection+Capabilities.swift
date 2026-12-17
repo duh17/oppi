@@ -89,6 +89,11 @@ extension ServerConnection {
     }
     /// Whether this host manages user-configured custom model endpoints (`capabilities.customEndpoints`).
     var offersCustomEndpoints: Bool { customEndpointsCapability != nil }
+    /// Whether this server offers the experimental credential vault
+    /// (`capabilities.credentialVault`). Off until `/server/info` says so, so a server without the
+    /// capability (flag off and no installed vault) hides the vault section, enrollment/approval UI
+    /// and vault push alerts.
+    var offersCredentialVault: Bool { serverCapabilities?.offersCredentialVault ?? false }
     /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
     /// load, as a feature is, and on every server that does not say.
     var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }
