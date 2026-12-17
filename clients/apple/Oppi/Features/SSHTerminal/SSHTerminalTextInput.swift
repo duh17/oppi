@@ -1,3 +1,4 @@
+import GhosttyVt
 import UIKit
 
 /// The document the software keyboard edits, kept equal to what it typed
@@ -387,6 +388,61 @@ enum SSHTerminalHardwareShortcut: Int, CaseIterable {
         guard chord == .command else { return nil }
         let input = input.lowercased()
         return allCases.first { $0.input == input }
+    }
+}
+
+/// The libghostty key and text a key press or typed character sends.
+enum SSHTerminalKeyMap {
+    /// Option is Meta: Option-b sends Alt with `b`, not the `∫` a Mac layout
+    /// puts on that key, so readline and agent TUIs see their Alt bindings.
+    /// UIKey has no Shift-only character for an Option chord, so Option-Shift
+    /// works for letters only. With another key it sends nothing: guessing
+    /// the unshifted key would turn Option-Shift-[ into `ESC [`, the start
+    /// of a control sequence.
+    static func hardwareCharacters(_ key: UIKey) -> String? {
+        guard key.modifierFlags.contains(.alternate) else { return key.characters }
+        return metaCharacters(base: key.charactersIgnoringModifiers, shift: key.modifierFlags.contains(.shift))
+    }
+
+    /// With Shift, only a single ASCII letter, uppercased the same in every
+    /// locale (a Turkish `i` must stay `I`, not `İ`).
+    static func metaCharacters(base: String, shift: Bool) -> String? {
+        guard shift else { return base }
+        guard base.unicodeScalars.count == 1, let scalar = base.unicodeScalars.first,
+              scalar.isASCII, scalar.properties.isAlphabetic else { return nil }
+        return base.uppercased(with: Locale(identifier: "en_US_POSIX"))
+    }
+
+    static func logicalKey(_ text: String) -> GhosttyKey {
+        switch text {
+        case "\n", "\r": return GHOSTTY_KEY_ENTER
+        case "\t": return GHOSTTY_KEY_TAB
+        case " ": return GHOSTTY_KEY_SPACE
+        default:
+            if let scalar = text.lowercased().unicodeScalars.first, (97...122).contains(scalar.value) {
+                return GhosttyKey(rawValue: GHOSTTY_KEY_A.rawValue + scalar.value - 97)
+            }
+            return GHOSTTY_KEY_UNIDENTIFIED
+        }
+    }
+
+    static func physicalKey(_ code: UIKeyboardHIDUsage) -> GhosttyKey? {
+        switch code {
+        case .keyboardEscape: GHOSTTY_KEY_ESCAPE
+        case .keyboardTab: GHOSTTY_KEY_TAB
+        case .keyboardReturnOrEnter: GHOSTTY_KEY_ENTER
+        case .keyboardDeleteOrBackspace: GHOSTTY_KEY_BACKSPACE
+        case .keyboardUpArrow: GHOSTTY_KEY_ARROW_UP
+        case .keyboardDownArrow: GHOSTTY_KEY_ARROW_DOWN
+        case .keyboardLeftArrow: GHOSTTY_KEY_ARROW_LEFT
+        case .keyboardRightArrow: GHOSTTY_KEY_ARROW_RIGHT
+        case .keyboardHome: GHOSTTY_KEY_HOME
+        case .keyboardEnd: GHOSTTY_KEY_END
+        case .keyboardPageUp: GHOSTTY_KEY_PAGE_UP
+        case .keyboardPageDown: GHOSTTY_KEY_PAGE_DOWN
+        case .keyboardDeleteForward: GHOSTTY_KEY_DELETE
+        default: nil
+        }
     }
 }
 

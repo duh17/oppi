@@ -245,13 +245,13 @@ struct SSHTerminalTextInputTests {
     }
 
     @Test func optionShiftSendsOnlyAnASCIILetterUppercasedTheSameEverywhere() {
-        #expect(SSHTerminalGridView.metaCharacters(base: "b", shift: false) == "b")
-        #expect(SSHTerminalGridView.metaCharacters(base: "b", shift: true) == "B")
+        #expect(SSHTerminalKeyMap.metaCharacters(base: "b", shift: false) == "b")
+        #expect(SSHTerminalKeyMap.metaCharacters(base: "b", shift: true) == "B")
         // Turkish uppercases i to a dotted capital; Meta must not.
         #expect("i".uppercased(with: Locale(identifier: "tr_TR")) != "I")
-        #expect(SSHTerminalGridView.metaCharacters(base: "i", shift: true) == "I")
+        #expect(SSHTerminalKeyMap.metaCharacters(base: "i", shift: true) == "I")
         for base in ["\u{df}", "\u{e9}", "[", "1", "ab", ""] {
-            #expect(SSHTerminalGridView.metaCharacters(base: base, shift: true) == nil, "\(base)")
+            #expect(SSHTerminalKeyMap.metaCharacters(base: base, shift: true) == nil, "\(base)")
         }
     }
 }

@@ -112,28 +112,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// The value reported for `isSecureTextEntry`, changed only by
     /// `updateSecureEntry`.
     private var secureEntry = false
-    /// The prompt secure entry latched to: the cursor row it appeared on and
-    /// its text. A prompt that echoes one mark per key (`pwfeedback`) stops
-    /// matching as soon as the secret is typed, so the latch, not a fresh
-    /// match, keeps the keyboard secure until that row is left behind.
-    struct SecurePrompt: Equatable {
-        var row: Int
-        var text: String
-    }
-    private var securePrompt: SecurePrompt?
-    /// The output change count of the first check that no longer saw the
-    /// prompt. The latch ends only when a check on a later picture of the
-    /// shell's output agrees, so one half-drawn frame (a repaint in a
-    /// neighbouring Herdr pane that moves the cursor away and back) cannot
-    /// drop secure entry under the rest of the secret.
-    /// Output, not `changeCount`: a resize from a keyboard transition or a
-    /// rotation is a picture too, and it must not stand in for the second look
-    /// at a prompt that is still live.
-    private var secureOffChanges: Int?
-    /// The change count and cursor row of the last completed check, so an
-    /// idle frame costs two reads and no string.
-    private var secureCheckedChanges = -1
-    private var secureCheckedRow = -1
+    private var secureEntryLatch = SSHTerminalSecureEntryLatch()
     /// A hardware key is sent from pressesBegan only. While one is down,
     /// insertText/deleteBackward and the edit-menu paste are echoes of the
     /// same press and must not send again. Ended or cancelled presses are
@@ -702,7 +681,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
                 let modified = channel.modifierLatch.modifiers != 0
                 for character in text {
                     let piece = String(character)
-                    let key = Self.logicalKey(piece)
+                    let key = SSHTerminalKeyMap.logicalKey(piece)
                     channel.key(key, text: key == GHOSTTY_KEY_ENTER || key == GHOSTTY_KEY_TAB ? "" : piece)
                 }
                 if modified || text.contains(where: { $0.isNewline || $0 == "\t" }) { resetTextInput() }
@@ -722,7 +701,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
                 }
                 for character in text {
                     let piece = String(character)
-                    let key = Self.logicalKey(piece)
+                    let key = SSHTerminalKeyMap.logicalKey(piece)
                     bytes.append(channel.engine.key(key, text: key == GHOSTTY_KEY_TAB ? "" : piece))
                 }
                 channel.send(bytes)
@@ -769,10 +748,16 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     func resetTextInput() {
         var restarted = textInputStorage
         restarted.restart()
-        guard restarted != textInputStorage else { return }
+        replaceTextInputStorage(with: restarted)
+    }
+
+    /// A document the keyboard did not edit itself replaces its own, and the
+    /// keyboard is told so it stops editing text that is gone.
+    private func replaceTextInputStorage(with storage: SSHTerminalTextInputStorage) {
+        guard storage != textInputStorage else { return }
         inputDelegate?.selectionWillChange(self)
         inputDelegate?.textWillChange(self)
-        textInputStorage = restarted
+        textInputStorage = storage
         inputDelegate?.textDidChange(self)
         inputDelegate?.selectionDidChange(self)
     }
@@ -1109,13 +1094,13 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             // the Esc input string as its characters.
             let escape = key.characters == UIKeyCommand.inputEscape
             let physical = escape ? GHOSTTY_KEY_ESCAPE
-                : Self.physicalKey(key.keyCode) ?? Self.logicalKey(key.charactersIgnoringModifiers)
+                : SSHTerminalKeyMap.physicalKey(key.keyCode) ?? SSHTerminalKeyMap.logicalKey(key.charactersIgnoringModifiers)
             var mods: GhosttyMods = 0
             if key.modifierFlags.contains(.control) { mods |= GhosttyMods(GHOSTTY_MODS_CTRL) }
             if key.modifierFlags.contains(.alternate) { mods |= GhosttyMods(GHOSTTY_MODS_ALT) }
             if key.modifierFlags.contains(.shift) { mods |= GhosttyMods(GHOSTTY_MODS_SHIFT) }
             if key.modifierFlags.contains(.command) { mods |= GhosttyMods(GHOSTTY_MODS_SUPER) }
-            guard let characters = Self.hardwareCharacters(key) else { continue }
+            guard let characters = SSHTerminalKeyMap.hardwareCharacters(key) else { continue }
             // UIKit names special keys with input strings (UIKeyInputEscape),
             // never text for the shell.
             let text = escape || characters.unicodeScalars.contains { $0.value < 32 || $0.value == 127 || (0xf700...0xf8ff).contains($0.value) }
@@ -2011,58 +1996,6 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         backgroundColor ?? .systemBackground
     }
 
-    /// Option is Meta: Option-b sends Alt with `b`, not the `∫` a Mac layout
-    /// puts on that key, so readline and agent TUIs see their Alt bindings.
-    /// UIKey has no Shift-only character for an Option chord, so Option-Shift
-    /// works for letters only. With another key it sends nothing: guessing
-    /// the unshifted key would turn Option-Shift-[ into `ESC [`, the start
-    /// of a control sequence.
-    private static func hardwareCharacters(_ key: UIKey) -> String? {
-        guard key.modifierFlags.contains(.alternate) else { return key.characters }
-        return metaCharacters(base: key.charactersIgnoringModifiers, shift: key.modifierFlags.contains(.shift))
-    }
-
-    /// With Shift, only a single ASCII letter, uppercased the same in every
-    /// locale (a Turkish `i` must stay `I`, not `İ`).
-    nonisolated static func metaCharacters(base: String, shift: Bool) -> String? {
-        guard shift else { return base }
-        guard base.unicodeScalars.count == 1, let scalar = base.unicodeScalars.first,
-              scalar.isASCII, scalar.properties.isAlphabetic else { return nil }
-        return base.uppercased(with: Locale(identifier: "en_US_POSIX"))
-    }
-
-    private static func logicalKey(_ text: String) -> GhosttyKey {
-        switch text {
-        case "\n", "\r": return GHOSTTY_KEY_ENTER
-        case "\t": return GHOSTTY_KEY_TAB
-        case " ": return GHOSTTY_KEY_SPACE
-        default:
-            if let scalar = text.lowercased().unicodeScalars.first, (97...122).contains(scalar.value) {
-                return GhosttyKey(rawValue: GHOSTTY_KEY_A.rawValue + scalar.value - 97)
-            }
-            return GHOSTTY_KEY_UNIDENTIFIED
-        }
-    }
-
-    private static func physicalKey(_ code: UIKeyboardHIDUsage) -> GhosttyKey? {
-        switch code {
-        case .keyboardEscape: GHOSTTY_KEY_ESCAPE
-        case .keyboardTab: GHOSTTY_KEY_TAB
-        case .keyboardReturnOrEnter: GHOSTTY_KEY_ENTER
-        case .keyboardDeleteOrBackspace: GHOSTTY_KEY_BACKSPACE
-        case .keyboardUpArrow: GHOSTTY_KEY_ARROW_UP
-        case .keyboardDownArrow: GHOSTTY_KEY_ARROW_DOWN
-        case .keyboardLeftArrow: GHOSTTY_KEY_ARROW_LEFT
-        case .keyboardRightArrow: GHOSTTY_KEY_ARROW_RIGHT
-        case .keyboardHome: GHOSTTY_KEY_HOME
-        case .keyboardEnd: GHOSTTY_KEY_END
-        case .keyboardPageUp: GHOSTTY_KEY_PAGE_UP
-        case .keyboardPageDown: GHOSTTY_KEY_PAGE_DOWN
-        case .keyboardDeleteForward: GHOSTTY_KEY_DELETE
-        default: nil
-        }
-    }
-
     /// One display-link frame: pending scroll input goes out, the engine is
     /// snapshotted and drawn if it changed.
     func drawFrame() {
@@ -2123,90 +2056,36 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// password prompt compares a change count and a cursor row, and those can
     /// collide across two engines, so a present starts it over.
     private func resetSecureEntryGate() {
-        securePrompt = nil
-        secureOffChanges = nil
-        secureCheckedChanges = -1
-        secureCheckedRow = -1
+        secureEntryLatch = SSHTerminalSecureEntryLatch()
         applySecureEntry(false)
     }
 
     /// Turns the keyboard's secure entry on while the live screen asks for a
-    /// secret (`Password:`, `[sudo] password for alex:`). The trait is read when
+    /// secret, as `SSHTerminalSecureEntryLatch` decides. The trait is read when
     /// the keyboard is built, so a change reloads the input views once. The
-    /// terminal is asked again only when its output or the cursor's row changed.
-    /// The painted snapshot answers when it covers the newest output. When it
-    /// does not (a paint bailed: renderer not ready, ring full, no drawable,
-    /// scene inactive) and no synchronized update is held, the live screen may
-    /// turn secure entry on or keep it latched, so a prompt is not undetected
-    /// until some later frame paints. The live screen never counts toward
-    /// turning it off: mid-update it can show the cursor parked in another pane,
-    /// and the frozen painted line would have kept the latch. Turning off waits
-    /// for two painted frames of shell output; a resize, scroll, or recolour is
-    /// no vote. History and a hidden cursor leave the state alone.
-    /// The keyboard bar shows a lock meanwhile.
+    /// painted line is nil for history, a hidden cursor, or a picture no frame
+    /// has drawn yet; the live line then stands in unless a synchronized update
+    /// holds the screen half-drawn. The keyboard bar shows a lock meanwhile.
     private func updateSecureEntry() {
         guard channel.connected else {
-            securePrompt = nil
-            secureOffChanges = nil
+            secureEntryLatch.disconnected()
             applySecureEntry(false)
             return
         }
-        let changes = channel.engine.changeCount
-        let outputChanges = channel.engine.outputChangeCount
-        let row = channel.engine.cursorCell.row
-        guard changes != secureCheckedChanges || row != secureCheckedRow else { return }
-        // nil is history, a hidden cursor, or a picture no frame has drawn yet,
-        // not "no prompt". For the last, the live line stands in unless a
-        // synchronized update holds the screen half-drawn. The live read formats
-        // one row, and only runs here, after the change gate.
-        let painted = channel.engine.cursorLineBeforeCursor
-        let fromLive = painted == nil
-        guard let line = painted ?? (channel.engine.renderHeld ? nil : channel.engine.liveCursorLineBeforeCursor())
-        else { return }
-        let latched = securePrompt.map {
-            $0.row == row && SSHTerminalPasswordPrompt.trimmingEcho(line).hasPrefix($0.text)
-        } ?? false
-        if !latched {
-            let prompt = SSHTerminalPasswordPrompt.prompt(
-                inLineBeforeCursor: line, atShellPrompt: channel.engine.cursorAtPrompt
-            )
-            if let prompt {
-                // Turning it on is immediate: the prompt is on screen now.
-                secureCheckedChanges = changes
-                secureCheckedRow = row
-                securePrompt = SecurePrompt(row: row, text: prompt)
-                secureOffChanges = nil
-                applySecureEntry(true)
-                return
-            }
-        } else {
-            secureCheckedChanges = changes
-            secureCheckedRow = row
-            secureOffChanges = nil
-            applySecureEntry(true)
-            return
-        }
-        // A live read that shows no prompt decides nothing and is not stamped,
-        // so the next tick reads again; only painted frames turn it off.
-        if fromLive { return }
-        secureCheckedChanges = changes
-        secureCheckedRow = row
-        // Off, after one frame: one more check on a later picture of output
-        // decides, so a single half-drawn frame changes nothing, and a layout
-        // picture (a resize, a scroll) is no vote at all.
-        if let off = secureOffChanges, off != outputChanges {
-            secureOffChanges = nil
-            securePrompt = nil
-            applySecureEntry(false)
-        } else {
-            secureOffChanges = outputChanges
-        }
+        let engine = channel.engine
+        let secure = secureEntryLatch.check(
+            changes: engine.changeCount, outputChanges: engine.outputChangeCount, row: engine.cursorCell.row,
+            painted: { engine.cursorLineBeforeCursor },
+            live: { engine.renderHeld ? nil : engine.liveCursorLineBeforeCursor() },
+            atShellPrompt: { engine.cursorAtPrompt }
+        )
+        if let secure { applySecureEntry(secure) }
     }
 
     /// The prompt secure entry is latched to, read when Fill Password is
     /// tapped. Nil when secure entry is not on.
-    func passwordFillPrompt() -> SecurePrompt? {
-        secureEntry ? securePrompt : nil
+    func passwordFillPrompt() -> SSHTerminalSecureEntryLatch.Prompt? {
+        secureEntry ? secureEntryLatch.prompt : nil
     }
 
     /// Whether `prompt`, the one latched when Fill Password was tapped, is
@@ -2216,8 +2095,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// prompt that ends, so the terminal itself is read; and a different
     /// prompt that replaced the first meanwhile (another program, another
     /// pane) is never the one the person confirmed.
-    func passwordPromptIsLive(matching prompt: SecurePrompt) -> Bool {
-        guard secureEntry, securePrompt == prompt, channel.connected else { return false }
+    func passwordPromptIsLive(matching prompt: SSHTerminalSecureEntryLatch.Prompt) -> Bool {
+        guard secureEntry, secureEntryLatch.prompt == prompt, channel.connected else { return false }
         return channel.engine.isShowingPasswordPrompt(row: prompt.row, text: prompt.text)
     }
 
@@ -2231,12 +2110,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     private func discardTypedText() {
         var cleared = textInputStorage
         cleared.reset()
-        guard cleared != textInputStorage else { return }
-        inputDelegate?.selectionWillChange(self)
-        inputDelegate?.textWillChange(self)
-        textInputStorage = cleared
-        inputDelegate?.textDidChange(self)
-        inputDelegate?.selectionDidChange(self)
+        replaceTextInputStorage(with: cleared)
     }
 
     private func applySecureEntry(_ secure: Bool) {
