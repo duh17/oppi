@@ -90,6 +90,222 @@ struct DeviceHostStorage: Sendable, Equatable {
         return workspacesRootURL.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
     }
 
+    /// User-facing display path for a workspace folder under `workspacesRootURL` (`~/Documents/<folder>`).
+    static func displayPath(forFolderName folderName: String) -> String {
+        "~/Documents/\(folderName)"
+    }
+
+    /// Parses a client-supplied folder path (`~/Documents/<name>` or `<workspacesRoot>/<name>`)
+    /// into a single direct child folder name under `workspacesRootURL`, without touching the
+    /// filesystem outside `workspacesRootURL`.
+    func directWorkspaceFolderName(from rawPath: String) -> String? {
+        var trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        while trimmed.count > 1 && trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+
+        let candidateName: String
+        if trimmed.hasPrefix("~/Documents/") {
+            candidateName = String(trimmed.dropFirst("~/Documents/".count))
+        } else {
+            let rootPath = workspacesRootURL.standardizedFileURL.path
+            let rootReal = Self.realpath(rootPath)
+            let prefixes = [rootPath, rootReal].compactMap { $0 }.map {
+                $0.hasSuffix("/") ? $0 : $0 + "/"
+            }
+            if let prefix = prefixes.first(where: { trimmed.hasPrefix($0) }) {
+                candidateName = String(trimmed.dropFirst(prefix.count))
+            } else {
+                return nil
+            }
+        }
+
+        guard !candidateName.isEmpty,
+              !candidateName.contains("/"),
+              candidateName != ".",
+              candidateName != "..",
+              !candidateName.hasPrefix("."),
+              Self.sanitizedFolderName(candidateName) == candidateName else {
+            return nil
+        }
+        return candidateName
+    }
+
+    /// Resolves and verifies an existing workspace folder directly under `workspacesRootURL`
+    /// using `verifyWorkspaceDirectory` rules (real directory via `lstat`, no symlinks).
+    func resolveExistingWorkspaceFolderName(forHostMount rawPath: String) throws -> String {
+        guard let folderName = directWorkspaceFolderName(from: rawPath) else {
+            throw PathError.outsideWorkspace
+        }
+        let folderURL = workspaceURL(folderName: folderName)
+        try verifyWorkspaceDirectory(folderURL)
+        return folderName
+    }
+
+    /// Validates a folder path confined to direct children of `workspacesRootURL`.
+    func hostPathStatus(rawPath: String) -> HostPathStatus {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return HostPathStatus(
+                path: "",
+                resolvedPath: "",
+                exists: false,
+                isDirectory: false,
+                isFile: false,
+                issue: "missing",
+                message: "Path required"
+            )
+        }
+        guard let folderName = directWorkspaceFolderName(from: trimmed) else {
+            return HostPathStatus(
+                path: trimmed,
+                resolvedPath: "",
+                exists: false,
+                isDirectory: false,
+                isFile: false,
+                issue: "inaccessible",
+                message: "Choose a folder directly inside Files › Oppi"
+            )
+        }
+
+        let candidateURL = workspaceURL(folderName: folderName)
+        var info = stat()
+        guard lstat(candidateURL.path, &info) == 0 else {
+            if errno == ENOENT || errno == ENOTDIR {
+                return HostPathStatus(
+                    path: trimmed,
+                    resolvedPath: candidateURL.path,
+                    exists: false,
+                    isDirectory: false,
+                    isFile: false,
+                    issue: "missing",
+                    message: "Path does not exist: \(trimmed)"
+                )
+            }
+            return HostPathStatus(
+                path: trimmed,
+                resolvedPath: candidateURL.path,
+                exists: false,
+                isDirectory: false,
+                isFile: false,
+                issue: "inaccessible",
+                message: "Path is not accessible: \(trimmed)"
+            )
+        }
+
+        let fileType = info.st_mode & S_IFMT
+        if fileType == S_IFLNK {
+            return HostPathStatus(
+                path: trimmed,
+                resolvedPath: "",
+                exists: false,
+                isDirectory: false,
+                isFile: false,
+                issue: "inaccessible",
+                message: "Symbolic links are not supported on this device"
+            )
+        }
+        if fileType != S_IFDIR {
+            return HostPathStatus(
+                path: trimmed,
+                resolvedPath: candidateURL.path,
+                exists: true,
+                isDirectory: false,
+                isFile: fileType == S_IFREG,
+                issue: "not_directory",
+                message: "Path is not a directory: \(trimmed)"
+            )
+        }
+
+        do {
+            try verifyWorkspaceDirectory(candidateURL)
+        } catch {
+            return HostPathStatus(
+                path: trimmed,
+                resolvedPath: "",
+                exists: false,
+                isDirectory: false,
+                isFile: false,
+                issue: "inaccessible",
+                message: "Path is not accessible: \(trimmed)"
+            )
+        }
+
+        let resolved = Self.realpath(candidateURL.path) ?? candidateURL.path
+        return HostPathStatus(
+            path: trimmed,
+            resolvedPath: resolved,
+            exists: true,
+            isDirectory: true,
+            isFile: false,
+            issue: nil,
+            message: nil
+        )
+    }
+
+    /// Lists real directories directly inside `workspacesRootURL` that are not already workspaces.
+    /// Excludes hidden entries, files, symlinks, and any entry that fails `verifyWorkspaceDirectory`.
+    func listCandidateWorkspaceDirectories(
+        excludingFolderNames: Set<String>,
+        fileManager: FileManager = .default
+    ) -> [HostDirectory] {
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: workspacesRootURL,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) else {
+            return []
+        }
+
+        let excludedNames = Set(excludingFolderNames.map { $0.lowercased() })
+        let excludedRealpaths = Set(
+            excludingFolderNames.compactMap { Self.realpath(workspaceURL(folderName: $0).path) }
+        )
+
+        var results: [HostDirectory] = []
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard !name.isEmpty,
+                  !name.hasPrefix("."),
+                  Self.sanitizedFolderName(name) == name,
+                  !excludedNames.contains(name.lowercased()) else {
+                continue
+            }
+
+            let candidateURL = workspacesRootURL.appendingPathComponent(name, isDirectory: true).standardizedFileURL
+            do {
+                try verifyWorkspaceDirectory(candidateURL)
+            } catch {
+                continue
+            }
+
+            if let candidateReal = Self.realpath(candidateURL.path),
+               excludedRealpaths.contains(candidateReal) {
+                continue
+            }
+
+            var agentsInfo = stat()
+            let agentsPath = candidateURL.appendingPathComponent("AGENTS.md", isDirectory: false).path
+            let hasAgentsMd = lstat(agentsPath, &agentsInfo) == 0 && (agentsInfo.st_mode & S_IFMT) == S_IFREG
+
+            results.append(HostDirectory(
+                path: Self.displayPath(forFolderName: name),
+                name: name,
+                isGitRepo: false,
+                gitRemote: nil,
+                hasAgentsMd: hasAgentsMd,
+                projectType: nil,
+                language: nil
+            ))
+        }
+
+        results.sort {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        return results
+    }
+
     /// Disambiguates a sanitized workspace folder name against already-used folder names so
     /// colliding display names (`"a/b"` vs `"a:b"`, `"."` vs `"Workspace"`) get distinct folders.
     func uniqueWorkspaceFolderName(

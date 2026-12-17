@@ -1,7 +1,7 @@
 import Foundation
 
 /// Status for a host path entered during workspace setup.
-struct HostPathStatus: Decodable, Sendable, Equatable {
+struct HostPathStatus: Codable, Sendable, Equatable {
     let path: String
     let resolvedPath: String
     let exists: Bool
@@ -45,7 +45,7 @@ struct HostPathCompletion: Decodable, Identifiable, Sendable, Equatable {
 /// A project directory discovered on the host server.
 ///
 /// Matches the server's `HostDirectory` type from `GET /host/directories`.
-struct HostDirectory: Decodable, Identifiable, Sendable, Equatable {
+struct HostDirectory: Codable, Identifiable, Sendable, Equatable {
     /// Display path (with ~ prefix, e.g. "~/workspace/oppi").
     let path: String
     /// Directory name (e.g. "oppi").

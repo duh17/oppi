@@ -716,7 +716,6 @@ struct DeviceHostTests {
                 ("GET", "/pins"),
                 ("GET", "/media/v1/streams"),
                 ("POST", "/speech"),
-                ("GET", "/host/directories"),
                 ("GET", "/files/current?origin=host&path=/etc/passwd"),
                 ("GET", "/files/current?origin=pi&path=SYSTEM.md"),
                 ("GET", "/workspaces/local-workspace/git/status"),
@@ -1515,6 +1514,208 @@ struct DeviceHostTests {
             #expect(coordinator.connections[builtIn.id] == nil)
             // A window whose chosen server was removed falls back to a paired remote server, never the built-in host.
             #expect(navigation.activeServerId(in: coordinator) == nil)
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("Scans Documents candidate folders, excludes existing workspaces and symlinks, and creates from a picked folder")
+    func scansCandidateFoldersAndCreatesFromPickedFolder() async throws {
+        let fixture = try Fixture()
+        do {
+            // 1. Empty root (only the default Workspace exists): no candidates returned.
+            let initial = try await fixture.apiClient.listDirectories()
+            #expect(initial.isEmpty)
+
+            // Also verify direct storage scan handles a truly empty or missing root cleanly.
+            let missingRoot = fixture.rootDir.appendingPathComponent("MissingDocs", isDirectory: true)
+            let missingStorage = DeviceHostStorage(workspacesRootURL: missingRoot, storesRootURL: fixture.storage.storesRootURL)
+            #expect(missingStorage.listCandidateWorkspaceDirectories(excludingFolderNames: []).isEmpty)
+
+            // 2. Add one candidate folder, plus entries that must be excluded:
+            //    a symlink to an outside directory, a symlink to a sibling directory,
+            //    a regular file, and a hidden directory.
+            let docs = fixture.storage.workspacesRootURL
+            let candidateURL = docs.appendingPathComponent("FieldNotes", isDirectory: true)
+            try FileManager.default.createDirectory(at: candidateURL, withIntermediateDirectories: false)
+            let seedFile = candidateURL.appendingPathComponent("plan.md")
+            try Data("# Plan\n".utf8).write(to: seedFile)
+
+            let outsideDir = fixture.rootDir.appendingPathComponent("OutsideProject", isDirectory: true)
+            try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(
+                at: docs.appendingPathComponent("OutsideLink"),
+                withDestinationURL: outsideDir
+            )
+            try FileManager.default.createSymbolicLink(
+                at: docs.appendingPathComponent("SiblingLink"),
+                withDestinationURL: candidateURL
+            )
+            try Data("not a folder".utf8).write(to: docs.appendingPathComponent("readme.txt"))
+            try FileManager.default.createDirectory(
+                at: docs.appendingPathComponent(".HiddenFolder", isDirectory: true),
+                withIntermediateDirectories: false
+            )
+
+            // Raw JSON wire check: optional server-only/unknown fields are omitted.
+            let scanURL = try #require(URL(
+                string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/host/directories"
+            ))
+            let rawScan = await fixture.server.handleHTTP(DeviceHostHTTPRequest(
+                method: "GET",
+                url: scanURL,
+                headers: [:],
+                body: nil
+            ))
+            #expect(rawScan.statusCode == 200)
+            let json = try JSONDecoder().decode(JSONValue.self, from: rawScan.body)
+            let rawDirs = try #require(json.objectValue?["directories"]?.arrayValue)
+            #expect(rawDirs.count == 1)
+            let rawEntry = try #require(rawDirs.first?.objectValue)
+            #expect(rawEntry["name"] == .string("FieldNotes"))
+            #expect(rawEntry["path"] == .string("~/Documents/FieldNotes"))
+            #expect(rawEntry["isGitRepo"] == .bool(false))
+            #expect(rawEntry["hasAgentsMd"] == .bool(false))
+            #expect(rawEntry["gitRemote"] == nil)
+            #expect(rawEntry["projectType"] == nil)
+            #expect(rawEntry["language"] == nil)
+
+            // APIClient decode matches the single real candidate folder; existing Workspace and symlinks excluded.
+            let scanned = try await fixture.apiClient.listDirectories()
+            #expect(scanned == [
+                HostDirectory(
+                    path: "~/Documents/FieldNotes",
+                    name: "FieldNotes",
+                    isGitRepo: false,
+                    gitRemote: nil,
+                    hasAgentsMd: false,
+                    projectType: nil,
+                    language: nil
+                ),
+            ])
+
+            // 3. GET /host/path/status validates the candidate folder and refuses symlinks, files, and outside paths.
+            let candidateStatus = try await fixture.apiClient.getHostPathStatus(path: "~/Documents/FieldNotes")
+            #expect(candidateStatus.path == "~/Documents/FieldNotes")
+            #expect(candidateStatus.isValidWorkspaceDirectory)
+            #expect(candidateStatus.exists && candidateStatus.isDirectory && !candidateStatus.isFile)
+
+            let symlinkStatus = try await fixture.apiClient.getHostPathStatus(path: "~/Documents/OutsideLink")
+            #expect(!symlinkStatus.isValidWorkspaceDirectory)
+            #expect(symlinkStatus.issue == "inaccessible")
+
+            let fileStatus = try await fixture.apiClient.getHostPathStatus(path: "~/Documents/readme.txt")
+            #expect(!fileStatus.isValidWorkspaceDirectory)
+            #expect(fileStatus.issue == "not_directory")
+            #expect(fileStatus.isFile)
+
+            let outsideStatus = try await fixture.apiClient.getHostPathStatus(path: outsideDir.path)
+            #expect(!outsideStatus.isValidWorkspaceDirectory)
+            #expect(outsideStatus.issue == "inaccessible")
+
+            let traversalStatus = try await fixture.apiClient.getHostPathStatus(path: "~/Documents/../OutsideProject")
+            #expect(!traversalStatus.isValidWorkspaceDirectory)
+            #expect(traversalStatus.issue == "inaccessible")
+
+            // 4. Creating a workspace from the picked folder attaches to that exact folder and excludes it from future scans.
+            let created = try await fixture.apiClient.createWorkspace(CreateWorkspaceRequest(
+                name: "Field Notes",
+                hostMount: "~/Documents/FieldNotes",
+                gitStatusEnabled: false
+            ))
+            #expect(created.name == "Field Notes")
+            #expect(created.hostMount == candidateURL.path)
+            let listing = try await fixture.apiClient.listWorkspaceDirectory(workspaceId: created.id)
+            #expect(listing.entries.map(\.name) == ["plan.md"])
+
+            // Existing workspace is now excluded from GET /host/directories.
+            let afterCreate = try await fixture.apiClient.listDirectories()
+            #expect(afterCreate.isEmpty)
+
+            // Symlink and outside hostMount creates are refused (403); duplicate folder is refused (409).
+            for (badMount, expectedStatus) in [
+                ("~/Documents/OutsideLink", 403),
+                (outsideDir.path, 403),
+                ("~/Documents/FieldNotes", 409),
+            ] {
+                do {
+                    _ = try await fixture.apiClient.createWorkspace(CreateWorkspaceRequest(
+                        name: "Bad",
+                        hostMount: badMount
+                    ))
+                    Issue.record("Expected \(expectedStatus) for hostMount \(badMount)")
+                } catch let error as APIError {
+                    guard case .server(let status, _) = error else {
+                        Issue.record("Expected APIError.server(\(expectedStatus)) for \(badMount), got \(error)")
+                        continue
+                    }
+                    #expect(status == expectedStatus)
+                }
+            }
+
+            // 5. Deleting the workspace leaves the folder on disk, so it becomes a candidate again.
+            try await fixture.apiClient.deleteWorkspace(id: created.id)
+            let afterDelete = try await fixture.apiClient.listDirectories()
+            #expect(afterDelete.map(\.name) == ["FieldNotes"])
+
+            // Removing the last candidate folder leaves an empty scan again.
+            try FileManager.default.removeItem(at: candidateURL)
+            try FileManager.default.removeItem(at: docs.appendingPathComponent("SiblingLink"))
+            #expect(try await fixture.apiClient.listDirectories().isEmpty)
+
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("WorkspaceCreateModel scans, selects, validates, and creates a workspace from a Documents folder on This iPhone")
+    func workspaceCreateModelPicksAndCreatesFromDeviceFolder() async throws {
+        let fixture = try Fixture()
+        do {
+            let docs = fixture.storage.workspacesRootURL
+            let candidateURL = docs.appendingPathComponent("StudioNotes", isDirectory: true)
+            try FileManager.default.createDirectory(at: candidateURL, withIntermediateDirectories: false)
+            try Data("hello".utf8).write(to: candidateURL.appendingPathComponent("notes.md"))
+
+            let builtIn = DeviceHostIdentity.makePairedServer()
+            let store = ServerStore(
+                loadServers: { .init(records: [], unreadableIds: []) },
+                saveServer: { _, _ in },
+                builtInServer: builtIn
+            )
+            store.load()
+            let coordinator = ConnectionCoordinator(serverStore: store, deviceHostTransport: fixture.transport)
+            let model = WorkspaceCreateModel(server: builtIn, coordinator: coordinator)
+            model.start()
+            defer { model.stop() }
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(10)) { !model.isLoadingDirectories })
+            #expect(model.directoriesError == nil)
+            #expect(model.directories.map(\.name) == ["StudioNotes"])
+            #expect(model.directories.map(\.path) == ["~/Documents/StudioNotes"])
+
+            let picked = try #require(model.directories.first)
+            model.selectProject(picked)
+            #expect(model.step == .configure)
+            #expect(model.name == "StudioNotes")
+            #expect(model.hostMount == "~/Documents/StudioNotes")
+            #expect(model.canCreate)
+
+            // Wait through the 250 ms validation debounce so GET /host/path/status completes.
+            #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+                !model.isCheckingHostMount && model.folderCheck == .valid
+            })
+            #expect(model.canCreate)
+
+            let created = try #require(await model.create())
+            #expect(created.name == "StudioNotes")
+            #expect(created.hostMount == candidateURL.path)
+            #expect(try await fixture.apiClient.listDirectories().isEmpty)
+
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()

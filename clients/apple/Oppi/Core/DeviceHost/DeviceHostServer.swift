@@ -46,6 +46,7 @@ struct DeviceHostHTTPResponse: Sendable {
 ///   `/server/provider-quotas` (empty snapshot so connected providers report no usage cleanly),
 ///   `/models` and `/provider-auth/*` (through `DeviceModelCatalog` and `DeviceProviderAuthHandler`)
 /// - `/workspaces`, `/skills` (empty), `/workspaces/:wid/worktrees` (empty)
+/// - `/host/directories`, `/host/path/status` (candidate folders directly inside `Documents/`)
 /// - `/sessions/recent`, `/workspaces/:wid/sessions`, `/workspaces/:wid/session-buckets`,
 ///   `/workspaces/:wid/attention`, `POST /workspaces/:wid/sessions`, `/sessions/:sid`,
 ///   `/sessions/:sid/dialogs`, `/workspaces/:wid/sessions/:sid{,/trace-page,/events,/stop,/command}`
@@ -364,6 +365,12 @@ actor DeviceHostServer {
         case ("GET", ["skills"]):
             return .json(200, data: Data("{\"skills\":[]}".utf8))
 
+        case ("GET", ["host", "directories"]):
+            return handleListHostDirectories()
+
+        case ("GET", ["host", "path", "status"]):
+            return handleGetHostPathStatus(path: query("path"))
+
         case ("GET", ["sessions", "recent"]):
             return await handleListRecentSessions()
 
@@ -589,12 +596,38 @@ actor DeviceHostServer {
         ))
     }
 
+    private func handleListHostDirectories() -> DeviceHostHTTPResponse {
+        struct Response: Encodable { let directories: [HostDirectory] }
+        let existingFolders = Set(workspaces.values.map(\.folderName))
+        let directories = storage.listCandidateWorkspaceDirectories(excludingFolderNames: existingFolders)
+        return .json(200, value: Response(directories: directories))
+    }
+
+    private func handleGetHostPathStatus(path: String?) -> DeviceHostHTTPResponse {
+        struct Response: Encodable { let status: HostPathStatus }
+        let status = storage.hostPathStatus(rawPath: path ?? "")
+        return .json(200, value: Response(status: status))
+    }
+
+    private func isFolderAlreadyWorkspace(_ folderName: String) -> Bool {
+        let targetLower = folderName.lowercased()
+        let targetReal = DeviceHostStorage.realpath(storage.workspaceURL(folderName: folderName).path)
+        return workspaces.values.contains { existing in
+            if existing.folderName.lowercased() == targetLower { return true }
+            if let targetReal, let existingReal = DeviceHostStorage.realpath(existing.folderURL.path) {
+                return existingReal == targetReal
+            }
+            return false
+        }
+    }
+
     private func handleCreateWorkspace(body: Data?) async -> DeviceHostHTTPResponse {
         struct Body: Decodable {
             let name: String
             let description: String?
             let icon: IconChoice?
             let systemPrompt: String?
+            let hostMount: String?
         }
         struct Response: Encodable { let workspace: Workspace }
 
@@ -607,11 +640,26 @@ actor DeviceHostServer {
         }
 
         let id = "local-\(UUID().uuidString.lowercased().prefix(8))"
-        let existingFolders = Set(workspaces.values.map(\.folderName))
-        let folderName = storage.uniqueWorkspaceFolderName(
-            desired: trimmed,
-            existingFolderNames: existingFolders
-        )
+        let trimmedHostMount = decoded.hostMount?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let folderName: String
+        if trimmedHostMount.isEmpty {
+            let existingFolders = Set(workspaces.values.map(\.folderName))
+            folderName = storage.uniqueWorkspaceFolderName(
+                desired: trimmed,
+                existingFolderNames: existingFolders
+            )
+        } else {
+            do {
+                folderName = try storage.resolveExistingWorkspaceFolderName(forHostMount: trimmedHostMount)
+            } catch let error as DeviceHostStorage.PathError {
+                return mapPathError(error)
+            } catch {
+                return .error(400, message: error.localizedDescription)
+            }
+            if isFolderAlreadyWorkspace(folderName) {
+                return .error(409, message: "A workspace already uses this folder")
+            }
+        }
         let folderURL = storage.workspaceURL(folderName: folderName)
         let sessionsDir = storage.workspaceStoreDirectoryURL(workspaceId: id)
         let systemPrompt = decoded.systemPrompt?.isEmpty == false ? decoded.systemPrompt : nil
