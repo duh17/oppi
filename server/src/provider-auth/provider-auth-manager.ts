@@ -1,14 +1,15 @@
+// Node-free: the on-device bundle runs this manager with pi-ai's model runtime and the host's browser.
 import type { AuthEvent, AuthInteraction, AuthPrompt, Provider } from "@earendil-works/pi-ai";
-import { CredentialSynchronizationError, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
-import { destinationForProvider, prettifyProviderName } from "../model-resolution.js";
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
+import { destinationForProvider, prettifyProviderName } from "../provider-destination.js";
 import type { VaultBrokerClient } from "../vault/client.js";
 import { VaultError, VaultUnavailableError } from "../vault/errors.js";
-import { openBrowser as defaultOpenBrowser } from "./browser-launcher.js";
 import { ProviderAuthFlowStore, createDeferred, type Deferred } from "./flow-store.js";
+import { SIGN_IN_AGENT_NAME, signInPresentationForProvider } from "./sign-in-presentation.js";
 import {
   ProviderAuthError,
   type ProviderAuthFlowSnapshot,
@@ -40,9 +41,15 @@ export interface ProviderAuthManagerOptions {
   vault?: ProviderAuthVault;
   onCredentialsChanged?: () => Promise<void> | void;
   getKnownApiKeyProviderIds?: () => string[];
+  /** Opens a `server_browser` flow's sign-in page; without it such a launch reports a failure. */
   openBrowser?: (url: string) => Promise<void> | void;
   /** Stable installation id for login flows that need one (Sign in with ChatGPT). */
   getDeviceId?: () => string;
+  /**
+   * Where OAuth sign-in pages can open. A server opens them on its own desktop or on the phone;
+   * a host running on the phone has no desktop and answers loopback redirects itself.
+   */
+  oauthLaunch?: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   flowTtlMs?: number;
   terminalFlowRetentionMs?: number;
 }
@@ -81,13 +88,23 @@ function flowTypeForProvider(_provider: Provider): ProviderAuthFlowType {
   return "oauth";
 }
 
+/** pi-coding-agent's `CredentialSynchronizationError` for a login, matched by name to stay node-free. */
+function isLoginSynchronizationError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === "CredentialSynchronizationError" &&
+    (error as { operation?: unknown }).operation === "login"
+  );
+}
+
 export class ProviderAuthManager {
   private readonly modelRuntime: ProviderAuthRuntime;
   private readonly vault: ProviderAuthVault | undefined;
   private readonly onCredentialsChanged: () => Promise<void> | void;
   private readonly getKnownApiKeyProviderIds: () => string[];
-  private readonly openBrowser: (url: string) => Promise<void> | void;
+  private readonly openBrowser: ((url: string) => Promise<void> | void) | undefined;
   private readonly getDeviceId: (() => string) | undefined;
+  private readonly oauthLaunch: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   private readonly flowStore: ProviderAuthFlowStore;
   /** Tracks in-flight vault logins per provider so supersede waits for clean broker teardown. */
   private readonly activeVaultLogins = new Map<string, Promise<void>>();
@@ -97,8 +114,9 @@ export class ProviderAuthManager {
     this.vault = options.vault;
     this.onCredentialsChanged = options.onCredentialsChanged ?? (() => {});
     this.getKnownApiKeyProviderIds = options.getKnownApiKeyProviderIds ?? (() => []);
-    this.openBrowser = options.openBrowser ?? defaultOpenBrowser;
+    this.openBrowser = options.openBrowser;
     this.getDeviceId = options.getDeviceId;
+    this.oauthLaunch = options.oauthLaunch ?? { serverBrowser: true, phoneLoopbackCallback: false };
     this.flowStore = new ProviderAuthFlowStore({
       ttlMs: options.flowTtlMs,
       terminalRetentionMs: options.terminalFlowRetentionMs,
@@ -111,6 +129,7 @@ export class ProviderAuthManager {
     const providers = new Map<string, ProviderAuthProviderInfo>();
     for (const provider of this.modelRuntime.getProviders()) {
       const name = provider.name || prettifyProviderName(provider.id);
+      const presentation = signInPresentationForProvider(provider.id);
       providers.set(provider.id, {
         id: provider.id,
         name,
@@ -118,10 +137,12 @@ export class ProviderAuthManager {
         oauth: provider.auth.oauth
           ? {
               flowType: flowTypeForProvider(provider),
-              supportsServerBrowserLaunch: true,
+              supportsServerBrowserLaunch: this.oauthLaunch.serverBrowser,
               supportsPhoneBrowserLaunch: true,
               supportsManualCodeInput: true,
               mayPromptForInput: true,
+              ...(this.oauthLaunch.phoneLoopbackCallback ? { phoneLoopbackCallback: true } : {}),
+              ...(presentation ? { presentation } : {}),
             }
           : undefined,
         destination: destinationForProvider(provider.id, {
@@ -190,6 +211,12 @@ export class ProviderAuthManager {
     const provider = this.modelRuntime.getProvider(normalizedProviderId);
     if (!provider?.auth.oauth) {
       throw new ProviderAuthError(404, `Unknown OAuth provider: ${normalizedProviderId}`);
+    }
+    if (launchMode === "server_browser" && !this.oauthLaunch.serverBrowser) {
+      throw new ProviderAuthError(
+        400,
+        "This host has no browser of its own; open the sign-in page on the phone",
+      );
     }
 
     const active = this.flowStore.findActiveByProvider(normalizedProviderId);
@@ -384,6 +411,7 @@ export class ProviderAuthManager {
             method: "oauth",
             interaction,
             ...(deviceId ? { deviceId } : {}),
+            agentName: SIGN_IN_AGENT_NAME,
             // Leave a small margin past flowStore's expiryTimer so local expiry settles as "expired"
             // and cancels the broker cleanly while the broker still enforces a hard upper bound.
             timeoutMs: Math.max(1, existing.snapshot.expiresAt - Date.now() + 2_000),
@@ -405,13 +433,14 @@ export class ProviderAuthManager {
 
       await this.modelRuntime.login(providerId, "oauth", interaction, {
         getDeviceId: this.getDeviceId,
+        agentName: SIGN_IN_AGENT_NAME,
       });
       this.completeCommittedLogin(flowId);
       await this.refreshAfterCredentialChange();
     } catch (error) {
       // The credential is saved; only Pi's local snapshot sync failed. The
       // login succeeded, so report it as completed and refresh from storage.
-      if (error instanceof CredentialSynchronizationError && error.operation === "login") {
+      if (isLoginSynchronizationError(error)) {
         log.warn("provider_auth.login.sync_failed", {
           flowId,
           providerId,
@@ -479,6 +508,7 @@ export class ProviderAuthManager {
               record.browserLaunch = "none";
               return;
             }
+            if (!this.openBrowser) throw new Error("No browser launcher on this host");
             await this.openBrowser(event.url);
             record.browserLaunch = "opened";
           })

@@ -46,6 +46,9 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private var collapsedProviders: Set<String> = []
     private var providerQuotas: ProviderQuotasInfo?
     private var providerDisplayNames: [String: String] = [:]
+    /// What a provider's sign-in program shows with its models while the plan pays: its line ("Using ChatGPT plan")
+    /// and its usage page.
+    private var providerPlans: [String: ModelPickerHeaderView.Plan] = [:]
     private var quotaReferenceDate = Date()
     private var modelLoadError: String?
     private var isSavingDefault = false {
@@ -350,6 +353,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             header.configure(
                 provider: provider,
                 displayName: providerDisplayNames[provider],
+                plan: providerPlans[provider],
                 destination: group.destination,
                 hostLabel: hostLabel,
                 badges: badges,
@@ -448,14 +452,20 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         // Missing auth status must not block model selection; fall back to providerDisplayLabel.
         guard let statuses = try? await api.listProviderAuthStatus() else { return }
         var next: [String: String] = [:]
+        var plans: [String: ModelPickerHeaderView.Plan] = [:]
         for status in statuses {
             let trimmed = status.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 next[status.id] = trimmed
             }
+            if status.credentialType == .oauth, let presentation = status.oauth?.presentation,
+               let label = presentation.planLabel {
+                plans[status.id] = .init(label: label, manageUsageURL: presentation.manageUsageURL)
+            }
         }
-        guard next != providerDisplayNames else { return }
+        guard next != providerDisplayNames || plans != providerPlans else { return }
         providerDisplayNames = next
+        providerPlans = plans
         refreshHeaders()
     }
 }

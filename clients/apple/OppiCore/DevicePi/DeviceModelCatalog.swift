@@ -3,9 +3,8 @@ import PiDeviceKit
 
 /// Transport-agnostic HTTP response produced by on-device host route handlers.
 ///
-/// The in-process device host can mount `DeviceProviderAuthHandler` and
-/// `DeviceModelCatalog` directly by forwarding `(method, path, body)` and
-/// writing `statusCode`, `contentType`, and `body` onto its response channel.
+/// The in-process device host mounts `DeviceModelCatalog` and `DeviceModelEndpointsHandler` directly by
+/// forwarding `(method, path, body)` and writing `statusCode`, `contentType`, and `body` onto its response channel.
 struct DeviceHostRouteResponse: Sendable, Equatable {
     let statusCode: Int
     let contentType: String
@@ -37,12 +36,13 @@ enum DeviceHostRoutePath {
     }
 }
 
-/// Static capabilities of a model provider offered by the on-device Pi runtime.
+/// A model provider the on-device Pi runtime offers, as `GET /models` needs it.
+///
+/// The built-ins mirror the JS provider host's `/provider-auth/status` rows (ids and destinations), which
+/// `DeviceProviderHostTests` pins: the server's model catalog this would reuse is built on pi-coding-agent's
+/// model registry, which does not run in JavaScriptCore.
 struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
     let id: String
-    let name: String
-    let supportsApiKey: Bool
-    let oauth: ProviderAuthOAuthCapabilities?
     let destination: ModelDestination?
     /// Fixed provider-local default model id used when no user default is saved
     /// (for example, `"claude-sonnet-5-5"` for Anthropic or `"anthropic/claude-sonnet-5.5"`
@@ -54,38 +54,33 @@ struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
 
     init(
         id: String,
-        name: String,
-        supportsApiKey: Bool,
-        oauth: ProviderAuthOAuthCapabilities?,
         destination: ModelDestination? = nil,
         defaultModelId: String? = nil,
         requiresCredential: Bool = true
     ) {
         self.id = id
-        self.name = name
-        self.supportsApiKey = supportsApiKey
-        self.oauth = oauth
         self.destination = destination
         self.defaultModelId = defaultModelId
         self.requiresCredential = requiresCredential
     }
 
-    /// Anthropic API-key provider for This iPhone.
+    /// Anthropic (API key) on This iPhone.
     static let anthropicDefault = Self(
         id: "anthropic",
-        name: "Anthropic",
-        supportsApiKey: true,
-        oauth: nil,
         destination: ModelDestination(kind: .cloud, name: "Anthropic"),
         defaultModelId: PiDeviceCatalog.defaultAnthropicModelId
     )
 
-    /// OpenRouter API-key provider for This iPhone.
+    /// OpenAI (Sign in with ChatGPT or API key) on This iPhone.
+    static let openAIDefault = Self(
+        id: "openai",
+        destination: ModelDestination(kind: .cloud, name: "OpenAI"),
+        defaultModelId: PiDeviceCatalog.defaultOpenAIModelId
+    )
+
+    /// OpenRouter (API key) on This iPhone.
     static let openRouterDefault = Self(
         id: "openrouter",
-        name: "OpenRouter",
-        supportsApiKey: true,
-        oauth: nil,
         destination: ModelDestination(
             kind: .cloud,
             name: "OpenRouter",

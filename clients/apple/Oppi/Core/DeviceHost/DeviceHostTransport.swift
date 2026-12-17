@@ -483,6 +483,7 @@ final class DeviceHostTransport {
             displayName: name,
             storage: storage,
             runtime: runtime,
+            credentials: .app,
             endpointStore: endpointStore,
             proxyRouteProvider: proxyProvider
         )

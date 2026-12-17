@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import JavaScriptCore
 import Network
@@ -31,10 +32,9 @@ public final class PiRuntime: @unchecked Sendable {
         public var workspace: URL
         /// The SQLite store file; it sits outside the workspace.
         public var store: URL
-        /// Returns the pi-ai Credential JSON for a provider id, or nil when none is stored. Read per request.
-        /// The runtime cannot refresh or write credentials: the host refreshes OAuth itself and must return an
-        /// access token valid for at least 5 more minutes, or pi-ai's own refresh attempt fails the turn.
-        public var credentialProvider: @Sendable (String) async throws -> String?
+        /// The provider credentials, shared by every runtime of the app: pi-ai reads them per request, and signs
+        /// in, signs out and refreshes OAuth through them, one write per provider at a time.
+        public var credentials: PiCredentialStore
         /// Optional per-host proxy route provider (e.g. Oppi's embedded Tailscale SOCKS5 proxy).
         /// Return `nil` or empty configurations to route directly through the system network stack.
         public var proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)?
@@ -47,14 +47,14 @@ public final class PiRuntime: @unchecked Sendable {
         public init(
             workspace: URL,
             store: URL,
-            credentialProvider: @escaping @Sendable (String) async throws -> String? = { _ in nil },
+            credentials: PiCredentialStore = PiCredentialStore(backing: PiMemoryCredentialBacking()),
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces,
             codemode: CodemodeLimits? = nil
         ) {
             self.workspace = workspace
             self.store = store
-            self.credentialProvider = credentialProvider
+            self.credentials = credentials
             self.proxyRouteProvider = proxyRouteProvider
             self.networkInterfacesProvider = networkInterfacesProvider
             self.codemode = codemode
@@ -108,6 +108,14 @@ public final class PiRuntime: @unchecked Sendable {
     private var nextCall = 1
     private var codemodeWorkers: [Int: CodemodeWorker] = [:]
     private var nextCodemodeWorker = 1
+    /// Host-side waits on JS functions' promises (a credential update), failed when the context goes.
+    private var jsAwaits: [Int: CheckedContinuation<String?, Error>] = [:]
+    private var credentialModifies: [Int: Task<Void, Never>] = [:]
+    private var nextCredentialModify = 1
+    private var httpServers: [Int: PiLoopbackHTTPServer] = [:]
+    private var nextHTTPServer = 1
+    private var httpRequests: [Int: NWConnection] = [:]
+    private var nextHTTPRequest = 1
 
     deinit {
         session?.invalidateAndCancel()
@@ -258,6 +266,15 @@ public final class PiRuntime: @unchecked Sendable {
                 let calls = self.calls
                 self.calls.removeAll()
                 for continuation in calls.values { continuation.resume(throwing: Failure.tornDown) }
+                let jsAwaits = self.jsAwaits
+                self.jsAwaits.removeAll()
+                for continuation in jsAwaits.values { continuation.resume(throwing: Failure.tornDown) }
+                for modify in self.credentialModifies.values { modify.cancel() }
+                self.credentialModifies.removeAll()
+                for server in self.httpServers.values { server.close() }
+                self.httpServers.removeAll()
+                for connection in self.httpRequests.values { connection.cancel() }
+                self.httpRequests.removeAll()
                 self.context = nil
                 continuation.resume()
             }
@@ -307,6 +324,7 @@ public final class PiRuntime: @unchecked Sendable {
         installSQLite(native, context: context)
         installFiles(native, context: context)
         installCodemode(native, context: context)
+        installLoopbackHTTP(native, context: context)
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
 
         context.evaluateScript(source, withSourceURL: sourceURL)
@@ -358,31 +376,7 @@ public final class PiRuntime: @unchecked Sendable {
             onEvent?(name, json)
         } as @convention(block) (String, String) -> Void)
 
-        let credentialProvider = configuration.credentialProvider
-        define(native, "credentialRead", { [weak self] (providerId: String, callback: JSValue) in
-            guard let self else { return }
-            let callback = Unchecked(value: callback)
-            Task {
-                do {
-                    let json = try await credentialProvider(providerId)
-                    self.queue.async {
-                        guard self.context != nil else { return }
-                        if let json {
-                            callback.value.call(withArguments: [NSNull(), json])
-                        } else {
-                            callback.value.call(withArguments: [NSNull(), NSNull()])
-                        }
-                        self.reportUncaught()
-                    }
-                } catch {
-                    self.queue.async {
-                        guard self.context != nil else { return }
-                        callback.value.call(withArguments: ["credential provider failed", NSNull()])
-                        self.reportUncaught()
-                    }
-                }
-            }
-        } as @convention(block) (String, JSValue) -> Void)
+        installCredentials(native)
 
         let origin = ContinuousClock.now
         define(native, "now", {
@@ -410,16 +404,207 @@ public final class PiRuntime: @unchecked Sendable {
             self?.timers.removeValue(forKey: id)
         } as @convention(block) (Int) -> Void)
 
+        define(native, "sha256", { (bytes: JSValue) -> JSValue? in
+            guard let context = JSContext.current() else { return nil }
+            var digest = Data()
+            do {
+                try Self.withBytes(of: bytes) { digest = Data(SHA256.hash(data: $0)) }
+            } catch {
+                return nil
+            }
+            return digest.withUnsafeBytes { Self.makeBytes($0, in: context) }
+        } as @convention(block) (JSValue) -> JSValue?)
+
         define(native, "randomBytes", { [weak self] (target: JSValue) in
             guard let self else { return }
             _ = throwing {
-                try self.withBytes(of: target) { bytes in
+                try Self.withBytes(of: target) { bytes in
                     guard let base = bytes.baseAddress, bytes.count > 0 else { return }
                     _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, UnsafeMutableRawPointer(mutating: base))
                 }
                 return nil
             }
         } as @convention(block) (JSValue) -> Void)
+    }
+
+    // MARK: Credentials
+
+    private func installCredentials(_ native: JSValue) {
+        let credentials = configuration.credentials
+        define(native, "credentialRead", { [weak self] (providerId: String, callback: JSValue) in
+            let callback = Unchecked(value: callback)
+            Task {
+                let result: (String?, String?)
+                do {
+                    let json = try await credentials.read(providerId: providerId)
+                    result = (nil, json.map { String(decoding: $0, as: UTF8.self) })
+                } catch {
+                    result = ("credential store failed", nil)
+                }
+                self?.answer(callback, result.0, result.1)
+            }
+        } as @convention(block) (String, JSValue) -> Void)
+
+        define(native, "credentialList", { [weak self] (callback: JSValue) in
+            let callback = Unchecked(value: callback)
+            Task {
+                let result: (String?, String?)
+                do {
+                    let data = try JSONEncoder().encode(try await credentials.list())
+                    result = (nil, String(decoding: data, as: UTF8.self))
+                } catch {
+                    result = ("credential store failed", nil)
+                }
+                self?.answer(callback, result.0, result.1)
+            }
+        } as @convention(block) (JSValue) -> Void)
+
+        define(native, "credentialModify", { [weak self] (providerId: String, update: JSValue, callback: JSValue) -> Int in
+            guard let self else { return 0 }
+            let update = Unchecked(value: update)
+            let callback = Unchecked(value: callback)
+            let id = nextCredentialModify
+            nextCredentialModify += 1
+            credentialModifies[id] = Task {
+                defer { self.queue.async { self.credentialModifies.removeValue(forKey: id) } }
+                let result: (String?, String?)
+                do {
+                    let stored = try await credentials.modify(providerId: providerId) { [weak self] current in
+                        guard let self else { throw Failure.tornDown }
+                        let argument = current.map { String(decoding: $0, as: UTF8.self) }
+                        switch try await self.awaitJS(update, argument) {
+                        case nil: return .keep
+                        case ""?: return .delete
+                        case let json?: return .set(Data(json.utf8))
+                        }
+                    }
+                    result = (nil, stored.map { String(decoding: $0, as: UTF8.self) })
+                } catch {
+                    result = ("credential update failed: \(error)", nil)
+                }
+                self.answer(callback, result.0, result.1)
+            }
+            return id
+        } as @convention(block) (String, JSValue, JSValue) -> Int)
+
+        // Cancelling stops only the wait for the lock (`PiCredentialStore.modify`); an update already running finishes.
+        define(native, "credentialModifyCancel", { [weak self] (id: Int) in
+            self?.credentialModifies[id]?.cancel()
+        } as @convention(block) (Int) -> Void)
+
+        define(native, "credentialDelete", { [weak self] (providerId: String, callback: JSValue) in
+            let callback = Unchecked(value: callback)
+            Task {
+                var failure: String?
+                do {
+                    try await credentials.delete(providerId: providerId)
+                } catch {
+                    failure = "credential store failed"
+                }
+                self?.answer(callback, failure, nil)
+            }
+        } as @convention(block) (String, JSValue) -> Void)
+    }
+
+    /// Calls a node-style `(error, value)` callback on the JS queue.
+    private func answer(_ callback: Unchecked<JSValue>, _ error: String?, _ value: String?) {
+        queue.async {
+            guard self.context != nil else { return }
+            callback.value.call(withArguments: [error as Any? ?? NSNull(), value as Any? ?? NSNull()])
+            self.reportUncaught()
+        }
+    }
+
+    /// Calls a JS function with one string-or-null argument and waits for the promise it returns: its string, or
+    /// nil for null or undefined; a rejection throws.
+    private func awaitJS(_ function: Unchecked<JSValue>, _ argument: String?) async throws -> String? {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard let context else { return continuation.resume(throwing: Failure.tornDown) }
+                let id = nextCall
+                nextCall += 1
+                jsAwaits[id] = continuation
+                let settle: @convention(block) (JSValue, Bool) -> Void = { [weak self] value, ok in
+                    guard let self, let continuation = self.jsAwaits.removeValue(forKey: id) else { return }
+                    if !ok {
+                        continuation.resume(throwing: Failure.script(Self.describe(value)))
+                    } else if value.isNull || value.isUndefined {
+                        continuation.resume(returning: nil)
+                    } else {
+                        continuation.resume(returning: value.toString() ?? "")
+                    }
+                }
+                let result = function.value.call(withArguments: [argument as Any? ?? NSNull()])
+                if let exception = context.exception {
+                    context.exception = nil
+                    jsAwaits.removeValue(forKey: id)
+                    return continuation.resume(throwing: Failure.script(Self.describe(exception)))
+                }
+                let resolver = context.evaluateScript("(value, settle) => Promise.resolve(value).then((v) => settle(v, true), (e) => settle(e, false))")
+                _ = resolver?.call(withArguments: [result as Any, JSValue(object: settle, in: context) as Any])
+            }
+        }
+    }
+
+    // MARK: Loopback HTTP
+
+    private func installLoopbackHTTP(_ native: JSValue, context: JSContext) {
+        define(native, "httpListen", { [weak self] (port: Int, host: String, onRequest: JSValue, callback: JSValue) in
+            guard let self else { return }
+            let serverId = nextHTTPServer
+            nextHTTPServer += 1
+            let callback = Unchecked(value: callback)
+            let onRequest = Unchecked(value: onRequest)
+            let fail: @Sendable (PiLoopbackHTTPServer.Failure) -> Void = { failure in
+                guard let context = self.context else { return }
+                let error = JSValue(newObjectIn: context)
+                error?.setValue(failure.message, forProperty: "message")
+                error?.setValue(failure.code, forProperty: "code")
+                callback.value.call(withArguments: [error as Any, 0])
+                self.reportUncaught()
+            }
+            do {
+                httpServers[serverId] = try PiLoopbackHTTPServer(
+                    port: port,
+                    host: host,
+                    queue: queue,
+                    onRequest: { [weak self] connection, method, target in
+                        guard let self, self.context != nil else { return connection.cancel() }
+                        let requestId = self.nextHTTPRequest
+                        self.nextHTTPRequest += 1
+                        self.httpRequests[requestId] = connection
+                        onRequest.value.call(withArguments: [requestId, method, target])
+                        self.reportUncaught()
+                    },
+                    onReady: { [weak self] failure in
+                        guard let self else { return }
+                        self.queue.async {
+                            guard self.context != nil else { return }
+                            if let failure {
+                                self.httpServers.removeValue(forKey: serverId)?.close()
+                                fail(failure)
+                            } else {
+                                callback.value.call(withArguments: [NSNull(), serverId])
+                                self.reportUncaught()
+                            }
+                        }
+                    }
+                )
+            } catch let failure as PiLoopbackHTTPServer.Failure {
+                queue.async { fail(failure) }
+            } catch {
+                queue.async { fail(.init(code: "ELISTEN", message: "\(error)")) }
+            }
+        } as @convention(block) (Int, String, JSValue, JSValue) -> Void)
+
+        define(native, "httpRespond", { [weak self] (requestId: Int, status: Int, headers: JSValue, body: String) in
+            guard let self, let connection = httpRequests.removeValue(forKey: requestId) else { return }
+            PiLoopbackHTTPServer.respond(connection, status: status, headers: headers.toArray() as? [String] ?? [], body: body)
+        } as @convention(block) (Int, Int, JSValue, String) -> Void)
+
+        define(native, "httpClose", { [weak self] (serverId: Int) in
+            self?.httpServers.removeValue(forKey: serverId)?.close()
+        } as @convention(block) (Int) -> Void)
     }
 
     private func reportUncaught() {
@@ -507,7 +692,7 @@ public final class PiRuntime: @unchecked Sendable {
                 if body.isString {
                     request.httpBody = Data((body.toString() ?? "").utf8)
                 } else if !body.isNull, !body.isUndefined {
-                    try withBytes(of: body) { request.httpBody = Data($0) }
+                    try Self.withBytes(of: body) { request.httpBody = Data($0) }
                 }
                 let task = resolved.session.dataTask(with: request)
                 let fetchId = self.nextFetchId
@@ -691,7 +876,7 @@ public final class PiRuntime: @unchecked Sendable {
                     try database.bind(statement, index: index, .text(value.toString() ?? ""))
                 } else {
                     var bound = false
-                    try withBytes(of: value) { bytes in
+                    try Self.withBytes(of: value) { bytes in
                         try database.bind(statement, index: index, .bytes(bytes))
                         bound = true
                     }
@@ -770,7 +955,7 @@ public final class PiRuntime: @unchecked Sendable {
                     try text.withUTF8 { try files.write(path, cwd: cwd, bytes: UnsafeRawBufferPointer($0), append: append) }
                 } else {
                     var written = false
-                    try withBytes(of: content) { bytes in
+                    try Self.withBytes(of: content) { bytes in
                         try files.write(path, cwd: cwd, bytes: bytes, append: append)
                         written = true
                     }
@@ -944,7 +1129,7 @@ public final class PiRuntime: @unchecked Sendable {
 
     /// Calls `body` with the bytes of a typed array or ArrayBuffer; does nothing for other values. The pointer is
     /// valid only inside `body`, which must make no JavaScriptCore calls.
-    private func withBytes(of value: JSValue, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
+    private static func withBytes(of value: JSValue, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
         guard let context = value.context else { return }
         let ref = context.jsGlobalContextRef
         let type = JSValueGetTypedArrayType(ref, value.jsValueRef, nil)

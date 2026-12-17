@@ -10,7 +10,7 @@ import * as c from "./ansi.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { renderTerminal as renderQR } from "./qr.js";
-import { isLoopbackHostname } from "./request-trust.js";
+import { isLoopbackHostname } from "./loopback-host.js";
 import { listenerHostLabel } from "./network-listeners.js";
 import { existsSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";

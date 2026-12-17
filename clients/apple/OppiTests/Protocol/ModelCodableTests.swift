@@ -238,6 +238,15 @@ struct ModelInfoCodableTests {
         #expect(fixture.probeResponse.modelIds == ["qwen4-35b-a3b", "llama-4-8b"])
         #expect(fixture.probeResponse.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
 
+        let chatGPT = try #require(fixture.providers.first { $0.id == "openai" }?.oauth)
+        #expect(chatGPT.supportsServerBrowserLaunch == false)
+        #expect(chatGPT.phoneLoopbackCallback == true)
+        #expect(chatGPT.presentation?.actionTitle == "Continue with ChatGPT")
+        #expect(chatGPT.presentation?.planLabel == "Using ChatGPT plan")
+        #expect(chatGPT.presentation?.manageUsageURL == URL(string: "https://chatgpt.com/settings/usage"))
+        #expect(chatGPT.presentation?.notice?.title == "You're using your ChatGPT plan")
+        #expect(chatGPT.presentation?.usageLimitErrorCodes?.contains("subscription_sharing_usage_limit_exceeded") == true)
+
         let modelKinds = Set(fixture.models.compactMap { $0.destination?.kind })
         let providerKinds = Set(fixture.providers.compactMap { $0.destination?.kind })
         #expect(modelKinds == [.host, .network, .cloud])

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, verify } from "node:crypto";
 import type { Credential } from "@earendil-works/pi-ai";
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
 import {
   decodeP256PublicKeyX963Base64,
   parseP256PublicKeyX963,

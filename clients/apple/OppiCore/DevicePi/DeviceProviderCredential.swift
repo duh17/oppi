@@ -1,4 +1,5 @@
 import Foundation
+import PiDeviceKit
 import Security
 
 /// Credential kind stored for an on-device model provider.
@@ -36,8 +37,9 @@ enum DeviceProviderCredentialKind: String, Codable, Sendable, Equatable {
 /// Model-provider credential stored in the device Keychain for on-device Pi.
 ///
 /// Encodes directly in pi-ai's `Credential` JSON shape (`{"type":"api_key","key":...}`
-/// and `{"type":"oauth","access":...,"refresh":...,"expires":...}`), so OAuth
-/// credentials fit into the same Keychain slot later without a storage migration.
+/// and `{"type":"oauth","access":...,"refresh":...,"expires":...}`). An OAuth credential keeps
+/// every other field its sign-in stored (an issued client id, scopes, an account id) as given,
+/// because pi-ai's refresh needs them back.
 ///
 /// String descriptions always redact secrets so accidental logging, printing, or
 /// assertion messages can never expose credential material.
@@ -47,6 +49,15 @@ enum DeviceProviderCredential: Sendable, Equatable {
         let refresh: String
         /// Expiry timestamp in epoch milliseconds, matching pi-ai's `Credential.expires`.
         let expires: Int64
+        /// The sign-in's other fields, opaque here and written back unchanged.
+        let extra: [String: JSONValue]
+
+        init(access: String, refresh: String, expires: Int64, extra: [String: JSONValue] = [:]) {
+            self.access = access
+            self.refresh = refresh
+            self.expires = expires
+            self.extra = extra
+        }
 
         var description: String {
             "OAuth(access: <redacted>, refresh: <redacted>, expires: \(expires))"
@@ -143,6 +154,16 @@ extension DeviceProviderCredential: Codable {
         case expires
     }
 
+    /// Any JSON object key, for the OAuth fields this type does not name.
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    private static let namedKeys: Set<String> = ["type", "key", "access", "refresh", "expires"]
+
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let type = try container.decode(DeviceProviderCredentialKind.self, forKey: .type)
@@ -153,8 +174,15 @@ extension DeviceProviderCredential: Codable {
         case .oauth:
             let access = try container.decode(String.self, forKey: .access)
             let refresh = try container.decode(String.self, forKey: .refresh)
-            let expires = try container.decode(Int64.self, forKey: .expires)
-            self = .oauth(OAuth(access: access, refresh: refresh, expires: expires))
+            // Milliseconds; a token endpoint's fractional `expires_in` can leave a fraction, which must not fail the
+            // save of a token OpenAI has already rotated.
+            let expires = Int64(try container.decode(Double.self, forKey: .expires).rounded())
+            let all = try decoder.container(keyedBy: AnyKey.self)
+            var extra: [String: JSONValue] = [:]
+            for key in all.allKeys where !Self.namedKeys.contains(key.stringValue) {
+                extra[key.stringValue] = try all.decode(JSONValue.self, forKey: key)
+            }
+            self = .oauth(OAuth(access: access, refresh: refresh, expires: expires, extra: extra))
         case .unknown:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -175,6 +203,10 @@ extension DeviceProviderCredential: Codable {
             try container.encode(oauth.access, forKey: .access)
             try container.encode(oauth.refresh, forKey: .refresh)
             try container.encode(oauth.expires, forKey: .expires)
+            var all = encoder.container(keyedBy: AnyKey.self)
+            for (key, value) in oauth.extra where !Self.namedKeys.contains(key) {
+                try all.encode(value, forKey: AnyKey(stringValue: key))
+            }
         }
     }
 }
@@ -187,18 +219,9 @@ struct DeviceProviderCredentialMetadata: Sendable, Equatable {
     let expiresAt: Int64?
 }
 
-/// Per-request credential lookup crossing into the on-device JS runtime.
-///
-/// The device runtime receives credentials only per request through this boundary —
-/// never preloaded into a global or cached across providers.
-protocol DeviceCredentialProvider: Sendable {
-    typealias Credential = DeviceProviderCredential
-
-    func credential(for providerId: String) async throws -> Credential?
-}
-
-/// Management surface for on-device provider credentials.
-protocol DeviceProviderCredentialStoring: DeviceCredentialProvider {
+/// Management surface for on-device provider credentials. Every store is also the backing of the
+/// runtimes' `PiCredentialStore`, which hands pi-ai each credential as its JSON.
+protocol DeviceProviderCredentialStoring: PiCredentialBacking {
     func save(_ credential: DeviceProviderCredential, for providerId: String) throws
     func read(for providerId: String) throws -> DeviceProviderCredential?
     func delete(for providerId: String) throws
@@ -206,9 +229,31 @@ protocol DeviceProviderCredentialStoring: DeviceCredentialProvider {
 }
 
 extension DeviceProviderCredentialStoring {
-    func credential(for providerId: String) async throws -> DeviceProviderCredential? {
-        try read(for: providerId)
+    func readCredential(providerId: String) throws -> Data? {
+        try read(for: providerId).map { try JSONEncoder().encode($0) }
     }
+
+    func writeCredential(_ json: Data, providerId: String) throws {
+        guard let credential = try? JSONDecoder().decode(DeviceProviderCredential.self, from: json) else {
+            throw DeviceCredentialStoreError.corruptCredential(providerId: providerId)
+        }
+        try save(credential, for: providerId)
+    }
+
+    func deleteCredential(providerId: String) throws {
+        try delete(for: providerId)
+    }
+
+    func listCredentials() throws -> [PiCredentialInfo] {
+        try list().compactMap { metadata in
+            metadata.kind.providerAuthType.map { PiCredentialInfo(providerId: metadata.providerId, type: $0.rawValue) }
+        }
+    }
+}
+
+extension PiCredentialStore {
+    /// The app's credentials: the Keychain, behind one lock per provider for every runtime.
+    static let app = PiCredentialStore(backing: KeychainDeviceProviderCredentialStore.app)
 }
 
 /// Keychain and validation errors for on-device provider credentials.

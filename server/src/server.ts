@@ -170,6 +170,7 @@ import { HostFacilityReader } from "./host-facilities.js";
 import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtime-transcription.js";
 import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
+import { openBrowser } from "./provider-auth/browser-launcher.js";
 import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
 import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/runtime.js";
 import { credentialVaultServerEnabled } from "./vault/feature.js";
@@ -1064,6 +1065,7 @@ export class Server {
     this.providerAuth = new ProviderAuthManager({
       modelRuntime: this.modelRuntime,
       ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
+      openBrowser,
       // Same global-settings id the Pi CLI uses, so both share one ChatGPT agent host.
       getDeviceId: () => SettingsManager.create(process.cwd(), agentDir).getOrCreateDeviceId(),
       getKnownApiKeyProviderIds: () => {

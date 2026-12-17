@@ -80,7 +80,8 @@ enum AgentEvent: Sendable {
     case commandResult(sessionId: String, command: String, requestId: String?, success: Bool, data: JSONValue?, error: String?)
 
     case sessionEnded(sessionId: String, reason: String)
-    case error(sessionId: String, message: String)
+    /// `code`: the host's code for the error, when it sent one.
+    case error(sessionId: String, message: String, code: String? = nil)
 
     // periphery:ignore - used by OppiTests via @testable import
     var typeLabel: String {

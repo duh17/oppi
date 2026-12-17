@@ -14,11 +14,8 @@ import type { Storage } from "./storage.js";
 import type { Session } from "./types.js";
 import type { ModelInfo } from "./types/protocol.js";
 import { createLogger } from "./logger.js";
-import {
-  destinationForProvider,
-  modelCandidatesFromRegistry,
-  type ModelResolutionCandidate,
-} from "./model-resolution.js";
+import { modelCandidatesFromRegistry, type ModelResolutionCandidate } from "./model-resolution.js";
+import { destinationForProvider } from "./provider-destination.js";
 
 // ─── Types ───
 

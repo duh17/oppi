@@ -572,7 +572,7 @@ extension ChatTimelineController {
                 itemID: itemID,
                 rowLabel: "error"
             ) { item in
-                self.errorRowConfiguration(item: item)
+                self.errorRowConfiguration(itemID: itemID, item: item)
             }
         case .missingItem:
             applyNativeFrictionRow(

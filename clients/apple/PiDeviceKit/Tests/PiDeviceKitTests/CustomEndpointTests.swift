@@ -358,7 +358,7 @@ struct CustomEndpointTests {
         ])
         defer { stub.stop() }
 
-        // Keyless custom endpoint (credentialProvider returns nil) with oMLX-style compat.
+        // Keyless custom endpoint (no stored credential) with oMLX-style compat.
         let runtime = try await PiRuntime(configuration: sandbox.configuration)
         _ = try await runtime.call("open", try jsonString([
             "model": ["provider": "mac-studio-omlx", "modelId": modelId],
@@ -425,7 +425,7 @@ struct CustomEndpointTests {
 
         let requestedProviders = LockedBox<[String]>([])
         var config = sandbox.configuration
-        config.credentialProvider = { providerId in
+        config.readCredentials { providerId in
             requestedProviders.withValue { $0.append(providerId) }
             guard providerId == "corp-anthropic" else { return nil }
             let data = try JSONSerialization.data(withJSONObject: ["type": "api_key", "key": "sk-custom-ant-key"])

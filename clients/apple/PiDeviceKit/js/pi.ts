@@ -10,11 +10,13 @@ import {
 	createModels,
 	createProvider,
 	type Message,
+	ModelsError,
 	type MutableModels,
 	type Provider,
 } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { compile } from "@earendil-works/pi-schema";
 import {
@@ -43,9 +45,11 @@ import {
 } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
-// Not a package export: pi-ai loads OAuth flows through a variable import a bundle cannot follow, and this is the
-// hook its own Bun binary uses to supply them statically.
+// Not package exports: pi-ai loads OAuth flows through a variable import a bundle cannot follow, and this is the
+// hook its own Bun binary uses to supply them statically. The ChatGPT flow's `node:http` and `node:crypto` are the
+// host's (node-http.ts, node-crypto.ts; build-bundle.ts maps them).
 import { registerBundledOAuthFlowLoaders } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/load.js";
+import { openaiChatGPTOAuth } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-chatgpt.js";
 // The server's own nested-call and tool-fact projections, so codemode and other built-in tools reach the timeline in the same shape.
 import {
 	BUILTIN_INPUT_PRESENTATIONS,
@@ -61,26 +65,13 @@ import { createFindTool, createGrepTool, createLsTool } from "./tools.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-// Subscription tokens are used as they are and never refreshed here: a refresh rotates the refresh token, which
-// would sign out every other holder of the same credential. The host checks expiry before it hands one over.
-const deviceAnthropicOAuth = {
-	name: "Anthropic (Claude Pro/Max)",
-	isSubscription: true,
-	login: async () => {
-		throw new Error("OAuth login is not available in PiDeviceKit yet");
-	},
-	refresh: async () => {
-		throw new Error("OAuth refresh is disabled in PiDeviceKit");
-	},
-	toAuth: async (credential: { access: string }) => ({ apiKey: credential.access }),
-};
 const unavailableFlow = () => {
 	throw new Error("this OAuth flow is not bundled in PiDeviceKit");
 };
 registerBundledOAuthFlowLoaders({
-	anthropic: () => deviceAnthropicOAuth,
+	anthropic: unavailableFlow,
 	openaiCodex: unavailableFlow,
-	openaiChatGPT: unavailableFlow,
+	openaiChatGPT: () => openaiChatGPTOAuth,
 	githubCopilot: unavailableFlow,
 	googleAiUltra: unavailableFlow,
 	openrouter: unavailableFlow,
@@ -90,8 +81,44 @@ registerBundledOAuthFlowLoaders({
 	radius: unavailableFlow,
 } as unknown as Parameters<typeof registerBundledOAuthFlowLoaders>[0]);
 
-/** Reads credentials from the host's closure per request; nothing is cached or written here. */
-class HostCredentialStore implements CredentialStore {
+function parseCredential(json: string | null | undefined): Credential | undefined {
+	if (json === null || json === undefined || json === "") return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json);
+	} catch {
+		throw new Error("credential provider returned invalid JSON");
+	}
+	const credential = parsed as Credential;
+	if (!credential || typeof credential !== "object" || (credential.type !== "api_key" && credential.type !== "oauth")) {
+		throw new Error("credential provider returned an unsupported credential");
+	}
+	return credential;
+}
+
+/** OAuth 2.0's `invalid_grant` (RFC 6749 §5.2) anywhere in an error's cause chain: the refresh token is dead. */
+function isInvalidGrant(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; depth < 6 && current; depth += 1) {
+		if (current instanceof Error && current.message.includes("invalid_grant")) return true;
+		current = (current as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
+/**
+ * pi-ai's credential store over the host's (the app's Keychain). Reads go to the host per request. Writes run
+ * under the host's per-provider lock, which every runtime of the app shares, so pi-ai's own OAuth refresh runs once
+ * per provider however many sessions need it, and the rotated token is stored before any of them uses it.
+ * A refresh the provider answers with `invalid_grant` deletes the credential under the same lock and fails with
+ * "Sign in again".
+ */
+export class HostCredentialStore implements CredentialStore {
+	constructor(
+		private readonly providerName: (providerId: string) => string = (providerId) => providerId,
+		private readonly onChange?: (providerId: string) => void,
+	) {}
+
 	async read(providerId: string): Promise<Credential | undefined> {
 		const json = await new Promise<string | null>((resolve, reject) => {
 			__native.credentialRead(providerId, (error, credentialJson) => {
@@ -99,27 +126,89 @@ class HostCredentialStore implements CredentialStore {
 				else resolve(credentialJson);
 			});
 		});
-		if (json === null || json === undefined) return undefined;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(json);
-		} catch {
-			throw new Error("credential provider returned invalid JSON");
-		}
-		const credential = parsed as Credential;
-		if (!credential || typeof credential !== "object" || (credential.type !== "api_key" && credential.type !== "oauth")) {
-			throw new Error("credential provider returned an unsupported credential");
-		}
-		return credential;
+		return parseCredential(json);
 	}
+
 	async list() {
-		return [];
+		const json = await new Promise<string | null>((resolve, reject) => {
+			__native.credentialList((error, listJson) => {
+				if (error) reject(new Error(error));
+				else resolve(listJson);
+			});
+		});
+		return JSON.parse(json ?? "[]") as Array<{ providerId: string; type: Credential["type"] }>;
 	}
-	async modify(_providerId: string, _fn: (current: Credential | undefined) => Promise<Credential | undefined>) {
-		throw new Error("PiDeviceKit credentials are read-only; OAuth refresh and credential changes are not supported");
+
+	/**
+	 * `signal` drops a call still waiting for the lock (a cancelled turn does not wait behind another's refresh).
+	 * Once `fn` runs it finishes and its credential is stored: a refresh rotates the refresh token.
+	 */
+	async modify(
+		providerId: string,
+		fn: (current: Credential | undefined) => Promise<Credential | undefined>,
+		options?: { signal?: AbortSignal },
+	) {
+		const signal = options?.signal;
+		signal?.throwIfAborted();
+		let failure: { error: unknown } | undefined;
+		let changed = false;
+		const stored = await new Promise<string | null>((resolve, reject) => {
+			let started = false;
+			let settled = false;
+			const onAbort = () => {
+				if (started || settled) return;
+				settled = true;
+				__native.credentialModifyCancel(call);
+				reject(signal?.reason);
+			};
+			const call = __native.credentialModify(
+				providerId,
+				async (currentJson) => {
+					// Aborted while the lock was on its way: keep the credential as it is.
+					if (settled) return null;
+					started = true;
+					signal?.removeEventListener("abort", onAbort);
+					try {
+						const next = await fn(parseCredential(currentJson));
+						if (next === undefined) return null;
+						changed = true;
+						return JSON.stringify(next);
+					} catch (error) {
+						failure = { error };
+						if (!isInvalidGrant(error)) throw error;
+						changed = true;
+						return "";
+					}
+				},
+				(error, storedJson) => {
+					signal?.removeEventListener("abort", onAbort);
+					if (settled) return;
+					settled = true;
+					if (error) reject(failure ? failure.error : new Error(error));
+					else resolve(storedJson);
+				},
+			);
+			signal?.addEventListener("abort", onAbort, { once: true });
+		});
+		if (changed) this.onChange?.(providerId);
+		if (failure) {
+			throw new ModelsError(
+				"oauth",
+				`Your ${this.providerName(providerId)} sign-in has ended. Sign in again in Model Providers.`,
+				{ cause: failure.error },
+			);
+		}
+		return parseCredential(stored);
 	}
-	async delete(_providerId: string) {
-		throw new Error("PiDeviceKit credentials are read-only; credential deletion is not supported");
+
+	async delete(providerId: string) {
+		await new Promise<void>((resolve, reject) => {
+			__native.credentialDelete(providerId, (error) => {
+				if (error) reject(new Error(error));
+				else resolve();
+			});
+		});
+		this.onChange?.(providerId);
 	}
 }
 
@@ -386,7 +475,7 @@ type CustomEndpointModelConfig = {
 	reasoning?: boolean;
 };
 
-type CustomEndpointConfig = {
+export type CustomEndpointConfig = {
 	id: string;
 	name: string;
 	api: CustomEndpointApi;
@@ -420,8 +509,7 @@ type Session = {
 
 let harness: Harness | undefined;
 let activeModels: MutableModels | undefined;
-let registeredCustomEndpointIds = new Set<string>();
-let failedCustomEndpoints = new Map<string, string>();
+let customEndpoints: CustomEndpointRegistry | undefined;
 let openConfig: OpenConfig | undefined;
 let rootSession: Session | undefined;
 // Read on every request, so a change reaches the model on its next one.
@@ -554,11 +642,23 @@ const Workspace = defineExtension({
 	],
 });
 
-type BuiltInProvider = ReturnType<typeof anthropicProvider> | ReturnType<typeof openrouterProvider>;
+type BuiltInProvider = ReturnType<typeof anthropicProvider>;
 
-const BUILT_IN_PROVIDERS: Record<string, () => BuiltInProvider> = {
-	anthropic: anthropicProvider,
-	openrouter: openrouterProvider,
+/** Providers whose sign-in flow this bundle runs; every other built-in offers its API key only. */
+const DEVICE_SIGN_IN_PROVIDERS = new Set(["openai"]);
+
+function deviceProvider(factory: () => BuiltInProvider): () => BuiltInProvider {
+	return () => {
+		const provider = factory();
+		if (!provider.auth.oauth || DEVICE_SIGN_IN_PROVIDERS.has(provider.id)) return provider;
+		return { ...provider, auth: { apiKey: provider.auth.apiKey } } as BuiltInProvider;
+	};
+}
+
+export const BUILT_IN_PROVIDERS: Record<string, () => BuiltInProvider> = {
+	anthropic: deviceProvider(anthropicProvider),
+	openai: deviceProvider(openaiProvider),
+	openrouter: deviceProvider(openrouterProvider),
 };
 
 const compatValidators = {
@@ -633,6 +733,10 @@ function buildCustomEndpointProvider(endpoint: CustomEndpointConfig): Provider {
 		auth: {
 			apiKey: {
 				name: `${displayName} API key`,
+				login: async (interaction) => {
+					const key = await interaction.prompt({ type: "secret", message: `Enter ${displayName} API key` });
+					return { type: "api_key", key };
+				},
 				resolve: async ({ credential }) => {
 					const key = credential?.key?.trim();
 					if (key) return { auth: { apiKey: key }, source: "API key" };
@@ -645,7 +749,24 @@ function buildCustomEndpointProvider(endpoint: CustomEndpointConfig): Provider {
 	} as Parameters<typeof createProvider>[0]);
 }
 
-function applyCustomEndpoints(models: MutableModels, endpoints: CustomEndpointConfig[] | undefined): void {
+/** The custom endpoints registered on one `Models`, and why any others were skipped. */
+export class CustomEndpointRegistry {
+	ids = new Set<string>();
+	failed = new Map<string, string>();
+
+	/** Replaces the registered endpoints with `endpoints`. */
+	apply(models: MutableModels, endpoints: CustomEndpointConfig[] | undefined): void {
+		const next = applyCustomEndpoints(models, endpoints, this.ids);
+		this.ids = next.ids;
+		this.failed = next.failed;
+	}
+}
+
+function applyCustomEndpoints(
+	models: MutableModels,
+	endpoints: CustomEndpointConfig[] | undefined,
+	registeredIds: ReadonlySet<string>,
+): { ids: Set<string>; failed: Map<string, string> } {
 	const nextProviders: Provider[] = [];
 	const nextIds = new Set<string>();
 	const nextFailed = new Map<string, string>();
@@ -664,7 +785,7 @@ function applyCustomEndpoints(models: MutableModels, endpoints: CustomEndpointCo
 			}
 		}
 	}
-	for (const existingId of registeredCustomEndpointIds) {
+	for (const existingId of registeredIds) {
 		if (!nextIds.has(existingId)) {
 			models.deleteProvider(existingId);
 		}
@@ -672,8 +793,7 @@ function applyCustomEndpoints(models: MutableModels, endpoints: CustomEndpointCo
 	for (const provider of nextProviders) {
 		models.setProvider(provider);
 	}
-	registeredCustomEndpointIds = nextIds;
-	failedCustomEndpoints = nextFailed;
+	return { ids: nextIds, failed: nextFailed };
 }
 
 function configuredProvider(base: BuiltInProvider, baseUrl: string | undefined): BuiltInProvider {
@@ -688,26 +808,37 @@ function configuredProvider(base: BuiltInProvider, baseUrl: string | undefined):
 	} as BuiltInProvider;
 }
 
+/** A `Models` over the host's credentials with the given built-in providers (every one when none is named). */
+export function createDeviceModels(
+	providerIds: readonly string[] | undefined,
+	baseUrl: string | undefined,
+	onCredentialChange?: (providerId: string) => void,
+): MutableModels {
+	let models: MutableModels | undefined;
+	const credentials = new HostCredentialStore(
+		(providerId) => models?.getProvider(providerId)?.name ?? providerId,
+		onCredentialChange,
+	);
+	models = createModels({
+		credentials,
+		authContext: { env: async () => undefined, fileExists: async () => false },
+	});
+	const enabled = providerIds && providerIds.length > 0 ? providerIds : Object.keys(BUILT_IN_PROVIDERS);
+	for (const providerId of enabled) {
+		const factory = Object.hasOwn(BUILT_IN_PROVIDERS, providerId) ? BUILT_IN_PROVIDERS[providerId] : undefined;
+		if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
+		models.setProvider(configuredProvider(factory(), baseUrl));
+	}
+	return models;
+}
+
 async function open(json: string): Promise<string> {
 	if (harness) throw new Error("PiDevice is already open");
 	const config = JSON.parse(json) as OpenConfig;
-	const models = createModels({
-		credentials: new HostCredentialStore(),
-		authContext: { env: async () => undefined, fileExists: async () => false },
-	});
-	const enabledProviders =
-		Array.isArray(config.providers) && config.providers.length > 0
-			? config.providers
-			: Object.keys(BUILT_IN_PROVIDERS);
-	for (const providerId of enabledProviders) {
-		const factory = Object.hasOwn(BUILT_IN_PROVIDERS, providerId) ? BUILT_IN_PROVIDERS[providerId] : undefined;
-		if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
-		models.setProvider(configuredProvider(factory(), config.baseUrl));
-	}
-	registeredCustomEndpointIds = new Set();
-	failedCustomEndpoints = new Map();
+	const models = createDeviceModels(config.providers, config.baseUrl);
+	customEndpoints = new CustomEndpointRegistry();
 	if (config.customEndpoints?.length) {
-		applyCustomEndpoints(models, config.customEndpoints);
+		customEndpoints.apply(models, config.customEndpoints);
 	}
 	if (config.faux) {
 		const faux = fauxProvider({ provider: "faux", models: [{ id: config.model.modelId }] });
@@ -749,7 +880,8 @@ async function setCustomEndpoints(json: string): Promise<string> {
 	if (!activeModels) throw new Error("PiDevice.open has not run");
 	const endpoints = JSON.parse(json) as CustomEndpointConfig[];
 	if (!Array.isArray(endpoints)) throw new Error("customEndpoints must be an array");
-	applyCustomEndpoints(activeModels, endpoints);
+	customEndpoints ??= new CustomEndpointRegistry();
+	customEndpoints.apply(activeModels, endpoints);
 	return "{}";
 }
 
@@ -798,7 +930,7 @@ async function submit(text: string, requestId: string, whenBusy?: string): Promi
 	const activeProvider =
 		(agent as { model?: { provider?: string } } | undefined)?.model?.provider ?? openConfig?.model.provider;
 	if (activeProvider) {
-		const endpointError = failedCustomEndpoints.get(activeProvider);
+		const endpointError = customEndpoints?.failed.get(activeProvider);
 		if (endpointError) {
 			throw new Error(endpointError);
 		}
@@ -893,8 +1025,7 @@ async function close(): Promise<string> {
 	}
 	harness = undefined;
 	activeModels = undefined;
-	registeredCustomEndpointIds = new Set();
-	failedCustomEndpoints = new Map();
+	customEndpoints = undefined;
 	openConfig = undefined;
 	workspacePrompt = undefined;
 	await active.close(context);

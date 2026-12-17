@@ -7,7 +7,7 @@ import {
 import type { McpAuthFlowSnapshot } from "./types/mcp.js";
 import type { McpCli, McpCliProcess } from "./mcp-cli.js";
 import { McpError } from "./mcp-config.js";
-import { isLoopbackHostname } from "./request-trust.js";
+import { isLoopbackHostname } from "./loopback-host.js";
 
 function loopback(value: string): URL {
   let url: URL;

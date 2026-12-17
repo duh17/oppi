@@ -45,12 +45,16 @@ function parseLevel(raw: string | undefined): LogLevel | undefined {
   }
 }
 
+// `globalThis.process` is absent where the on-device bundle runs server modules: there the
+// default level is info and lines go to `console.error`.
 function resolveDefaultLevel(): LogLevel {
-  return parseLevel(process.env.OPPI_LOG_LEVEL) ?? "info";
+  return parseLevel(globalThis.process?.env.OPPI_LOG_LEVEL) ?? "info";
 }
 
 function defaultSink(_level: LogLevel, line: string): void {
-  process.stderr.write(`${line}\n`);
+  if (globalThis.process) process.stderr.write(`${line}\n`);
+  // eslint-disable-next-line no-console -- no stderr stream outside Node
+  else console.error(line);
 }
 
 function sanitizeContext(

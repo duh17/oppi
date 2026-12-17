@@ -480,9 +480,21 @@ extension ChatTimelineController {
         return SystemTimelineRowConfiguration(message: message)
     }
 
-    func errorRowConfiguration(item: ChatItem) -> ErrorTimelineRowConfiguration? {
+    /// An error row; a usage-limit error of the plan that pays for the session's model offers its usage page.
+    func errorRowConfiguration(itemID: String, item: ChatItem) -> ErrorTimelineRowConfiguration? {
         guard case .error(_, let message) = item else { return nil }
-        return ErrorTimelineRowConfiguration(message: message)
+        let errorCode = reducer?.errorCode(for: itemID)
+        guard let usagePlan else {
+            // The plans are read once a chat shows a coded error; the row redraws when they arrive.
+            if errorCode != nil {
+                onErrorRowShown?()
+            }
+            return ErrorTimelineRowConfiguration(message: message)
+        }
+        return ErrorTimelineRowConfiguration(
+            message: message,
+            manageUsageURL: usagePlan.manageUsageURL(forError: message, code: errorCode)
+        )
     }
 
     func toolRowConfiguration(itemID: String, item: ChatItem) -> (any UIContentConfiguration)? {

@@ -397,7 +397,7 @@ enum SettingsCatalog {
             default: AppPreferenceStore.Experiments.enabledDefault,
             copy: SettingCopy(
                 title: deviceName,
-                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key. While off, \(deviceName) is hidden; its sessions, workspaces, and keys stay on this device for when you turn it on again.")
+                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key or your signed-in ChatGPT plan. While off, \(deviceName) is hidden; its sessions, workspaces, keys, and sign-ins stay on this device for when you turn it on again.")
             )
         )
     }

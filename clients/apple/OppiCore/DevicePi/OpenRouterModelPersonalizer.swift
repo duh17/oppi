@@ -234,7 +234,7 @@ actor OpenRouterModelPersonalizer: DeviceModelCatalogPersonalizing {
     private static func readBearerToken(
         from store: any DeviceProviderCredentialStoring
     ) async -> String? {
-        guard let credential = try? await store.credential(for: providerId) else {
+        guard let credential = try? store.read(for: providerId) else {
             return nil
         }
         let token: String

@@ -243,6 +243,15 @@ function looksLikeStructuredErrorText(value: string): boolean {
   );
 }
 
+/**
+ * A turn's failure as the chat gets it: the readable message, and the provider's error code when the
+ * error carries one (normalizing drops it from the text), so a client can offer what that code calls for.
+ */
+function userFacingErrorFrame(rawError: string): ServerMessage {
+  const code = extractNormalizedErrorDetails(rawError).code;
+  return { type: "error", error: normalizeUserFacingError(rawError), ...(code ? { code } : {}) };
+}
+
 export function normalizeUserFacingError(
   error: string,
   fallback = "Something went wrong. Please try again.",
@@ -940,11 +949,9 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
       }
       if (evt?.type === "error") {
         const reason = evt.reason ?? "error";
-        const errorMsg =
-          typeof evt.error?.errorMessage === "string" && evt.error.errorMessage.length > 0
-            ? normalizeUserFacingError(evt.error.errorMessage)
-            : `Stream ${reason}`;
-        return [{ type: "error", error: errorMsg }];
+        return typeof evt.error?.errorMessage === "string" && evt.error.errorMessage.length > 0
+          ? [userFacingErrorFrame(evt.error.errorMessage)]
+          : [{ type: "error", error: `Stream ${reason}` }];
       }
 
       const toolCallUpdate = extractStreamingToolCallUpdate(event);
@@ -1399,7 +1406,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
           typeof msgRecord.errorMessage === "string" ? msgRecord.errorMessage : "Unknown error";
 
         ctx.currentThinkingContentIndex = undefined;
-        return [{ type: "error", error: normalizeUserFacingError(rawError) }];
+        return [userFacingErrorFrame(rawError)];
       }
 
       ctx.currentThinkingContentIndex = undefined;

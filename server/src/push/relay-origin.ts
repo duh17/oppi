@@ -1,6 +1,6 @@
 /** Relay origins for `push.relays` (protocol/push/spec.md §5). */
 
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
 
 export type RelayOriginsResult = { ok: true; value: string[] } | { ok: false; error: string };
 

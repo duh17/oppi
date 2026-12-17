@@ -3,7 +3,7 @@
     "description": "Canonical GET /models, GET /provider-auth/status, capabilities.customEndpoints, capabilities.credentialVault, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
     "source": "server/src/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
-    "providerCount": 4,
+    "providerCount": 5,
     "endpointCount": 2
   },
   "models": [
@@ -76,6 +76,38 @@
       "destination": {
         "kind": "cloud",
         "name": "Anthropic"
+      }
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "supportsApiKey": true,
+      "oauth": {
+        "flowType": "oauth",
+        "supportsServerBrowserLaunch": false,
+        "supportsPhoneBrowserLaunch": true,
+        "supportsManualCodeInput": true,
+        "mayPromptForInput": true,
+        "phoneLoopbackCallback": true,
+        "presentation": {
+          "actionTitle": "Continue with ChatGPT",
+          "planLabel": "Using ChatGPT plan",
+          "notice": {
+            "title": "You're using your ChatGPT plan",
+            "message": "Requests count toward your plan's usage limits, which you can manage in ChatGPT settings."
+          },
+          "manageUsageUrl": "https://chatgpt.com/settings/usage",
+          "usageLimitErrorCodes": [
+            "subscription_sharing_usage_limit_exceeded",
+            "subscription_sharing_workplace_individual_usage_limit_exceeded"
+          ]
+        }
+      },
+      "authenticated": true,
+      "credentialType": "oauth",
+      "destination": {
+        "kind": "cloud",
+        "name": "OpenAI"
       }
     },
     {

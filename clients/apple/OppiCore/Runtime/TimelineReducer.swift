@@ -221,6 +221,14 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
     /// so the retry event can rewrite that row instead of appending a duplicate.
     private var retryMergeCandidate: (itemID: String, message: String)?
 
+    /// The provider's error code behind an error row, by row id, which the row's text drops when it is made
+    /// readable: a usage-limit error offers the plan's usage page (`ProviderSignInPresentation`).
+    private var errorCodes: [String: String] = [:]
+
+    func errorCode(for itemID: String) -> String? {
+        errorCodes[itemID]
+    }
+
     /// Start time recorded when a tool call began (running tools only).
     func toolStartTime(for id: String) -> Date? {
         toolStartTimes[id]
@@ -368,6 +376,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
 
         items.removeAll()
         itemIndex.clear()
+        errorCodes.removeAll()
         clearTurnBuffers()
         messageRegionStart = 0
         lastMessageEndAnchorID = nil
@@ -566,6 +575,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         }
         items.removeAll(keepingCapacity: false)
         itemIndex.clear()
+        errorCodes.removeAll()
         clearTurnBuffers()
         toolOutputStore.clearAll()
         toolArgsStore.clearAll()
@@ -804,6 +814,11 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         )
         // Only a load without a known start can rebuild; an append keeps every row in place.
         var clientRows = knownStart == nil ? clientOnlyRows() : []
+        let retainedErrorCodes: [String: String] = clientRows.isEmpty || errorCodes.isEmpty
+            ? [:]
+            : Dictionary(uniqueKeysWithValues: clientRows.compactMap { entry in
+                errorCodes[entry.row.id].map { (entry.row.id, $0) }
+            })
         // The replica owns every committed row. Live rows just came out, and local rows (an
         // optimistic prompt, an error) only append after committed ones, so the rows still
         // match the loaded trace and `loadSession` may append to it.
@@ -828,6 +843,9 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         // or at the end, in their order.
         var restored = false
         for (row, after) in clientRows where indexForID(row.id) == nil {
+            if let code = retainedErrorCodes[row.id] {
+                errorCodes[row.id] = code
+            }
             if let after, let index = indexForID(after) {
                 items.insert(row, at: index + 1)
                 rebuildIndex()
@@ -888,8 +906,14 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         func restated(_ item: ChatItem) -> Bool {
             if case .error(_, let message) = item { bodies.contains(message) } else { false }
         }
+        for entry in clientRows where restated(entry.row) {
+            errorCodes.removeValue(forKey: entry.row.id)
+        }
         clientRows.removeAll { restated($0.row) }
         guard items.contains(where: restated) else { return }
+        for item in items where restated(item) {
+            errorCodes.removeValue(forKey: item.id)
+        }
         items.removeAll(where: restated)
         rebuildIndex()
         bumpItemsMutationSeq()
@@ -1145,6 +1169,9 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             let ids = Set(liveTailRowIDs)
             items.removeAll { ids.contains($0.id) }
             rebuildIndex()
+        }
+        if !errorCodes.isEmpty {
+            for id in liveTailRowIDs { errorCodes.removeValue(forKey: id) }
         }
         liveTailRowIDs = []
         liveAnswerRowIDs = [:]
@@ -1954,9 +1981,13 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             items.append(.systemEvent(id: UUID().uuidString, message: "Session ended: \(reason)"))
             return renderMutationCheckpoint() != before
 
-        case .error(_, let message):
+        case .error(_, let message, let code):
             let normalized = UserFacingErrorText.normalize(message)
             let itemID = UUID().uuidString
+            // A code inside the error's own text (a provider's error body) is more specific than the host's.
+            if let code = UserFacingErrorText.code(in: message) ?? code {
+                errorCodes[itemID] = code
+            }
             items.append(.error(id: itemID, message: normalized))
             retryMergeCandidate = (itemID: itemID, message: normalized)
             return true
@@ -2375,6 +2406,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             messageRegionStart -= removedBelowRegion
         }
         items.removeAll { $0.id == id }
+        errorCodes.removeValue(forKey: id)
         itemIndex.remove(id: id)
         rebuildIndex()
         bumpRenderVersion()

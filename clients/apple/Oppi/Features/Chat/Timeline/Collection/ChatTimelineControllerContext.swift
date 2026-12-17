@@ -28,6 +28,10 @@ final class ChatTimelineControllerContext {
     var iconAssetCache: IconAssetCache?
     var openDestination: ChatTimelineOpenDestination?
     var currentModel: String?
+    /// The sign-in program of the plan paying for the session's model (`ChatTimelineConfiguration.usagePlan`).
+    /// Set only by `ChatTimelineController.applyUsagePlan`, which redraws the error rows it changes.
+    var usagePlan: ProviderSignInPresentation?
+    var onErrorRowShown: (() -> Void)?
     var extensionSurface: SessionExtensionSurface?
     var extensionHiddenThinkingLabel: String?
     let interactionContext = TimelineInteractionContext()
@@ -76,6 +80,7 @@ final class ChatTimelineControllerContext {
         iconAssetCache = configuration.iconAssetCache
         openDestination = configuration.openDestination
         currentModel = configuration.currentModel
+        onErrorRowShown = configuration.onErrorRowShown
         extensionSurface = configuration.extensionSurface
         extensionHiddenThinkingLabel = configuration.extensionHiddenThinkingLabel
         interactionContext.reviewCommentSelectionRouter = configuration.reviewCommentSelectionRouter

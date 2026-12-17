@@ -39,7 +39,7 @@ public enum PiDeviceCatalog {
     }
 
     /// Built-in provider ids whose model catalogs ship inside `PiDeviceKit`.
-    public static let builtInProviderIds: [String] = ["anthropic", "openrouter"]
+    public static let builtInProviderIds: [String] = ["anthropic", "openai", "openrouter"]
 
     /// Provider ids reserved by the runtime and endpoint routes (`builtInProviderIds`, plus
     /// `"faux"` and `"probe"`). Custom endpoints must never claim these ids.
@@ -47,6 +47,9 @@ public enum PiDeviceCatalog {
 
     /// Default on-device Anthropic model (the bundled catalog's newest Sonnet).
     public static let defaultAnthropicModelId = "claude-sonnet-5-5"
+
+    /// Default on-device OpenAI model (Pi's own default for the provider).
+    public static let defaultOpenAIModelId = "gpt-6.2-sol"
 
     /// Default on-device OpenRouter model (an Anthropic Sonnet from the bundled catalog,
     /// not a floating `~...-latest` alias).

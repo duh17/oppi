@@ -2,6 +2,9 @@ import UIKit
 
 struct ErrorTimelineRowConfiguration: UIContentConfiguration {
     let message: String
+    /// A usage-limit error of a plan that pays for the session's model: the plan's usage page, offered as
+    /// Manage usage under the message.
+    var manageUsageURL: URL?
 
     func makeContentView() -> any UIView & UIContentView {
         ErrorTimelineRowContentView(configuration: self)
@@ -16,7 +19,9 @@ final class ErrorTimelineRowContentView: UIView, UIContentView, TimelineRowInter
     private let containerView = UIView()
     private let stackView = UIStackView()
     private let iconImageView = UIImageView()
+    private let messageColumn = UIStackView()
     private let messageLabel = UILabel()
+    private let manageUsageButton = UIButton(type: .system)
 
     private var currentConfiguration: ErrorTimelineRowConfiguration
     private var interactionHandlers: TimelineRowInteractionHandlers?
@@ -74,10 +79,28 @@ final class ErrorTimelineRowContentView: UIView, UIContentView, TimelineRowInter
         messageLabel.font = .preferredFont(forTextStyle: .subheadline)
         messageLabel.numberOfLines = 0
 
+        var manageUsage = UIButton.Configuration.plain()
+        manageUsage.title = "Manage usage"
+        manageUsage.contentInsets = .zero
+        manageUsage.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+            var attributes = $0
+            attributes.font = .scaled(.subheadline, .semibold)
+            return attributes
+        }
+        manageUsageButton.configuration = manageUsage
+        manageUsageButton.accessibilityIdentifier = "timeline.error.manageUsage"
+        manageUsageButton.addAction(UIAction { [weak self] _ in self?.openManageUsage() }, for: .primaryActionTriggered)
+
+        messageColumn.axis = .vertical
+        messageColumn.alignment = .leading
+        messageColumn.spacing = 8
+        messageColumn.addArrangedSubview(messageLabel)
+        messageColumn.addArrangedSubview(manageUsageButton)
+
         addSubview(containerView)
         containerView.addSubview(stackView)
         stackView.addArrangedSubview(iconImageView)
-        stackView.addArrangedSubview(messageLabel)
+        stackView.addArrangedSubview(messageColumn)
 
         interactionHandlers = TimelineRowInteractionInstaller.install(
             on: containerView,
@@ -109,7 +132,14 @@ final class ErrorTimelineRowContentView: UIView, UIContentView, TimelineRowInter
         iconImageView.tintColor = red
         messageLabel.textColor = palette.ui.fg
         messageLabel.text = configuration.message
+        manageUsageButton.isHidden = configuration.manageUsageURL == nil
+        manageUsageButton.tintColor = palette.ui.blue
 
         containerView.backgroundColor = red.withAlphaComponent(TimelineBubbleStyle.errorBgAlpha)
+    }
+
+    private func openManageUsage() {
+        guard let url = currentConfiguration.manageUsageURL else { return }
+        AppRootEnvironment.near(self)?.opener.follow(.webLink(url))
     }
 }

@@ -68,7 +68,7 @@ import type {
   SqliteExecutor,
   SqliteValue,
 } from "@earendil-works/pi-durable/storage/sqlite";
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
 
 export const STATE_STORE_PROTOCOL_VERSION = 1;
 export const STATE_STORE_URL_ENV = "OPPI_STATE_STORE_URL";

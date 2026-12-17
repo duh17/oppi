@@ -77,6 +77,11 @@ struct DeviceHostStorage: Sendable, Equatable {
             .standardizedFileURL
     }
 
+    /// The provider host runtime's empty working folder (`DeviceProviderHost`); it holds no files.
+    var providerHostURL: URL {
+        hostMetadataRootURL.appendingPathComponent("provider-host", isDirectory: true).standardizedFileURL
+    }
+
     /// Persisted user-configured custom model endpoints (non-secret metadata only; keys stay in Keychain).
     var modelEndpointsURL: URL {
         hostMetadataRootURL

@@ -1,5 +1,6 @@
 import resolvePath from "node:path";
 
+import { signInPresentationForProvider } from "../src/provider-auth/sign-in-presentation.js";
 import type { ProviderAuthProviderStatus } from "../src/provider-auth/types.js";
 import type {
   CredentialVaultCapability,
@@ -85,6 +86,25 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         authenticated: true,
         credentialType: "api_key",
         destination: { kind: "cloud", name: "Anthropic" },
+      },
+      {
+        // Sign in with ChatGPT as a host on the phone offers it: no server browser, the loopback
+        // redirect answered on the phone, and the wording OpenAI's terms require.
+        id: "openai",
+        name: "OpenAI",
+        supportsApiKey: true,
+        oauth: {
+          flowType: "oauth",
+          supportsServerBrowserLaunch: false,
+          supportsPhoneBrowserLaunch: true,
+          supportsManualCodeInput: true,
+          mayPromptForInput: true,
+          phoneLoopbackCallback: true,
+          presentation: signInPresentationForProvider("openai"),
+        },
+        authenticated: true,
+        credentialType: "oauth",
+        destination: { kind: "cloud", name: "OpenAI" },
       },
       {
         id: "openrouter",

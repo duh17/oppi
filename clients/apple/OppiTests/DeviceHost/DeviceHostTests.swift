@@ -47,6 +47,7 @@ struct DeviceHostTests {
                 storage: storage,
                 runtime: runtime,
                 providerCredentialStore: providerCredentialStore,
+                credentials: PiCredentialStore(backing: providerCredentialStore),
                 modelCatalogPersonalizer: modelCatalogPersonalizer ?? NoopCatalogPersonalizer()
             )
             let transport = DeviceHostTransport(server: server)
@@ -450,14 +451,49 @@ struct DeviceHostTests {
         }
     }
 
+    @Test("Stopping the host closes the provider host and tears down its runtime")
+    func stopClosesProviderHost() async throws {
+        let fixture = try Fixture()
+        do {
+            // Starts the provider-auth JS runtime without binding the shared OAuth loopback port.
+            _ = try await fixture.apiClient.listProviderAuthStatus()
+            let providerRuntime = try await fixture.server.providerHost.runtime()
+
+            await fixture.server.stop()
+
+            await #expect(throws: CancellationError.self) {
+                _ = try await fixture.server.providerHost.runtime()
+            }
+            var tornDown = false
+            do {
+                _ = try await providerRuntime.call("hostRequest", #"{"method":"GET","path":"/provider-auth/status"}"#)
+            } catch PiRuntime.Failure.tornDown {
+                tornDown = true
+            }
+            #expect(tornDown, "the provider runtime was torn down when the host stopped")
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
     @Test("Provider auth status, API key, bundled pi-ai models, modelCount, and percent-encoded paths")
     func providerAuthAndModelsThroughHandlers() async throws {
         let fixture = try Fixture()
         do {
             let initial = try await fixture.apiClient.listProviderAuthStatus()
-            #expect(initial.map(\.id) == ["anthropic", "openrouter"])
+            #expect(initial.map(\.id) == ["anthropic", "openai", "openrouter"])
             #expect(initial.allSatisfy { $0.supportsApiKey })
             #expect(initial.allSatisfy { !$0.authenticated })
+            // Sign in with ChatGPT is the one sign-in on this device, and the page opens here.
+            #expect(initial.filter { $0.oauth != nil }.map(\.id) == ["openai"])
+            let chatGPT = try #require(initial.first { $0.id == "openai" }?.oauth)
+            #expect(chatGPT.supportsServerBrowserLaunch == false)
+            #expect(chatGPT.phoneLoopbackCallback == true)
+            #expect(chatGPT.presentation?.actionTitle == "Continue with ChatGPT")
+            #expect(chatGPT.presentation?.planLabel == "Using ChatGPT plan")
+            #expect(chatGPT.presentation?.manageUsageUrl == "https://chatgpt.com/settings/usage")
             let anthropicInitial = try #require(initial.first { $0.id == "anthropic" })
             let openRouterInitial = try #require(initial.first { $0.id == "openrouter" })
             #expect(anthropicInitial.destination == ModelDestination(kind: .cloud, name: "Anthropic"))
@@ -518,7 +554,8 @@ struct DeviceHostTests {
             let recordingServer = DeviceHostServer(
                 storage: fixture.storage,
                 runtime: ScriptedDeviceSessionRuntime(),
-                providerCredentialStore: recordingStore
+                providerCredentialStore: recordingStore,
+                credentials: PiCredentialStore(backing: recordingStore)
             )
             let doubleEncodedURL = try #require(URL(
                 string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/provider-auth/foo%2520bar"
@@ -533,7 +570,7 @@ struct DeviceHostTests {
             #expect(recordingStore.recordedDeletes == ["foo%20bar"])
             await recordingServer.stop()
 
-            // Anthropic has no OAuth capability yet, so the handler refuses flows cleanly (404).
+            // Anthropic offers no sign-in on this device, so its flows are refused cleanly (404).
             do {
                 _ = try await fixture.apiClient.startProviderAuthFlow(providerId: "anthropic")
                 Issue.record("Expected 404 for provider auth flow")
@@ -549,6 +586,56 @@ struct DeviceHostTests {
             try await fixture.apiClient.removeProviderCredential(providerId: "anthropic")
             #expect(try await fixture.apiClient.listProviderAuthStatus().allSatisfy { !$0.authenticated })
             #expect(try await fixture.apiClient.listModels().isEmpty)
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    /// `/models` still comes from Swift (`PiDeviceCatalogModelSource`), `/provider-auth/status` from the JS host:
+    /// the built-in providers and where they send text must agree.
+    @Test("Built-in model catalog providers match the JS provider host's status rows")
+    func builtInCatalogProvidersMatchProviderHost() async throws {
+        let fixture = try Fixture()
+        do {
+            let statuses = try await fixture.apiClient.listProviderAuthStatus()
+            let builtIns = try await PiDeviceCatalogModelSource().supportedProviders()
+            #expect(builtIns.map(\.id) == PiDeviceCatalog.builtInProviderIds)
+            #expect(statuses.map(\.id) == builtIns.map(\.id).sorted())
+            for descriptor in builtIns {
+                let status = try #require(statuses.first { $0.id == descriptor.id })
+                #expect(status.destination == descriptor.destination, "\(descriptor.id)")
+            }
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("A keyless custom endpoint is connected in provider status and takes an optional API key")
+    func keylessCustomEndpointStatusThroughProviderHost() async throws {
+        let fixture = try Fixture()
+        do {
+            // The host runtime starts before the endpoint exists, so the change reaches it live.
+            _ = try await fixture.apiClient.listProviderAuthStatus()
+            _ = try await fixture.apiClient.putModelEndpoint(id: "mac-studio-omlx", request: PutModelEndpointRequest(
+                name: "Mac Studio oMLX",
+                api: .openAICompletions,
+                baseUrl: "https://mac-studio.example.ts.net:8444/v1",
+                models: [ModelEndpointModel(id: "qwen4-35b-a3b", name: "Qwen4 35B A3B", contextWindow: 131_072, reasoning: true)]
+            ))
+            let status = try #require(try await fixture.apiClient.listProviderAuthStatus().first { $0.id == "mac-studio-omlx" })
+            #expect(status.name == "Mac Studio oMLX")
+            #expect(status.authenticated == true)
+            #expect(status.supportsApiKey == true)
+            #expect(status.credentialType == nil)
+            #expect(status.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
+
+            try await fixture.apiClient.setProviderAPIKey(providerId: "mac-studio-omlx", key: "sk-optional-key")
+            let keyed = try await fixture.apiClient.listProviderAuthStatus().first { $0.id == "mac-studio-omlx" }
+            #expect(keyed?.credentialType == .apiKey)
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()

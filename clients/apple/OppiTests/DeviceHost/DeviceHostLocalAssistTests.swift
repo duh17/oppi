@@ -1,4 +1,5 @@
 import Foundation
+import PiDeviceKit
 import Testing
 @testable import Oppi
 
@@ -247,10 +248,12 @@ struct DeviceHostLocalAssistTests {
                 .init(textChunks: ["Reply to: ", prompt], chunkDelay: .milliseconds(prompt.hasPrefix("slow") ? 400 : 2))
             }
             self.storage = storage
+            let credentialStore = KeychainDeviceProviderCredentialStore(service: "dev.chenda.Oppi.tests.local-assist.\(rootDir.lastPathComponent)")
             server = DeviceHostServer(
                 storage: storage,
                 runtime: runtime,
-                providerCredentialStore: KeychainDeviceProviderCredentialStore(service: "dev.chenda.Oppi.tests.local-assist.\(rootDir.lastPathComponent)"),
+                providerCredentialStore: credentialStore,
+                credentials: PiCredentialStore(backing: credentialStore),
                 localAssistBackend: backend
             )
             self.rootDir = rootDir

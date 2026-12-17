@@ -59,8 +59,8 @@ enum ServerMessageEffects {
             return [.notice(sessionId: sessionId, id: id, message: message)]
         case .customCard(let id, let text, let presentation):
             return [.customCard(sessionId: sessionId, id: id, text: text, presentation: presentation)]
-        case .error(let message, _, _):
-            return [.error(sessionId: sessionId, message: message)]
+        case .error(let message, let code, _):
+            return [.error(sessionId: sessionId, message: message, code: code)]
         case .sessionEnded(let reason):
             return [.sessionEnded(sessionId: sessionId, reason: reason)]
         case .compactionStart(let reason):

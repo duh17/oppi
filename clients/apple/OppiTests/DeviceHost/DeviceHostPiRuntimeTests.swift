@@ -150,8 +150,9 @@ struct DeviceHostPiRuntimeTests {
                 hook = { @Sendable sessionId, call in await gate.hook(sessionId, call) }
             }
             let endpointStore = FileDeviceModelEndpointStore(fileURL: storage.modelEndpointsURL)
+            let credentials = PiCredentialStore(backing: credentialStore)
             let runtime = PiDeviceSessionRuntime(configuration: .init(
-                credentialStore: credentialStore,
+                credentials: credentials,
                 customEndpointsProvider: { endpointStore.list() },
                 baseURL: baseURL,
                 partialIntervalMs: 1,
@@ -163,6 +164,8 @@ struct DeviceHostPiRuntimeTests {
                 storage: storage,
                 runtime: runtime,
                 providerCredentialStore: credentialStore,
+                credentials: credentials,
+                installationId: { "00000000-0000-4000-8000-000000000001" },
                 endpointStore: endpointStore,
                 modelCatalogPersonalizer: NoopCatalogPersonalizer()
             )

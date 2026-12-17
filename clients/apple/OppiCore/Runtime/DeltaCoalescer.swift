@@ -653,8 +653,8 @@ final class DeltaCoalescer {
         case .sessionEnded(_, let reason):
             return reason.utf8.count
 
-        case .error(_, let message):
-            return message.utf8.count
+        case .error(_, let message, let code):
+            return message.utf8.count + estimatedPayloadBytes(code)
         }
     }
 

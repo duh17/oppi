@@ -23,6 +23,9 @@ enum ProviderAuthFlowPresentation {
         case externalBrowser
     }
 
+    /// Scheme of the authentication session for a phone-loopback sign-in; nothing redirects to it.
+    static let loopbackSessionScheme = "oppi-sign-in"
+
     static func statusText(_ status: ProviderAuthFlowSnapshot.Status) -> String {
         switch status {
         case .pending: "Starting…"
@@ -47,7 +50,14 @@ enum ProviderAuthFlowPresentation {
     /// OAuth flows with a validated custom-scheme callback use a non-ephemeral
     /// `ASWebAuthenticationSession`; loopback HTTP callbacks, copy-code (`https://...` callback
     /// pages), and device-code flows keep Safari.
-    static func signInBrowserMode(for url: URL) -> SignInBrowserMode {
+    static func signInBrowserMode(for url: URL, phoneLoopbackCallback: Bool = false) -> SignInBrowserMode {
+        // The host on this phone answers a loopback redirect itself: an authentication session (Apple's
+        // sign-in browser, which providers accept where they refuse web views) lands there and closes when
+        // the flow ends. Its callback scheme never fires.
+        if phoneLoopbackCallback, let callbackURL = callbackURL(in: url), callbackURL.scheme?.lowercased() == "http",
+           let host = callbackURL.host?.lowercased(), isLoopbackHost(host) {
+            return .webAuthenticationSession(callbackScheme: loopbackSessionScheme)
+        }
         guard let callbackURL = callbackURL(in: url),
               let rawScheme = callbackURL.scheme,
               let scheme = asciiLowercasedScheme(rawScheme),
@@ -137,6 +147,8 @@ final class ProviderAuthFlowAttempt {
     let serverId: String
     let serverName: String
     let providerName: String
+    /// The provider's sign-in capabilities as its host reported them.
+    let oauth: ProviderAuthOAuthCapabilities?
     private let client: any ProviderAuthFlowClient
     private let sleep: Sleep
 
@@ -159,6 +171,7 @@ final class ProviderAuthFlowAttempt {
         serverId: String,
         serverName: String,
         providerName: String,
+        oauth: ProviderAuthOAuthCapabilities? = nil,
         sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
     ) {
         self.flow = flow
@@ -166,6 +179,7 @@ final class ProviderAuthFlowAttempt {
         self.serverId = serverId
         self.serverName = serverName
         self.providerName = providerName
+        self.oauth = oauth
         self.sleep = sleep
     }
 

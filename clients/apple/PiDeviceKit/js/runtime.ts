@@ -114,6 +114,17 @@ g.crypto = {
 		const h = Array.from(bytes, (byte) => hex[byte]).join("");
 		return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 	},
+	// Only SHA-256 digests: OAuth PKCE challenges need them.
+	subtle: {
+		async digest(algorithm: string | { name: string }, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer> {
+			const name = typeof algorithm === "string" ? algorithm : algorithm.name;
+			if (name.toUpperCase() !== "SHA-256") throw new DOMException(`digest supports SHA-256 only, not ${name}`, "NotSupportedError");
+			const bytes = ArrayBuffer.isView(data)
+				? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+				: new Uint8Array(data);
+			return __native.sha256(bytes).slice().buffer;
+		},
+	},
 };
 
 // MARK: errors and events

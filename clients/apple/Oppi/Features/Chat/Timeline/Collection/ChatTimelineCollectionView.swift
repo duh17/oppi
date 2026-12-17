@@ -51,6 +51,11 @@ struct ChatTimelineConfiguration {
     /// The chat's half of the empty timeline: its greeting text and where its
     /// circle lands. Nil for a Pi session, whose hero stays plain.
     var emptyChat: ChatEmptyChatHost? = nil
+    /// The sign-in program of the plan paying for the session's model (an OAuth credential), when it has one:
+    /// a usage-limit error row offers its usage page.
+    var usagePlan: ProviderSignInPresentation? = nil
+    /// An error row was drawn: chat composition reads the server's plans, once.
+    var onErrorRowShown: (() -> Void)? = nil
     /// The launch snapshot of the session that sent an agent message, looked up by
     /// `MessageOrigin.sessionId` in this client's session store. Nil means the store
     /// does not hold that session, so the card draws the global avatar; the row never
@@ -281,6 +286,18 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         } else {
             apply(configuration: configuration, to: collectionView)
         }
+        applyUsagePlan(configuration.usagePlan, in: collectionView)
+    }
+
+    /// The session's plan arrived or changed: the error rows redraw, offering its usage page or not.
+    private func applyUsagePlan(_ plan: ProviderSignInPresentation?, in collectionView: UICollectionView) {
+        guard context.usagePlan != plan else { return }
+        context.usagePlan = plan
+        let errorIDs = currentIDs.filter {
+            if case .error = currentItemByID[$0] { true } else { false }
+        }
+        guard !errorIDs.isEmpty else { return }
+        reconfigureItems(errorIDs, in: collectionView)
     }
 
     /// Stops observation, inline video, and preparation when the timeline goes away.
@@ -492,6 +509,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         get { context.currentModel }
         set { context.currentModel = newValue }
     }
+
+    var usagePlan: ProviderSignInPresentation? { context.usagePlan }
+    var onErrorRowShown: (() -> Void)? { context.onErrorRowShown }
 
     var currentExtensionSurface: SessionExtensionSurface? {
         get { context.extensionSurface }

@@ -1935,6 +1935,29 @@ describe("translatePiEvent", () => {
       );
       expect(result).toEqual([]);
     });
+
+    it("keeps the provider's error code that the readable message drops", () => {
+      const result = translatePiEvent(
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [],
+            stopReason: "error",
+            errorMessage:
+              'OpenAI API error (429): {"error":{"message":"You have reached your usage limit.","code":"subscription_sharing_usage_limit_exceeded"}}\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage',
+          },
+        } as unknown as AgentSessionEvent,
+        makeCtx(),
+      );
+      expect(result).toEqual([
+        {
+          type: "error",
+          error: "You have reached your usage limit.",
+          code: "subscription_sharing_usage_limit_exceeded",
+        },
+      ]);
+    });
   });
 
   describe("compaction events", () => {

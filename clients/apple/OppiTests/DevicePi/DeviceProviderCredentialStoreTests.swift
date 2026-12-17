@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import PiDeviceKit
 import Testing
 @testable import Oppi
 
@@ -165,15 +166,43 @@ struct DeviceProviderCredentialStoreTests {
         }
     }
 
-    @Test func credentialProviderLooksUpOneProviderPerRequest() async throws {
+    @Test func oauthCredentialKeepsTheSignInsOtherFieldsThroughTheKeychain() async throws {
         let store = makeStore()
         defer { cleanup(store) }
 
-        try store.save(.apiKey(Self.fakeKey), for: "anthropic")
+        let written: [String: Any] = [
+            "type": "oauth",
+            "access": "access-0000",
+            "refresh": "refresh-0000",
+            "expires": 1_900_000_000_000,
+            "clientId": "app_issued_client",
+            "scopes": ["openid", "chatgpt.tokens.use.direct"],
+            "accountId": "acct-1",
+        ]
+        try await store.writeCredential(try JSONSerialization.data(withJSONObject: written), providerId: "openai")
 
-        let provider: any DeviceCredentialProvider = store
-        #expect(try await provider.credential(for: "anthropic") == .apiKey(Self.fakeKey))
-        #expect(try await provider.credential(for: "openai") == nil)
+        let read = try #require(try await store.readCredential(providerId: "openai"))
+        let object = try #require(try JSONSerialization.jsonObject(with: read) as? [String: Any])
+        #expect(object["clientId"] as? String == "app_issued_client")
+        #expect(object["scopes"] as? [String] == ["openid", "chatgpt.tokens.use.direct"])
+        #expect(object["accountId"] as? String == "acct-1")
+        #expect(object["expires"] as? Int64 == 1_900_000_000_000)
+        #expect(try await store.listCredentials() == [PiCredentialInfo(providerId: "openai", type: "oauth")])
+        #expect(try store.list() == [
+            DeviceProviderCredentialMetadata(providerId: "openai", kind: .oauth, expiresAt: 1_900_000_000_000),
+        ])
+    }
+
+    @Test func refreshedTokenWithFractionalExpiryStillSaves() async throws {
+        let store = makeStore()
+        defer { cleanup(store) }
+
+        let written: [String: Any] = ["type": "oauth", "access": "a", "refresh": "r", "expires": 1_900_000_000_000.6]
+        try await store.writeCredential(try JSONSerialization.data(withJSONObject: written), providerId: "openai")
+
+        #expect(try store.list() == [
+            DeviceProviderCredentialMetadata(providerId: "openai", kind: .oauth, expiresAt: 1_900_000_000_001),
+        ])
     }
 
     @Test func listReturnsUnknownKindForUndecodableMetadataWhileReadStaysFailClosed() throws {

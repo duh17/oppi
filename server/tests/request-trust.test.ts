@@ -1,9 +1,9 @@
 import { Socket } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
+import { isLoopbackHostname } from "../src/loopback-host.js";
 import {
   isAllowedRequestOrigin,
-  isLoopbackHostname,
   isSecureNetworkRequest,
   markLocalRequest,
   resolveRequestProvenance,

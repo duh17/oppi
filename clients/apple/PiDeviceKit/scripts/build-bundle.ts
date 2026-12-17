@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
-// (Anthropic, OpenRouter, and faux providers) and pi-schema at the versions server/package-lock.json pins,
-// plus the device runtime in ../js, as one classic script for JavaScriptCore. Also builds the codemode
-// worker (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and copies
-// quickjs-wasi's quickjs.wasm, pinned by SHA-256 in bundle.lock.
+// (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers) and pi-schema at the versions
+// server/package-lock.json pins, the server's node-free provider sign-in modules (server/src/provider-auth), and the
+// device runtime in ../js, as one classic script for JavaScriptCore. Also builds the codemode worker
+// (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and copies quickjs-wasi's
+// quickjs.wasm, pinned by SHA-256 in bundle.lock.
 //
 //   bun clients/apple/PiDeviceKit/scripts/build-bundle.ts          write Sources/PiDeviceKit/Resources/pi-device.js,
 //                                                                  codemode-worker.js, quickjs.wasm,
@@ -76,14 +77,33 @@ const piAi = (await import(join(serverModules, "@earendil-works", "pi-ai", "dist
 const piAiAnthropic = (await import(
 	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "anthropic.js")
 )) as { anthropicProvider: ProviderFactory };
+const piAiOpenAI = (await import(
+	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "openai.js")
+)) as { openaiProvider: ProviderFactory };
 const piAiOpenRouter = (await import(
 	join(serverModules, "@earendil-works", "pi-ai", "dist", "providers", "openrouter.js")
 )) as { openrouterProvider: ProviderFactory };
 
 const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> = [
 	{ id: "anthropic", factory: piAiAnthropic.anthropicProvider },
+	{ id: "openai", factory: piAiOpenAI.openaiProvider },
 	{ id: "openrouter", factory: piAiOpenRouter.openrouterProvider },
 ];
+
+// pi-ai's ChatGPT sign-in imports `node:http` (its callback server) and `node:crypto` (`randomBytes`); the device
+// supplies both from the host (js/node-http.ts, js/node-crypto.ts). Only that flow's imports are mapped.
+const deviceNodeModules: Record<string, string> = {
+	"node:http": join(packageDir, "js", "node-http.ts"),
+	"node:crypto": join(packageDir, "js", "node-crypto.ts"),
+};
+const oauthNodeShims: import("esbuild").Plugin = {
+	name: "oauth-node-shims",
+	setup(builder) {
+		builder.onResolve({ filter: /^node:(http|crypto)$/ }, (args) =>
+			args.importer.endsWith(join("auth", "oauth", "openai-chatgpt.js")) ? { path: deviceNodeModules[args.path] } : undefined,
+		);
+	},
+};
 
 async function build(entry: string, minify: boolean): Promise<string> {
 	const result = await esbuild.build({
@@ -97,6 +117,7 @@ async function build(entry: string, minify: boolean): Promise<string> {
 		mainFields: ["module", "main"],
 		conditions: ["import", "default"],
 		nodePaths: [serverModules],
+		plugins: [oauthNodeShims],
 		// Node-only modules sit behind lazy imports the device never takes (OAuth login servers, Bedrock).
 		external: ["node:*"],
 		// pi-ai resolves OAuth flow files against import.meta.url; the device registers its own flows instead.

@@ -1,11 +1,15 @@
 {
-	"sha256": "ec77535a0fe5f154f68015328bc5aaffeeb3b010907f9ea3f69a44f5367d1bff",
-	"bytes": 1592911,
-	"unminifiedBytes": 3668880,
+	"sha256": "9aa4976e93cbc25e80825515452c541c93b68033d4ca93f0b77928c2f86fd40b",
+	"bytes": 1681725,
+	"unminifiedBytes": 3826055,
 	"catalogs": {
 		"anthropic": {
 			"sha256": "8dc1e4235c618e543aeee1e305177e6da7df11eb4a27c2769fea51b7a6f1654d",
 			"bytes": 3649
+		},
+		"openai": {
+			"sha256": "f08f5cb0edfb6e4506d57f3d0330974f11a2229cea6e9b6a07d83e33987c31b0",
+			"bytes": 8092
 		},
 		"openrouter": {
 			"sha256": "2d53d8143724ad50f27adb51bdb3877e5486b03e00c59cfb9d3c9eb9b78fb3f8",

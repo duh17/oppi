@@ -590,6 +590,110 @@ struct ModelProvidersPageTests {
         })
     }
 
+    @Test("A phone-loopback sign-in opens the sign-in browser at once, and the first-use notice waits for it to close")
+    func loopbackSignInOpensAtOnceAndNoticeWaitsForTheBrowserToClose() async throws {
+        actor CompletingClient: ProviderAuthFlowClient {
+            let providerId: String
+            var completed = false
+            init(providerId: String) { self.providerId = providerId }
+            func complete() { completed = true }
+            func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot {
+                ProviderAuthFlowSnapshot(
+                    flowId: flowId, providerId: providerId, flowType: .oauth, launchMode: .phoneBrowser,
+                    status: completed ? .completed : .awaitingManualCode,
+                    auth: nil, prompt: nil, lastProgress: nil, error: nil,
+                    createdAt: 0, updatedAt: completed ? 2 : 1, expiresAt: 600_000
+                )
+            }
+            func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+            func cancelProviderAuthFlow(flowId: String, reason: String?) async throws -> ProviderAuthFlowSnapshot {
+                throw APIError.invalidResponse
+            }
+        }
+
+        let routes = Self.useAnswers(["ready-server.test": ProviderHostAnswers(providers: [])])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let providerId = "notice-test-\(UUID().uuidString)"
+        defer { ProviderSignInNotice.forgetForPreview(providerId: providerId) }
+        let client = CompletingClient(providerId: providerId)
+        let attempt = ProviderAuthFlowAttempt(
+            flow: ProviderAuthFlowSnapshot(
+                flowId: "pa_notice", providerId: providerId, flowType: .oauth, launchMode: .phoneBrowser,
+                status: .awaitingManualCode,
+                auth: ProviderAuthFlowSnapshot.AuthInfo(
+                    url: "https://auth.example/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
+                    instructions: nil
+                ),
+                prompt: nil, lastProgress: nil, error: nil, createdAt: 0, updatedAt: 1, expiresAt: 600_000
+            ),
+            client: client,
+            serverId: serverId,
+            serverName: "This iPhone",
+            providerName: "Plan Provider",
+            oauth: ProviderAuthOAuthCapabilities(
+                flowType: .oauth,
+                supportsServerBrowserLaunch: false,
+                supportsPhoneBrowserLaunch: true,
+                supportsManualCodeInput: true,
+                mayPromptForInput: true,
+                phoneLoopbackCallback: true,
+                presentation: ProviderSignInPresentation(
+                    actionTitle: "Continue with Plan",
+                    planLabel: "Using plan",
+                    notice: .init(title: "You're using your plan", message: "Requests count toward your plan's limits."),
+                    manageUsageUrl: "https://plan.example/usage",
+                    usageLimitErrorCodes: nil
+                )
+            ),
+            sleep: { _ in try await Task.sleep(for: .milliseconds(20)) }
+        )
+        let sheet = ProviderSignInViewController(
+            attempt: attempt,
+            root: root,
+            visibleServerId: { self.serverId },
+            onDone: {},
+            onCancel: {}
+        )
+        // The sign-in browser stands in as a screen over the sheet that closes, animated, when cancelled.
+        let browser = UIViewController()
+        var schemes: [String] = []
+        sheet._startWebAuthSessionForTesting = { [weak sheet] _, scheme, _, _ in
+            schemes.append(scheme)
+            sheet?.navigationController?.present(browser, animated: false)
+            return true
+        }
+        sheet._onCancelWebAuthSessionForTesting = { browser.dismiss(animated: true) }
+        sheet._openExternalBrowserForTesting = { Issue.record("opened Safari for \($0)") }
+        let window = try show(sheet)
+        defer { hide(window) }
+        defer { attempt.stopPolling() }
+
+        // 1. Nothing to paste, so the sign-in browser opens without a tap.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { schemes.count == 1 })
+        #expect(schemes == [ProviderAuthFlowPresentation.loopbackSessionScheme])
+        #expect(browser.presentingViewController != nil)
+
+        // 2. The flow completes while the browser is still up: the sheet closes it, and the notice waits for that.
+        await client.complete()
+        attempt.startPolling()
+        var notice: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            notice = sheet.navigationController?.presentedViewController as? UIAlertController
+            return notice != nil
+        })
+        #expect(browser.presentingViewController == nil)
+        #expect(notice?.title == "You're using your plan")
+        #expect(notice?.preferredAction?.title == "Got it")
+        #expect(ProviderSignInNotice.wasShown(providerId: providerId))
+        notice?.dismiss(animated: false)
+    }
+
     @Test("ASWebAuthenticationSession validates callback scheme, handles cancel vs error fallback, ignores stale completions, and cancels on dismissal")
     func webAuthSessionValidatesCallbackSchemeHandlesErrorsStaleCompletionsAndDismissal() async throws {
         actor RecordingAuthClient: ProviderAuthFlowClient {

@@ -171,6 +171,26 @@ func fauxOpen(_ steps: [[String: Any]]) throws -> String {
     try jsonString(["model": ["provider": "faux", "modelId": "faux-1"], "faux": steps])
 }
 
+/// Credentials a test answers per read; the runtime never writes them.
+struct ReadOnlyCredentialBacking: PiCredentialBacking {
+    struct ReadOnly: Error {}
+    let read: @Sendable (String) async throws -> String?
+
+    func readCredential(providerId: String) async throws -> Data? {
+        try await read(providerId).map { Data($0.utf8) }
+    }
+
+    func writeCredential(_ json: Data, providerId: String) async throws { throw ReadOnly() }
+    func deleteCredential(providerId: String) async throws { throw ReadOnly() }
+    func listCredentials() async throws -> [PiCredentialInfo] { [] }
+}
+
+extension PiRuntime.Configuration {
+    mutating func readCredentials(_ read: @escaping @Sendable (String) async throws -> String?) {
+        credentials = PiCredentialStore(backing: ReadOnlyCredentialBacking(read: read))
+    }
+}
+
 func credentialJSON(_ credential: [String: Any]) -> String {
     String(decoding: try! JSONSerialization.data(withJSONObject: credential), as: UTF8.self)
 }
@@ -387,7 +407,7 @@ struct PiDeviceKitTests {
         let asked = AsyncSignal()
         let lateCalls = MutableValue(0)
         var config = sandbox.configuration
-        config.credentialProvider = { _ in
+        config.readCredentials { _ in
             asked.signal()
             _ = await release.wait()
             return credentialJSON(["type": "api_key", "key": "sk-ant-late-0000"])
@@ -629,7 +649,7 @@ struct PiDeviceKitTests {
         defer { errorStub.stop() }
         let key = "sk-ant-stub-401-secret-key"
         var errorConfig = sandbox.configuration
-        errorConfig.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": key]) }
+        errorConfig.readCredentials { _ in credentialJSON(["type": "api_key", "key": key]) }
         let errorRuntime = try await PiRuntime(configuration: errorConfig)
         _ = try await errorRuntime.call("open", try jsonString([
             "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
@@ -748,7 +768,7 @@ struct PiDeviceKitTests {
 
         let stubKey = "sk-ant-stub-test-key"
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": stubKey]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": stubKey]) }
         let recorder = Recorder()
         let emittedEvents = MutableValue<[(String, String)]>([])
         let onEvent: PiRuntime.EventHandler = { name, json in
@@ -866,7 +886,7 @@ struct PiDeviceKitTests {
         defer { stub.stop() }
 
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": keys.get()]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": keys.get()]) }
         let recorder = Recorder()
         let runtime = try await PiRuntime(
             configuration: config,
@@ -913,12 +933,12 @@ struct PiDeviceKitTests {
             #expect(data.range(of: Data(keyB.utf8)) == nil, "key B persisted in \(suffix)")
         }
 
-        // An expired OAuth credential fails clearly through the read-only store instead of crashing.
+        // An Anthropic OAuth credential (the device offers no Anthropic sign-in) fails the turn clearly, without the token.
         let accessToken = "oauth-access-token-secret"
         let oauthSandbox = try Sandbox()
         defer { oauthSandbox.remove() }
         var oauthConfig = oauthSandbox.configuration
-        oauthConfig.credentialProvider = { _ in
+        oauthConfig.readCredentials { _ in
             credentialJSON(["type": "oauth", "refresh": "refresh-token-secret", "access": accessToken, "expires": 0])
         }
         let oauthRuntime = try await PiRuntime(configuration: oauthConfig)
@@ -933,7 +953,7 @@ struct PiDeviceKitTests {
         let oauthSettled = try json(oauthSettledRaw)
         let oauthError = (oauthSettled["error"] as? String) ?? ""
         #expect(oauthSettled["status"] as? String == "unanswered" || oauthSettled["status"] as? String == "failed", "\(oauthSettled)")
-        #expect(oauthError.contains("OAuth") || oauthError.contains("read-only") || oauthError.contains("Credential store"), "\(oauthSettled)")
+        #expect(oauthError.contains("anthropic"), "\(oauthSettled)")
         #expect(!oauthError.contains(accessToken) && !oauthSettledRaw.contains(accessToken), "token leaked into error")
         await oauthRuntime.tearDown()
     }
@@ -981,7 +1001,7 @@ struct PiDeviceKitTests {
             "partialIntervalMs": 5,
         ])
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-resume-key"]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-resume-key"]) }
 
         // First life: submit turn, let tool run and let request 2 stall mid-stream, then tear down without clean shutdown.
         let firstRecorder = Recorder()
@@ -1152,7 +1172,9 @@ struct PiDeviceKitTests {
         #expect(defaultOpenRouter.contextWindow >= 200_000)
         let all = try PiDeviceCatalog.allModels()
         let anthropic = try PiDeviceCatalog.models(forProvider: "anthropic")
-        #expect(all.count == anthropic.count + openrouterModels.count)
+        let openai = try PiDeviceCatalog.models(forProvider: "openai")
+        #expect(openai.contains { $0.id == PiDeviceCatalog.defaultOpenAIModelId })
+        #expect(all.count == anthropic.count + openai.count + openrouterModels.count)
 
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
@@ -1189,7 +1211,7 @@ struct PiDeviceKitTests {
         let stubKey = "sk-or-v1-stub-test-key"
         let requestedProviders = MutableValue<[String]>([])
         var config = sandbox.configuration
-        config.credentialProvider = { providerId in
+        config.readCredentials { providerId in
             requestedProviders.set(requestedProviders.get() + [providerId])
             guard providerId == "openrouter" else { return nil }
             return credentialJSON(["type": "api_key", "key": stubKey])
@@ -1269,7 +1291,7 @@ struct PiDeviceKitTests {
         ])
         defer { stub.stop() }
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-abort-key"]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-abort-key"]) }
         let runtime = try await PiRuntime(configuration: config)
         _ = try await runtime.call("open", try jsonString([
             "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
@@ -1303,7 +1325,7 @@ struct PiDeviceKitTests {
         })
         defer { stub.stop() }
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-prompt-key"]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-prompt-key"]) }
         let runtime = try await PiRuntime(configuration: config)
         _ = try await runtime.call("open", try jsonString([
             "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
@@ -1347,7 +1369,7 @@ struct PiDeviceKitTests {
         defer { sandbox.remove() }
 
         var config = sandbox.configuration
-        config.credentialProvider = { _ in credentialJSON(["type": "api_key", "key": apiKey]) }
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": apiKey]) }
         let recorder = Recorder()
         let coldStartBegin = ContinuousClock.now
         let runtime = try await PiRuntime(configuration: config, onLog: recorder.onLog, onEvent: recorder.onEvent)

@@ -477,9 +477,9 @@ struct DeviceModelEndpointsHandlerTests {
         #expect(fetchCount.value == 2)
     }
 
-    // MARK: - Keyless catalog & auth status integration
+    // MARK: - Keyless catalog
 
-    @Test func keylessCustomEndpointAppearsInCatalogAndAuthStatus() async throws {
+    @Test func keylessCustomEndpointAppearsInCatalog() async throws {
         let store = InMemoryDeviceModelEndpointStore(initial: [
             StoredModelEndpoint(
                 id: "mac-studio-omlx",
@@ -494,7 +494,6 @@ struct DeviceModelEndpointsHandlerTests {
         let credentials = TestCredentialStore()
         let source = PiDeviceCatalogModelSource(endpointStore: store)
         let catalog = DeviceModelCatalog(source: source, credentialStore: credentials)
-        let auth = DeviceProviderAuthHandler(credentialStore: credentials, catalogSource: source)
 
         // No Keychain credentials stored, yet the keyless custom endpoint's models are listed.
         let models = try await catalog.listModelsResponse().models
@@ -508,17 +507,6 @@ struct DeviceModelEndpointsHandlerTests {
 
         // Default model for a new session resolves to the custom endpoint when nothing else is connected.
         #expect(try await catalog.defaultModelIdForNewSession() == "mac-studio-omlx/qwen4-35b-a3b")
-
-        // Provider auth status marks it authenticated (so ProviderSetupState is configured) and accepts PUT /provider-auth/api-key.
-        let statuses = try await auth.listStatus()
-        let customStatus = try #require(statuses.first { $0.id == "mac-studio-omlx" })
-        #expect(customStatus.authenticated == true)
-        #expect(customStatus.credentialType == nil)
-        #expect(customStatus.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
-
-        try await auth.setAPIKey(providerId: "mac-studio-omlx", key: "sk-optional-key")
-        let updated = try await auth.listStatus().first { $0.id == "mac-studio-omlx" }
-        #expect(updated?.credentialType == ProviderAuthProviderStatus.CredentialType.apiKey)
     }
 
     // MARK: - Embedded tailnet proxy routing

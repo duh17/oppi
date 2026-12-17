@@ -10,7 +10,7 @@ import type {
   ProviderAuthInteraction,
 } from "@earendil-works/pi-ai";
 import { createLogger } from "../logger.js";
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
 import { VaultError } from "./errors.js";
 import {
   loginAnthropicInVault,

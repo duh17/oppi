@@ -84,6 +84,11 @@ final class ChatScreenModel {
     /// lands. Nil for a Pi session and during a read.
     var agentGreeting: ChatAgentGreeting?
     @ObservationIgnored var agentGreetingTask: Task<Void, Never>?
+    /// The sign-in programs of the providers this chat's server pays with a plan (an OAuth credential), by
+    /// provider id: read when the chat first shows a coded error, so a usage-limit error offers the plan's usage page.
+    var providerPlans: [String: ProviderSignInPresentation]?
+    @ObservationIgnored var providerPlansLoadFailed = false
+    @ObservationIgnored var providerPlansTask: Task<Void, Never>?
 }
 
 /// The chat screen. UIKit owns its structure: the timeline

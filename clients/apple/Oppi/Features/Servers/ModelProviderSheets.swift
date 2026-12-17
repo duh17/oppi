@@ -40,6 +40,10 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
     private var webAuthSession: ASWebAuthenticationSession?
     private var webAuthContextProvider: WebAuthPresentationContextProvider?
     private var webAuthGeneration = 0
+    /// The sign-in page this sheet opened by itself (a phone-loopback sign-in opens as soon as its link arrives).
+    private var autoOpenedSignInURL: String?
+    /// The first-use notice is waiting to present or showing.
+    private var isNoticePending = false
 
     #if DEBUG
     private var hasActiveTestWebAuthSession = false
@@ -69,7 +73,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         super.init(
             title: "Sign in to \(attempt.providerName)",
             listIdentifier: "server.modelProviders.signIn",
-            headers: true, dismissesKeyboardOnDrag: true
+            headers: true, footers: true, dismissesKeyboardOnDrag: true
         )
         traitOverrides.appRootEnvironment = root
     }
@@ -78,6 +82,15 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
     required init?(coder: NSCoder) { nil }
 
     private var palette: ThemePalette { root.themeStore.activeThemeID.palette }
+
+    /// The host on this phone answers the sign-in page's loopback redirect: the flow finishes without a pasted code.
+    private var finishesByLoopback: Bool { attempt.oauth?.phoneLoopbackCallback == true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // What waits for a window (the sign-in page, the notice) goes now.
+        setNeedsUpdateProperties()
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -91,14 +104,90 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         isModalInPresentation = attempt.isCancelling
         if attempt.isSettled {
             cancelWebAuthSession()
+        } else {
+            openLoopbackSignInIfReady()
+        }
+        if attempt.flow.status == .completed {
+            showFirstUseNoticeIfNeeded()
         }
         super.updateProperties()
+    }
+
+    /// A phone-loopback sign-in opens its page in the in-app sign-in browser as soon as the link arrives: there is
+    /// nothing to paste, so nothing to read first. Open sign-in page reopens it.
+    private func openLoopbackSignInIfReady() {
+        guard finishesByLoopback, view.window != nil, let auth = attempt.flow.auth, auth.url != autoOpenedSignInURL,
+              let url = ProviderAuthFlowPresentation.signInURL(auth.url),
+              case .webAuthenticationSession = ProviderAuthFlowPresentation.signInBrowserMode(
+                  for: url, phoneLoopbackCallback: true
+              ) else { return }
+        autoOpenedSignInURL = auth.url
+        openSignInPage()
+    }
+
+    // MARK: - First-use notice
+
+    /// The notice a provider's sign-in program asks to show once, after the first sign-in, with Got it and
+    /// Manage usage (the provider's usage page).
+    private func showFirstUseNoticeIfNeeded() {
+        guard !isNoticePending, let presentation = attempt.oauth?.presentation, let notice = presentation.notice,
+              let usageURL = presentation.manageUsageURL,
+              !ProviderSignInNotice.wasShown(providerId: attempt.flow.providerId) else { return }
+        isNoticePending = true
+        presentNoticeWhenClear(notice, usageURL: usageURL)
+    }
+
+    /// The flow completes while the sign-in browser is still over this sheet, and closing it takes a moment: a
+    /// notice presented over it would close with it. So the notice waits until nothing is presented over the sheet,
+    /// and counts as shown only once it presented. The wait has no retry limit on purpose: the sign-in browser can
+    /// stay open for any time, and a limit would drop the notice. It ends when the sheet leaves its window.
+    private func presentNoticeWhenClear(_ notice: ProviderSignInPresentation.Notice, usageURL: URL) {
+        guard view.window != nil else {
+            isNoticePending = false
+            return
+        }
+        let host = navigationController ?? self
+        if let presented = host.presentedViewController {
+            let retry = { [weak self] in self?.presentNoticeWhenClear(notice, usageURL: usageURL) }
+            if let coordinator = presented.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { _ in Task { @MainActor in retry() } }) {
+                return
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                retry()
+            }
+            return
+        }
+        let providerId = attempt.flow.providerId
+        Confirmation(
+            title: notice.title,
+            message: notice.message,
+            actionTitle: "Manage usage",
+            style: .alert,
+            isDestructive: false,
+            cancelTitle: "Got it",
+            prefersCancel: true,
+            actionIdentifier: "server.modelProviders.signIn.notice.manageUsage",
+            cancelIdentifier: "server.modelProviders.signIn.notice.gotIt"
+        ).present(
+            from: self,
+            anchor: nil,
+            onConfirm: { [weak self] in self?.openExternalBrowser(usageURL) },
+            onPresented: { ProviderSignInNotice.markShown(providerId: providerId) },
+            onUnableToPresent: { [weak self] in self?.isNoticePending = false }
+        )
     }
 
     // MARK: - List
 
     private var statusText: String {
-        attempt.isGone ? "No longer on the server" : ProviderAuthFlowPresentation.statusText(attempt.flow.status)
+        if attempt.isGone { return "No longer on the server" }
+        // The code arrives by itself; the paste field is only a fallback.
+        if finishesByLoopback, attempt.flow.status == .awaitingManualCode {
+            return ProviderAuthFlowPresentation.statusText(.awaitingExternal)
+        }
+        return ProviderAuthFlowPresentation.statusText(attempt.flow.status)
     }
 
     private var isBusy: Bool { attempt.isCancelling || attempt.isSubmitting }
@@ -135,7 +224,8 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             }
             sections.append(ListSection(.prompt, header: prompt.message, items: items))
         }
-        if flow.status == .awaitingManualCode {
+        let manualCode = flow.status == .awaitingManualCode
+        if manualCode, !finishesByLoopback {
             sections.append(ListSection(.manualCode, header: "Authorization Code", items: [.input, .submit]))
         }
         if flow.lastProgress?.isEmpty == false {
@@ -143,6 +233,14 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         }
         if flow.error?.isEmpty == false {
             sections.append(ListSection(.error, header: "Error", items: [.error]))
+        }
+        if manualCode, finishesByLoopback {
+            sections.append(ListSection(
+                .manualCode,
+                header: "If Sign-In Doesn't Finish",
+                footer: "Sign-in finishes on its own when the page returns to this device. If the page stays open instead, copy its address and paste it here.",
+                items: [.input, .submit]
+            ))
         }
         var notices: [Item] = []
         if attempt.isGone { notices.append(.gone) }
@@ -349,7 +447,10 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private func openSignInPage() {
         guard let auth = attempt.flow.auth, let url = ProviderAuthFlowPresentation.signInURL(auth.url) else { return }
-        switch ProviderAuthFlowPresentation.signInBrowserMode(for: url) {
+        switch ProviderAuthFlowPresentation.signInBrowserMode(
+            for: url,
+            phoneLoopbackCallback: attempt.oauth?.phoneLoopbackCallback == true
+        ) {
         case .externalBrowser:
             openExternalBrowser(url)
         case .webAuthenticationSession(let callbackScheme):
@@ -473,6 +574,26 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         }
         #endif
     }
+}
+
+/// Which providers' first-use sign-in notice this app has shown.
+enum ProviderSignInNotice {
+    private static func key(_ providerId: String) -> String { "providerSignIn.noticeShown.\(providerId)" }
+
+    static func wasShown(providerId: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: key(providerId))
+    }
+
+    static func markShown(providerId: String, defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: key(providerId))
+    }
+
+    #if DEBUG
+    /// Screenshot previews show the notice again.
+    static func forgetForPreview(providerId: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(providerId))
+    }
+    #endif
 }
 
 @MainActor

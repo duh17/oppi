@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  destinationForProvider,
-  modelCandidatesFromRegistry,
-  stripModelThinkingLevel,
-} from "../src/model-resolution.js";
+import { modelCandidatesFromRegistry, stripModelThinkingLevel } from "../src/model-resolution.js";
+import { destinationForProvider } from "../src/provider-destination.js";
 
 describe("local model candidates", () => {
   // Models without credentials are not "available", but a model served from this machine

@@ -634,6 +634,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
         case .apiKey:
             return provider.maskedKey.map { "API key · \($0)" } ?? "API key connected"
         case .oauth:
+            if let planLabel = provider.oauth?.presentation?.planLabel { return planLabel }
             if let expiry = provider.expiresAtDate {
                 return "OAuth · expires \(expiry.formatted(date: .abbreviated, time: .shortened))"
             }

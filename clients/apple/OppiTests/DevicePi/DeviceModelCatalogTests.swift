@@ -40,7 +40,7 @@ struct DeviceModelCatalogTests {
         StubCatalogSource(
             providers: [
                 .anthropicDefault,
-                DeviceProviderDescriptor(id: "openai", name: "OpenAI", supportsApiKey: true, oauth: nil),
+                DeviceProviderDescriptor(id: "openai"),
                 .openRouterDefault,
             ],
             models: [

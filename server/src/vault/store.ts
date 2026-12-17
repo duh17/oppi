@@ -14,7 +14,7 @@ import {
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import { xwingPublicKey } from "../push/hpke.js";
-import { isLoopbackHostname } from "../request-trust.js";
+import { isLoopbackHostname } from "../loopback-host.js";
 import { writeBrokerPublicKeyFile, type VaultBrokerKeyInfo } from "./approvers.js";
 import { VaultError } from "./errors.js";
 import {

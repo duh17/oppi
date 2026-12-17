@@ -12,7 +12,7 @@ import {
 } from "./bonjour-advertiser.js";
 import { createLogger } from "./logger.js";
 import { isWildcardBindHost, normalizeBindHost } from "./network-listeners.js";
-import { isLoopbackHostname } from "./request-trust.js";
+import { isLoopbackHostname } from "./loopback-host.js";
 import { readCertificateFingerprint } from "./tls.js";
 
 const log = createLogger({ base: { component: "server" } });

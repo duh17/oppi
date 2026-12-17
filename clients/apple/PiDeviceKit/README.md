@@ -4,13 +4,15 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 
 ## Layout
 
-- `Sources/PiDeviceKit/PiRuntime.swift` — `JSContext` host bridge (`fetch` over `URLSession`, timers, `crypto.getRandomValues`, SQLite, confined filesystem)
+- `Sources/PiDeviceKit/PiRuntime.swift` — `JSContext` host bridge (`fetch` over `URLSession`, timers, `crypto.getRandomValues` and SHA-256, credentials, loopback HTTP listener, SQLite, confined filesystem)
+- `Sources/PiDeviceKit/PiCredentialStore.swift` — the credentials every runtime shares: the host's backing (the app's Keychain) behind one write lock per provider, so pi-ai's OAuth refresh runs once per provider across sessions
+- `Sources/PiDeviceKit/PiLoopbackHTTPServer.swift` — `NWListener` on a loopback address for OAuth sign-in callbacks (`node:http` in the bundle)
 - `Sources/PiDeviceKit/NativeSQLite.swift` — system `libsqlite3` adapter (WAL mode, statement cache)
 - `Sources/PiDeviceKit/ConfinedFileSystem.swift` — workspace-confined file operations (blocks `..`, outside absolute paths, and escaping/dangling symlinks)
-- `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled built-in model catalogs (`Resources/anthropic-models.json`, `Resources/openrouter-models.json`)
+- `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled built-in model catalogs (`Resources/<provider>-models.json`)
 - `Sources/PiDeviceKit/Resources/pi-device.js` — checked-in esbuild bundle (`bundle.lock` pins versions and SHA-256)
-- `Sources/PiDeviceKit/Resources/anthropic-models.json`, `Resources/openrouter-models.json` — pinned built-in model catalogs emitted from `@earendil-works/pi-ai`
-- `js/` — TypeScript runtime shims (`runtime.ts`), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), and Pi session entrypoint (`pi.ts`)
+- `Sources/PiDeviceKit/Resources/anthropic-models.json`, `openai-models.json`, `openrouter-models.json` — pinned built-in model catalogs emitted from `@earendil-works/pi-ai`
+- `js/` — TypeScript runtime shims (`runtime.ts`, and `node-http.ts`/`node-crypto.ts` for pi-ai's ChatGPT sign-in), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), Pi session entrypoint (`pi.ts`), and the host's provider sign-in (`host.ts`: the server's `server/src/provider-auth` routes and manager over pi-ai)
 - `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js`, `<provider>-models.json`, and `bundle.lock` from `server/node_modules`
 
 ## Host API
@@ -24,6 +26,7 @@ Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string
 - `configure(changeJson)` — updates the session's durable `AgentDoc` (model, thinking level).
 - `resume()` — attaches the root watch and resumes unfinished durable tasks after a kill/reopen.
 - `close()` — stops the watch and cleanly closes the Harness.
+- `hostOpen(configJson)` / `hostRequest(requestJson)` / `hostSetCustomEndpoints(endpointsJson)` — a host runtime (no session) answering `/provider-auth/*` as `{ status, body }` with the server's provider-auth code; `credential-changed` events name a provider whose credential was saved, renewed or deleted.
 - Events: `view` carries incremental `{ conversationId, entries?, docs? }` updates on every pi-durable conversation watch revision (only newly added/changed entries and changed docs); `first-partial` marks the first streamed partial.
 
 ## Commands

@@ -24,6 +24,14 @@ enum UserFacingErrorText {
         return trimmed
     }
 
+    /// The error code in a structured error's text (`{"error": {"code": …}}`, also after a prefix), which
+    /// `normalize` leaves out of the readable message.
+    static func code(in error: String) -> String? {
+        let trimmed = clean(error)
+        guard !trimmed.isEmpty else { return nil }
+        return extractDetails(from: trimmed).code
+    }
+
     private static func clean(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)

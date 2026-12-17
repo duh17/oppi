@@ -174,6 +174,8 @@ enum DebugHarnessLaunch {
         case "readme-demo": return ReadmeDemoPreviewController(root: root)
         // Custom model endpoints on This iPhone (providers, editor, refusal, picker, consent).
         case "custom-endpoint": return CustomEndpointScreenshotPreviewController(root: root)
+        // Sign in with ChatGPT on This iPhone over the real in-process host (providers, sign-in, notice, picker).
+        case "device-chatgpt": return DeviceChatGPTScreenshotPreviewController(root: root)
         default: return nil
         }
     }

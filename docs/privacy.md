@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-16_
+_Last updated: 2026-12-17_
 
 This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. On iPhone and iPad, Oppi can also run Pi inside the app with no server paired, as **This iPhone** (or **This iPad**); see [This iPhone](#this-iphone). Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
 
@@ -10,7 +10,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 
 - Pairing credentials and connection preferences stay on your Apple device. Server credentials are in the iOS Keychain.
 - Prompts, session history, workspace metadata, tool results, and attachments can be stored by the paired server and by Pi in the server's data and workspace locations.
-- On **This iPhone**, sessions and workspace files stay on the device, and the app itself sends each turn to the model provider you choose, with your own API key, which stays in this device's Keychain. See [This iPhone](#this-iphone).
+- On **This iPhone**, sessions and workspace files stay on the device, and the app itself sends each turn to the model provider you choose, with your own API key or your signed-in ChatGPT plan, whose credentials stay in this device's Keychain. See [This iPhone](#this-iphone).
 - A selected photo or file is read by the app and uploaded to the paired server with the session turn. The app does not collect photos or files in the background.
 - Dictation uses Apple's on-device speech by default. On iPhone and iPad you can instead download Cohere's speech model from Hugging Face and dictate with it on the device; with either, the audio and transcript stay on the device until you send the prompt. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend. See [Dictation and voice](#dictation-and-voice).
 - Calendar Events (an experiment, off by default) reads this device's calendar to show events in Schedules. Events stay on the device; an event's details go to your server only when you schedule an agent for it. See [Calendar](#calendar).
@@ -103,7 +103,8 @@ An Incognito session is left out of server search, and the app asks the server t
 **This iPhone** (**This iPad** on iPad) runs Pi inside the app with no server paired. It is an experiment, off until you turn on **Settings → Experiments → This iPhone**; while it is off, nothing of it runs and it is hidden, and the sessions, workspaces, and keys it already stored stay on the device. The app runs Pi in Apple's JavaScriptCore from code built into the app and downloads no code to run. The agent's tools read, write, edit, list, and search files only inside the session's workspace folder. They have no shell and cannot reach files outside that folder.
 
 - **On the device:** each session's history is a database in the app's Application Support folder, and deleting the session deletes it. Workspace folders are in the app's Documents folder, which the Files app shows under **On My iPhone › Oppi**.
-- **Provider keys:** the Anthropic or OpenRouter API key you enter is stored in this device's Keychain (`AfterFirstUnlockThisDeviceOnly`), is not synced, and is read for each request. Oppi's developer never receives it.
+- **Provider keys:** the Anthropic, OpenAI or OpenRouter API key you enter is stored in this device's Keychain (`AfterFirstUnlockThisDeviceOnly`), is not synced, and is read for each request. Oppi's developer never receives it.
+- **Continue with ChatGPT:** signing in to OpenAI with your ChatGPT plan opens OpenAI's sign-in page in Apple's sign-in browser. OpenAI returns to the app on this device (`127.0.0.1`), and the app exchanges the answer for tokens directly with OpenAI. The tokens are stored in this device's Keychain like an API key, and the app renews them with OpenAI when they expire; if OpenAI ends the sign-in, the app deletes them and asks you to sign in again. The app sends OpenAI a random id it makes for this installation and keeps in the Keychain, as OpenAI's sign-in requires. Turns then count toward your ChatGPT plan's usage limits, which you manage in your ChatGPT settings.
 - **What leaves the device:** for each turn, the app sends your prompt, the conversation so far, your workspace instructions, and tool results (including the contents of files the agent read) over HTTPS to the provider of the selected model, with your key. With OpenRouter, the app also asks OpenRouter which models your key can use, so your OpenRouter account's privacy settings apply. The provider processes and keeps that content under its own terms. Before the first prompt to each provider, the app asks; see [AI sharing consent](#ai-sharing-consent).
 
 ## Prompts, files, and photos

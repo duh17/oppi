@@ -16,7 +16,7 @@ import type { Duplex } from "node:stream";
 
 import { createLogger } from "./logger.js";
 import { allowsTrustedPrivateHttpBind } from "./proxy-config.js";
-import { isLoopbackHostname } from "./request-trust.js";
+import { isLoopbackHostname } from "./loopback-host.js";
 import { tlsSchemeForConfig } from "./tls.js";
 import type { ServerConfig } from "./types.js";
 

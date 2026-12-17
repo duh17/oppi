@@ -886,8 +886,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     private func rowAction(for provider: ProviderAuthProviderStatus) -> ProviderRowAction {
         guard signInOn else { return .noAction }
         if actionInFlightId == provider.id { return .busy }
+        // A provider's sign-in program may name its own action ("Continue with ChatGPT").
+        let signInTitle = provider.oauth?.presentation?.actionTitle
+            ?? (provider.authenticated ? "Sign In Again" : "Sign In")
         let signIn = UIAction(
-            title: provider.authenticated ? "Sign In Again" : "Sign In",
+            title: signInTitle,
             attributes: hasLiveSignIn ? .disabled : []
         ) { [weak self] _ in self?.askWhereToSignIn(provider) }
         let apiKey = UIAction(title: provider.credentialType == .apiKey ? "Replace API Key" : "Set API Key") { [weak self] _ in
@@ -897,17 +900,24 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             var items: [UIMenuElement] = []
             if provider.oauth != nil { items.append(signIn) }
             if provider.supportsApiKey { items.append(apiKey) }
+            if provider.credentialType == .oauth, let usageURL = provider.oauth?.presentation?.manageUsageURL {
+                items.append(UIAction(title: "Manage usage", image: UIImage(systemName: "gauge.with.dots.needle.33percent")) { [weak self] _ in
+                    self?.root.opener.follow(.webLink(usageURL))
+                })
+            }
             items.append(UIAction(title: "Sign Out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { [weak self] _ in
                 self?.confirmSignOut(provider)
             })
             return .menu(UIMenu(children: items))
         }
         let idle = actionInFlightId == nil
+        // The button opens a choice, so it says Connect; a sign-in program's own title is for the action that
+        // starts its sign-in (the menu item here, the button below).
         if provider.oauth != nil, provider.supportsApiKey {
             return .connect(title: "Connect", enabled: idle, menu: UIMenu(children: [signIn, apiKey]), action: nil)
         }
         if provider.oauth != nil {
-            return .connect(title: "Sign In", enabled: idle && !hasLiveSignIn, menu: nil) { [weak self] in
+            return .connect(title: signInTitle, enabled: idle && !hasLiveSignIn, menu: nil) { [weak self] in
                 self?.askWhereToSignIn(provider)
             }
         }
@@ -927,6 +937,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// Where the sign-in page opens, asked before any flow starts.
     private func askWhereToSignIn(_ provider: ProviderAuthProviderStatus) {
         guard !hasLiveSignIn else { return }
+        // A host with one place to open the page (This iPhone has no desktop of its own) asks nothing.
+        if let oauth = provider.oauth, oauth.supportsServerBrowserLaunch != oauth.supportsPhoneBrowserLaunch {
+            startFlow(provider, launchMode: oauth.supportsPhoneBrowserLaunch ? .phoneBrowser : .serverBrowser)
+            return
+        }
         let sheet = UIAlertController(
             title: "Sign in to \(provider.name)",
             message: "Choose where the sign-in page opens. On server opens a browser on the server's own desktop.",
@@ -1339,7 +1354,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                     client: api,
                     serverId: server.id,
                     serverName: server.name,
-                    providerName: provider.name
+                    providerName: provider.name,
+                    oauth: provider.oauth
                 )
                 attemptWasSettled = false
                 flowAttempt = attempt

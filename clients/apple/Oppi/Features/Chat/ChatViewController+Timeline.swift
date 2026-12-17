@@ -301,6 +301,8 @@ extension ChatViewController {
             outlineAvailability: outlineAvailability
         )
         configuration.emptyChat = emptyChatHost
+        configuration.usagePlan = usagePlan
+        configuration.onErrorRowShown = { [weak self] in self?.loadProviderPlansIfNeeded() }
         return configuration
     }
 
@@ -321,6 +323,7 @@ extension ChatViewController {
             readAloudAvailable: connection.speechAvailable,
             routeScope: focusedRouteScope,
             model: session?.model,
+            usagePlan: usagePlan,
             topOverlap: timelineTopOverlap,
             bottomOverlap: footerHeight,
             quietMode: chatDisplayStyle.foldsWork,
@@ -347,6 +350,8 @@ struct ChatTimelineChromeKey: Equatable {
     let readAloudAvailable: Bool
     let routeScope: SessionRouteScope?
     let model: String?
+    /// The plan paying for the session's model, once the server's plans are read.
+    let usagePlan: ProviderSignInPresentation?
     let topOverlap: CGFloat
     let bottomOverlap: CGFloat
     let quietMode: Bool

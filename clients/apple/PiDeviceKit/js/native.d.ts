@@ -14,11 +14,43 @@ interface PiDeviceNative {
 	emit(name: string, json: string): void;
 	/** Reads the host's credential JSON for a provider id, or null; a string error on failure. */
 	credentialRead(providerId: string, callback: (error: string | null, credentialJson: string | null) => void): void;
+	/** The stored credentials' provider ids and types, as JSON `[{providerId, type}]`. */
+	credentialList(callback: (error: string | null, listJson: string | null) => void): void;
+	/**
+	 * Runs `update` under the host's per-provider lock, shared by every runtime of the app, and stores what it
+	 * resolves to before `callback`: a credential's JSON, `""` to delete, or null to keep the current one.
+	 * `callback` gets the stored credential's JSON afterwards, or an error when `update` rejected or storage failed.
+	 * Returns the call's id for `credentialModifyCancel`.
+	 */
+	credentialModify(
+		providerId: string,
+		update: (currentJson: string | null) => Promise<string | null>,
+		callback: (error: string | null, storedJson: string | null) => void,
+	): number;
+	/** Drops a `credentialModify` call still waiting for the lock; its `callback` then gets an error. No-op otherwise. */
+	credentialModifyCancel(id: number): void;
+	/** Deletes a provider's credential under the same lock. */
+	credentialDelete(providerId: string, callback: (error: string | null) => void): void;
 	now(): number;
 	timeOrigin: number;
 	setTimer(milliseconds: number, callback: () => void): number;
 	clearTimer(id: number): void;
 	randomBytes(target: Uint8Array): void;
+	sha256(bytes: Uint8Array): Uint8Array;
+
+	/**
+	 * Starts an HTTP listener on a loopback address (OAuth callbacks); `callback` reports it ready or failed
+	 * (`code` EADDRINUSE when the port is taken). Each request arrives through `onRequest` and is answered once
+	 * with `httpRespond`, after which the host closes its connection.
+	 */
+	httpListen(
+		port: number,
+		host: string,
+		onRequest: (requestId: number, method: string, target: string) => void,
+		callback: (error: { message: string; code: string } | null, serverId: number) => void,
+	): void;
+	httpRespond(requestId: number, status: number, headers: string[], body: string): void;
+	httpClose(serverId: number): void;
 
 	fetchStart(
 		method: string,

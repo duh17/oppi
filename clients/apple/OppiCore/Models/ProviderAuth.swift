@@ -13,6 +13,61 @@ struct ProviderAuthOAuthCapabilities: Codable, Sendable, Equatable {
     let supportsPhoneBrowserLaunch: Bool
     let supportsManualCodeInput: Bool
     let mayPromptForInput: Bool
+    /// The host runs on this phone and answers the sign-in page's loopback redirect itself, so the page
+    /// opens in an in-app authentication session that finishes without pasting the final URL.
+    let phoneLoopbackCallback: Bool?
+    /// Wording the provider's sign-in terms require, shown as given.
+    let presentation: ProviderSignInPresentation?
+
+    init(
+        flowType: FlowType,
+        supportsServerBrowserLaunch: Bool,
+        supportsPhoneBrowserLaunch: Bool,
+        supportsManualCodeInput: Bool,
+        mayPromptForInput: Bool,
+        phoneLoopbackCallback: Bool? = nil,
+        presentation: ProviderSignInPresentation? = nil
+    ) {
+        self.flowType = flowType
+        self.supportsServerBrowserLaunch = supportsServerBrowserLaunch
+        self.supportsPhoneBrowserLaunch = supportsPhoneBrowserLaunch
+        self.supportsManualCodeInput = supportsManualCodeInput
+        self.mayPromptForInput = mayPromptForInput
+        self.phoneLoopbackCallback = phoneLoopbackCallback
+        self.presentation = presentation
+    }
+}
+
+/// Wording a provider's sign-in program requires wherever it is offered (`oauth.presentation`):
+/// the sign-in action's title, the line shown with its models, a first-use notice, the page
+/// where the user manages the plan's usage, and the errors that mean its usage limit was reached.
+/// The app adds only its own generic labels ("Got it", "Manage usage").
+struct ProviderSignInPresentation: Codable, Sendable, Equatable, Hashable {
+    struct Notice: Codable, Sendable, Equatable, Hashable {
+        let title: String
+        let message: String
+    }
+
+    let actionTitle: String
+    let planLabel: String?
+    /// Shown once, after the first sign-in.
+    let notice: Notice?
+    let manageUsageUrl: String?
+    let usageLimitErrorCodes: [String]?
+
+    /// `manageUsageUrl` when it is an https link.
+    var manageUsageURL: URL? {
+        guard let manageUsageUrl, let url = URL(string: manageUsageUrl), url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+
+    /// The usage page, when a chat error is one of the provider's usage-limit errors: `code` is the code the host
+    /// sent with it, `message` its text (a code can be left in the text instead).
+    func manageUsageURL(forError message: String, code: String?) -> URL? {
+        guard let url = manageUsageURL, let codes = usageLimitErrorCodes,
+              codes.contains(where: { $0 == code || message.contains($0) }) else { return nil }
+        return url
+    }
 }
 
 /// Provider-level auth status exposed by `/provider-auth/status`.

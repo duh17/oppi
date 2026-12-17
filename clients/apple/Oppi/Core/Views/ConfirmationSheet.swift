@@ -40,14 +40,16 @@ enum AlertAnchor {
     /// If a modal presentation or dismissal is already in flight over `screen`
     /// (for example, a sheet that just called `Router.finish`), waits until that
     /// transition ends before presenting instead of letting UIKit drop the
-    /// alert. When presentation cannot happen (the screen left its window or
-    /// retries ran out), runs `onUnableToPresent`.
+    /// alert. Runs `onPresented` once UIKit took the alert; when presentation
+    /// cannot happen (the screen left its window or retries ran out), runs
+    /// `onUnableToPresent`.
     static func present(
         _ alert: UIAlertController,
         from screen: UIViewController,
         anchor: UIView?,
         barItem: UIBarButtonItem? = nil,
         shouldPresent: @escaping @MainActor () -> Bool = { true },
+        onPresented: (@MainActor () -> Void)? = nil,
         onUnableToPresent: (@MainActor () -> Void)? = nil
     ) {
         apply(to: alert, screen: screen, anchor: anchor, barItem: barItem)
@@ -57,6 +59,7 @@ enum AlertAnchor {
             anchor: anchor,
             barItem: barItem,
             shouldPresent: shouldPresent,
+            onPresented: onPresented,
             onUnableToPresent: onUnableToPresent
         ).attempt()
     }
@@ -81,6 +84,7 @@ private final class PendingPresentation {
     private weak var anchor: UIView?
     private weak var barItem: UIBarButtonItem?
     private let shouldPresent: @MainActor () -> Bool
+    private let onPresented: (@MainActor () -> Void)?
     private var onUnableToPresent: (@MainActor () -> Void)?
     private var retries = 0
 
@@ -90,6 +94,7 @@ private final class PendingPresentation {
         anchor: UIView?,
         barItem: UIBarButtonItem?,
         shouldPresent: @escaping @MainActor () -> Bool,
+        onPresented: (@MainActor () -> Void)?,
         onUnableToPresent: (@MainActor () -> Void)?
     ) {
         self.alert = alert
@@ -97,6 +102,7 @@ private final class PendingPresentation {
         self.anchor = anchor
         self.barItem = barItem
         self.shouldPresent = shouldPresent
+        self.onPresented = onPresented
         self.onUnableToPresent = onUnableToPresent
     }
 
@@ -115,6 +121,7 @@ private final class PendingPresentation {
             presenter.present(alert, animated: true)
             if alert.presentingViewController != nil || alert.isBeingPresented {
                 onUnableToPresent = nil
+                onPresented?()
                 return
             }
             retry(after: presenter.transitionCoordinator ?? presenter.presentedViewController?.transitionCoordinator)
@@ -216,6 +223,8 @@ struct Confirmation {
     var cancelTitle = String(localized: "Cancel")
     /// Makes the confirming button the alert's bold, preferred one.
     var prefersAction = false
+    /// Makes the cancel button the preferred one: a notice whose main answer is to carry on (Got it).
+    var prefersCancel = false
     /// The confirming button's accessibility identifier, for a test to find it.
     var actionIdentifier: String?
     /// The cancel button's accessibility identifier, for a test to find it.
@@ -261,6 +270,7 @@ struct Confirmation {
         cancel.accessibilityIdentifier = cancelIdentifier
         alert.addAction(cancel)
         if prefersAction { alert.preferredAction = confirm }
+        if prefersCancel { alert.preferredAction = cancel }
         return alert
     }
 
@@ -273,6 +283,7 @@ struct Confirmation {
     ///   - onConfirm: runs after the person confirms.
     ///   - onCancel: runs when the person cancels, also when a popover is
     ///     dismissed with a tap outside it.
+    ///   - onPresented: runs once UIKit took the confirmation.
     ///   - onUnableToPresent: runs when presentation cannot happen (the screen
     ///     is dismissing, left its window, or retries ran out).
     /// - Returns: the controller, so a screen can refuse to stack a second one.
@@ -284,6 +295,7 @@ struct Confirmation {
         barItem: UIBarButtonItem? = nil,
         onConfirm: @escaping () -> Void,
         onCancel: (() -> Void)? = nil,
+        onPresented: (@MainActor () -> Void)? = nil,
         onUnableToPresent: (@MainActor () -> Void)? = nil
     ) -> UIAlertController {
         let alert = buildAlert(onConfirm: onConfirm, onCancel: onCancel)
@@ -292,6 +304,7 @@ struct Confirmation {
             from: screen,
             anchor: anchor,
             barItem: barItem,
+            onPresented: onPresented,
             onUnableToPresent: onUnableToPresent
         )
         return alert

@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-
+// Node-free: the on-device bundle runs this store too.
 import {
   type ProviderAuthFlowSnapshot,
   type ProviderAuthFlowStatus,
@@ -59,7 +58,7 @@ export interface ProviderAuthFlowRecord {
   browserLaunch: "none" | "launching" | "opened";
   promptWaiter?: Deferred<string>;
   manualCodeWaiter?: Deferred<string>;
-  expiryTimer?: NodeJS.Timeout;
+  expiryTimer?: ReturnType<typeof setTimeout>;
   snapshot: ProviderAuthFlowSnapshot;
 }
 
@@ -97,7 +96,7 @@ export class ProviderAuthFlowStore {
     this.prune();
 
     const now = Date.now();
-    const flowId = `pa_${randomUUID().replace(/-/g, "")}`;
+    const flowId = `pa_${crypto.randomUUID().replace(/-/g, "")}`;
 
     const snapshot: ProviderAuthFlowSnapshot = {
       flowId,
@@ -124,7 +123,8 @@ export class ProviderAuthFlowStore {
     record.expiryTimer = setTimeout(() => {
       this.settleTerminal(record, "expired", "Flow expired");
     }, this.ttlMs);
-    record.expiryTimer.unref();
+    // Node's timer keeps the process alive unless unref'd; other runtimes have no unref.
+    (record.expiryTimer as { unref?: () => void }).unref?.();
     return record;
   }
 

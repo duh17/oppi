@@ -14,7 +14,8 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "PiDe
 /// `-wal`, `-shm`), and removes its index entry.
 actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     struct Configuration: Sendable {
-        var credentialStore: any DeviceProviderCredentialStoring
+        /// Shared with the provider host and every other session, so OAuth refreshes once per provider.
+        var credentials: PiCredentialStore
         /// Returns currently enabled custom model endpoints (non-secret config only).
         var customEndpointsProvider: (@Sendable () -> [StoredModelEndpoint])?
         /// Optional per-host proxy route provider (e.g. embedded Tailscale SOCKS5 proxy).
@@ -35,7 +36,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         var fauxStepsJSON: String?
 
         init(
-            credentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
+            credentials: PiCredentialStore = .app,
             customEndpointsProvider: (@Sendable () -> [StoredModelEndpoint])? = nil,
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             baseURL: String? = nil,
@@ -44,7 +45,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             codemodeLimits: CodemodeLimits? = nil,
             fauxStepsJSON: String? = nil
         ) {
-            self.credentialStore = credentialStore
+            self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
             self.proxyRouteProvider = proxyRouteProvider
             self.baseURL = baseURL
@@ -756,13 +757,12 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             try fileManager.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
             let (internalStream, internalContinuation) = AsyncStream<RawEvent>.makeStream()
-            let credentialProvider = Self.credentialProvider(store: config.credentialStore)
 
             let runtime = try await PiRuntime(
                 configuration: PiRuntime.Configuration(
                     workspace: workspace.config.workspaceURL,
                     store: storeURL,
-                    credentialProvider: credentialProvider,
+                    credentials: config.credentials,
                     proxyRouteProvider: config.proxyRouteProvider,
                     codemode: config.codemodeLimits
                 ),
@@ -1041,16 +1041,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         storeDirectoryURL(in: sessionsDirectoryURL, sessionId: sessionId)
             .appendingPathComponent("session.sqlite", isDirectory: false)
             .standardizedFileURL
-    }
-
-    private static func credentialProvider(
-        store: any DeviceProviderCredentialStoring
-    ) -> @Sendable (String) async throws -> String? {
-        { providerId in
-            guard let credential = try await store.credential(for: providerId) else { return nil }
-            let data = try JSONEncoder().encode(credential)
-            return String(decoding: data, as: UTF8.self)
-        }
     }
 
     private static let logHandler: PiRuntime.LogHandler = { level, message in

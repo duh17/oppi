@@ -44,7 +44,8 @@ struct DeviceHostHTTPResponse: Sendable {
 /// In-process Oppi server answering the protocol subset required for on-device sessions:
 /// - `/health`, `/server/info` (capabilities & features hiding unsupported server features),
 ///   `/server/provider-quotas` (empty snapshot so connected providers report no usage cleanly),
-///   `/models` and `/provider-auth/*` (through `DeviceModelCatalog` and `DeviceProviderAuthHandler`)
+///   `/models` (through `DeviceModelCatalog`) and `/provider-auth/*` (forwarded to the JS provider host,
+///   `DeviceProviderHost`)
 /// - `/workspaces`, `/skills` (empty), `/workspaces/:wid/worktrees` (empty)
 /// - `/host/directories`, `/host/path/status` (candidate folders directly inside `Documents/`)
 /// - `/sessions/recent`, `/workspaces/:wid/sessions`, `/workspaces/:wid/session-buckets`,
@@ -124,7 +125,7 @@ actor DeviceHostServer {
     private let defaultModelBox: DefaultModelBox
     private let endpointStore: any DeviceModelEndpointStoring
     private let modelCatalog: DeviceModelCatalog
-    private let providerAuthHandler: DeviceProviderAuthHandler
+    let providerHost: DeviceProviderHost
     private let modelEndpointsHandler: DeviceModelEndpointsHandler
     private let startedAt = Date()
     let runtimeEpoch = "device-host-\(UUID().uuidString.lowercased().prefix(8))"
@@ -145,6 +146,10 @@ actor DeviceHostServer {
         storage: DeviceHostStorage,
         runtime: any DeviceSessionRuntime,
         providerCredentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
+        /// The runtimes' credentials over `providerCredentialStore`: the one store every runtime of the app
+        /// shares (`.app`), so its per-provider write lock covers them all.
+        credentials: PiCredentialStore,
+        installationId: @escaping @Sendable () throws -> String = DeviceHostInstallationID.current,
         endpointStore: (any DeviceModelEndpointStoring)? = nil,
         modelCatalogSource: (any DeviceModelCatalogSource)? = nil,
         modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil,
@@ -174,11 +179,17 @@ actor DeviceHostServer {
             defaultModel: { defaultModelBox.current },
             personalizer: personalizer
         )
-        self.providerAuthHandler = DeviceProviderAuthHandler(
-            credentialStore: providerCredentialStore,
-            catalogSource: resolvedCatalogSource,
-            onProviderCredentialChanged: { providerId, hasCredential in
+        let providerHost = DeviceProviderHost(
+            configuration: .init(
+                directoryURL: storage.providerHostURL,
+                credentials: credentials,
+                installationId: installationId,
+                customEndpointsProvider: { resolvedEndpointStore.list() },
+                proxyRouteProvider: proxyRouteProvider
+            ),
+            onCredentialChanged: { providerId in
                 await personalizer.clearCache(for: providerId)
+                let hasCredential = (try? providerCredentialStore.list().contains { $0.providerId == providerId }) ?? false
                 if hasCredential {
                     Task.detached(priority: .utility) {
                         _ = await personalizer.allowedModelIds(for: providerId)
@@ -186,6 +197,7 @@ actor DeviceHostServer {
                 }
             }
         )
+        self.providerHost = providerHost
         self.modelEndpointsHandler = DeviceModelEndpointsHandler(
             endpointStore: resolvedEndpointStore,
             credentialStore: providerCredentialStore,
@@ -193,6 +205,7 @@ actor DeviceHostServer {
             probeFetcher: endpointProbeFetcher,
             onEndpointsChanged: { [runtime] endpoints in
                 await runtime.setCustomEndpoints(endpoints)
+                await providerHost.setCustomEndpoints(endpoints)
             }
         )
     }
@@ -320,6 +333,7 @@ actor DeviceHostServer {
         localAssist.cancelAll()
         sessionSockets.removeAll()
         appEventSockets.removeAll()
+        await providerHost.close()
         _ = try? await prepareTask?.value
     }
 
@@ -552,10 +566,11 @@ actor DeviceHostServer {
     }
 
     private func handleDevicePiRoute(method: String, path: String, body: Data?) async -> DeviceHostHTTPResponse? {
+        if let auth = await providerHost.handle(method: method, path: path, body: body) {
+            return auth
+        }
         let handled: DeviceHostRouteResponse?
-        if let auth = await providerAuthHandler.handle(method: method, path: path, body: body) {
-            handled = auth
-        } else if let endpoints = await modelEndpointsHandler.handle(method: method, path: path, body: body) {
+        if let endpoints = await modelEndpointsHandler.handle(method: method, path: path, body: body) {
             handled = endpoints
         } else {
             handled = await modelCatalog.handle(method: method, path: path)
@@ -1373,11 +1388,12 @@ actor DeviceHostServer {
 }
 
 /// Model catalog source backed by the pinned `@earendil-works/pi-ai` built-in provider catalogs
-/// bundled inside `PiDeviceKit` (`anthropic-models.json`, `openrouter-models.json`) plus
+/// bundled inside `PiDeviceKit` (`anthropic-models.json`, `openai-models.json`, `openrouter-models.json`) plus
 /// user-configured custom model endpoints from `DeviceModelEndpointStoring`.
 struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
     private static let builtInProviders: [DeviceProviderDescriptor] = [
         .anthropicDefault,
+        .openAIDefault,
         .openRouterDefault,
     ]
 
@@ -1393,9 +1409,6 @@ struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
             for endpoint in endpointStore.list() {
                 providers.append(DeviceProviderDescriptor(
                     id: endpoint.id,
-                    name: endpoint.name,
-                    supportsApiKey: true,
-                    oauth: nil,
                     destination: endpoint.destination,
                     defaultModelId: endpoint.models.first?.id,
                     requiresCredential: false
@@ -1421,8 +1434,7 @@ struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
                 provider: model.provider,
                 contextWindow: model.contextWindow,
                 thinkingLevels: (levels?.isEmpty == false) ? levels : nil,
-                isDefault: (model.provider == "anthropic" && model.id == PiDeviceCatalog.defaultAnthropicModelId)
-                    || (model.provider == "openrouter" && model.id == PiDeviceCatalog.defaultOpenRouterModelId),
+                isDefault: Self.builtInProviders.contains { $0.id == model.provider && $0.defaultModelId == model.id },
                 destination: destinationsByProvider[model.provider]
             )
         }

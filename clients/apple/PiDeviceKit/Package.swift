@@ -23,6 +23,7 @@ let package = Package(
                 .copy("Resources/codemode-worker.js"),
                 .copy("Resources/quickjs.wasm"),
                 .copy("Resources/anthropic-models.json"),
+                .copy("Resources/openai-models.json"),
                 .copy("Resources/openrouter-models.json"),
             ],
             linkerSettings: [.linkedLibrary("sqlite3")]

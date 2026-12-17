@@ -148,6 +148,12 @@ final class ModelPickerCell: UICollectionViewListCell {
 /// read in its label instead. The pills sit inline when the row has room and
 /// wrap below the name otherwise.
 final class ModelPickerHeaderView: UICollectionReusableView {
+    /// A provider's plan paying for its models (a sign-in program's `planLabel`) and the page managing its usage.
+    struct Plan: Equatable {
+        let label: String
+        let manageUsageURL: URL?
+    }
+
     private static let iconSize: CGFloat = 16
     private static let iconSpacing: CGFloat = 8
     private static let rowSpacing: CGFloat = 6
@@ -158,6 +164,9 @@ final class ModelPickerHeaderView: UICollectionReusableView {
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let destinationLabel = UILabel()
+    private let manageUsageButton = UIButton(type: .system)
+    private let detailRow = UIStackView()
+    private var manageUsageURL: URL?
     private let pills = UIStackView()
     private let pillsRow = UIStackView()
     private let countLabel = UILabel()
@@ -178,6 +187,25 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         destinationLabel.numberOfLines = 0
         destinationLabel.lineBreakMode = .byWordWrapping
         destinationLabel.isHidden = true
+        var manageUsage = UIButton.Configuration.plain()
+        manageUsage.title = "Manage usage"
+        manageUsage.contentInsets = .zero
+        manageUsage.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+            var attributes = $0
+            attributes.font = .scaled(.caption1, .semibold)
+            return attributes
+        }
+        manageUsageButton.configuration = manageUsage
+        manageUsageButton.accessibilityIdentifier = "modelPicker.header.manageUsage"
+        manageUsageButton.setContentHuggingPriority(.required, for: .horizontal)
+        manageUsageButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        manageUsageButton.addAction(UIAction { [weak self] _ in self?.openManageUsage() }, for: .primaryActionTriggered)
+        manageUsageButton.isHidden = true
+        detailRow.axis = .horizontal
+        detailRow.alignment = .firstBaseline
+        detailRow.spacing = 8
+        detailRow.addArrangedSubview(destinationLabel)
+        detailRow.addArrangedSubview(manageUsageButton)
         iconView.contentMode = .scaleAspectFit
         iconView.setContentHuggingPriority(.required, for: .horizontal)
         pills.spacing = 4
@@ -204,7 +232,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         column.alignment = .fill
         column.spacing = 5
         column.addArrangedSubview(topRow)
-        column.addArrangedSubview(destinationLabel)
+        column.addArrangedSubview(detailRow)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minTapHeight)
@@ -229,6 +257,11 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         onToggle?()
     }
 
+    private func openManageUsage() {
+        guard let manageUsageURL else { return }
+        AppRootEnvironment.near(self)?.opener.follow(.webLink(manageUsageURL))
+    }
+
     override func accessibilityActivate() -> Bool {
         guard let onToggle else { return false }
         onToggle()
@@ -239,6 +272,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         configureText("Recent", palette: palette)
         destinationLabel.text = nil
         destinationLabel.isHidden = true
+        configureManageUsage(nil, palette: palette)
         column.setCustomSpacing(5, after: topRow)
         iconView.isHidden = true
         pills.isHidden = true
@@ -252,6 +286,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
     func configure(
         provider: String,
         displayName: String? = nil,
+        plan: Plan? = nil,
         destination: ModelDestination? = nil,
         hostLabel: String = "This server",
         badges: [ProviderQuota.ProviderBadge],
@@ -270,8 +305,10 @@ final class ModelPickerHeaderView: UICollectionReusableView {
             providerDisplayLabel(provider)
         }
         configureText(name, palette: palette)
-        let destinationText = destination?.displayLabel(providerTitle: name, hostLabel: hostLabel)
-        if let destinationText, !destinationText.isEmpty {
+        let destinationText = [destination?.displayLabel(providerTitle: name, hostLabel: hostLabel), plan?.label]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " \u{00B7} ")
+        if !destinationText.isEmpty {
             destinationLabel.text = destinationText
             destinationLabel.font = .scaled(.caption1)
             destinationLabel.textColor = palette.ui.comment
@@ -282,6 +319,8 @@ final class ModelPickerHeaderView: UICollectionReusableView {
             destinationLabel.isHidden = true
             column.setCustomSpacing(5, after: topRow)
         }
+        // Manage usage sits next to the plan's line, as the plan's sign-in program asks.
+        configureManageUsage(plan?.manageUsageURL, palette: palette)
         iconView.isHidden = false
         iconView.image = EntityIcon.image(.provider(provider), size: Self.iconSize)
         pills.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -314,11 +353,25 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         let base = toggles ? (isCollapsed ? "Expand \(name) models" : "Collapse \(name) models") : name
         let quota = badges.map(\.accessibilityLabel).joined(separator: ", ")
         var labelParts = [base]
-        if let destinationText, !destinationText.isEmpty { labelParts.append(destinationText) }
+        if !destinationText.isEmpty { labelParts.append(destinationText) }
         if !quota.isEmpty { labelParts.append("quota \(quota)") }
         accessibilityLabel = labelParts.joined(separator: ", ")
         accessibilityTraits = toggles ? .button : .header
         placePills(availableWidth: nil)
+    }
+
+    /// The header is one accessibility element, so Manage usage is also its custom action.
+    private func configureManageUsage(_ url: URL?, palette: ThemePalette) {
+        manageUsageURL = url
+        manageUsageButton.isHidden = url == nil
+        manageUsageButton.tintColor = palette.ui.blue
+        detailRow.isHidden = destinationLabel.isHidden && manageUsageButton.isHidden
+        accessibilityCustomActions = url == nil ? nil : [
+            UIAccessibilityCustomAction(name: "Manage usage") { [weak self] _ in
+                self?.openManageUsage()
+                return true
+            },
+        ]
     }
 
     private func configureText(_ text: String, palette: ThemePalette) {
