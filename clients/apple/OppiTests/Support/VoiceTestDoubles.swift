@@ -161,6 +161,7 @@ final class MockVoiceSession: DictationEngineSession {
     var metrics: DictationEngineMetrics?
     var finalPassReport = DictationFinalPassReport()
     var keptAudio: DictationKeptAudio?
+    var finalWords: [DictationWord]?
 
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation

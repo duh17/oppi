@@ -8,8 +8,14 @@ import Foundation
 protocol CohereTranscribing: CohereLiveEngine {
     var residentBytes: Int { get }
 
-    /// `transcribe`, plus the mean log-probability of the tokens the model chose.
-    func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript
+    /// `transcribe`, plus the mean log-probability of the tokens the model chose (scored on the
+    /// unbiased logits, so `bias` cannot sway a language vote).
+    func transcribeScored(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        bias: CohereBias?
+    ) async throws -> CohereScoredTranscript
 }
 
 extension CohereEngine: CohereTranscribing {}

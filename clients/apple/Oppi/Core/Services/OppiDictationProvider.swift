@@ -1,148 +1,12 @@
-@preconcurrency import AVFoundation
-import Foundation
-import OSLog
+import DictationAudio
 import DictationCore
+import DictationRemote
+import Foundation
 
-private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "DictationProvider")
-
-/// Per-take dictation message router. Created during `prepare`, then handed off
-/// to `OppiDictationSession` in `makeSession` so provider-level cache invalidation never
-/// tears down a live take's transport routing.
-@MainActor
-private final class DictationMessageRoute {
-    let transport: any DictationTransport
-    let recordingMessages: AsyncStream<ServerMessage>
-
-    private var recordingContinuation: AsyncStream<ServerMessage>.Continuation?
-    private var routeTask: Task<Void, Never>?
-    private var readyContinuation: CheckedContinuation<DictationProviderInfo?, Error>?
-    private var readyTimeoutTask: Task<Void, Never>?
-    private var readyResult: Result<DictationProviderInfo?, Error>?
-    private var stopped = false
-
-    init(transport: any DictationTransport, messages: AsyncStream<ServerMessage>) {
-        self.transport = transport
-        let (recordingStream, recordingContinuation) = AsyncStream.makeStream(of: ServerMessage.self)
-        self.recordingMessages = recordingStream
-        self.recordingContinuation = recordingContinuation
-        startRouting(messages: messages)
-    }
-
-    private func startRouting(messages: AsyncStream<ServerMessage>) {
-        routeTask = Task { [weak self] in
-            for await message in messages {
-                guard !Task.isCancelled, let self, !self.stopped else { break }
-
-                // Resolve or latch readiness
-                if case .dictationReady(let provider, _) = message {
-                    resolveReadiness(.success(provider))
-                }
-
-                // Resolve or latch readiness on fatal error too
-                if case .dictationError(let errorMsg, let fatal) = message, fatal {
-                    resolveReadiness(.failure(VoiceInputError.remoteServerError("Server: \(errorMsg)")))
-                }
-
-                // Forward to recording stream
-                recordingContinuation?.yield(message)
-
-                // dictation_final ends this recording's stream
-                if case .dictationFinal = message {
-                    recordingContinuation?.finish()
-                    recordingContinuation = nil
-                }
-            }
-            // Explicit stop() cancels this task. Only a live route may terminate
-            // its recording on upstream EOF.
-            guard !Task.isCancelled, let self, !self.stopped else { return }
-            resolveReadiness(.failure(VoiceInputError.dictationConnectionLost))
-            recordingContinuation?.finish()
-            recordingContinuation = nil
-        }
-    }
-
-    private func resolveReadiness(_ result: Result<DictationProviderInfo?, Error>) {
-        guard !stopped, readyResult == nil else { return }
-        readyResult = result
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(with: result)
-        }
-    }
-
-    private func cancelWaitForReady() {
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(throwing: CancellationError())
-        }
-    }
-
-    /// Wait for `dictation_ready` from the server. Latches the per-take result so
-    /// messages arriving before `waitForReady` installs `readyContinuation` resolve
-    /// immediately instead of waiting out the timeout.
-    func waitForReady(timeout: Duration) async throws -> DictationProviderInfo? {
-        try Task.checkCancellation()
-        guard !stopped else {
-            throw VoiceInputError.dictationRoutingStopped
-        }
-        if let readyResult {
-            return try readyResult.get()
-        }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DictationProviderInfo?, Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                guard !stopped else {
-                    continuation.resume(throwing: VoiceInputError.dictationRoutingStopped)
-                    return
-                }
-                if let readyResult {
-                    continuation.resume(with: readyResult)
-                    return
-                }
-                readyContinuation = continuation
-
-                readyTimeoutTask = Task { [weak self] in
-                    do { try await Task.sleep(for: timeout) } catch { return }
-                    self?.resolveReadiness(.failure(VoiceInputError.remoteRequestTimedOut))
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelWaitForReady()
-            }
-        }
-    }
-
-    func stop(closeTransport: Bool) {
-        guard !stopped else { return }
-        stopped = true
-        readyResult = nil
-        routeTask?.cancel()
-        routeTask = nil
-        recordingContinuation?.finish()
-        recordingContinuation = nil
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        if closeTransport {
-            transport.closeDictationTransport()
-        }
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(throwing: VoiceInputError.dictationRoutingStopped)
-        }
-    }
-}
-
-/// Voice transcription provider that streams audio to the Oppi server.
-///
-/// Dictation uses the server-level `/dictation/stream` WebSocket directly.
+/// Server dictation: the kit's `RemoteDictationEngine` over Oppi's `/dictation/stream` wire
+/// (`OppiDictationStreamTransport`). The engine owns the take: the microphone before
+/// `dictation_ready`, the ready timeout, Stop's bounded wait for the final, and Apple's
+/// offline pass over the kept audio when the server is lost mid-take.
 @MainActor
 final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationControl, VoiceEngineServerContextBinding {
     nonisolated let id: DictationEngineID = .oppiServer
@@ -156,22 +20,30 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
     )
     var lastPreparedModelPath: TelemetryTag.ModelPath { .dictationAudioWs }
 
-    private struct PreparedTake {
-        let route: DictationMessageRoute
-        let readinessTask: Task<DictationProviderInfo?, Error>
-    }
-
     private var serverCredentials: ServerCredentials?
     private weak var serverConnection: ServerConnection?
 
-    /// Prepared but not yet handed off to an `OppiDictationSession`.
-    /// Cleared in `makeSession`; once handed off, the session owns the route.
-    private var preparedTake: PreparedTake?
+    /// Opened at prepare and handed to the take's session in `makeSession`; once handed off,
+    /// the session owns it.
+    private var preparedTransport: OppiDictationStreamTransport?
+
+    private let audioSourceFactory: DictationAudioSourceFactory
+    private let offlineFallback: any DictationOfflineFallback
+    private let readyTimeout: Duration
 
 #if DEBUG
-    var _makeDictationTransportForTesting: (() -> (transport: any DictationTransport, messages: AsyncStream<ServerMessage>))?
-    var _readyTimeoutForTesting: Duration?
+    var _makeDictationSocketForTesting: (() -> (socket: any DictationSocket, messages: AsyncStream<ServerMessage>))?
 #endif
+
+    init(
+        audioSourceFactory: @escaping DictationAudioSourceFactory = OppiDictationAudioSession.sourceFactory(voiceEngine: .server),
+        offlineFallback: any DictationOfflineFallback = AppleOfflineSpeechTranscriber.live,
+        readyTimeout: Duration = RemoteDictationEngine.defaultReadyTimeout
+    ) {
+        self.audioSourceFactory = audioSourceFactory
+        self.offlineFallback = offlineFallback
+        self.readyTimeout = readyTimeout
+    }
 
     func bindServerContext(credentials: ServerCredentials?, connection: ServerConnection?) {
         serverCredentials = credentials
@@ -179,8 +51,7 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
     }
 
     func invalidateCache() {
-        // Only clear an un-handed-off preparation. Already handed-off live
-        // sessions own their own route and must not be torn down here.
+        // Only an un-handed-off preparation: a live take owns its own transport.
         clearPreparedTake()
         serverCredentials = nil
         serverConnection = nil
@@ -195,110 +66,107 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
     }
 
     private func clearPreparedTake() {
-        guard let prepared = preparedTake else { return }
-        preparedTake = nil
-        prepared.readinessTask.cancel()
-        prepared.route.stop(closeTransport: true)
+        preparedTransport?.cancel()
+        preparedTransport = nil
     }
 
     func prewarm(_: DictationTakeRequest) async throws {
         // No warm connection: dictation opens its ASR stream on demand.
     }
 
+    /// Opens the take's `/dictation/stream` socket and sends `dictation_start`, so the server
+    /// sets up while the app starts the microphone.
     func prepare(_ request: DictationTakeRequest) async throws -> DictationPreparation {
-        guard serverCredentials != nil else {
+        guard serverCredentials != nil, let connection = serverConnection else {
             throw VoiceInputError.serverNotConnected
         }
-        guard let connection = serverConnection else {
-            throw VoiceInputError.serverNotConnected
-        }
+        let (socket, messages) = try makeSocket(connection)
+        clearPreparedTake()
+        preparedTransport = OppiDictationStreamTransport(
+            socket: socket,
+            messages: messages,
+            contextualStrings: DictationContextualStrings.prepared(request.vocabulary.phrases)
+        )
+        return DictationPreparation(
+            transcriptionLocale: nil,
+            info: DictationEngineInfo(backend: TelemetryName.fallback, model: TelemetryName.fallback)
+        )
+    }
 
-        let transport: any DictationTransport
-        let messageStream: AsyncStream<ServerMessage>
+    private func makeSocket(
+        _ connection: ServerConnection
+    ) throws -> (socket: any DictationSocket, messages: AsyncStream<ServerMessage>) {
 #if DEBUG
-        if let makeDictationTransport = _makeDictationTransportForTesting {
-            let prepared = makeDictationTransport()
-            transport = prepared.transport
-            messageStream = prepared.messages
-        } else {
-            guard let client = connection.makeDictationStreamClient() else {
-                throw VoiceInputError.serverNotConnected
-            }
-            transport = client
-            messageStream = client.connect()
+        if let makeSocket = _makeDictationSocketForTesting {
+            return makeSocket()
         }
-#else
+#endif
         guard let client = connection.makeDictationStreamClient() else {
             throw VoiceInputError.serverNotConnected
         }
-        transport = client
-        messageStream = client.connect()
-#endif
-        clearPreparedTake()
-
-        // Route incoming transport messages into a per-take stream owned by this route.
-        let route = DictationMessageRoute(transport: transport, messages: messageStream)
-
-        // Fire readiness in the background. The session awaits this task before
-        // flushing buffered audio, so the UI transitions to .recording immediately
-        // while the server-side ASR setup completes (~one RTT).
-#if DEBUG
-        let readyTimeout = _readyTimeoutForTesting ?? .seconds(10)
-#else
-        let readyTimeout: Duration = .seconds(10)
-#endif
-        let phrases = request.vocabulary.phrases
-        let readinessTask: Task<DictationProviderInfo?, Error> = Task {
-            try await transport.sendDictation(
-                .dictationStart(
-                    contextualStrings: DictationContextualStrings.prepared(phrases)
-                )
-            )
-
-            // Wait for dictation_ready to arrive in the recording stream.
-            // The message routing task yields it; we consume a copy here.
-            let info = try await route.waitForReady(timeout: readyTimeout)
-            logger.info(
-                "Dictation recording ready (stt=\(info?.sttProvider ?? "unknown", privacy: .public), model=\(info?.sttModel ?? "unknown", privacy: .public))"
-            )
-            return info
-        }
-        self.preparedTake = PreparedTake(route: route, readinessTask: readinessTask)
-
-        return DictationPreparation(
-            transcriptionLocale: nil,
-            info: DictationEngineInfo(
-                backend: TelemetryName.fallback,
-                model: TelemetryName.fallback
-            )
-        )
+        return (client, client.connect())
     }
 
     nonisolated func makeSession(
         _ request: DictationTakeRequest,
-        preparation _: DictationPreparation,
-        clock _: any DictationClock
+        preparation: DictationPreparation,
+        clock: any DictationClock
     ) throws -> any DictationEngineSession {
-        try MainActor.assumeIsolated { () throws -> OppiDictationSession in
+        // The session is main-actor bound; the box only carries it out of `assumeIsolated`.
+        struct SessionBox: @unchecked Sendable { let session: any DictationEngineSession }
+        return try MainActor.assumeIsolated { () throws -> SessionBox in
             guard serverConnection != nil else {
                 throw VoiceInputError.serverNotConnected
             }
-            guard let prepared = preparedTake else {
+            guard let transport = preparedTransport else {
                 throw VoiceInputError.internalError("Dictation take not prepared")
             }
-            // Clear per-recording state — session now owns the route and readiness task.
-            preparedTake = nil
-            let route = prepared.route
-            return OppiDictationSession(
-                transport: route.transport,
-                readinessTask: prepared.readinessTask,
-                messages: route.recordingMessages,
-                onCleanup: { route.stop(closeTransport: false) },
-                locale: request.locale,
-                contextualStrings: request.vocabulary.phrases,
-                keepAudio: request.keepAudio
-            )
-        }
+            preparedTransport = nil
+            return SessionBox(session: try Self.makeTakeSession(
+                transport: transport,
+                request: request,
+                preparation: preparation,
+                clock: clock,
+                audioSourceFactory: audioSourceFactory,
+                offlineFallback: offlineFallback,
+                readyTimeout: readyTimeout
+            ))
+        }.session
     }
 
+    /// One take's session: the kit's remote engine over `transport`, capturing through
+    /// `audioSourceFactory`. Apple's offline pass hears the take's dictionary phrases.
+    static func makeTakeSession(
+        transport: OppiDictationStreamTransport,
+        request: DictationTakeRequest,
+        preparation: DictationPreparation,
+        clock: any DictationClock,
+        audioSourceFactory: @escaping DictationAudioSourceFactory,
+        offlineFallback: any DictationOfflineFallback,
+        readyTimeout: Duration
+    ) throws -> any DictationEngineSession {
+        let engine = RemoteDictationEngine(
+            id: .oppiServer,
+            audio: { @MainActor in
+                let source = audioSourceFactory()
+                transport.captureSource = source
+                return source
+            },
+            transport: { transport },
+            fallback: TakeVocabularyFallback(base: offlineFallback, vocabulary: request.vocabulary),
+            readyTimeout: readyTimeout
+        )
+        return try engine.makeSession(request, preparation: preparation, clock: clock)
+    }
+}
+
+/// Apple's offline pass with the take's dictionary phrases, which the kit's fallback call
+/// does not carry.
+private struct TakeVocabularyFallback: DictationOfflineFallback {
+    let base: any DictationOfflineFallback
+    let vocabulary: DictationVocabulary
+
+    func transcribe(_ kept: DictationKeptAudio, locale: Locale) async throws -> String {
+        try await base.transcribeWithVocabulary(kept, locale: locale, vocabulary: vocabulary)
+    }
 }

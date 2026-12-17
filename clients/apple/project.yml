@@ -78,7 +78,7 @@ packages:
   # YUWPKIT_PATH=<checkout> scripts/generate-project.sh builds against a local checkout.
   YuwpKit:
     url: https://github.com/duh17/yuwp-kit
-    exactVersion: "0.4.1"
+    exactVersion: "0.6.1"
   # Holds the one deprecated PencilKit call, outside the targets that treat warnings as errors.
   PencilKitLegacy:
     path: Packages/PencilKitLegacy
@@ -520,6 +520,8 @@ targets:
         product: DictationCore
       - package: YuwpKit
         product: DictationAudio
+      - package: YuwpKit
+        product: DictationRemote
       - package: PencilKitLegacy
         product: PencilKitLegacy
       - package: PiDeviceKit
@@ -866,6 +868,10 @@ targets:
         product: DictationCore
       - package: YuwpKit
         product: DictationAudio
+      - package: YuwpKit
+        product: DictationRemote
+      - package: YuwpKit
+        product: DictationTesting
       - framework: Vendor/GhosttyVt/ghostty-vt.xcframework
         embed: false
       - package: swift-nio

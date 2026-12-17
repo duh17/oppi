@@ -4,7 +4,7 @@ import OSLog
 private let dictationStreamLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "DictationStream")
 
 @MainActor
-final class DictationStreamClient: DictationTransport {
+final class DictationStreamClient: DictationSocket {
     enum Status: Equatable {
         case disconnected
         case connecting

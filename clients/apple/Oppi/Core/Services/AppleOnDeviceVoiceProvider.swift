@@ -351,6 +351,8 @@ final class AppleOnDeviceVoiceSession: DictationEngineSession {
     let levels: AsyncStream<DictationLevelFrame>
     var metrics: DictationEngineMetrics? { nil }
     var keptAudio: DictationKeptAudio? { nil }
+    /// The analyzer runs without `audioTimeRange` attributes, so its results carry no word times.
+    var finalWords: [DictationWord]? { nil }
 
     private let transcriber: TranscriberModule
     private let preferredAudioFormat: AVAudioFormat?

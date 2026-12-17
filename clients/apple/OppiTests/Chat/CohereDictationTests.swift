@@ -65,11 +65,14 @@ private actor FakeCohereEngine: CohereTranscribing {
         let mode: String
         let captureActivations: Bool
         let suppressing: CohereSuppressedScripts
+        let bias: CohereBias?
     }
 
     let residentBytes: Int
     nonisolated let liveWordTimer: (any CohereLiveWordTiming)?
     var recordedCalls: [(samples: [Float], language: String?, mode: String)] = []
+    /// The bias each batch or scored call in `recordedCalls` decoded with.
+    var recordedBiases: [CohereBias?] = []
     var recordedWindowCalls: [WindowCall] = []
     var result: Result<String, Error>
     var windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)?
@@ -98,21 +101,30 @@ private actor FakeCohereEngine: CohereTranscribing {
         samples: [Float],
         language: String?,
         mode: String,
-        suppressing: CohereSuppressedScripts
+        suppressing: CohereSuppressedScripts,
+        bias: CohereBias?
     ) async throws -> String {
         let index = recordedCalls.count
         recordedCalls.append((samples, language, mode))
+        recordedBiases.append(bias)
         if let batchHandler { return try batchHandler(index) }
         return try result.get()
     }
 
-    func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript {
+    func transcribeScored(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        bias: CohereBias?
+    ) async throws -> CohereScoredTranscript {
         if let scoredHandler {
             let index = recordedCalls.count
             recordedCalls.append((samples, language, mode))
+            recordedBiases.append(bias)
             return try scoredHandler(index, language)
         }
-        return CohereScoredTranscript(text: try await transcribe(samples: samples, language: language, mode: mode), meanLogProb: 0)
+        let text = try await transcribe(samples: samples, language: language, mode: mode, suppressing: [], bias: bias)
+        return CohereScoredTranscript(text: text, meanLogProb: 0)
     }
 
     func decodeWindow(
@@ -123,7 +135,8 @@ private actor FakeCohereEngine: CohereTranscribing {
         stopOnRepetition: Bool,
         captureActivations: Bool,
         scoring: Bool,
-        suppressing: CohereSuppressedScripts
+        suppressing: CohereSuppressedScripts,
+        bias: CohereBias?
     ) async throws -> CohereWindowResult {
         let index = recordedWindowCalls.count
         recordedWindowCalls.append(
@@ -132,7 +145,8 @@ private actor FakeCohereEngine: CohereTranscribing {
                 language: language,
                 mode: mode,
                 captureActivations: captureActivations,
-                suppressing: suppressing
+                suppressing: suppressing,
+                bias: bias
             )
         )
         if let windowHandler {
@@ -3490,8 +3504,11 @@ struct CohereSessionTests {
         #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
-    @Test("A take that switches from English to Chinese gets its final pass per language stretch")
-    func mixedLanguageTakeSplitsItsFinalPass() async throws {
+    @Test(
+        "A take that switches from English to Chinese gets its final pass per language stretch",
+        arguments: [[String](), ["Tintoret", "Yuwp"]]
+    )
+    func mixedLanguageTakeSplitsItsFinalPass(phrases: [String]) async throws {
         let dir = try makeTempDir(prefix: "cohere-segmented")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
@@ -3523,7 +3540,10 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 }
         )
-        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"),
+            vocabulary: DictationVocabulary(phrases: phrases)
+        )
         let session = try #require(
             provider.makeSession(
                 request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
@@ -3541,6 +3561,12 @@ struct CohereSessionTests {
         await session.stop()
         try await collectTask.value
 
+        // The dictionary steers every stretch's decode, the scored language candidates too;
+        // live windows never. No phrases: no bias at all.
+        let bias: CohereBias? = phrases.isEmpty ? nil : CohereBias(phrases: phrases, weight: 2, budget: 2)
+        #expect(await engine.recordedBiases == [bias, bias, bias])
+        #expect(await engine.recordedWindowCalls.allSatisfy { $0.bias == nil })
+
         if case .replaceFinalTranscript(let text, true, _, _) = events.withLock({ $0 }).last {
             #expect(text == "We ship the fix today. 很多人认为它们并非恐龙。")
         } else {
@@ -3554,6 +3580,46 @@ struct CohereSessionTests {
         // No CJK preferred language: Han scores [zh, ja], and zh wins despite ja's higher score because ja wrote no kana.
         #expect(session.cohereMetrics?.finalSplit?.languages == ["auto", "zh"])
         #expect(session.cohereMetrics?.finalSplit?.scoredCount == 1)
+    }
+
+    @Test("A one-language take's final pass decodes with the take's newest dictionary phrases")
+    func finalPassIsBiasedByTheTakesNewestPhrases() async throws {
+        let dir = try makeTempDir(prefix: "cohere-bias")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("ship yuwp tonight"))
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let (late, lateContinuation) = AsyncStream.makeStream(of: DictationVocabulary.self)
+        let request = DictationTakeRequest(
+            locale: Locale(identifier: "en-US"),
+            vocabulary: DictationVocabulary(phrases: ["Stale"]),
+            lateVocabulary: late
+        )
+        let session = try #require(
+            provider.makeSession(
+                request, preparation: try await provider.prepare(request), clock: SystemDictationClock()
+            ) as? CohereSession
+        )
+        // The fresh dictionary read lands after the take started.
+        lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "Herdr"]))
+        lateContinuation.finish()
+        _ = try await session.start()
+        let drain = Task { for try await _ in session.events {} }
+        try await push(activeCapture, chunks: 20)
+        #expect(await waitForTestCondition(timeout: .seconds(5)) {
+            await !engine.recordedWindowCalls.isEmpty
+        })
+        await session.stop()
+        try await drain.value
+
+        #expect(await engine.recordedBiases == [CohereBias(phrases: ["Yuwp", "Herdr"])])
+        #expect(await engine.recordedWindowCalls.allSatisfy { $0.bias == nil })
     }
 
     @Test("A mixed take whose segmented final pass times out still reports its planned stretches")

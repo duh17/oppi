@@ -1,4 +1,5 @@
 import DictationCore
+import DictationRemote
 import Foundation
 
 enum VoiceInputError: LocalizedError, Equatable {
@@ -36,10 +37,24 @@ enum VoiceInputError: LocalizedError, Equatable {
         }
     }
 
-    /// A capture start or rebuild error as the user sees it: YuwpKit's capture errors become
+    /// Server take errors raised by YuwpKit's `RemoteDictationEngine` itself.
+    init(remote error: RemoteDictationError) {
+        switch error {
+        case .readyTimedOut:
+            self = .remoteRequestTimedOut
+        case .stopTimedOut, .transportClosed:
+            self = .dictationConnectionLost
+        case .alreadyStarted:
+            self = .internalError(error.localizedDescription)
+        }
+    }
+
+    /// A dictation error as the user sees it: YuwpKit's capture and remote engine errors become
     /// their `VoiceInputError`; any other error passes through.
     static func surfacing(_ error: Error) -> Error {
-        (error as? DictationCaptureError).map(Self.init(capture:)) ?? error
+        if let capture = error as? DictationCaptureError { return Self(capture: capture) }
+        if let remote = error as? RemoteDictationError { return Self(remote: remote) }
+        return error
     }
 
     var telemetryKind: TelemetryTag.ErrorKind {

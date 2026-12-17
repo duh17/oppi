@@ -463,6 +463,7 @@ private final class ScriptedTakeSession: DictationEngineSession {
     var metrics: DictationEngineMetrics? { nil }
     var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
     var keptAudio: DictationKeptAudio? { nil }
+    var finalWords: [DictationWord]? { nil }
     var finalText = ""
     private let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<DictationLevelFrame>.Continuation

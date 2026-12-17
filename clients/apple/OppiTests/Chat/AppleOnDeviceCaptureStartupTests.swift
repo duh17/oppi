@@ -555,6 +555,7 @@ private final class DelayedAppleSessionEvents: DictationEngineSession {
     var metrics: DictationEngineMetrics? { session.metrics }
     var finalPassReport: DictationFinalPassReport { session.finalPassReport }
     var keptAudio: DictationKeptAudio? { session.keptAudio }
+    var finalWords: [DictationWord]? { session.finalWords }
     let deliverError = AsyncGate()
     private(set) var cancelCalls = 0
 

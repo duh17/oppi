@@ -1557,11 +1557,10 @@ struct VoiceInputManagerTests {
     func realTransportFailureDuringStopReturnsWithoutIncomingFinalAndAllowsRetry(failPCM: Bool) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
-        let transport = TestDictationTransport()
-        let incoming = AsyncStream<ServerMessage>.makeStream()
-        let session = OppiDictationSession(
-            transport: transport, readinessTask: Task { nil }, messages: incoming.stream
-        )
+        // Apple's offline pass hears nothing, so the live text stays the take's text.
+        let offline = TestOfflinePass(answer: .success(""))
+        let take = try ServerTake(offline: offline) { ServerTestMicrophone() }
+        let transport = take.socket
         let sendEntered = AsyncGate()
         let failSend = AsyncGate()
         transport.onSendAudio = { _ in
@@ -1571,11 +1570,13 @@ struct VoiceInputManagerTests {
                 throw WebSocketError.notConnected
             }
         }
+        let ready = transport.onSendDictation
         transport.onSendDictation = { message in
+            try await ready?(message)
             if case .dictationStop = message { throw WebSocketError.notConnected }
         }
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        provider.makeSessionHandler = { _, _ in TestPCMDictationSession(session) }
+        provider.makeSessionHandler = { _, _ in take.session }
         let access = MockVoiceInputSystemAccess()
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
@@ -1591,10 +1592,10 @@ struct VoiceInputManagerTests {
             setSuppressKeyboard: { _ in },
             getFocusRequestID: { 0 }, setFocusRequestID: { _ in }, playActivationHaptic: {}
         )
-        incoming.continuation.yield(.dictationResult(text: "incomplete preview", snap: false))
+        take.messages.continuation.yield(.dictationResult(text: "incomplete preview", snap: false))
         #expect(await waitForMainActorCondition { manager.currentTranscript == "incomplete preview" })
         draft = (prefix ?? "") + manager.currentTranscript
-        #expect(session._enqueuePCMForTesting(Data([1, 2])))
+        take.microphone?.push()
         await sendEntered.wait()
         var returned = false
         let stop = Task {
@@ -1612,34 +1613,26 @@ struct VoiceInputManagerTests {
         #expect(await stop.value == "incomplete preview", "A failed finish keeps the text the take had")
         #expect(draft == "Keep exact draft incomplete preview")
         #expect(manager.currentTranscript.isEmpty)
-        #expect(manager.captureFailure != nil)
-        if case .error(let message) = manager.state {
-            #expect(message.contains("Dictation couldn’t continue"))
-            #expect(!message.contains("Dictation connection lost"))
-        } else { Issue.record("Fatal Stop must leave a persistent error") }
+        // The lost server ends the take like Stop: Apple's pass hears the kept audio.
+        #expect(offline.sampleCounts == [8_000])
+        #expect(take.session.finalPassReport == DictationFinalPassReport(result: .failed, fallback: .liveText))
         #expect(!manager.ownsCaptureAudioSession)
         #expect(!manager._testOperationInFlight)
         #expect(access.deactivateAudioSessionCallCount == 1)
-        #expect(transport.closeCount == 1)
-        #expect(!session._enqueuePCMForTesting(Data([3])))
-        await session.cancel()
-        await session.stop()
-        #expect(transport.closeCount == 1, "Stop is the exactly-once cleanup owner")
-        let retryTransport = TestDictationTransport()
-        let retryIncoming = AsyncStream<ServerMessage>.makeStream()
-        let retry = OppiDictationSession(
-            transport: retryTransport, readinessTask: Task { nil }, messages: retryIncoming.stream
-        )
-        provider.makeSessionHandler = { _, _ in TestPCMDictationSession(retry) }
+        #expect(await waitForMainActorCondition { transport.closeCount == 1 })
+        await take.session.cancel()
+        await take.session.stop()
+        #expect(transport.closeCount == 1, "The socket closes exactly once")
+        let retry = try ServerTake { ServerTestMicrophone() }
+        provider.makeSessionHandler = { _, _ in retry.session }
         try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
         #expect(manager.state == .recording)
         #expect(manager.captureFailure == nil)
         #expect(manager.ownsCaptureAudioSession)
-        #expect(retry._enqueuePCMForTesting(Data([4])))
-        #expect(await waitForMainActorCondition { retryTransport.sentAudio == [Data([4])] })
+        retry.microphone?.push()
+        #expect(await waitForMainActorCondition { retry.socket.sentAudioBytes == 16_000 })
         await manager.cancelRecording()
-        #expect(retryTransport.closeCount == 1)
-        withExtendedLifetime((incoming.continuation, retryIncoming.continuation)) {}
+        #expect(await waitForMainActorCondition { retry.socket.closeCount == 1 })
     }
 
     /// The owner's bug: a phone call mid-dictation cleared every dictated word. Whatever
@@ -2799,17 +2792,12 @@ struct VoiceInputManagerTests {
         let systemAccess = MockVoiceInputSystemAccess()
         let provider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
         // Open message routes: a finished one would fail the take as a lost server first.
-        var routes: [AsyncStream<ServerMessage>.Continuation] = []
-        defer { routes.forEach { $0.finish() } }
+        var takes: [ServerTake] = []
+        defer { takes.forEach { $0.messages.continuation.finish() } }
         provider.makeSessionHandler = { _, _ in
-            let messages = AsyncStream<ServerMessage>.makeStream()
-            routes.append(messages.continuation)
-            return OppiDictationSession(
-                transport: TestDictationTransport(),
-                readinessTask: Task { nil },
-                messages: messages.stream,
-                audioSourceFactory: { DeadMicrophone() }
-            )
+            let take = try ServerTake(ready: nil) { DeadMicrophone() }
+            takes.append(take)
+            return take.session
         }
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
@@ -3848,6 +3836,7 @@ private final class BufferedAnalyzerTestSession: DictationEngineSession {
     var metrics: DictationEngineMetrics? { nil }
     var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
     var keptAudio: DictationKeptAudio? { nil }
+    var finalWords: [DictationWord]? { nil }
     let inputs: AnalyzerInputBuffer
     let eventContinuation: AsyncThrowingStream<DictationEvent, Error>.Continuation
     let levelContinuation: AsyncStream<DictationLevelFrame>.Continuation

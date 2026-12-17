@@ -816,10 +816,27 @@ enum LiveVoiceCaptureEngineHelper {
                 outputBuffer = buffer
             }
 
-            let pcmData = OppiDictationSession.convertToInt16PCM(buffer: outputBuffer)
+            let pcmData = convertToInt16PCM(buffer: outputBuffer)
             guard !pcmData.isEmpty else { return }
             onPCM(pcmData)
         }
+    }
+
+    /// Float32 PCM to signed 16-bit PCM, clamped to [-1, 1].
+    static func convertToInt16PCM(buffer: AVAudioPCMBuffer) -> Data {
+        guard let floatData = buffer.floatChannelData?[0] else { return Data() }
+        let frameLength = Int(buffer.frameLength)
+        guard frameLength > 0 else { return Data() }
+
+        var data = Data(count: frameLength * 2)
+        data.withUnsafeMutableBytes { rawBuffer in
+            guard let int16Ptr = rawBuffer.bindMemory(to: Int16.self).baseAddress else { return }
+            for i in 0..<frameLength {
+                let sample = max(-1.0, min(1.0, floatData[i]))
+                int16Ptr[i] = Int16(sample * Float(Int16.max))
+            }
+        }
+        return data
     }
 
     static func pcm16LEBuffer(data: Data, format: AVAudioFormat) -> AVAudioPCMBuffer? {

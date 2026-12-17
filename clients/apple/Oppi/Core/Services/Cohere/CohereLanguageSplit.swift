@@ -33,12 +33,14 @@ final class CohereLanguageSplit {
     }
 
     /// The final text decoded per language stretch when live decoding heard the whole take
-    /// and saw a script change, or one whole-take auto pass otherwise.
+    /// and saw a script change, or one whole-take auto pass otherwise. `bias` steers every
+    /// decode of the pass toward the take's dictionary phrases.
     func transcribe(
         samples: [Float],
         liveHeardTake: Bool,
         engine: any CohereTranscribing,
-        mode: String
+        mode: String,
+        bias: CohereBias?
     ) async throws -> String {
         guard liveHeardTake, !skippedAudio,
               let stretches = CohereStretchPlanner.plan(
@@ -48,7 +50,7 @@ final class CohereLanguageSplit {
                   candidates: candidates
               )
         else {
-            return try await engine.transcribe(samples: samples, language: nil, mode: mode)
+            return try await engine.transcribe(samples: samples, language: nil, mode: mode, suppressing: [], bias: bias)
         }
         self.result = CohereTakeMetrics.FinalSplit(
             languages: stretches.map(Self.plannedLanguage(for:)),
@@ -57,8 +59,8 @@ final class CohereLanguageSplit {
         let result = try await CohereSegmentedFinalPass.transcribe(
             samples: samples,
             stretches: stretches,
-            transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode) },
-            transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) },
+            transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode, suppressing: [], bias: bias) },
+            transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode, bias: bias) },
             onStretch: { @MainActor index, decoded in
                 self.recordDecoded(decoded, at: index)
             }

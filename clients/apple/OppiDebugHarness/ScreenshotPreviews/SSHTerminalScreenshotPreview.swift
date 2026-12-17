@@ -683,6 +683,7 @@ final class PreviewScriptedVoiceSession: DictationEngineSession {
     var metrics: DictationEngineMetrics? { nil }
     var finalPassReport: DictationFinalPassReport { DictationFinalPassReport() }
     var keptAudio: DictationKeptAudio? { nil }
+    var finalWords: [DictationWord]? { nil }
     private let eventSink: AsyncThrowingStream<DictationEvent, Error>.Continuation
     private let levelSink: AsyncStream<DictationLevelFrame>.Continuation
     private var playback: Task<Void, Never>?

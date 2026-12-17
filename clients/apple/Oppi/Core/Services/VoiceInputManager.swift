@@ -1518,19 +1518,20 @@ final class VoiceInputManager {
             sessionTimings = try await session.start()
         } catch {
             try ensureStartRequestActive(requestID)
-            if let startupError = consumePendingStartupSessionError(for: requestID) {
-                throw startupError
+            let startError = VoiceInputError.surfacing(error)
+            // The server session also ends its events with its start failure; a capture
+            // failure published there still gets the built-in microphone retry below.
+            if let startupError = consumePendingStartupSessionError(for: requestID),
+               routeEngine != .serverDictation || !Self.isCaptureStartFailure(startupError) {
+                throw VoiceInputError.surfacing(startupError)
             }
-            if error is CancellationError { throw error }
-            let failure = error as NSError
+            if startError is CancellationError { throw startError }
+            let failure = startError as NSError
             // Remote ASR still captures locally. Its AVAudioEngine can fail
             // after activation succeeded, so activation-only fallback misses it.
             // Never retry a server/network error as an audio route failure.
-            let isCaptureFailure = switch error {
-            case VoiceInputError.audioCaptureUnavailable: true
-            default: failure.domain == "com.apple.coreaudio.avfaudio"
-            }
-            guard routeEngine != .serverDictation || isCaptureFailure else { throw error }
+            let isCaptureFailure = Self.isCaptureStartFailure(startError)
+            guard routeEngine != .serverDictation || isCaptureFailure else { throw startError }
             ClientLog.error("VoiceInput", "Capture start failed; retrying built-in microphone", metadata: [
                 "phase": "capture_start",
                 "engine": routeEngine.logName,
@@ -1573,9 +1574,9 @@ final class VoiceInputManager {
             } catch {
                 try ensureStartRequestActive(requestID)
                 if let startupError = consumePendingStartupSessionError(for: requestID) {
-                    throw startupError
+                    throw VoiceInputError.surfacing(startupError)
                 }
-                throw error
+                throw VoiceInputError.surfacing(error)
             }
         }
         try ensureStartRequestActive(requestID)
@@ -1606,6 +1607,14 @@ final class VoiceInputManager {
         )
 
         return timings
+    }
+
+    /// The microphone, not the server, failed a start: worth one retry on the built-in mic.
+    private static func isCaptureStartFailure(_ error: Error) -> Bool {
+        switch VoiceInputError.surfacing(error) {
+        case VoiceInputError.audioCaptureUnavailable: true
+        default: (error as NSError).domain == "com.apple.coreaudio.avfaudio"
+        }
     }
 
     private func bindSessionMonitor(_ session: any DictationEngineSession) {

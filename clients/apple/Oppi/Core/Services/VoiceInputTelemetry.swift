@@ -394,8 +394,8 @@ enum VoiceInputTelemetry {
             return description
         }
 
-        if let captureError = error as? DictationCaptureError,
-           let description = VoiceInputError(capture: captureError).errorDescription,
+        if let surfaced = VoiceInputError.surfacing(error) as? VoiceInputError,
+           let description = surfaced.errorDescription,
            !description.isEmpty {
             return description
         }

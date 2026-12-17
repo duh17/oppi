@@ -647,11 +647,13 @@ final class CohereSession: DictationEngineSession {
     private(set) var metrics: DictationEngineMetrics?
     private(set) var cohereMetrics: CohereTakeMetrics?
     private(set) var keptAudio: DictationKeptAudio?
+    /// The final pass returns text only, and live word times describe the live text it rewrites.
+    var finalWords: [DictationWord]? { nil }
 
     private let locale: Locale
     private let languageSplit: CohereLanguageSplit
-    /// Current dictionary phrases for the Apple offline fallback: starts with `request.vocabulary`
-    /// and is replaced if `request.lateVocabulary` delivers a fresher selection before stop.
+    /// Dictionary phrases for the final pass's bias and Apple's offline pass: `request.vocabulary`,
+    /// replaced if `request.lateVocabulary` delivers a fresher selection before stop.
     private var currentVocabulary: DictationVocabulary
     private var lateVocabularyTask: Task<Void, Never>?
     private let keepAudio: Bool
@@ -977,6 +979,10 @@ final class CohereSession: DictationEngineSession {
     private func transcribeWithCohere(samples: [Float]) async throws {
         let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         let liveHeardTake = liveEnd == nil && (liveCatchupMs ?? 0) <= liveConfig.windowSec * 1_000
+        // The take's phrases (Apple's contextual strings) steer the final pass at the kit's default
+        // weight and budget; live windows stay unbiased, and no phrases decodes as before.
+        let phrases = currentVocabulary.phrases
+        let bias = phrases.isEmpty ? nil : CohereBias(phrases: phrases)
         let transcript = try await DictationBoundedWait.waitAtMost(limit) { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
             let engine = try await engineProvider()
@@ -984,7 +990,8 @@ final class CohereSession: DictationEngineSession {
                 samples: samples,
                 liveHeardTake: liveHeardTake,
                 engine: engine,
-                mode: Self.transcriptMode
+                mode: Self.transcriptMode,
+                bias: bias
             )
         }
         guard let transcript else {
