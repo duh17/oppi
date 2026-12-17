@@ -242,11 +242,11 @@ enum KMLAdapter: GeoFormatAdapter {
                     }
                 case .polygonOuter:
                     if !points.isEmpty {
-                        polygonRings.insert(points.map(\.geoJSONPosition), at: 0)
+                        polygonRings.insert(points.compactMap(\.geoJSONPosition), at: 0)
                     }
                 case .polygonInner:
                     if !points.isEmpty {
-                        polygonRings.append(points.map(\.geoJSONPosition))
+                        polygonRings.append(points.compactMap(\.geoJSONPosition))
                     }
                 case nil:
                     break
@@ -360,12 +360,7 @@ enum KMLAdapter: GeoFormatAdapter {
                 let feature: [String: Any]?
                 switch geometry {
                 case .point(let point):
-                    feature = GeoTrackGeoJSON.pointFeature(
-                        latitude: point.latitude,
-                        longitude: point.longitude,
-                        elevationMeters: point.elevationMeters,
-                        properties: baseProperties
-                    )
+                    feature = GeoTrackGeoJSON.pointFeature(point, properties: baseProperties)
                 case .line(let points):
                     feature = GeoTrackGeoJSON.trackFeature(
                         segments: [points],

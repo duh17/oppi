@@ -270,26 +270,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// highlighted lap's vertices as a stretch of line.
     private func showLinks() {
         guard let mapView else { return }
-        let shares = [(store?.scrub, true), (store?.highlight, false)].compactMap { shared, isScrub in shared.map { ($0, isScrub) } }
-        guard !shares.isEmpty, let features else {
-            mapView.highlight(GeoJSONLinkedFeatures.Marks(), in: GeoJSONLinkedFeatures.empty)
-            updateSelectionSummary(nil)
-            return
-        }
-        let rows = features.rows
-        var marks = GeoJSONLinkedFeatures.Marks()
-        var parts: [String] = []
-        for (shared, isScrub) in shares {
-            let matched: [Int] = isScrub ? rows.scrubRow(shared.fields).map { [$0] } ?? [] : rows.rows(matching: shared.fields) ?? []
-            guard !matched.isEmpty else { continue }
-            let own = features.marks(matched)
-            marks.points += own.points
-            marks.runs += own.runs
-            let text = shared.fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.text)" }.joined(separator: ", ")
-            parts.append("\(text), \(matched.count) points")
-        }
-        mapView.highlight(marks, in: features)
-        updateSelectionSummary(parts.isEmpty ? nil : parts.joined(separator: "; "))
+        updateSelectionSummary(mapView.follow(store, in: features))
     }
 
     /// The block's accessibility value: what is selected and how many points show it.

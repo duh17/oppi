@@ -253,6 +253,112 @@ struct GeoXMLAdapterTests {
         #expect(abs((stats.averageHeartRate ?? 0) - 150.0) < 0.1)
     }
 
+    @Test func tcxLapsCarryTheirTotalsAndEachTrackpointItsLap() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"
+          xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2">
+          <Activities>
+            <Activity Sport="Running">
+              <Id>2026-10-12T15:00:00Z</Id>
+              <Lap StartTime="2026-10-12T15:00:00Z">
+                <TotalTimeSeconds>120</TotalTimeSeconds>
+                <DistanceMeters>400</DistanceMeters>
+                <AverageHeartRateBpm><Value>148</Value></AverageHeartRateBpm>
+                <MaximumHeartRateBpm><Value>156</Value></MaximumHeartRateBpm>
+                <Track>
+                  <Trackpoint>
+                    <Time>2026-10-12T15:00:00Z</Time>
+                    <Position><LatitudeDegrees>39.7500</LatitudeDegrees><LongitudeDegrees>-104.9500</LongitudeDegrees></Position>
+                    <DistanceMeters>0</DistanceMeters>
+                    <HeartRateBpm><Value>140</Value></HeartRateBpm>
+                    <Extensions><ns3:TPX><ns3:Speed>3.3</ns3:Speed><ns3:Watts>250</ns3:Watts></ns3:TPX></Extensions>
+                  </Trackpoint>
+                  <Trackpoint>
+                    <Time>2026-10-12T15:02:00Z</Time>
+                    <Position><LatitudeDegrees>39.7536</LatitudeDegrees><LongitudeDegrees>-104.9500</LongitudeDegrees></Position>
+                    <DistanceMeters>400</DistanceMeters>
+                    <HeartRateBpm><Value>156</Value></HeartRateBpm>
+                    <Extensions><ns3:TPX><ns3:Speed>3.4</ns3:Speed><ns3:Watts>260</ns3:Watts></ns3:TPX></Extensions>
+                  </Trackpoint>
+                </Track>
+              </Lap>
+              <Lap StartTime="2026-10-12T15:02:00Z">
+                <TotalTimeSeconds>60</TotalTimeSeconds>
+                <Track>
+                  <Trackpoint>
+                    <Time>2026-10-12T15:02:30Z</Time>
+                    <Position><LatitudeDegrees>39.7545</LatitudeDegrees><LongitudeDegrees>-104.9500</LongitudeDegrees></Position>
+                    <DistanceMeters>500</DistanceMeters>
+                    <HeartRateBpm><Value>158</Value></HeartRateBpm>
+                  </Trackpoint>
+                  <Trackpoint>
+                    <Time>2026-10-12T15:03:00Z</Time>
+                    <Position><LatitudeDegrees>39.7554</LatitudeDegrees><LongitudeDegrees>-104.9500</LongitudeDegrees></Position>
+                    <DistanceMeters>600</DistanceMeters>
+                    <HeartRateBpm><Value>162</Value></HeartRateBpm>
+                  </Trackpoint>
+                </Track>
+              </Lap>
+            </Activity>
+          </Activities>
+        </TrainingCenterDatabase>
+        """
+        let data = try TCXAdapter.adapt(xml)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let feature = try #require((root["features"] as? [[String: Any]])?.first)
+        let props = try #require(feature["properties"] as? [String: Any])
+        let laps = try #require(props["laps"] as? [[String: Any]])
+        #expect(laps.count == 2)
+        #expect(laps[0]["startTime"] as? String == "2026-10-12T15:00:00Z")
+        #expect(laps[0]["timerSeconds"] as? Double == 120)
+        #expect(laps[0]["distanceMeters"] as? Double == 400)
+        #expect(laps[0]["averageHeartRate"] as? Double == 148)
+        // The lap's totals, not a trackpoint's distance or heart rate.
+        #expect(laps[1]["distanceMeters"] == nil)
+        #expect(laps[1]["averageHeartRate"] == nil)
+
+        let coordProps = try #require(props["coordinateProperties"] as? [String: Any])
+        #expect(coordProps["lap"] as? [[Int]] == [[1, 1], [2, 2]])
+        #expect(coordProps["distances"] as? [[Double]] == [[0, 400], [500, 600]])
+
+        let activity = try #require(GeoActivity.read(data))
+        #expect(activity.sport == "running")
+        let resolved = activity.tableLaps
+        #expect(resolved.count == 2)
+        #expect(resolved[0].distanceMeters == 400)
+        #expect(resolved[1].averageHeartRate == 160)
+        #expect(resolved[1].durationSeconds == 60)
+        #expect(activity.averagePower == 255)
+    }
+
+    @Test func tcxWithoutPositionsIsAnActivityWithoutGeometry() throws {
+        let xml = """
+        <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+          <Activities>
+            <Activity Sport="Running">
+              <Id>2026-10-12T15:00:00Z</Id>
+              <Lap StartTime="2026-10-12T15:00:00Z">
+                <Track>
+                  <Trackpoint><Time>2026-10-12T15:00:00Z</Time><DistanceMeters>0</DistanceMeters><HeartRateBpm><Value>120</Value></HeartRateBpm></Trackpoint>
+                  <Trackpoint><Time>2026-10-12T15:05:00Z</Time><DistanceMeters>1000</DistanceMeters><HeartRateBpm><Value>150</Value></HeartRateBpm></Trackpoint>
+                  <Trackpoint><Time>2026-10-12T15:10:00Z</Time><DistanceMeters>2000</DistanceMeters><HeartRateBpm><Value>160</Value></HeartRateBpm></Trackpoint>
+                </Track>
+              </Lap>
+            </Activity>
+          </Activities>
+        </TrainingCenterDatabase>
+        """
+        let data = try TCXAdapter.adapt(xml)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let feature = try #require((root["features"] as? [[String: Any]])?.first)
+        #expect(feature["geometry"] is NSNull)
+        let activity = try #require(GeoActivity.read(data))
+        #expect(!activity.hasPositions)
+        #expect(abs((activity.stats?.distanceMeters ?? 0) - 2_000) < 0.01)
+        #expect(activity.stats?.formatted(locale: Locale(identifier: "de_DE")).averagePace == "5:00/km")
+    }
+
     @Test func tcxRejectsMalformedXMLAndWrongRoot() {
         #expect(throws: FormatAdapterFailure.self) {
             try TCXAdapter.adapt("<TrainingCenterDatabase><bad")

@@ -797,11 +797,12 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             // The reader's own glass bar sits at the top of a pushed screen,
             // and its side rail (the Duo's) at the screen's edge: the reader
             // spans the page and keeps its text and controls in its own safe area.
+            // Its page scrolls under the home indicator, as it does presented.
             NSLayoutConstraint.activate([
                 reader.view.topAnchor.constraint(
                     equalTo: readerDrawsChrome ? page.topAnchor : safe.topAnchor
                 ),
-                reader.view.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+                reader.view.bottomAnchor.constraint(equalTo: page.bottomAnchor),
                 reader.view.leadingAnchor.constraint(equalTo: page.leadingAnchor),
                 reader.view.trailingAnchor.constraint(equalTo: page.trailingAnchor),
             ])

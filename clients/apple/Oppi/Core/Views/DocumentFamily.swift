@@ -315,7 +315,7 @@ enum GeoContentRenderer: NativeDocumentRenderer {
         if let map = existing as? GeoJSONMapView, map.displays(plan) {
             return nil
         }
-        let view = GeoJSONMapView(plan: plan, activitySummary: .compact)
+        let view = GeoJSONMapView(plan: plan, showsActivitySummary: true)
         view.accessibilityIdentifier = "chat.timeline.row.\(itemID).geojson"
         return view
     }
@@ -326,7 +326,14 @@ enum GeoContentRenderer: NativeDocumentRenderer {
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        let view = GeoJSONMapView(plan: plan(of: document))
+        let plan = plan(of: document)
+        // A recorded activity opens with its stats, charts, laps and splits.
+        if let activity = plan.geoJSONData.flatMap(GeoActivity.read) {
+            let view = GeoActivityDetailView(plan: plan, activity: activity, palette: palette)
+            view.accessibilityIdentifier = "fullScreen.activity.body"
+            return view
+        }
+        let view = GeoJSONMapView(plan: plan)
         view.applyReaderPreferences(readerPreferences)
         view.accessibilityIdentifier = "full-screen.geojson.body"
         return view

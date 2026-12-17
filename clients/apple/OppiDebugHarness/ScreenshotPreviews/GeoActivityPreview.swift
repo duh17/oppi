@@ -4,10 +4,13 @@ import UIKit
 
 /// `SCREENSHOT_SCREEN=geo-activity`: a synthetic GPX or FIT activity on the real
 /// surfaces. `SCREENSHOT_GEO_PAGE=inline` (default) draws `![[river-loop.gpx]]`
-/// (or `![[river-loop.fit]]`) in a Markdown reply; `SCREENSHOT_GEO_PAGE=full`
-/// opens the file in the file viewer, where the map carries the activity stats
-/// card. `SCREENSHOT_GEO_FORMAT=fit` switches from GPX to FIT binary bytes.
-/// `SCREENSHOT_COLOR_SCHEME=dark|light` selects the theme.
+/// (or `![[river-loop.fit]]`) in a Markdown reply, and a tap on the map pushes
+/// the chat reader over it, as chat does; `SCREENSHOT_GEO_PAGE=full`
+/// opens the file in the file viewer: the activity's map, stats, charts, laps
+/// and splits. `SCREENSHOT_GEO_FORMAT=fit` switches from GPX to FIT binary
+/// bytes. `SCREENSHOT_GEO_FILE=<absolute path>` opens that local file instead
+/// (a simulator reads the Mac's disk), so a real recording is shown without
+/// being committed. `SCREENSHOT_COLOR_SCHEME=dark|light` selects the theme.
 ///
 /// The loop, its times, climb and heart rate are generated; no real route is in
 /// here.
@@ -28,15 +31,21 @@ final class GeoActivityPreviewController: PreviewRootController {
         let environment = ProcessInfo.processInfo.environment
         ScreenshotVolatileDefaults.applyThemeScheme(environment["SCREENSHOT_COLOR_SCHEME"])
         let format: Format = environment["SCREENSHOT_GEO_FORMAT"] == "fit" ? .fit : .gpx
-        let fileName = format.fileName
-        let data = switch format {
+        var fileName = format.fileName
+        var data = switch format {
         case .gpx: Data(Self.gpx.utf8)
         case .fit: Self.fitData
+        }
+        if let path = environment["SCREENSHOT_GEO_FILE"], let local = FileManager.default.contents(atPath: path) {
+            fileName = (path as NSString).lastPathComponent
+            data = local
         }
         let content: UIViewController = if environment["SCREENSHOT_GEO_PAGE"] == "full" {
             Self.fullScreenViewer(root: root, fileName: fileName, data: data)
         } else {
-            Self.inlineContent(fileName: fileName, data: data)
+            PreviewHost.screenStack(root: root) {
+                ChatReaderOpeningHost(content: Self.inlineContent(fileName: fileName, data: data))
+            }
         }
         super.init(root: root, themeStore: root.themeStore, content: content)
     }
@@ -91,6 +100,38 @@ final class GeoActivityPreviewController: PreviewRootController {
                 return PreviewHost.screenStack(root: root) { controller }
             }
         )
+    }
+
+    /// Routes the reply's full-screen opens to the chat reader page, as the
+    /// chat timeline does.
+    private final class ChatReaderOpeningHost: UIViewController, NavigationBarHiding {
+        var hidesNavigationBar: Bool { true }
+        private let content: UIViewController
+        private let payloadStore = ChatReaderPayloadStore()
+        private let navigation = SceneNavigation()
+
+        init(content: UIViewController) {
+            self.content = content
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            addChild(content)
+            content.view.frame = view.bounds
+            content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(content.view)
+            content.didMove(toParent: self)
+            ChatReaderOpenLookup.install({ [weak self] payload in
+                guard let self else { return }
+                payloadStore.removeAll()
+                let route = payloadStore.store(payload)
+                Router.push(ChatReaderViewController(target: route, store: payloadStore, navigation: navigation), from: self)
+            }, on: view)
+        }
     }
 
     private struct LoopSample {

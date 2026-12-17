@@ -13,7 +13,8 @@ import UIKit
 /// server's size limit, for the rows' Share. `SCREENSHOT_FILE_BROWSER_FILE`
 /// names a file of that folder to open with it. The preview hosts the browser
 /// without the app shell, so a compact row's linked-file route goes nowhere;
-/// a file opens in compact width only this way.
+/// a file opens in compact width only this way. `activities/` lists one file
+/// of each activity format, for their icons.
 enum FileBrowserColumnFixture {
     static let workspaceId = "notebook"
     static let host = "file-browser-column.invalid"
@@ -36,6 +37,10 @@ enum FileBrowserColumnFixture {
             ("harvest.mp4", false, 412_000), ("long-take.mov", false, slowFileBytes),
             ("raised-beds.png", false, 86_000), ("planting-notes.md", false, 1_200),
             ("sensor-trace.log", false, 64_000_000),
+        ],
+        "activities/": [
+            ("harbor-loop.kml", false, 6_100), ("morning-run.fit", false, 246_000),
+            ("park-tempo.tcx", false, 14_200), ("river-loop.gpx", false, 5_300),
         ],
     ]
 
@@ -188,6 +193,8 @@ final class FileBrowserColumnURLProtocol: URLProtocol {
             body = Self.listing("projects/")
         case ("GET", "\(workspace)/contents/media"):
             body = Self.listing("media/")
+        case ("GET", "\(workspace)/contents/activities"):
+            body = Self.listing("activities/")
         case ("GET", "\(workspace)/paths"):
             body = try? JSONSerialization.data(withJSONObject: [
                 "paths": FileBrowserColumnFixture.indexPaths,

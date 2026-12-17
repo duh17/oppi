@@ -36,7 +36,7 @@ enum GeoJSONMapSnapshot {
         scale: CGFloat,
         background: UIColor
     ) async -> UIImage? {
-        let contents = GeoJSONMapModel.load(plan)
+        let contents = GeoJSONMapModel.load(plan, readsActivity: false)
         guard contents.failure == nil, size.width > 0, size.height > 0,
               let rect = mapRect(for: contents, fitting: size) else { return nil }
         let palette = ThemeRuntimeState.currentUIKitPalette()

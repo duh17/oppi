@@ -7,6 +7,15 @@ struct FileIconTests {
 
     // MARK: - Programming Languages
 
+    @Test func activityFilesUseMapAndWorkoutSymbols() {
+        for path in ["runs/loop.gpx", "runs/TEMPO.TCX", "places/harbor.kml", "maps/route.geojson"] {
+            #expect(FileIcon.forPath(path).symbolName == "map", "\(path)")
+        }
+        // A FIT file is a recorded workout first.
+        #expect(FileIcon.forPath("runs/morning.fit").symbolName == "figure.run")
+        #expect(FileIcon.forPath("runs/MORNING.FIT").symbolName == "figure.run")
+    }
+
     @Test func swiftUsesSwiftSymbol() {
         let icon = FileIcon.forPath("Sources/main.swift")
         #expect(icon.symbolName == "swift")

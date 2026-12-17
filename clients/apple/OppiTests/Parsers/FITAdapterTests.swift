@@ -212,6 +212,146 @@ struct FITAdapterTests {
         #expect(linked.coordinates.count == 2)
     }
 
+    // MARK: - Laps, session, and records without positions
+
+    /// A run of `count` records a minute apart, 200 m each, with heart rate,
+    /// cadence, power and speed, then `laps` lap messages (`nil` fields left
+    /// out of a lap's definition) and a running session.
+    private static func lapActivity(
+        count: Int,
+        positions: Bool = true,
+        laps: [(startMinute: Int, endMinute: Int, distanceMeters: Double?, heartRate: UInt8?)]
+    ) -> Data {
+        let startUnix: TimeInterval = 1_791_815_400
+        var encoder = TestFITEncoder()
+        var fields: [TestFITEncoder.FieldDef] = [
+            .init(number: 253, size: 4, baseType: 0x86),
+            .init(number: 5, size: 4, baseType: 0x86), // distance
+            .init(number: 3, size: 1, baseType: 0x02), // heart_rate
+            .init(number: 4, size: 1, baseType: 0x02), // cadence
+            .init(number: 7, size: 2, baseType: 0x84), // power
+            .init(number: 6, size: 2, baseType: 0x84), // speed
+        ]
+        if positions {
+            fields += [.init(number: 0, size: 4, baseType: 0x85), .init(number: 1, size: 4, baseType: 0x85)]
+        }
+        encoder.writeDefinition(localType: 0, globalMessageNumber: 20, fields: fields)
+        for index in 0 ..< count {
+            encoder.writeDataHeader(localType: 0)
+            encoder.appendU32(TestFITEncoder.fitTimestamp(unixSeconds: startUnix + Double(index * 60)))
+            encoder.appendU32(UInt32(index * 20_000))
+            encoder.appendU8(UInt8(140 + index))
+            encoder.appendU8(85)
+            encoder.appendU16(UInt16(240 + index))
+            encoder.appendU16(3_333) // 3.333 m/s
+            if positions {
+                encoder.appendI32(TestFITEncoder.semicircles(45.5 + Double(index) * 200 / 111_195))
+                encoder.appendI32(TestFITEncoder.semicircles(-122.65))
+            }
+        }
+        for (local, lap) in laps.enumerated() {
+            var lapFields: [TestFITEncoder.FieldDef] = [
+                .init(number: 253, size: 4, baseType: 0x86),
+                .init(number: 2, size: 4, baseType: 0x86),
+                .init(number: 8, size: 4, baseType: 0x86),
+            ]
+            if lap.distanceMeters != nil { lapFields.append(.init(number: 9, size: 4, baseType: 0x86)) }
+            if lap.heartRate != nil { lapFields.append(.init(number: 15, size: 1, baseType: 0x02)) }
+            let localType = UInt8(1 + local % 2)
+            encoder.writeDefinition(localType: localType, globalMessageNumber: 19, fields: lapFields)
+            encoder.writeDataHeader(localType: localType)
+            encoder.appendU32(TestFITEncoder.fitTimestamp(unixSeconds: startUnix + Double(lap.endMinute * 60)))
+            encoder.appendU32(TestFITEncoder.fitTimestamp(unixSeconds: startUnix + Double(lap.startMinute * 60)))
+            encoder.appendU32(UInt32((lap.endMinute - lap.startMinute) * 60_000))
+            if let distance = lap.distanceMeters { encoder.appendU32(UInt32(distance * 100)) }
+            if let heartRate = lap.heartRate { encoder.appendU8(heartRate) }
+        }
+        encoder.writeDefinition(localType: 3, globalMessageNumber: 18, fields: [.init(number: 5, size: 1, baseType: 0x00)])
+        encoder.writeDataHeader(localType: 3)
+        encoder.appendU8(1) // running
+        return encoder.finish()
+    }
+
+    private static func firstFeature(_ geoJSON: Data) throws -> [String: Any] {
+        let root = try #require(JSONSerialization.jsonObject(with: geoJSON) as? [String: Any])
+        let features = try #require(root["features"] as? [[String: Any]])
+        return try #require(features.first)
+    }
+
+    @Test func decodesLapMessagesSportAndEachRecordsLap() throws {
+        let geoJSON = try FITAdapter.adapt(Self.lapActivity(count: 6, laps: [
+            (startMinute: 0, endMinute: 3, distanceMeters: 600, heartRate: 142),
+            (startMinute: 3, endMinute: 5, distanceMeters: nil, heartRate: nil),
+        ]))
+        let feature = try Self.firstFeature(geoJSON)
+        let props = try #require(feature["properties"] as? [String: Any])
+        #expect(props["sport"] as? String == "running")
+        let laps = try #require(props["laps"] as? [[String: Any]])
+        #expect(laps.count == 2)
+        #expect(laps[0]["startTime"] as? String == "2026-10-12T14:30:00Z")
+        #expect(laps[0]["timerSeconds"] as? Double == 180)
+        #expect(laps[0]["distanceMeters"] as? Double == 600)
+        #expect(laps[0]["averageHeartRate"] as? Double == 142)
+        // Fields a lap leaves out stay out.
+        #expect(laps[1]["distanceMeters"] == nil)
+        #expect(laps[1]["averageHeartRate"] == nil)
+
+        let coordProps = try #require(props["coordinateProperties"] as? [String: Any])
+        #expect(coordProps["lap"] as? [Int] == [1, 1, 1, 2, 2, 2])
+        #expect(coordProps["powers"] as? [Double] == [240, 241, 242, 243, 244, 245])
+        #expect(coordProps["speeds"] as? [Double] == Array(repeating: 3.333, count: 6))
+        #expect(coordProps["cadences"] as? [Double] == Array(repeating: 85, count: 6))
+
+        // The viewer fills a lap's missing values from its own samples.
+        let activity = try #require(GeoActivity.read(geoJSON))
+        let resolved = activity.tableLaps
+        #expect(resolved.count == 2)
+        #expect(resolved[0].distanceMeters == 600)
+        #expect(abs((resolved[1].distanceMeters ?? 0) - 400) < 0.01)
+        #expect(resolved[1].averageHeartRate == 144)
+        #expect(resolved[1].durationSeconds == 120)
+        // Running cadence is per leg; the viewer reads steps per minute.
+        #expect(activity.averageCadence == 170)
+    }
+
+    @Test func fileWithNoOrOneLapHasNoLapsTable() throws {
+        let none = try FITAdapter.adapt(Self.lapActivity(count: 4, laps: []))
+        let noneProps = try #require(try Self.firstFeature(none)["properties"] as? [String: Any])
+        #expect(noneProps["laps"] == nil)
+        #expect((noneProps["coordinateProperties"] as? [String: Any])?["lap"] == nil)
+        let noLaps = try #require(GeoActivity.read(none))
+        #expect(noLaps.laps.isEmpty)
+        #expect(noLaps.lapsTable(locale: Locale(identifier: "en_US")) == nil)
+
+        let one = try FITAdapter.adapt(Self.lapActivity(count: 4, laps: [(0, 3, 600, 141)]))
+        let oneLap = try #require(GeoActivity.read(one))
+        #expect(oneLap.laps.count == 1)
+        // One lap is the whole activity: no table, and no lap column to link.
+        #expect(oneLap.lapsTable(locale: Locale(identifier: "en_US")) == nil)
+        #expect(oneLap.linkColumns(locale: Locale(identifier: "en_US"))["lap"] == nil)
+    }
+
+    @Test func recordsWithoutPositionsBecomeAnActivityWithoutAMap() throws {
+        let fitData = Self.lapActivity(count: 6, positions: false, laps: [(0, 3, 600, 142), (3, 5, 400, 146)])
+        let geoJSON = try FITAdapter.adapt(fitData)
+        let feature = try Self.firstFeature(geoJSON)
+        #expect(feature["geometry"] is NSNull)
+
+        // Nothing to draw on a map…
+        let map = GeoJSONMapModel.load(GeoJSONViewerPlan.parsing(data: fitData, as: .fit))
+        #expect(map.failure == .noCoordinates)
+
+        // …but distance, pace and laps from the device's own distance.
+        let activity = try #require(GeoActivity.read(geoJSON))
+        #expect(!activity.hasPositions)
+        let stats = try #require(activity.stats)
+        #expect(abs(stats.distanceMeters - 1_000) < 0.01)
+        #expect(stats.totalClimbMeters == nil)
+        #expect(activity.tableLaps.count == 2)
+        let charts = activity.charts(locale: Locale(identifier: "en_US"), colors: [:]).map(\.metric)
+        #expect(charts == [.pace, .heartRate, .cadence, .power])
+    }
+
     // MARK: - Compressed timestamp headers
 
     @Test func decodesCompressedTimestampsIncluding5BitRollover() throws {

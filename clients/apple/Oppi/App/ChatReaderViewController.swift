@@ -245,10 +245,11 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
         let back: @MainActor @Sendable () -> Void = { [weak self] in self?.leave() }
 
         let mounted: UIViewController
-        // Document, image, and video pages reach under the top safe area (their
-        // own glass bar sits at the top of the screen) and stop at the other
-        // safe-area edges. The rest fill the screen and lay out inside it.
-        var fillsScreen = false
+        // Every page reaches from the top of the screen to its sides and lays
+        // out inside its own safe area. Image and video pages stop at the
+        // bottom safe-area edge; the rest, documents included, scroll under
+        // the home indicator, as the full-screen reader does presented.
+        var stopsAtSafeBottom = false
         var routesNestedOpens = false
         switch payload.kind {
         case .document(let content, let reviewCommentSelectionContext):
@@ -279,6 +280,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
                     addToChatDestination: payload.destination
                 )
             )
+            stopsAtSafeBottom = true
             routesNestedOpens = true
         case .imageData(let data, let mimeType):
             mounted = Self.embeddedNavigation(
@@ -290,6 +292,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
                     addToChatDestination: payload.destination
                 )
             )
+            stopsAtSafeBottom = true
             routesNestedOpens = true
         case .audioLyrics(let spec):
             mounted = AudioLyricsPlayerViewController(configuration: .init(
@@ -309,12 +312,11 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
                 sidecarLoader: spec.sidecarLoader,
                 dismiss: { back() }
             ))
-            fillsScreen = true
         case .video(let spec):
             mounted = ChatReaderVideoPageViewController(content: spec, onLeave: { back() })
+            stopsAtSafeBottom = true
         case .nowPlaying(let audioPlayer):
             mounted = InAppNowPlayingPlayerViewController(audioPlayer: audioPlayer, onLeave: { back() })
-            fillsScreen = true
         case .extensionNative(let spec):
             mounted = ExtensionNativeSurfaceDetailViewController(
                 surface: spec.surface,
@@ -327,30 +329,20 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
                 liveSurface: spec.liveSurface,
                 onLeave: { back() }
             )
-            fillsScreen = true
         }
 
         addChild(mounted)
         mounted.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(mounted.view)
-        let safe = view.safeAreaLayoutGuide
-        if fillsScreen {
-            NSLayoutConstraint.activate([
-                mounted.view.topAnchor.constraint(equalTo: view.topAnchor),
-                mounted.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                mounted.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                mounted.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            ])
-        } else {
-            // Side to side, so the reader's own side rail (the Duo's) sits at
-            // the screen's edge; the reader keeps its text in its safe area.
-            NSLayoutConstraint.activate([
-                mounted.view.topAnchor.constraint(equalTo: view.topAnchor),
-                mounted.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                mounted.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                mounted.view.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
-            ])
-        }
+        // Side to side, so the reader's own side rail (the Duo's) sits at the
+        // screen's edge.
+        let bottom = stopsAtSafeBottom ? view.safeAreaLayoutGuide.bottomAnchor : view.bottomAnchor
+        NSLayoutConstraint.activate([
+            mounted.view.topAnchor.constraint(equalTo: view.topAnchor),
+            mounted.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            mounted.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            mounted.view.bottomAnchor.constraint(equalTo: bottom),
+        ])
         mounted.didMove(toParent: self)
         page = mounted
 

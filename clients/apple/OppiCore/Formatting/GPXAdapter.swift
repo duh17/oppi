@@ -180,12 +180,7 @@ enum GPXAdapter: GeoFormatAdapter {
                 currentSegment = []
             case "wpt" where container == .waypoint:
                 if let point = finishPoint(),
-                   let feature = GeoTrackGeoJSON.pointFeature(
-                       latitude: point.latitude,
-                       longitude: point.longitude,
-                       elevationMeters: point.elevationMeters,
-                       properties: makeProperties()
-                   ) {
+                   let feature = GeoTrackGeoJSON.pointFeature(point, properties: makeProperties()) {
                     features.append(feature)
                 }
                 container = nil

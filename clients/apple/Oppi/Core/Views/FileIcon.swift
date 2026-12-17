@@ -149,10 +149,12 @@ struct FileIcon: Equatable, Sendable {
     // MARK: - Extension-Based
 
     private static func extensionIcon(_ ext: String) -> Self? {
-        // Tables and maps: every format the table draws as one.
-        switch FileKindTable.row(forExtension: ext)?.family {
-        case .table: return Self(symbolName: "tablecells", tint: .green)
-        case .geo: return Self(symbolName: "map", tint: .cyan)
+        // Tables and maps: every format the table draws as one. A FIT file is a
+        // recorded workout first, a map second.
+        switch FileKindTable.row(forExtension: ext) {
+        case let row? where row.id == .fit: return Self(symbolName: "figure.run", tint: .orange)
+        case let row? where row.family == .table: return Self(symbolName: "tablecells", tint: .green)
+        case let row? where row.family == .geo: return Self(symbolName: "map", tint: .cyan)
         default: break
         }
 

@@ -1,25 +1,35 @@
 import Foundation
 
-/// One point along an activity or route track, shared by XML and binary geo
+/// One sample of an activity or route track, shared by XML and binary geo
 /// adapters (`GPXAdapter`, `KMLAdapter`, `TCXAdapter`, `FITAdapter`) when
-/// building the GeoJSON FeatureCollection the map and activity summary read.
+/// building the GeoJSON FeatureCollection the map and activity viewer read.
+/// A sample without a position (an indoor workout's record) still carries
+/// its time and sensor values.
 struct GeoTrackPoint: Equatable, Sendable {
-    let latitude: Double
-    let longitude: Double
+    let latitude: Double?
+    let longitude: Double?
     let elevationMeters: Double?
     let timestamp: String?
     let heartRate: Double?
     let cadence: Double?
+    /// The device's cumulative distance at this sample (FIT, TCX).
     let distanceMeters: Double?
+    let power: Double?
+    let speedMetersPerSecond: Double?
+    /// The device lap the sample belongs to, from 1.
+    let lap: Int?
 
     init(
-        latitude: Double,
-        longitude: Double,
+        latitude: Double?,
+        longitude: Double?,
         elevationMeters: Double? = nil,
         timestamp: String? = nil,
         heartRate: Double? = nil,
         cadence: Double? = nil,
-        distanceMeters: Double? = nil
+        distanceMeters: Double? = nil,
+        power: Double? = nil,
+        speedMetersPerSecond: Double? = nil,
+        lap: Int? = nil
     ) {
         self.latitude = latitude
         self.longitude = longitude
@@ -28,32 +38,74 @@ struct GeoTrackPoint: Equatable, Sendable {
         self.heartRate = heartRate
         self.cadence = cadence
         self.distanceMeters = distanceMeters
+        self.power = power
+        self.speedMetersPerSecond = speedMetersPerSecond
+        self.lap = lap
     }
 
     var isValidCoordinate: Bool {
-        latitude.isFinite && longitude.isFinite
+        guard let latitude, let longitude else { return false }
+        return latitude.isFinite && longitude.isFinite
             && (-90.0 ... 90.0).contains(latitude)
             && (-180.0 ... 180.0).contains(longitude)
     }
 
-    var geoJSONPosition: [Double] {
+    /// The GeoJSON position; nil without a valid coordinate.
+    var geoJSONPosition: [Double]? {
+        guard isValidCoordinate, let latitude, let longitude else { return nil }
         if let elevationMeters, elevationMeters.isFinite {
             return [longitude, latitude, elevationMeters]
         }
         return [longitude, latitude]
+    }
+
+    /// The same sample in lap `lap`.
+    func inLap(_ lap: Int?) -> Self {
+        Self(
+            latitude: latitude, longitude: longitude, elevationMeters: elevationMeters, timestamp: timestamp,
+            heartRate: heartRate, cadence: cadence, distanceMeters: distanceMeters, power: power,
+            speedMetersPerSecond: speedMetersPerSecond, lap: lap
+        )
     }
 }
 
 /// Deterministic GeoJSON builder for geo format adapters.
 ///
 /// Emits RFC 7946 GeoJSON with `properties.coordinateProperties` following the
-/// togeojson convention (`times`, `elevation`, `heartRates`, `cadences`), which
-/// both `GeoJSONLinkedFeatures` (chart linking) and `GeoActivityStats` read.
-/// Bytes are encoded with `.sortedKeys` so identical inputs yield byte-equal
-/// plans (`GeoJSONMapView.displays(_:)`).
+/// togeojson convention (`times`, `elevation`, `heartRates`, `cadences`, plus
+/// `distances`, `powers`, `speeds` and the per-sample `lap`), which
+/// `GeoJSONLinkedFeatures` (chart linking) and `GeoActivity` read. An
+/// activity's device laps ride in `properties.laps` (`GeoActivity.Lap`'s
+/// keys) and its sport in `properties.sport`. Bytes are encoded with
+/// `.sortedKeys` so identical inputs yield byte-equal plans
+/// (`GeoJSONMapView.displays(_:)`).
 enum GeoTrackGeoJSON {
+    /// The per-sample series a track carries, by `coordinateProperties` key.
+    private static let series: [(key: String, value: @Sendable (GeoTrackPoint) -> Any?)] = [
+        ("times", { $0.timestamp }),
+        ("elevation", { $0.elevationMeters }),
+        ("heartRates", { $0.heartRate }),
+        ("cadences", { $0.cadence }),
+        ("distances", { $0.distanceMeters }),
+        ("powers", { $0.power }),
+        ("speeds", { $0.speedMetersPerSecond }),
+        ("lap", { $0.lap }),
+    ]
+
+    /// The `coordinateProperties` of `segments`: each series some sample
+    /// carries, one array per segment when there are several.
+    private static func coordinateProperties(_ segments: [[GeoTrackPoint]]) -> [String: Any] {
+        var properties: [String: Any] = [:]
+        for (key, value) in series where segments.contains(where: { $0.contains { value($0) != nil } }) {
+            let arrays = segments.map { segment in segment.map { value($0) ?? NSNull() } }
+            properties[key] = arrays.count == 1 ? arrays[0] : arrays
+        }
+        return properties
+    }
+
     /// Builds a `LineString` (1 segment) or `MultiLineString` (>1 segments)
     /// feature from track segments. A single-point-only track becomes a `Point`.
+    /// Samples without a valid position are left out.
     static func trackFeature(
         segments rawSegments: [[GeoTrackPoint]],
         properties baseProperties: [String: Any]
@@ -64,82 +116,19 @@ enum GeoTrackGeoJSON {
 
         if segments.isEmpty {
             if let lone = rawSegments.flatMap({ $0 }).first(where: \.isValidCoordinate) {
-                return pointFeature(
-                    latitude: lone.latitude,
-                    longitude: lone.longitude,
-                    elevationMeters: lone.elevationMeters,
-                    properties: baseProperties
-                )
+                return pointFeature(lone, properties: baseProperties)
             }
             return nil
         }
 
         var properties = baseProperties
-        let hasTimes = segments.contains { $0.contains { $0.timestamp != nil } }
-        let hasElevation = segments.contains { $0.contains { $0.elevationMeters != nil } }
-        let hasHeartRate = segments.contains { $0.contains { $0.heartRate != nil } }
-        let hasCadence = segments.contains { $0.contains { $0.cadence != nil } }
-        let hasDistance = segments.contains { $0.contains { $0.distanceMeters != nil } }
-
-        let geometry: [String: Any]
-        var coordinateProperties: [String: Any] = [:]
-
-        if segments.count == 1, let segment = segments.first {
-            geometry = [
-                "type": "LineString",
-                "coordinates": segment.map(\.geoJSONPosition),
-            ]
-            if hasTimes {
-                coordinateProperties["times"] = segment.map { $0.timestamp.map { $0 as Any } ?? NSNull() }
-            }
-            if hasElevation {
-                coordinateProperties["elevation"] = segment.map { $0.elevationMeters.map { $0 as Any } ?? NSNull() }
-            }
-            if hasHeartRate {
-                coordinateProperties["heartRates"] = segment.map { $0.heartRate.map { $0 as Any } ?? NSNull() }
-            }
-            if hasCadence {
-                coordinateProperties["cadences"] = segment.map { $0.cadence.map { $0 as Any } ?? NSNull() }
-            }
-            if hasDistance {
-                coordinateProperties["distances"] = segment.map { $0.distanceMeters.map { $0 as Any } ?? NSNull() }
-            }
-        } else {
-            geometry = [
-                "type": "MultiLineString",
-                "coordinates": segments.map { $0.map(\.geoJSONPosition) },
-            ]
-            if hasTimes {
-                coordinateProperties["times"] = segments.map { seg in
-                    seg.map { $0.timestamp.map { $0 as Any } ?? NSNull() }
-                }
-            }
-            if hasElevation {
-                coordinateProperties["elevation"] = segments.map { seg in
-                    seg.map { $0.elevationMeters.map { $0 as Any } ?? NSNull() }
-                }
-            }
-            if hasHeartRate {
-                coordinateProperties["heartRates"] = segments.map { seg in
-                    seg.map { $0.heartRate.map { $0 as Any } ?? NSNull() }
-                }
-            }
-            if hasCadence {
-                coordinateProperties["cadences"] = segments.map { seg in
-                    seg.map { $0.cadence.map { $0 as Any } ?? NSNull() }
-                }
-            }
-            if hasDistance {
-                coordinateProperties["distances"] = segments.map { seg in
-                    seg.map { $0.distanceMeters.map { $0 as Any } ?? NSNull() }
-                }
-            }
+        let geometry: [String: Any] = segments.count == 1
+            ? ["type": "LineString", "coordinates": segments[0].compactMap(\.geoJSONPosition)]
+            : ["type": "MultiLineString", "coordinates": segments.map { $0.compactMap(\.geoJSONPosition) }]
+        let perSample = coordinateProperties(segments)
+        if !perSample.isEmpty {
+            properties["coordinateProperties"] = perSample
         }
-
-        if !coordinateProperties.isEmpty {
-            properties["coordinateProperties"] = coordinateProperties
-        }
-
         return [
             "type": "Feature",
             "geometry": geometry,
@@ -147,19 +136,30 @@ enum GeoTrackGeoJSON {
         ]
     }
 
-    static func pointFeature(
-        latitude: Double,
-        longitude: Double,
-        elevationMeters: Double? = nil,
-        properties: [String: Any]
-    ) -> [String: Any]? {
-        let point = GeoTrackPoint(latitude: latitude, longitude: longitude, elevationMeters: elevationMeters)
-        guard point.isValidCoordinate else { return nil }
+    /// An activity recorded without positions (a treadmill run, a strength
+    /// session): a feature with no geometry (RFC 7946 §3.2) whose
+    /// `coordinateProperties` hold one value per sample. Nil without two
+    /// timestamped samples.
+    static func unlocatedFeature(samples: [GeoTrackPoint], properties baseProperties: [String: Any]) -> [String: Any]? {
+        guard samples.lazy.filter({ $0.timestamp != nil }).prefix(2).count == 2 else { return nil }
+        var properties = baseProperties
+        properties["coordinateProperties"] = coordinateProperties([samples])
+        return [
+            "type": "Feature",
+            "geometry": NSNull(),
+            "properties": properties,
+        ]
+    }
+
+    static func pointFeature(_ point: GeoTrackPoint, properties: [String: Any]) -> [String: Any]? {
+        guard let position = GeoTrackPoint(
+            latitude: point.latitude, longitude: point.longitude, elevationMeters: point.elevationMeters
+        ).geoJSONPosition else { return nil }
         return [
             "type": "Feature",
             "geometry": [
                 "type": "Point",
-                "coordinates": point.geoJSONPosition,
+                "coordinates": position,
             ],
             "properties": properties,
         ]

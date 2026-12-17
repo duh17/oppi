@@ -258,56 +258,107 @@ struct GeoActivityStatsTests {
     }
 
     @MainActor
-    @Test func mapViewInstallsActivitySummaryOnlyForTimestampedTracks() throws {
+    @Test func onlyAnInlineMapCarriesTheStatsPill() throws {
         let gpxURL = try ProtocolFixtures.url("fixtures/formats/gpx/river-loop.gpx")
         let gpxText = try String(contentsOf: gpxURL, encoding: .utf8)
         let gpxPlan = GeoJSONViewerPlan.parsing(gpxText, as: .gpx)
-        let gpxMap = GeoJSONMapView(plan: gpxPlan, allowsInteraction: true)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.addSubview(gpxMap)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        gpxMap.frame = window.bounds
-        gpxMap.layoutIfNeeded()
 
-        #expect(gpxMap.activityStats != nil)
-        let summary = try #require(timelineFirstView(ofType: GeoActivitySummaryView.self, in: gpxMap))
-        #expect(summary.accessibilityIdentifier == "fullScreen.map.activitySummary")
-        #expect(!summary.isSplitsExpanded)
-        let map = try #require(timelineFirstView(ofType: MKMapView.self, in: gpxMap))
-        // The whole track sits above the card, collapsed and expanded.
-        func expectTrackClearOfCard() {
-            let trackRect = map.overlays.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) }
-            let corners = [
-                MKMapPoint(x: trackRect.minX, y: trackRect.minY),
-                MKMapPoint(x: trackRect.maxX, y: trackRect.maxY),
-            ].map { map.convert($0.coordinate, toPointTo: gpxMap) }
-            #expect(corners.allSatisfy { $0.y > 0 && $0.y < summary.frame.minY })
-            #expect(corners.allSatisfy { $0.x > 0 && $0.x < gpxMap.bounds.width })
-            // ...centred in the space the card leaves clear, not pushed up by
-            // the card's height counted twice.
-            let offset = (corners[0].y + corners[1].y) / 2 - summary.frame.minY / 2
-            #expect(abs(offset) < summary.frame.minY * 0.08, "track centre \(offset) pt from the clear area's")
-        }
-        expectTrackClearOfCard()
-        let collapsedTop = summary.frame.minY
-        summary.toggleSplits()
-        gpxMap.layoutIfNeeded()
-        #expect(summary.isSplitsExpanded)
-        #expect(summary.frame.minY < collapsedTop)
-        expectTrackClearOfCard()
+        let inline = GeoJSONMapView(plan: gpxPlan, allowsInteraction: false)
+        inline.frame = CGRect(x: 0, y: 0, width: 360, height: 220)
+        inline.layoutIfNeeded()
+        let pill = try #require(timelineFirstView(ofType: GeoActivitySummaryView.self, in: inline))
+        #expect(pill.accessibilityIdentifier == "chat.map.activitySummary")
 
-        let compactMap = GeoJSONMapView(plan: gpxPlan, allowsInteraction: false)
-        compactMap.frame = CGRect(x: 0, y: 0, width: 360, height: 220)
-        compactMap.layoutIfNeeded()
-        let compact = try #require(timelineFirstView(ofType: GeoActivitySummaryView.self, in: compactMap))
-        #expect(compact.accessibilityIdentifier == "chat.map.activitySummary")
+        // Full screen, the activity's stats live in the page under the map.
+        let interactive = GeoJSONMapView(plan: gpxPlan, allowsInteraction: true)
+        #expect(interactive.activityStats == nil)
+        #expect(timelineFirstView(ofType: GeoActivitySummaryView.self, in: interactive) == nil)
 
         let plainGeoJSON = """
         {"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[-122.34,47.68],[-122.33,47.69]]}}]}
         """
-        let plainMap = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(plainGeoJSON, as: .geojson), allowsInteraction: true)
+        let plainMap = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(plainGeoJSON, as: .geojson), allowsInteraction: false)
         #expect(plainMap.activityStats == nil)
         #expect(timelineFirstView(ofType: GeoActivitySummaryView.self, in: plainMap) == nil)
+    }
+
+    // MARK: - Units by locale
+
+    /// Road distance and climb follow Foundation's choice for the locale's
+    /// region and measurement system, whatever the language.
+    private static let localeCases: [(identifier: String, distance: UnitLength, climb: UnitLength)] = [
+        ("en_US", .miles, .feet),
+        ("en_GB", .miles, .feet),
+        ("de_DE", .kilometers, .meters),
+        ("zh_Hans_US", .miles, .feet),
+        ("zh-Hans_US", .miles, .feet),
+        ("zh_Hans_CN", .kilometers, .meters),
+        ("en_US@measure=metric", .kilometers, .meters),
+        ("en_US@rg=dezzzz", .kilometers, .meters),
+        ("zh_CN@rg=uszzzz", .miles, .feet),
+        ("es_MX", .kilometers, .meters),
+    ]
+
+    @Test(arguments: localeCases)
+    func unitsFollowTheLocale(identifier: String, distance: UnitLength, climb: UnitLength) {
+        let locale = Locale(identifier: identifier)
+        #expect(GeoActivityStats.distanceUnit(for: locale) == distance, "\(identifier)")
+        #expect(GeoActivityStats.climbUnit(for: locale) == climb, "\(identifier)")
+    }
+
+    /// A metric measurement system on a US region (Settings > Language &
+    /// Region > Measurement System) reads in kilometres, pace and splits included.
+    @Test func metricMeasurementSystemOnAUSRegionReadsKilometres() throws {
+        let data = try Self.makeSyntheticTrack(
+            distanceMeters: 5.0 * 1_609.344, durationSeconds: 5.0 * 510.0, climbMeters: nil, pointCount: 100
+        )
+        let stats = try #require(GeoActivityStats.compute(from: data))
+        let metric = stats.formatted(locale: Locale(identifier: "en_US@measure=metric"))
+        #expect(metric.distance == "8.05 km")
+        #expect(metric.averagePace == "5:17/km")
+        #expect(metric.splits.count == 8)
+        let us = stats.formatted(locale: Locale(identifier: "en_US"))
+        #expect(us.distance == "5.00 mi")
+    }
+
+    // MARK: - Splits at unit boundaries
+
+    /// An indoor track: samples a second apart at 4 m/s with the device's
+    /// distance and no positions, ending at `meters`.
+    private static func indoorTrack(meters: Double) -> [GeoActivityStats.TrackSample] {
+        let start = Date(timeIntervalSince1970: 1_760_000_000)
+        let seconds = Int((meters / 4).rounded(.up))
+        return (0 ... seconds).map { second in
+            GeoActivityStats.TrackSample(
+                latitude: nil, longitude: nil, elevationMeters: nil,
+                timestamp: start.addingTimeInterval(Double(second)),
+                distanceMeters: min(meters, Double(second) * 4)
+            )
+        }
+    }
+
+    private static let mile = 1_609.344
+    /// Track lengths and the split labels they read as.
+    private static let boundaryCases: [(meters: Double, labels: [String])] = [
+        // Exactly two miles: two whole splits, no zero-length remainder.
+        (2 * mile, ["1", "2"]),
+        // A few metres over: the remainder (under 5% of a mile) joins mile 2.
+        (2 * mile + 30, ["1", "2"]),
+        // 0.10 mi over: its own partial split.
+        (2.1 * mile, ["1", "2", "0.10 mi"]),
+        // A loop that ends a few metres short of 2 mi still has a numbered mile 2.
+        (2 * mile - 5, ["1", "2"]),
+        // Under one mile: one partial split.
+        (0.5 * mile, ["0.50 mi"]),
+    ]
+
+    @Test(arguments: boundaryCases)
+    func splitsAtUnitBoundaries(meters: Double, labels: [String]) throws {
+        let stats = try #require(GeoActivityStats.compute(segments: [Self.indoorTrack(meters: meters)]))
+        #expect(abs(stats.distanceMeters - meters) < 0.01)
+        let splits = stats.formatted(locale: Locale(identifier: "en_US")).splits
+        #expect(splits.map(\.label) == labels)
+        let total = stats.splits(for: Locale(identifier: "en_US")).reduce(0) { $0 + $1.distanceMeters }
+        #expect(abs(total - meters) < 0.01)
     }
 }

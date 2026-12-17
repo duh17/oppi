@@ -64,7 +64,8 @@ enum GeoJSONMapModel {
         }
     }
 
-    static func load(_ plan: GeoJSONViewerPlan) -> Contents {
+    /// `readsActivity` reads the activity stats too (a map that shows them).
+    static func load(_ plan: GeoJSONViewerPlan, readsActivity: Bool = true) -> Contents {
         guard plan.failureReason == nil, let data = plan.geoJSONData else {
             return failure(.invalidDocument)
         }
@@ -86,7 +87,7 @@ enum GeoJSONMapModel {
                 annotations: annotations,
                 overlays: builder.overlays,
                 failure: nil,
-                activityStats: drawable.root.flatMap(GeoActivityStats.compute(geoJSONObject:))
+                activityStats: readsActivity ? drawable.root.flatMap { GeoActivity.read(geoJSONObject: $0)?.stats } : nil
             )
         } catch {
             // Foundation's decode errors ("The operation couldn't be completed.

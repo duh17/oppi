@@ -3,7 +3,10 @@ import Foundation
 /// TCX (Garmin Training Center XML) → GeoJSON FeatureCollection via Foundation
 /// `XMLParser` following togeojson conventions (`<Activity>` / `<Course>` tracks
 /// → LineString/MultiLineString with `coordinateProperties` for `times`,
-/// `elevation`, `heartRates`, `cadences`; `<CoursePoint>` → Point).
+/// `elevation`, `heartRates`, `cadences`, `distances`, `powers`, `speeds` and
+/// each point's `lap`; `<CoursePoint>` → Point). An activity's `<Lap>` totals
+/// ride in `properties.laps`; an activity with no positions (a treadmill run)
+/// becomes a feature without geometry.
 enum TCXAdapter: GeoFormatAdapter {
     static let format = FormatID.tcx
 
@@ -46,6 +49,9 @@ enum TCXAdapter: GeoFormatAdapter {
         private var inTrackpoint = false
         private var inPosition = false
         private var inHeartRate = false
+        private var pointDistance: Double?
+        private var pointPower: Double?
+        private var pointSpeed: Double?
         private var pointLat: Double?
         private var pointLon: Double?
         private var pointEle: Double?
@@ -59,6 +65,11 @@ enum TCXAdapter: GeoFormatAdapter {
         private var coursePointType: String?
         private var coursePointLat: Double?
         private var coursePointLon: Double?
+
+        // Lap state: the activity's laps, numbered from 1.
+        private var laps: [[String: Any]] = []
+        private var inLap = false
+        private var inLapHeartRate = false
 
         private var textBuffer = ""
 
@@ -82,6 +93,14 @@ enum TCXAdapter: GeoFormatAdapter {
                 currentName = nil
                 currentNotes = nil
                 segments = []
+                laps = []
+            case "lap" where container == .activity:
+                var lap: [String: Any] = [:]
+                if let start = attributeDict["StartTime"], !start.isEmpty { lap["startTime"] = start }
+                inLap = true
+                laps.append(lap)
+            case "averageheartratebpm" where inLap && !inTrackpoint:
+                inLapHeartRate = true
             case "course":
                 container = .course
                 currentSport = nil
@@ -99,6 +118,9 @@ enum TCXAdapter: GeoFormatAdapter {
                 pointTime = nil
                 pointHR = nil
                 pointCadence = nil
+                pointDistance = nil
+                pointPower = nil
+                pointSpeed = nil
             case "coursepoint" where container == .course:
                 inCoursePoint = true
                 coursePointName = nil
@@ -150,25 +172,44 @@ enum TCXAdapter: GeoFormatAdapter {
                 if let hr = Double(value), hr.isFinite {
                     pointHR = hr
                 }
+            case "value" where inLapHeartRate:
+                if let hr = Double(value), hr.isFinite, hr > 0 { setLap("averageHeartRate", hr) }
             case "heartratebpm":
                 inHeartRate = false
+            case "averageheartratebpm":
+                inLapHeartRate = false
             case "cadence" where inTrackpoint, "runcadence" where inTrackpoint:
                 if let cad = Double(value), cad.isFinite {
                     pointCadence = cad
                 }
+            case "distancemeters" where inTrackpoint:
+                if let distance = Double(value), distance.isFinite, distance >= 0 { pointDistance = distance }
+            case "watts" where inTrackpoint:
+                if let watts = Double(value), watts.isFinite, watts >= 0 { pointPower = watts }
+            case "speed" where inTrackpoint:
+                if let speed = Double(value), speed.isFinite, speed >= 0 { pointSpeed = speed }
+            case "totaltimeseconds" where inLap:
+                if let seconds = Double(value), seconds.isFinite, seconds >= 0 { setLap("timerSeconds", seconds) }
+            case "distancemeters" where inLap:
+                if let meters = Double(value), meters.isFinite, meters >= 0 { setLap("distanceMeters", meters) }
+            case "lap" where inLap:
+                inLap = false
             case "trackpoint" where inTrackpoint:
-                if let lat = pointLat, let lon = pointLon {
-                    let point = GeoTrackPoint(
-                        latitude: lat,
-                        longitude: lon,
-                        elevationMeters: pointEle,
-                        timestamp: pointTime,
-                        heartRate: pointHR,
-                        cadence: pointCadence
-                    )
-                    if point.isValidCoordinate {
-                        currentSegment.append(point)
-                    }
+                let point = GeoTrackPoint(
+                    latitude: pointLat,
+                    longitude: pointLon,
+                    elevationMeters: pointEle,
+                    timestamp: pointTime,
+                    heartRate: pointHR,
+                    cadence: pointCadence,
+                    distanceMeters: pointDistance,
+                    power: pointPower,
+                    speedMetersPerSecond: pointSpeed,
+                    lap: container == .activity && !laps.isEmpty ? laps.count : nil
+                )
+                // A point with no position still carries an indoor activity's values.
+                if point.isValidCoordinate || (pointLat == nil && pointLon == nil) {
+                    currentSegment.append(point)
                 }
                 inTrackpoint = false
             case "track" where inTrack:
@@ -186,7 +227,7 @@ enum TCXAdapter: GeoFormatAdapter {
                     var props: [String: Any] = [:]
                     if let coursePointName { props["name"] = coursePointName }
                     if let coursePointType { props["description"] = coursePointType }
-                    if let feature = GeoTrackGeoJSON.pointFeature(latitude: lat, longitude: lon, properties: props) {
+                    if let feature = GeoTrackGeoJSON.pointFeature(GeoTrackPoint(latitude: lat, longitude: lon), properties: props) {
                         features.append(feature)
                     }
                 }
@@ -206,16 +247,27 @@ enum TCXAdapter: GeoFormatAdapter {
                 if let currentNotes, currentNotes != props["name"] as? String {
                     props["description"] = currentNotes
                 }
+                if container == .activity, !laps.isEmpty { props["laps"] = laps }
                 if let feature = GeoTrackGeoJSON.trackFeature(segments: segments, properties: props) {
+                    features.append(feature)
+                } else if container == .activity,
+                          let feature = GeoTrackGeoJSON.unlocatedFeature(samples: segments.flatMap { $0 }, properties: props) {
                     features.append(feature)
                 }
                 container = nil
                 segments = []
+                laps = []
             default:
                 break
             }
 
             textBuffer = ""
+        }
+
+        /// Sets `key` on the lap being read (the last one).
+        private func setLap(_ key: String, _ value: Double) {
+            guard inLap, !laps.isEmpty else { return }
+            laps[laps.count - 1][key] = value
         }
 
         func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {

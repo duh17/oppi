@@ -8,14 +8,9 @@ import UIKit
 /// added in document order, so a later feature draws on top of an earlier one:
 /// that is what layers are on this map.
 final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
-    enum ActivitySummaryPresentation {
-        case compact
-        case full
-    }
-
     private let plan: GeoJSONViewerPlan
     private let allowsInteraction: Bool
-    private let summaryPresentation: ActivitySummaryPresentation
+    private let showsActivitySummary: Bool
     private let mapView = MKMapView(frame: .zero)
     /// The style of each added overlay, which the delegate's renderer request
     /// arrives with only the overlay itself.
@@ -24,13 +19,17 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     /// state every other document block uses, never a decoder message.
     private let statusView = UIContentUnavailableView(loadState: .loading(nil))
     private let contents: GeoJSONMapModel.Contents
-    /// Activity stats computed from timestamped tracks in the adapted GeoJSON.
+    /// Activity stats computed from timestamped tracks in the adapted GeoJSON,
+    /// for the inline pill; nil when the map shows none.
     let activityStats: GeoActivityStats?
     private var summaryView: GeoActivitySummaryView?
     /// The rows a linked selection marks, drawn over the features: a line of
     /// the matched stretches of each route, and a dot per matched point or
     /// lone vertex (a scrub's one vertex).
-    private var highlightLine: MKMultiPolyline?
+    private var highlightLines: [MKPolyline] = []
+    /// A wider white line under each highlight line, so it stands off the
+    /// route's own colour and the map in light and dark.
+    private var highlightCasings: [MKPolyline] = []
     private var highlightRuns: [Range<Int>] = []
     private var highlightDots: [GeoJSONHighlightAnnotation] = []
     /// Each linked row's map position, made on the first tap.
@@ -42,15 +41,17 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     /// The most dots a highlight draws; a larger selection is a stretch of line.
     static let maxHighlightDots = 400
 
+    /// `showsActivitySummary` draws a timestamped track's one-line stats pill
+    /// (inline maps; a full activity opens in `GeoActivityDetailView`).
     init(
         plan: GeoJSONViewerPlan,
         allowsInteraction: Bool = true,
-        activitySummary: ActivitySummaryPresentation? = nil
+        showsActivitySummary: Bool? = nil
     ) {
         self.plan = plan
         self.allowsInteraction = allowsInteraction
-        summaryPresentation = activitySummary ?? (allowsInteraction ? .full : .compact)
-        contents = GeoJSONMapModel.load(plan)
+        self.showsActivitySummary = showsActivitySummary ?? !allowsInteraction
+        contents = GeoJSONMapModel.load(plan, readsActivity: self.showsActivitySummary)
         activityStats = contents.activityStats
         super.init(frame: .zero)
         configure(allowsInteraction: allowsInteraction)
@@ -82,13 +83,24 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     /// scrub moves one annotation a frame.
     func highlight(_ marks: GeoJSONLinkedFeatures.Marks, in features: GeoJSONLinkedFeatures) {
         if marks.runs != highlightRuns {
-            if let highlightLine { mapView.removeOverlay(highlightLine) }
+            mapView.removeOverlays(highlightCasings + highlightLines)
             highlightRuns = marks.runs
-            highlightLine = marks.runs.isEmpty ? nil : MKMultiPolyline(marks.runs.map { run in
-                let coordinates = Array(features.coordinates[run])
-                return MKPolyline(coordinates: coordinates, count: coordinates.count)
-            })
-            if let highlightLine { mapView.addOverlay(highlightLine, level: .aboveLabels) }
+            func lines() -> [MKPolyline] {
+                marks.runs.map { run in
+                    let coordinates = Array(features.coordinates[run])
+                    return MKPolyline(coordinates: coordinates, count: coordinates.count)
+                }
+            }
+            highlightCasings = lines()
+            highlightLines = lines()
+            mapView.addOverlays(highlightCasings + highlightLines, level: .aboveLabels)
+            // MapKit (iOS 27) draws an overlay added after the map is on screen
+            // only once its renderer is told to: without this a tapped lap
+            // never shows. Re-adding every overlay or re-setting the region
+            // does not help.
+            for line in highlightCasings + highlightLines {
+                mapView.renderer(for: line)?.setNeedsDisplay()
+            }
         }
         let dots = marks.points.prefix(Self.maxHighlightDots).map { features.coordinates[$0] }
         if dots.count != highlightDots.count {
@@ -98,6 +110,32 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         } else {
             for (dot, coordinate) in zip(highlightDots, dots) { dot.coordinate = coordinate }
         }
+    }
+
+    /// Marks what `store` shares on `features`: the scrub's vertex as a dot, a
+    /// highlighted lap's vertices as a stretch of line. Answers what is
+    /// marked, for the accessibility value; nil when nothing is.
+    @discardableResult
+    func follow(_ store: VegaLiteSelectionStore?, in features: GeoJSONLinkedFeatures?) -> String? {
+        let shares = [(store?.scrub, true), (store?.highlight, false)].compactMap { shared, isScrub in shared.map { ($0, isScrub) } }
+        guard !shares.isEmpty, let features else {
+            highlight(GeoJSONLinkedFeatures.Marks(), in: GeoJSONLinkedFeatures.empty)
+            return nil
+        }
+        let rows = features.rows
+        var marks = GeoJSONLinkedFeatures.Marks()
+        var parts: [String] = []
+        for (shared, isScrub) in shares {
+            let matched: [Int] = isScrub ? rows.scrubRow(shared.fields).map { [$0] } ?? [] : rows.rows(matching: shared.fields) ?? []
+            guard !matched.isEmpty else { continue }
+            let own = features.marks(matched)
+            marks.points += own.points
+            marks.runs += own.runs
+            let text = shared.fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.text)" }.joined(separator: ", ")
+            parts.append("\(text), \(matched.count) points")
+        }
+        highlight(marks, in: features)
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
     /// The linked row nearest `point` (this view's coordinates) within
@@ -172,10 +210,17 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     }
 
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-        if let line = overlay as? MKMultiPolyline, line === highlightLine {
-            let renderer = MKMultiPolylineRenderer(multiPolyline: line)
+        if let line = overlay as? MKPolyline, highlightLines.contains(where: { $0 === line }) {
+            let renderer = MKPolylineRenderer(polyline: line)
             renderer.strokeColor = ThemeRuntimeState.currentUIKitPalette().yellow
             renderer.lineWidth = 6
+            renderer.lineCap = .round
+            return renderer
+        }
+        if let line = overlay as? MKPolyline, highlightCasings.contains(where: { $0 === line }) {
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = .white
+            renderer.lineWidth = 10
             renderer.lineCap = .round
             return renderer
         }
@@ -282,31 +327,16 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     private func installActivitySummaryIfNeeded() {
         summaryView?.removeFromSuperview()
         summaryView = nil
-        guard let stats = activityStats else { return }
-        let summary = GeoActivitySummaryView(stats: stats, isCompact: summaryPresentation == .compact)
+        guard showsActivitySummary, let stats = activityStats else { return }
+        let summary = GeoActivitySummaryView(stats: stats)
         summary.translatesAutoresizingMaskIntoConstraints = false
         addSubview(summary)
         summaryView = summary
-
-        if summaryPresentation == .full {
-            let preferredWidth = summary.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -24)
-            preferredWidth.priority = .defaultHigh
-            NSLayoutConstraint.activate([
-                summary.centerXAnchor.constraint(equalTo: safeAreaLayoutGuide.centerXAnchor),
-                summary.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 12),
-                summary.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -12),
-                summary.widthAnchor.constraint(lessThanOrEqualToConstant: 540),
-                preferredWidth,
-                summary.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -12),
-                summary.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor, constant: 12),
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                summary.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-                summary.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-                summary.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            ])
-        }
+        NSLayoutConstraint.activate([
+            summary.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            summary.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            summary.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+        ])
     }
 
     override func layoutSubviews() {
@@ -322,8 +352,8 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
                 mapView.layoutMargins.bottom = inset
             }
         }
-        // Fitted once the map has a size and the card its height, and again
-        // when either changes (rotation, splits shown or hidden, text size).
+        // Fitted once the map has a size and the pill its height, and again
+        // when either changes (rotation, text size).
         let size = mapView.bounds.size
         guard contents.failure == nil, size.width > 0, size.height > 0,
               fittedLayout?.size != size || fittedLayout?.coveredBottom != coveredBottom else { return }
@@ -370,8 +400,8 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         let side = 28 + min(widestTitle / 2, size.width / 4)
         var top: CGFloat = contents.annotations.isEmpty ? 28 : 48
         var bottom: CGFloat = contents.annotations.isEmpty ? 20 : 28
-        // A card that leaves only a strip of map (landscape iPhone, splits
-        // shown) keeps the strip for the track.
+        // A pill that leaves only a strip of map (a short inline map) keeps
+        // the strip for the track.
         let clearHeight = size.height - safe.top - max(coveredBottom, safe.bottom)
         if clearHeight < top + bottom + 60 {
             top = 8

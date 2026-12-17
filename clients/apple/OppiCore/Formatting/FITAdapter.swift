@@ -4,10 +4,13 @@ import Foundation
 ///
 /// Decodes FIT 12- and 14-byte file headers (including chained FIT sections),
 /// normal and compressed-timestamp record headers, little- and big-endian
-/// definition messages (safely skipping developer-data fields), and `record`
-/// (global message 20) data messages into the same GeoJSON shape `GPXAdapter`,
-/// `KMLAdapter`, and `TCXAdapter` emit, so `GeoJSONMapView`, `GeoActivityStats`,
-/// and `GeoJSONLinkedFeatures` work unchanged.
+/// definition messages (safely skipping developer-data fields), and three
+/// messages of the public profile: `record` (20) samples, `lap` (19) device
+/// laps and `session` (18) sport. Records become the same GeoJSON shape
+/// `GPXAdapter`, `KMLAdapter`, and `TCXAdapter` emit, so `GeoJSONMapView`,
+/// `GeoActivity`, and `GeoJSONLinkedFeatures` work unchanged; an activity with
+/// no positions (treadmill, strength) becomes one feature without geometry
+/// (`GeoTrackGeoJSON.unlocatedFeature`).
 enum FITAdapter: GeoFormatAdapter {
     static let format = FormatID.fit
     static let isBinary = true
@@ -22,11 +25,17 @@ enum FITAdapter: GeoFormatAdapter {
     private static let maxSections = 32
     private static let maxMessages = 250_000
     private static let maxTrackPoints = 100_000
+    private static let maxLaps = 1_000
 
-    private static let recordGlobalMessageNumber: UInt16 = 20
+    private enum Message {
+        static let session: UInt16 = 18
+        static let lap: UInt16 = 19
+        static let record: UInt16 = 20
+    }
 
     /// FIT profile base type numbers (low 5 bits of `baseType` byte).
     private enum BaseType {
+        static let enumeration: UInt8 = 0
         static let uint8: UInt8 = 2
         static let uint16: UInt8 = 4
         static let sint32: UInt8 = 5
@@ -45,20 +54,65 @@ enum FITAdapter: GeoFormatAdapter {
             throw FormatAdapterFailure(reason: "FIT file too large")
         }
 
-        let decoded: Result<[[GeoTrackPoint]], FormatAdapterFailure> = data.withUnsafeBytes { buffer in
+        let decoded: Result<Activity, FormatAdapterFailure> = data.withUnsafeBytes { buffer in
             do throws(FormatAdapterFailure) {
                 return .success(try decodeSections(buffer))
             } catch {
                 return .failure(error)
             }
         }
-        let segments = try decoded.get()
+        let activity = try decoded.get()
+        let laps = activity.laps.sorted { ($0.start ?? $0.end ?? 0) < ($1.start ?? $1.end ?? 0) }
+        let starts = lapStarts(laps)
+        let segments = activity.sections.map { section in
+            section.map { $0.point(lap: laps.isEmpty ? nil : lapNumber(at: $0.timestamp, starts: starts)) }
+        }
+
+        var properties: [String: Any] = [:]
+        if let sport = activity.sport.flatMap(sportName) { properties["sport"] = sport }
+        if !laps.isEmpty { properties["laps"] = laps.map(\.geoJSON) }
 
         var features: [[String: Any]] = []
-        if let feature = GeoTrackGeoJSON.trackFeature(segments: segments, properties: [:]) {
+        if let feature = GeoTrackGeoJSON.trackFeature(segments: segments, properties: properties) {
+            features.append(feature)
+        } else if let feature = GeoTrackGeoJSON.unlocatedFeature(samples: segments.flatMap { $0 }, properties: properties) {
             features.append(feature)
         }
         return try GeoTrackGeoJSON.encodeFeatureCollection(features)
+    }
+
+    /// Where each lap begins, ascending, with its 1-based number: its start,
+    /// or where the lap before ended when it records none.
+    private static func lapStarts(_ laps: [LapMessage]) -> [(time: UInt32, number: Int)] {
+        laps.indices.compactMap { index in
+            (laps[index].start ?? (index > 0 ? laps[index - 1].end : nil)).map { (time: $0, number: index + 1) }
+        }.sorted { $0.time < $1.time }
+    }
+
+    /// The 1-based lap `timestamp` falls in: the last that begins at or before
+    /// it, else the first. A binary search, so a record costs log(laps).
+    private static func lapNumber(at timestamp: UInt32?, starts: [(time: UInt32, number: Int)]) -> Int? {
+        guard let timestamp else { return nil }
+        var low = 0
+        var high = starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if starts[middle].time <= timestamp { low = middle + 1 } else { high = middle }
+        }
+        return low > 0 ? starts[low - 1].number : 1
+    }
+
+    /// The FIT `sport` enum names an activity view tells apart (cadence in
+    /// steps, swim pace); others stay unnamed.
+    private static func sportName(_ sport: UInt8) -> String? {
+        switch sport {
+        case 1: "running"
+        case 2: "cycling"
+        case 5: "swimming"
+        case 11: "walking"
+        case 17: "hiking"
+        default: nil
+        }
     }
 
     // MARK: - Section & Record Decoding
@@ -76,13 +130,79 @@ enum FITAdapter: GeoFormatAdapter {
         let totalByteSize: Int
     }
 
-    private static func decodeSections(_ bytes: UnsafeRawBufferPointer) throws(FormatAdapterFailure) -> [[GeoTrackPoint]] {
+    /// One `record` message, its values as the profile scales them.
+    private struct Record {
+        var timestamp: UInt32?
+        var latitude: Int32?
+        var longitude: Int32?
+        var altitudeMeters: Double?
+        var enhancedAltitudeMeters: Double?
+        var heartRate: Double?
+        var cadence: Double?
+        var fractionalCadence: Double?
+        var distanceMeters: Double?
+        var speed: Double?
+        var enhancedSpeed: Double?
+        var power: Double?
+
+        func point(lap: Int?) -> GeoTrackPoint {
+            GeoTrackPoint(
+                latitude: latitude.map { Double($0) * FITAdapter.semicirclesToDegrees },
+                longitude: longitude.map { Double($0) * FITAdapter.semicirclesToDegrees },
+                elevationMeters: enhancedAltitudeMeters ?? altitudeMeters,
+                timestamp: timestamp.map { value in
+                    GeoTrackGeoJSON.iso8601String(from: Date(timeIntervalSince1970: FITAdapter.fitEpochUnixSeconds + Double(value)))
+                },
+                heartRate: heartRate,
+                cadence: cadence.map { $0 + (fractionalCadence ?? 0) },
+                distanceMeters: distanceMeters,
+                power: power,
+                speedMetersPerSecond: enhancedSpeed ?? speed,
+                lap: lap
+            )
+        }
+    }
+
+    /// One `lap` message: the device's own totals for the lap.
+    private struct LapMessage {
+        var start: UInt32?
+        var end: UInt32?
+        var elapsedSeconds: Double?
+        var timerSeconds: Double?
+        var distanceMeters: Double?
+        var averageHeartRate: Double?
+
+        /// `GeoActivity.Lap`'s keys; absent values are left out.
+        var geoJSON: [String: Any] {
+            var object: [String: Any] = [:]
+            if let start {
+                object["startTime"] = GeoTrackGeoJSON.iso8601String(
+                    from: Date(timeIntervalSince1970: FITAdapter.fitEpochUnixSeconds + Double(start))
+                )
+            }
+            let values: [(String, Double?)] = [
+                ("elapsedSeconds", elapsedSeconds), ("timerSeconds", timerSeconds),
+                ("distanceMeters", distanceMeters), ("averageHeartRate", averageHeartRate),
+            ]
+            for case let (key, value?) in values { object[key] = value }
+            return object
+        }
+    }
+
+    /// What the file holds: each section's records, the laps, and the sport.
+    private struct Activity {
+        var sections: [[Record]] = []
+        var laps: [LapMessage] = []
+        var sport: UInt8?
+    }
+
+    private static func decodeSections(_ bytes: UnsafeRawBufferPointer) throws(FormatAdapterFailure) -> Activity {
         let count = bytes.count
         var offset = 0
         var sectionCount = 0
         var totalMessages = 0
         var totalPoints = 0
-        var segments: [[GeoTrackPoint]] = []
+        var activity = Activity()
 
         while offset < count {
             if sectionCount > 0 {
@@ -98,15 +218,16 @@ enum FITAdapter: GeoFormatAdapter {
             let dataEnd = dataStart + header.dataSize
             sectionCount += 1
 
-            let points = try decodeDataSection(
+            let records = try decodeDataSection(
                 bytes,
                 start: dataStart,
                 end: dataEnd,
+                activity: &activity,
                 totalMessages: &totalMessages,
                 totalPoints: &totalPoints
             )
-            if !points.isEmpty {
-                segments.append(points)
+            if !records.isEmpty {
+                activity.sections.append(records)
             }
 
             // Advance past data records and optional 2-byte trailing file CRC.
@@ -121,7 +242,7 @@ enum FITAdapter: GeoFormatAdapter {
             }
         }
 
-        return segments
+        return activity
     }
 
     private struct FileHeader {
@@ -171,13 +292,14 @@ enum FITAdapter: GeoFormatAdapter {
         _ bytes: UnsafeRawBufferPointer,
         start: Int,
         end: Int,
+        activity: inout Activity,
         totalMessages: inout Int,
         totalPoints: inout Int
-    ) throws(FormatAdapterFailure) -> [GeoTrackPoint] {
+    ) throws(FormatAdapterFailure) -> [Record] {
         var cursor = start
         var definitions = [MessageDefinition?](repeating: nil, count: 16)
         var lastTimestamp: UInt32?
-        var points: [GeoTrackPoint] = []
+        var records: [Record] = []
 
         while cursor < end, totalMessages < maxMessages, totalPoints < maxTrackPoints {
             totalMessages += 1
@@ -208,7 +330,8 @@ enum FITAdapter: GeoFormatAdapter {
                     definition: definitions[localType],
                     compressedTimestamp: reconstructed,
                     lastTimestamp: &lastTimestamp,
-                    points: &points,
+                    records: &records,
+                    activity: &activity,
                     totalPoints: &totalPoints
                 )
             } else if (recordHeader & 0x40) != 0 {
@@ -231,13 +354,14 @@ enum FITAdapter: GeoFormatAdapter {
                     definition: definitions[localType],
                     compressedTimestamp: nil,
                     lastTimestamp: &lastTimestamp,
-                    points: &points,
+                    records: &records,
+                    activity: &activity,
                     totalPoints: &totalPoints
                 )
             }
         }
 
-        return points
+        return records
     }
 
     private static func parseDefinition(
@@ -308,7 +432,8 @@ enum FITAdapter: GeoFormatAdapter {
         definition: MessageDefinition?,
         compressedTimestamp: UInt32?,
         lastTimestamp: inout UInt32?,
-        points: inout [GeoTrackPoint],
+        records: inout [Record],
+        activity: inout Activity,
         totalPoints: inout Int
     ) throws(FormatAdapterFailure) {
         guard let definition else {
@@ -320,118 +445,125 @@ enum FITAdapter: GeoFormatAdapter {
 
         let messageStart = cursor
         cursor += definition.totalByteSize
+        let reader = FieldReader(bytes: bytes, bigEndian: definition.isBigEndian)
 
-        if definition.globalMessageNumber != recordGlobalMessageNumber {
-            // Track field 253 timestamps on non-record messages (e.g. event, lap) so
-            // subsequent compressed-timestamp headers keep the right reference.
-            var fieldOffset = messageStart
-            for field in definition.fields {
-                if field.number == 253, field.size == 4, (field.baseType & 0x1F) == BaseType.uint32 {
-                    let raw = readUInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                    if raw != 0xFFFF_FFFF {
+        switch definition.globalMessageNumber {
+        case Message.record:
+            guard totalPoints < maxTrackPoints else { return }
+            var record = Record(timestamp: compressedTimestamp)
+            reader.forEachField(of: definition, from: messageStart) { field, offset in
+                switch field.number {
+                case 253:
+                    if let raw = reader.uint32(field, at: offset) {
+                        record.timestamp = raw
                         lastTimestamp = raw
                     }
+                case 0: record.latitude = reader.sint32(field, at: offset)
+                case 1: record.longitude = reader.sint32(field, at: offset)
+                case 2: record.altitudeMeters = reader.uint16(field, at: offset).map { Double($0) / 5 - 500 }
+                case 78: record.enhancedAltitudeMeters = reader.uint32(field, at: offset).map { Double($0) / 5 - 500 }
+                case 3: record.heartRate = reader.uint8(field, at: offset).flatMap { $0 > 0 ? Double($0) : nil }
+                case 4: record.cadence = reader.uint8(field, at: offset).map(Double.init)
+                case 53: record.fractionalCadence = reader.uint8(field, at: offset).map { Double($0) / 128 }
+                case 5: record.distanceMeters = reader.uint32(field, at: offset).map { Double($0) / 100 }
+                case 6: record.speed = reader.uint16(field, at: offset).map { Double($0) / 1_000 }
+                case 73: record.enhancedSpeed = reader.uint32(field, at: offset).map { Double($0) / 1_000 }
+                case 7: record.power = reader.uint16(field, at: offset).map(Double.init)
+                default: break
                 }
-                fieldOffset += field.size
             }
-            return
-        }
-
-        var timestamp = compressedTimestamp
-        var latSemicircles: Int32?
-        var lonSemicircles: Int32?
-        var altitudeMeters: Double?
-        var enhancedAltitudeMeters: Double?
-        var heartRate: Double?
-        var cadence: Double?
-        var distanceMeters: Double?
-
-        var fieldOffset = messageStart
-        for field in definition.fields {
-            defer { fieldOffset += field.size }
-            let baseTypeNum = field.baseType & 0x1F
-            switch field.number {
-            case 253 where field.size == 4 && baseTypeNum == BaseType.uint32:
-                let raw = readUInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != 0xFFFF_FFFF {
-                    timestamp = raw
-                    lastTimestamp = raw
-                }
-            case 0 where field.size == 4 && baseTypeNum == BaseType.sint32:
-                let raw = readInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != Int32.max {
-                    latSemicircles = raw
-                }
-            case 1 where field.size == 4 && baseTypeNum == BaseType.sint32:
-                let raw = readInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != Int32.max {
-                    lonSemicircles = raw
-                }
-            case 2 where field.size == 2 && baseTypeNum == BaseType.uint16:
-                let raw = readUInt16(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != 0xFFFF {
-                    altitudeMeters = Double(raw) / 5.0 - 500.0
-                }
-            case 78 where field.size == 4 && baseTypeNum == BaseType.uint32:
-                let raw = readUInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != 0xFFFF_FFFF {
-                    enhancedAltitudeMeters = Double(raw) / 5.0 - 500.0
-                }
-            case 3 where field.size == 1 && baseTypeNum == BaseType.uint8:
-                let raw = bytes[fieldOffset]
-                if raw != 0xFF, raw > 0 {
-                    heartRate = Double(raw)
-                }
-            case 4 where field.size == 1 && baseTypeNum == BaseType.uint8:
-                let raw = bytes[fieldOffset]
-                if raw != 0xFF, raw > 0 {
-                    cadence = Double(raw)
-                }
-            case 5 where field.size == 4 && baseTypeNum == BaseType.uint32:
-                let raw = readUInt32(bytes, at: fieldOffset, bigEndian: definition.isBigEndian)
-                if raw != 0xFFFF_FFFF {
-                    distanceMeters = Double(raw) / 100.0
-                }
-            default:
-                break
-            }
-        }
-
-        guard let latRaw = latSemicircles,
-              let lonRaw = lonSemicircles,
-              totalPoints < maxTrackPoints else {
-            return
-        }
-
-        let latitude = Double(latRaw) * semicirclesToDegrees
-        let longitude = Double(lonRaw) * semicirclesToDegrees
-        let isoTime = timestamp.map { value in
-            GeoTrackGeoJSON.iso8601String(from: Date(timeIntervalSince1970: fitEpochUnixSeconds + Double(value)))
-        }
-        let point = GeoTrackPoint(
-            latitude: latitude,
-            longitude: longitude,
-            elevationMeters: enhancedAltitudeMeters ?? altitudeMeters,
-            timestamp: isoTime,
-            heartRate: heartRate,
-            cadence: cadence,
-            distanceMeters: distanceMeters
-        )
-        if point.isValidCoordinate {
-            points.append(point)
+            // A cadence of zero with no fraction is a stop, not a reading.
+            if record.cadence == 0, (record.fractionalCadence ?? 0) == 0 { record.cadence = nil }
+            records.append(record)
             totalPoints += 1
+        case Message.lap:
+            var lap = LapMessage()
+            reader.forEachField(of: definition, from: messageStart) { field, offset in
+                switch field.number {
+                case 253:
+                    lap.end = reader.uint32(field, at: offset)
+                    if let end = lap.end { lastTimestamp = end }
+                case 2: lap.start = reader.uint32(field, at: offset)
+                case 7: lap.elapsedSeconds = reader.uint32(field, at: offset).map { Double($0) / 1_000 }
+                case 8: lap.timerSeconds = reader.uint32(field, at: offset).map { Double($0) / 1_000 }
+                case 9: lap.distanceMeters = reader.uint32(field, at: offset).map { Double($0) / 100 }
+                case 15: lap.averageHeartRate = reader.uint8(field, at: offset).flatMap { $0 > 0 ? Double($0) : nil }
+                default: break
+                }
+            }
+            if activity.laps.count < maxLaps { activity.laps.append(lap) }
+        case Message.session:
+            reader.forEachField(of: definition, from: messageStart) { field, offset in
+                switch field.number {
+                case 253: if let raw = reader.uint32(field, at: offset) { lastTimestamp = raw }
+                case 5: if activity.sport == nil { activity.sport = reader.enumeration(field, at: offset) }
+                default: break
+                }
+            }
+        default:
+            // Track field 253 timestamps on other messages (event, device info) so
+            // subsequent compressed-timestamp headers keep the right reference.
+            reader.forEachField(of: definition, from: messageStart) { field, offset in
+                if field.number == 253, let raw = reader.uint32(field, at: offset) { lastTimestamp = raw }
+            }
+        }
+    }
+
+    /// Reads a message's fields as the profile types them: a field whose base
+    /// type or size is not its profile's reads as absent, and so does the
+    /// base type's invalid value.
+    private struct FieldReader {
+        let bytes: UnsafeRawBufferPointer
+        let bigEndian: Bool
+
+        func forEachField(of definition: MessageDefinition, from start: Int, _ body: (FieldDefinition, Int) -> Void) {
+            var offset = start
+            for field in definition.fields {
+                body(field, offset)
+                offset += field.size
+            }
+        }
+
+        private func base(_ field: FieldDefinition) -> UInt8 { field.baseType & 0x1F }
+
+        func enumeration(_ field: FieldDefinition, at offset: Int) -> UInt8? {
+            guard field.size == 1, base(field) == BaseType.enumeration, bytes[offset] != 0xFF else { return nil }
+            return bytes[offset]
+        }
+
+        func uint8(_ field: FieldDefinition, at offset: Int) -> UInt8? {
+            guard field.size == 1, base(field) == BaseType.uint8, bytes[offset] != 0xFF else { return nil }
+            return bytes[offset]
+        }
+
+        func uint16(_ field: FieldDefinition, at offset: Int) -> UInt16? {
+            guard field.size == 2, base(field) == BaseType.uint16 else { return nil }
+            let raw = FITAdapter.readUInt16(bytes, at: offset, bigEndian: bigEndian)
+            return raw == 0xFFFF ? nil : raw
+        }
+
+        func uint32(_ field: FieldDefinition, at offset: Int) -> UInt32? {
+            guard field.size == 4, base(field) == BaseType.uint32 else { return nil }
+            let raw = FITAdapter.readUInt32(bytes, at: offset, bigEndian: bigEndian)
+            return raw == 0xFFFF_FFFF ? nil : raw
+        }
+
+        func sint32(_ field: FieldDefinition, at offset: Int) -> Int32? {
+            guard field.size == 4, base(field) == BaseType.sint32 else { return nil }
+            let raw = FITAdapter.readInt32(bytes, at: offset, bigEndian: bigEndian)
+            return raw == Int32.max ? nil : raw
         }
     }
 
     // MARK: - Byte Readers
 
-    private static func readUInt16(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> UInt16 {
+    fileprivate static func readUInt16(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> UInt16 {
         let b0 = UInt16(bytes[offset])
         let b1 = UInt16(bytes[offset + 1])
         return bigEndian ? (b0 << 8) | b1 : b0 | (b1 << 8)
     }
 
-    private static func readUInt32(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> UInt32 {
+    fileprivate static func readUInt32(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> UInt32 {
         let b0 = UInt32(bytes[offset])
         let b1 = UInt32(bytes[offset + 1])
         let b2 = UInt32(bytes[offset + 2])
@@ -441,7 +573,7 @@ enum FITAdapter: GeoFormatAdapter {
             : b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
     }
 
-    private static func readInt32(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> Int32 {
+    fileprivate static func readInt32(_ bytes: UnsafeRawBufferPointer, at offset: Int, bigEndian: Bool) -> Int32 {
         Int32(bitPattern: readUInt32(bytes, at: offset, bigEndian: bigEndian))
     }
 }

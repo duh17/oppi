@@ -1,20 +1,56 @@
 import Foundation
 
-/// Activity summary computed from any GeoJSON document whose tracks carry
-/// per-vertex timestamps (`properties.coordinateProperties.times`).
+/// Activity summary of the timestamped samples `GeoActivity` reads from any
+/// GeoJSON document whose tracks carry per-vertex timestamps
+/// (`properties.coordinateProperties.times`).
 ///
 /// Works uniformly across GPX, KML, TCX, FIT, and timestamped GeoJSON because
-/// every geo adapter emits the same GeoJSON family model. All internal values
-/// stay metric. Foundation picks the display units for the locale: distance in
+/// every geo adapter emits the same GeoJSON family model. Distance between two
+/// samples is the device's own (`coordinateProperties.distances`) when both
+/// carry it, else the great-circle distance between their positions, so an
+/// indoor run without positions still has distance and pace. All internal
+/// values stay metric. Foundation picks the display units for the locale: distance in
 /// the unit its road-distance formatting uses (miles for en_US and en_GB, km for
 /// de_DE), pace and splits per that unit, and climb in the unit its general
 /// length formatting uses.
 struct GeoActivityStats: Equatable, Sendable {
     struct TrackSample: Equatable, Sendable {
-        let latitude: Double
-        let longitude: Double
+        let latitude: Double?
+        let longitude: Double?
         let elevationMeters: Double?
         let timestamp: Date?
+        /// The device's cumulative distance at this sample.
+        var distanceMeters: Double?
+        var heartRate: Double?
+        var cadence: Double?
+        var power: Double?
+        var speedMetersPerSecond: Double?
+        /// The device lap, from 1.
+        var lap: Int?
+
+        init(
+            latitude: Double?,
+            longitude: Double?,
+            elevationMeters: Double?,
+            timestamp: Date?,
+            distanceMeters: Double? = nil,
+            heartRate: Double? = nil,
+            cadence: Double? = nil,
+            power: Double? = nil,
+            speedMetersPerSecond: Double? = nil,
+            lap: Int? = nil
+        ) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.elevationMeters = elevationMeters
+            self.timestamp = timestamp
+            self.distanceMeters = distanceMeters
+            self.heartRate = heartRate
+            self.cadence = cadence
+            self.power = power
+            self.speedMetersPerSecond = speedMetersPerSecond
+            self.lap = lap
+        }
     }
 
     /// One step between two consecutive samples of a segment, as it counts
@@ -122,21 +158,12 @@ struct GeoActivityStats: Equatable, Sendable {
     /// Computes activity stats from GeoJSON bytes, or returns nil when no track
     /// has usable timestamps and positive distance.
     static func compute(from geoJSONData: Data) -> Self? {
-        guard let root = try? JSONSerialization.jsonObject(with: geoJSONData) else { return nil }
-        return compute(geoJSONObject: root)
+        GeoActivity.read(geoJSONData)?.stats
     }
 
-    /// Computes activity stats from an already parsed GeoJSON object. Only
-    /// features with `coordinateProperties.times` are read.
-    static func compute(geoJSONObject root: Any) -> Self? {
-        var extractor = Extractor()
-        extractor.visit(root)
-        guard !extractor.segments.isEmpty else { return nil }
-        return compute(segments: extractor.segments, heartRates: extractor.heartRates)
-    }
-
-    /// Computes activity stats directly from track segments and optional HR samples.
-    static func compute(segments: [[TrackSample]], heartRates: [Double] = []) -> Self? {
+    /// Computes activity stats from track segments; heart rate is the mean of
+    /// the samples that carry one.
+    static func compute(segments: [[TrackSample]]) -> Self? {
         var firstTime: Date?
         var lastTime: Date?
         var timedPairCount = 0
@@ -172,7 +199,7 @@ struct GeoActivityStats: Equatable, Sendable {
         let effectiveMoving = movingTime > 0 ? movingTime : elapsed
         guard effectiveMoving > 0 else { return nil }
 
-        let validHR = heartRates.filter { $0.isFinite && $0 > 0 }
+        let validHR = segments.joined().compactMap(\.heartRate).filter { $0.isFinite && $0 > 0 }
         let avgHR = validHR.isEmpty ? nil : validHR.reduce(0, +) / Double(validHR.count)
 
         return Self(
@@ -199,6 +226,13 @@ struct GeoActivityStats: Equatable, Sendable {
         let general = unitText(Measurement(value: 100, unit: UnitLength.meters), usage: .general, locale: locale)
         let feet = unitText(Measurement(value: 100, unit: UnitLength.feet), usage: .asProvided, locale: locale)
         return general == feet ? .feet : .meters
+    }
+
+    /// `mi`, `km`, `ft`, `m` as `locale` abbreviates them: the unit part of
+    /// an abbreviated measurement, since `MeasurementFormatter`'s bare unit
+    /// names metres `Meter` in German.
+    static func unitSymbol(_ unit: UnitLength, locale: Locale) -> String {
+        unitText(Measurement(value: 2, unit: unit), usage: .asProvided, locale: locale)
     }
 
     /// The unit part of `measurement` formatted for `locale` with `usage`.
@@ -312,19 +346,10 @@ struct GeoActivityStats: Equatable, Sendable {
             ).locale(locale))
         }
         func climb(_ meters: Double, width: Measurement<UnitLength>.FormatStyle.UnitWidth) -> String {
-            Measurement(value: meters, unit: UnitLength.meters).converted(to: elevUnit).formatted(.measurement(
-                width: width,
-                usage: .asProvided,
-                numberFormatStyle: .number.precision(.fractionLength(0))
-            ).locale(locale))
+            Self.climbText(meters, unit: elevUnit, width: width, locale: locale)
         }
 
-        // `.short` answers the bare symbol (`mi`, `km`) for pace.
-        let unitFormatter = MeasurementFormatter()
-        unitFormatter.locale = locale
-        unitFormatter.unitOptions = .providedUnit
-        unitFormatter.unitStyle = .short
-        let unitSymbol = unitFormatter.string(from: distUnit)
+        let unitSymbol = Self.unitSymbol(distUnit, locale: locale)
 
         func pace(_ seconds: Double?) -> (text: String, spoken: String) {
             guard let seconds else { return ("—", String(localized: "No pace")) }
@@ -378,6 +403,20 @@ struct GeoActivityStats: Equatable, Sendable {
     }
 
     // MARK: - Formatting helpers
+
+    /// `120 ft` or `37 m`: climb in `unit` (`climbUnit(for:)`), whole numbers.
+    static func climbText(
+        _ meters: Double,
+        unit: UnitLength,
+        width: Measurement<UnitLength>.FormatStyle.UnitWidth,
+        locale: Locale
+    ) -> String {
+        Measurement(value: meters, unit: UnitLength.meters).converted(to: unit).formatted(.measurement(
+            width: width,
+            usage: .asProvided,
+            numberFormatStyle: .number.precision(.fractionLength(0))
+        ).locale(locale))
+    }
 
     /// `42:30` or `1:32:30` in `locale`'s digits.
     static func formatDuration(_ seconds: TimeInterval, locale: Locale) -> String {
@@ -481,8 +520,16 @@ struct GeoActivityStats: Equatable, Sendable {
         return gains
     }
 
+    /// The device's distance between two samples when both carry it, else the
+    /// great-circle distance between their positions, else none.
     private static func distance(_ from: TrackSample, _ to: TrackSample) -> Double {
-        haversineMeters(lat1: from.latitude, lon1: from.longitude, lat2: to.latitude, lon2: to.longitude)
+        if let start = from.distanceMeters, let end = to.distanceMeters {
+            return max(0, end - start)
+        }
+        guard let lat1 = from.latitude, let lon1 = from.longitude, let lat2 = to.latitude, let lon2 = to.longitude else {
+            return 0
+        }
+        return haversineMeters(lat1: lat1, lon1: lon1, lat2: lat2, lon2: lon2)
     }
 
     /// Great-circle distance in metres (Haversine, mean Earth radius 6,371,000 m).
@@ -497,98 +544,5 @@ struct GeoActivityStats: Equatable, Sendable {
         let a = sinHalfLat * sinHalfLat + cos(rLat1) * cos(rLat2) * sinHalfLon * sinHalfLon
         let c = 2.0 * atan2(sqrt(min(1.0, max(0.0, a))), sqrt(max(0.0, 1.0 - a)))
         return earthRadius * c
-    }
-
-    // MARK: - GeoJSON extraction
-
-    /// Reads the tracks of features that carry `coordinateProperties.times`;
-    /// every other feature is skipped without reading its coordinates.
-    private struct Extractor {
-        var segments: [[TrackSample]] = []
-        var heartRates: [Double] = []
-
-        mutating func visit(_ node: Any) {
-            guard let object = node as? [String: Any], let type = object["type"] as? String else { return }
-            switch type {
-            case "FeatureCollection":
-                for feature in object["features"] as? [Any] ?? [] {
-                    visit(feature)
-                }
-            case "Feature":
-                let props = object["properties"] as? [String: Any] ?? [:]
-                guard let coordProps = props["coordinateProperties"] as? [String: Any],
-                      coordProps["times"] != nil,
-                      let geometry = object["geometry"] as? [String: Any] else { return }
-                visitGeometry(geometry, coordProps: coordProps)
-            default:
-                break
-            }
-        }
-
-        private mutating func visitGeometry(_ geometry: [String: Any], coordProps: [String: Any]) {
-            guard let type = geometry["type"] as? String else { return }
-            switch type {
-            case "LineString":
-                let coords = geometry["coordinates"] as? [Any] ?? []
-                let times = coordProps["times"] as? [Any]
-                let elevations = coordProps["elevation"] as? [Any]
-                let hrs = (coordProps["heartRates"] ?? coordProps["heartRate"] ?? coordProps["hr"]) as? [Any]
-                appendSegment(coords: coords, times: times, elevations: elevations, hrs: hrs)
-            case "MultiLineString":
-                let parts = geometry["coordinates"] as? [Any] ?? []
-                let timesProp = coordProps["times"] as? [Any]
-                let elevProp = coordProps["elevation"] as? [Any]
-                let hrProp = (coordProps["heartRates"] ?? coordProps["heartRate"] ?? coordProps["hr"]) as? [Any]
-                var offset = 0
-                for (index, part) in parts.enumerated() {
-                    let coords = part as? [Any] ?? []
-                    let segTimes = slice(timesProp, partIndex: index, partCount: parts.count, offset: offset, length: coords.count)
-                    let segElev = slice(elevProp, partIndex: index, partCount: parts.count, offset: offset, length: coords.count)
-                    let segHR = slice(hrProp, partIndex: index, partCount: parts.count, offset: offset, length: coords.count)
-                    appendSegment(coords: coords, times: segTimes, elevations: segElev, hrs: segHR)
-                    offset += coords.count
-                }
-            default:
-                break
-            }
-        }
-
-        private func slice(_ array: [Any]?, partIndex: Int, partCount: Int, offset: Int, length: Int) -> [Any]? {
-            guard let array else { return nil }
-            if array.first is [Any], array.count == partCount {
-                return array[partIndex] as? [Any]
-            }
-            guard offset < array.count else { return nil }
-            return Array(array[offset ..< min(array.count, offset + length)])
-        }
-
-        private mutating func appendSegment(coords: [Any], times: [Any]?, elevations: [Any]?, hrs: [Any]?) {
-            var samples: [TrackSample] = []
-            samples.reserveCapacity(coords.count)
-            for (index, rawCoord) in coords.enumerated() {
-                guard let pair = rawCoord as? [Any], pair.count >= 2,
-                      let lon = (pair[0] as? NSNumber)?.doubleValue,
-                      let lat = (pair[1] as? NSNumber)?.doubleValue,
-                      lat.isFinite, lon.isFinite else {
-                    continue
-                }
-                let coordEle: Double? = pair.count >= 3 ? (pair[2] as? NSNumber)?.doubleValue : nil
-                let propEle: Double? = elevations.flatMap { index < $0.count ? ($0[index] as? NSNumber)?.doubleValue : nil }
-                let ele = coordEle ?? propEle
-                let time: Date? = times.flatMap { index < $0.count ? ($0[index] as? String).flatMap(GeoTrackGeoJSON.parseISO8601) : nil }
-                if let hrs, index < hrs.count, let hr = (hrs[index] as? NSNumber)?.doubleValue, hr.isFinite {
-                    heartRates.append(hr)
-                }
-                samples.append(TrackSample(
-                    latitude: lat,
-                    longitude: lon,
-                    elevationMeters: ele.flatMap { $0.isFinite ? $0 : nil },
-                    timestamp: time
-                ))
-            }
-            if samples.count >= 2 {
-                segments.append(samples)
-            }
-        }
     }
 }
