@@ -48,6 +48,9 @@ struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
     /// (for example, `"claude-sonnet-5-5"` for Anthropic or `"anthropic/claude-sonnet-5.5"`
     /// for OpenRouter), so session creation never picks a floating alias or blocks on the network.
     let defaultModelId: String?
+    /// Whether this provider needs a stored credential before its models appear in `GET /models`.
+    /// False for user-configured custom endpoints (whose API key is optional).
+    let requiresCredential: Bool
 
     init(
         id: String,
@@ -55,7 +58,8 @@ struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
         supportsApiKey: Bool,
         oauth: ProviderAuthOAuthCapabilities?,
         destination: ModelDestination? = nil,
-        defaultModelId: String? = nil
+        defaultModelId: String? = nil,
+        requiresCredential: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -63,6 +67,7 @@ struct DeviceProviderDescriptor: Sendable, Equatable, Identifiable {
         self.oauth = oauth
         self.destination = destination
         self.defaultModelId = defaultModelId
+        self.requiresCredential = requiresCredential
     }
 
     /// Anthropic API-key provider for This iPhone.
@@ -151,9 +156,6 @@ struct DeviceModelCatalog: Sendable {
 
     func listModelsResponse() async throws -> DeviceModelsResponse {
         let credentials = try credentialStore.list()
-        guard !credentials.isEmpty else {
-            return DeviceModelsResponse(models: [])
-        }
         let credentialsByProvider = Dictionary(
             credentials.map { ($0.providerId, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -164,6 +166,11 @@ struct DeviceModelCatalog: Sendable {
             providers.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let keylessProviderIds = Set(providers.filter { !$0.requiresCredential }.map(\.id))
+        let availableProviderIds = Set(credentialsByProvider.keys).union(keylessProviderIds)
+        guard !availableProviderIds.isEmpty else {
+            return DeviceModelsResponse(models: [])
+        }
 
         var allowedIdsByProvider: [String: Set<String>] = [:]
         if let personalizer {
@@ -177,7 +184,7 @@ struct DeviceModelCatalog: Sendable {
         let rawModels = try await source.catalogModels()
         let effectiveDefault = defaultModel?() ?? Self.fallbackDefaultModel(
             providers: providers,
-            authenticatedProviderIds: Set(credentialsByProvider.keys),
+            availableProviderIds: availableProviderIds,
             rawModels: rawModels,
             allowedIdsByProvider: allowedIdsByProvider
         )
@@ -185,7 +192,9 @@ struct DeviceModelCatalog: Sendable {
         var seenIds: Set<String> = []
         var models: [ModelInfo] = []
         for raw in rawModels {
-            guard let credential = credentialsByProvider[raw.provider] else {
+            let credential = credentialsByProvider[raw.provider]
+            let descriptor = providersById[raw.provider]
+            guard credential != nil || descriptor?.requiresCredential == false else {
                 continue
             }
             if let allowedIds = allowedIdsByProvider[raw.provider], !allowedIds.contains(raw.id) {
@@ -194,7 +203,7 @@ struct DeviceModelCatalog: Sendable {
             let normalized = Self.normalize(
                 raw,
                 credential: credential,
-                providerDescriptor: providersById[raw.provider],
+                providerDescriptor: descriptor,
                 defaultModel: effectiveDefault
             )
             if seenIds.insert(normalized.id).inserted {
@@ -216,10 +225,13 @@ struct DeviceModelCatalog: Sendable {
         }
 
         let credentials = try credentialStore.list()
-        guard !credentials.isEmpty else { return nil }
         let authenticatedProviderIds = Set(credentials.map(\.providerId))
 
         let providers = try await source.supportedProviders()
+        let keylessProviderIds = Set(providers.filter { !$0.requiresCredential }.map(\.id))
+        let availableProviderIds = authenticatedProviderIds.union(keylessProviderIds)
+        guard !availableProviderIds.isEmpty else { return nil }
+
         var cachedAllowedIdsByProvider: [String: Set<String>] = [:]
         if let personalizer {
             for providerId in authenticatedProviderIds {
@@ -232,7 +244,7 @@ struct DeviceModelCatalog: Sendable {
         let rawModels = try await source.catalogModels()
         if let fallback = Self.fallbackDefaultModel(
             providers: providers,
-            authenticatedProviderIds: authenticatedProviderIds,
+            availableProviderIds: availableProviderIds,
             rawModels: rawModels,
             allowedIdsByProvider: cachedAllowedIdsByProvider
         ) {
@@ -240,7 +252,7 @@ struct DeviceModelCatalog: Sendable {
         }
 
         let availableModels = rawModels.filter { model in
-            guard authenticatedProviderIds.contains(model.provider) else { return false }
+            guard availableProviderIds.contains(model.provider) else { return false }
             if let allowedIds = cachedAllowedIdsByProvider[model.provider] {
                 return allowedIds.contains(model.id)
             }
@@ -255,11 +267,11 @@ struct DeviceModelCatalog: Sendable {
 
     private static func fallbackDefaultModel(
         providers: [DeviceProviderDescriptor],
-        authenticatedProviderIds: Set<String>,
+        availableProviderIds: Set<String>,
         rawModels: [ModelInfo],
         allowedIdsByProvider: [String: Set<String>]
     ) -> DeviceDefaultModelRef? {
-        for provider in providers where authenticatedProviderIds.contains(provider.id) {
+        for provider in providers where availableProviderIds.contains(provider.id) {
             guard let modelId = provider.defaultModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !modelId.isEmpty else {
                 continue
@@ -316,7 +328,7 @@ struct DeviceModelCatalog: Sendable {
 
     private static func normalize(
         _ raw: ModelInfo,
-        credential: DeviceProviderCredentialMetadata,
+        credential: DeviceProviderCredentialMetadata?,
         providerDescriptor: DeviceProviderDescriptor?,
         defaultModel: DeviceDefaultModelRef?
     ) -> ModelInfo {
@@ -345,7 +357,7 @@ struct DeviceModelCatalog: Sendable {
             contextWindow: contextWindow,
             thinkingLevels: thinkingLevels,
             isDefault: isDefault,
-            authKind: credential.kind.modelAuthKind,
+            authKind: credential?.kind.modelAuthKind,
             destination: raw.destination ?? providerDescriptor?.destination
         )
     }

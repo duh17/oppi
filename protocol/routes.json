@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 211
+    "routeCount": 215
   },
   "routes": [
     {
@@ -2053,6 +2053,46 @@
         "providerId"
       ],
       "operationId": "removeProviderCredential",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/model-endpoints",
+      "params": [],
+      "operationId": "listModelEndpoints",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
+      "path": "/model-endpoints/probe",
+      "params": [],
+      "operationId": "probeModelEndpoint",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "PUT",
+      "path": "/model-endpoints/{id}",
+      "params": [
+        "id"
+      ],
+      "operationId": "putModelEndpoint",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "DELETE",
+      "path": "/model-endpoints/{id}",
+      "params": [
+        "id"
+      ],
+      "operationId": "deleteModelEndpoint",
       "surface": "admin",
       "auth": "owner",
       "transport": "http"

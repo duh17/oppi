@@ -141,6 +141,8 @@ protocol DeviceSessionRuntime: Sendable {
     func closeWorkspace(workspaceId: String) async
     /// Replace the instructions of an open workspace; open sessions use them from their next model request.
     func setWorkspaceSystemPrompt(workspaceId: String, systemPrompt: String?) async
+    /// Push updated custom endpoint registrations to any open session runtimes.
+    func setCustomEndpoints(_ endpoints: [StoredModelEndpoint]) async
     /// List lightweight session summaries for `workspaceId` (or all open workspaces when nil).
     func listSessions(workspaceId: String?) async throws -> [DeviceRuntimeSessionSummary]
     /// Return lightweight metadata for a single session, or nil if unknown.
@@ -181,4 +183,6 @@ extension DeviceSessionRuntime {
     func prompt(sessionId: String, text: String, requestId: String) async throws {
         try await prompt(sessionId: sessionId, text: text, requestId: requestId, whenBusy: nil)
     }
+
+    func setCustomEndpoints(_ endpoints: [StoredModelEndpoint]) async {}
 }

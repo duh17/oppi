@@ -85,4 +85,28 @@ extension APIClient {
     func removeProviderCredential(providerId: String) async throws {
         _ = try await delete("/provider-auth/\(providerId)")
     }
+
+    // MARK: - Custom model endpoints
+
+    /// List user-configured custom model endpoints on hosts advertising `capabilities.customEndpoints`.
+    func listModelEndpoints() async throws -> [ModelEndpoint] {
+        try await get("/model-endpoints", as: ModelEndpointsListResponse.self).endpoints
+    }
+
+    /// Create or update a user-configured custom model endpoint.
+    func putModelEndpoint(id: String, request: PutModelEndpointRequest) async throws -> ModelEndpoint {
+        let encodedId = try percentEncodePathSegment(id)
+        return try await put("/model-endpoints/\(encodedId)", body: request, as: ModelEndpointResponse.self).endpoint
+    }
+
+    /// Delete a user-configured custom model endpoint.
+    func deleteModelEndpoint(id: String) async throws {
+        let encodedId = try percentEncodePathSegment(id)
+        _ = try await delete("/model-endpoints/\(encodedId)")
+    }
+
+    /// Probe a custom model endpoint (`GET {baseUrl}/models`) and return discovered model ids and destination.
+    func probeModelEndpoint(_ request: ProbeModelEndpointRequest) async throws -> ProbeModelEndpointResponse {
+        try await post("/model-endpoints/probe", body: request, as: ProbeModelEndpointResponse.self)
+    }
 }

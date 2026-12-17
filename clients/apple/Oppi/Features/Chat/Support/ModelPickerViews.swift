@@ -251,6 +251,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
 
     func configure(
         provider: String,
+        displayName: String? = nil,
         destination: ModelDestination? = nil,
         hostLabel: String = "This server",
         badges: [ProviderQuota.ProviderBadge],
@@ -262,7 +263,12 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         palette: ThemePalette,
         onToggle: @escaping () -> Void
     ) {
-        let name = providerDisplayLabel(provider)
+        let trimmedDisplayName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name: String = if let trimmedDisplayName, !trimmedDisplayName.isEmpty {
+            trimmedDisplayName
+        } else {
+            providerDisplayLabel(provider)
+        }
         configureText(name, palette: palette)
         let destinationText = destination?.displayLabel(providerTitle: name, hostLabel: hostLabel)
         if let destinationText, !destinationText.isEmpty {

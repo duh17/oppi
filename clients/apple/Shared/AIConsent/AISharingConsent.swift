@@ -67,6 +67,9 @@ struct AISharingConsent {
         /// A voice backend or model provider on the host's own machine (`authKind == "local"`),
         /// not a third party. Never derived from `destination.kind`.
         var isOnServerComputer: Bool = false
+        /// Whether the host reports a stored credential (`authKind != nil`) for this provider.
+        /// `false` for keyless custom endpoints; `nil` when not known (legacy grants / direct id).
+        var hasCredential: Bool? = nil
         /// Host-supplied destination parts from `ModelInfo.destination` or
         /// `ProviderAuthProviderStatus.destination`, when the host provides them.
         var destination: Destination? = nil
@@ -77,6 +80,7 @@ struct AISharingConsent {
         static func modelProvider(
             _ providerKey: String?,
             isOnServerComputer: Bool = false,
+            hasCredential: Bool? = nil,
             destination: Destination? = nil
         ) -> Self? {
             guard let key = normalizedProviderKey(providerKey) else { return nil }
@@ -85,6 +89,7 @@ struct AISharingConsent {
                 id: key,
                 name: providerDisplayLabel(key),
                 isOnServerComputer: isOnServerComputer,
+                hasCredential: hasCredential,
                 destination: destination?.normalized
             )
         }
@@ -125,9 +130,17 @@ struct AISharingConsent {
             } else {
                 nil
             }
+            let hasCredential: Bool? = if matches.allSatisfy({ $0.hasCredential == true }) {
+                true
+            } else if matches.allSatisfy({ $0.hasCredential == false }) {
+                false
+            } else {
+                nil
+            }
             return .some(modelProvider(
                 first.provider,
                 isOnServerComputer: matches.allSatisfy(\.isLocal),
+                hasCredential: hasCredential,
                 destination: uniformDestination
             ))
         }
@@ -194,6 +207,8 @@ struct AISharingConsent {
         /// The host reports the model runs on its own machine (`authKind: "local"`), not at a
         /// third party. Never inferred from `destination.kind`.
         var isLocal: Bool = false
+        /// Whether the host reports a stored credential (`authKind != nil`).
+        var hasCredential: Bool? = nil
         /// Host-supplied destination metadata from `GET /models`, when present.
         var destination: Destination? = nil
 
@@ -202,12 +217,14 @@ struct AISharingConsent {
             provider: String,
             isDefault: Bool = false,
             isLocal: Bool = false,
+            hasCredential: Bool? = nil,
             destination: Destination? = nil
         ) {
             self.id = id
             self.provider = provider
             self.isDefault = isDefault
             self.isLocal = isLocal
+            self.hasCredential = hasCredential
             self.destination = destination
         }
 
@@ -219,7 +236,9 @@ struct AISharingConsent {
             provider = try c.decode(String.self, forKey: .provider)
             isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
             destination = try c.decodeIfPresent(Destination.self, forKey: .destination)
-            isLocal = try c.decodeIfPresent(String.self, forKey: .authKind) == "local"
+            let authKind = try c.decodeIfPresent(String.self, forKey: .authKind)
+            isLocal = authKind == "local"
+            hasCredential = authKind != nil
         }
 
         /// `provider/id`. Current servers list ids that way already; older ones list the short id.
@@ -262,6 +281,13 @@ struct AISharingConsent {
     /// Withdraw: the next send to this recipient asks again.
     func withdraw(_ recipient: Recipient, serverId: String) {
         save(grants.filter { !($0.serverId == serverId && $0.recipient.matches(recipient)) })
+    }
+
+    /// Withdraws consent for a model provider id on `serverId` (for example, when a custom
+    /// endpoint's host changes or the endpoint is deleted).
+    func withdrawModelProvider(_ providerKey: String, serverId: String) {
+        guard let recipient = Recipient.modelProvider(providerKey) else { return }
+        withdraw(recipient, serverId: serverId)
     }
 
     /// The server was removed from this device.

@@ -41,6 +41,10 @@ public enum PiDeviceCatalog {
     /// Built-in provider ids whose model catalogs ship inside `PiDeviceKit`.
     public static let builtInProviderIds: [String] = ["anthropic", "openrouter"]
 
+    /// Provider ids reserved by the runtime and endpoint routes (`builtInProviderIds`, plus
+    /// `"faux"` and `"probe"`). Custom endpoints must never claim these ids.
+    public static let reservedCustomEndpointIds: Set<String> = Set(builtInProviderIds).union(["faux", "probe"])
+
     /// Default on-device Anthropic model (the bundled catalog's newest Sonnet).
     public static let defaultAnthropicModelId = "claude-sonnet-5-5"
 

@@ -93,6 +93,11 @@ describe("api route registry", () => {
     expect(normalizeRegisteredPathPattern("/provider-auth/flows/flow-1/manual-code")).toBe(
       "/provider-auth/flows/:flowId/manual-code",
     );
+    expect(normalizeRegisteredPathPattern("/model-endpoints")).toBe("/model-endpoints");
+    expect(normalizeRegisteredPathPattern("/model-endpoints/probe")).toBe("/model-endpoints/probe");
+    expect(normalizeRegisteredPathPattern("/model-endpoints/mac-studio")).toBe(
+      "/model-endpoints/:id",
+    );
     expect(normalizeRegisteredPathPattern("/server/stats/daily/2026-05-19")).toBe(
       "/server/stats/daily/:date",
     );

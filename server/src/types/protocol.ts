@@ -1258,6 +1258,86 @@ export interface ServerSurfacesCapability {
   reload?: boolean;
 }
 
+/** Supported model wire APIs for user-configured custom endpoints. */
+export type CustomEndpointApi = "openai-completions" | "anthropic-messages";
+
+/**
+ * Custom model endpoints capability (`capabilities.customEndpoints` in `GET /server/info`).
+ * Hosts that advertise this capability answer `/model-endpoints*` routes; clients show
+ * "Add endpoint" only when advertised. The server does not serve these routes yet; This iPhone does.
+ * @public
+ */
+export interface CustomEndpointsCapability {
+  version: 1;
+  apis: CustomEndpointApi[];
+}
+
+/** One model entry declared on a user-configured custom endpoint. */
+export interface ModelEndpointModel {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+}
+
+/**
+ * Non-secret configuration and host-derived metadata for a user-configured custom endpoint.
+ * @public
+ */
+export interface ModelEndpoint {
+  id: string;
+  name: string;
+  api: CustomEndpointApi;
+  baseUrl: string;
+  models: ModelEndpointModel[];
+  /** Optional pi-ai compat overrides (JSON object matching pi's compat schema). */
+  compat?: Record<string, unknown>;
+  /** True when the host holds an API key for this endpoint (`PUT /provider-auth/api-key`). */
+  hasApiKey?: boolean;
+  /** Where text sent to this endpoint goes, derived by the host from `baseUrl`. */
+  destination?: ModelDestination;
+}
+
+/**
+ * Request body for `PUT /model-endpoints/{id}`. Secrets never appear here.
+ * @public
+ */
+export interface PutModelEndpointRequest {
+  name: string;
+  api: CustomEndpointApi;
+  baseUrl: string;
+  models: ModelEndpointModel[];
+  compat?: Record<string, unknown>;
+}
+
+/**
+ * Request body for `POST /model-endpoints/probe`.
+ * @public
+ */
+export interface ProbeModelEndpointRequest {
+  api: CustomEndpointApi;
+  baseUrl: string;
+  /** Optional key to probe with before saving; never persisted by probe. */
+  apiKey?: string;
+  /**
+   * Optional existing custom endpoint id whose stored Keychain key is used when `apiKey` is
+   * omitted. The host uses the stored key only when `endpointId` is a saved custom endpoint
+   * (never a built-in provider id) whose saved `baseUrl` has the same scheme, host, and port as
+   * `baseUrl`; otherwise no key is sent.
+   */
+  endpointId?: string;
+}
+
+/**
+ * Response body for `POST /model-endpoints/probe`.
+ * @public
+ */
+export interface ProbeModelEndpointResponse {
+  modelIds: string[];
+  destination: ModelDestination;
+}
+
 // ── HTTP internal-URL view (GET /…/sessions/{id}/internal-url) ──
 
 /**

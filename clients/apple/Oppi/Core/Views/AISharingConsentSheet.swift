@@ -1,3 +1,4 @@
+import PiDeviceKit
 import UIKit
 
 extension AISharingConsent.Recipient {
@@ -12,6 +13,7 @@ extension AISharingConsent.Recipient {
                     provider: $0.provider,
                     isDefault: $0.isDefault,
                     isLocal: $0.authKind == "local",
+                    hasCredential: $0.authKind != nil,
                     destination: $0.destination.map {
                         AISharingConsent.Destination(kind: $0.kind.rawValue, name: $0.name, forwardsTo: $0.forwardsTo?.rawValue)
                     }
@@ -173,8 +175,21 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
             case .device(let deviceName):
                 let deviceRef = Host.midSentenceName(deviceName)
                 let settings = String(localized: "Oppi asks once for each service on \(deviceRef). You can withdraw this in Settings > Privacy & Security.")
+                if dest?.kind == "network" {
+                    let networkHop = PiEndpointURLPolicy.isTailscaleHost(target.name)
+                        ? String(localized: "on your network (over Tailscale)")
+                        : String(localized: "on your network")
+                    return String(localized: """
+                    \(deviceName) sends what you give this session to \(target.name) \(networkHop) using the endpoint settings stored on \(deviceRef).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+
+                    The service running at \(target.name) handles this content under its operator's terms and privacy policy.
+                    """) + "\n\n" + settings
+                }
+                let credentialPhrase = recipient.hasCredential == false
+                    ? String(localized: "using the endpoint settings stored on \(deviceRef)")
+                    : String(localized: "using your \(target.name) key stored on \(deviceRef)")
                 return String(localized: """
-                \(deviceName) sends what you give this session to \(target.name), a third-party AI service, using your \(target.name) key stored on \(deviceRef).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+                \(deviceName) sends what you give this session to \(target.name), a third-party AI service, \(credentialPhrase).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
 
                 \(target.name) handles this content under its terms and privacy policy.
                 """) + "\n\n" + settings

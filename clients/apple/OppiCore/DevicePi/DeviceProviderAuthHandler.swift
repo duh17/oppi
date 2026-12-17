@@ -99,12 +99,13 @@ struct DeviceProviderAuthHandler: Sendable {
             .map { providerId in
                 let info = providersById[providerId]
                 let credential = credentialsById[providerId]
+                let isAvailable = credential != nil || info?.requiresCredential == false
                 return ProviderAuthProviderStatus(
                     id: providerId,
                     name: info?.name ?? providerDisplayLabel(providerId),
                     supportsApiKey: info?.supportsApiKey ?? true,
                     oauth: info?.oauth,
-                    authenticated: credential != nil,
+                    authenticated: isAvailable,
                     credentialType: credential?.kind.providerAuthType,
                     expiresAt: credential?.expiresAt.map(Double.init),
                     maskedKey: nil,

@@ -172,6 +172,8 @@ enum DebugHarnessLaunch {
         case "audio-script-reader": return AudioScriptReaderPreviewController(themeStore: root.themeStore)
         // The README demo panels (docs/demo/README.md).
         case "readme-demo": return ReadmeDemoPreviewController(root: root)
+        // Custom model endpoints on This iPhone (providers, editor, refusal, picker, consent).
+        case "custom-endpoint": return CustomEndpointScreenshotPreviewController(root: root)
         default: return nil
         }
     }

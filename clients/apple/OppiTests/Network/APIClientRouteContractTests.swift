@@ -300,6 +300,26 @@ extension APIClientEndpoint {
         APIClientEndpoint("removeProviderCredential") {
             try? await $0.removeProviderCredential(providerId: Placeholder.name)
         },
+        APIClientEndpoint("listModelEndpoints") { _ = try? await $0.listModelEndpoints() },
+        APIClientEndpoint("putModelEndpoint") {
+            _ = try? await $0.putModelEndpoint(
+                id: Placeholder.name,
+                request: PutModelEndpointRequest(
+                    name: "Custom",
+                    api: .openAICompletions,
+                    baseUrl: "https://example.test/v1",
+                    models: [ModelEndpointModel(id: "m1")]
+                )
+            )
+        },
+        APIClientEndpoint("deleteModelEndpoint") {
+            try? await $0.deleteModelEndpoint(id: Placeholder.name)
+        },
+        APIClientEndpoint("probeModelEndpoint") {
+            _ = try? await $0.probeModelEndpoint(
+                ProbeModelEndpointRequest(api: .openAICompletions, baseUrl: "https://example.test/v1")
+            )
+        },
         APIClientEndpoint("listThemes") { _ = try? await $0.listThemes() },
         APIClientEndpoint("getTheme") { _ = try? await $0.getTheme(name: Placeholder.name) },
     ]

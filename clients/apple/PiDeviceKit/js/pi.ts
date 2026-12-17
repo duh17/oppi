@@ -2,9 +2,21 @@
 // and the read/write/edit/ls/find/grep tools. Swift calls `globalThis.PiDevice` with JSON strings and gets promises
 // of JSON strings.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type Credential, type CredentialStore, createModels, type Message } from "@earendil-works/pi-ai/models";
+import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import {
+	type Credential,
+	type CredentialStore,
+	createModels,
+	createProvider,
+	type Message,
+	type MutableModels,
+	type Provider,
+} from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { compile } from "@earendil-works/pi-schema";
 import {
 	type FauxResponseStep,
 	fauxAssistantMessage,
@@ -35,6 +47,7 @@ import { createEditTool, createReadTool, createWriteTool } from "@earendil-works
 // hook its own Bun binary uses to supply them statically.
 import { registerBundledOAuthFlowLoaders } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/load.js";
 import { ConfinedEnv } from "./env.ts";
+import { validateFetchURL } from "./runtime.ts";
 import { NativeSqliteDatabase } from "./sqlite.ts";
 import { createFindTool, createGrepTool, createLsTool } from "./tools.ts";
 
@@ -280,11 +293,32 @@ type FauxStep =
 	| { type: "toolCall"; name: string; arguments: Record<string, unknown>; id?: string }
 	| { type: "hang" };
 
+type CustomEndpointApi = "openai-completions" | "anthropic-messages";
+
+type CustomEndpointModelConfig = {
+	id: string;
+	name?: string;
+	contextWindow?: number;
+	maxTokens?: number;
+	reasoning?: boolean;
+};
+
+type CustomEndpointConfig = {
+	id: string;
+	name: string;
+	api: CustomEndpointApi;
+	baseUrl: string;
+	models: CustomEndpointModelConfig[];
+	compat?: Record<string, unknown>;
+};
+
 /** The store and the workspace folder are the host's (`PiRuntime.Configuration`), not the script's. */
 type OpenConfig = {
 	model: { provider: string; modelId: string };
 	/** Built-in provider ids enabled by the host; defaults to every bundled built-in provider. */
 	providers?: string[];
+	/** User-configured custom endpoints enabled by the host. */
+	customEndpoints?: CustomEndpointConfig[];
 	thinkingLevel?: AgentChange["thinkingLevel"];
 	faux?: FauxStep[];
 	baseUrl?: string;
@@ -302,6 +336,9 @@ type Session = {
 };
 
 let harness: Harness | undefined;
+let activeModels: MutableModels | undefined;
+let registeredCustomEndpointIds = new Set<string>();
+let failedCustomEndpoints = new Map<string, string>();
 let openConfig: OpenConfig | undefined;
 let rootSession: Session | undefined;
 // Read on every request, so a change reaches the model on its next one.
@@ -440,6 +477,121 @@ const BUILT_IN_PROVIDERS: Record<string, () => BuiltInProvider> = {
 	openrouter: openrouterProvider,
 };
 
+const compatValidators = {
+	"openai-completions": compile(CompatSchemasByApi["openai-completions"]),
+	"anthropic-messages": compile(CompatSchemasByApi["anthropic-messages"]),
+};
+
+function validateCustomEndpointCompat(api: CustomEndpointApi, compat: unknown, endpointId: string): Record<string, unknown> | undefined {
+	if (compat === undefined || compat === null) return undefined;
+	const record = asRecord(compat);
+	if (!record) {
+		throw new Error(`Custom endpoint "${endpointId}": compat must be a JSON object`);
+	}
+	const result = compatValidators[api].validate(record);
+	if (!result.ok) {
+		const first = result.errors[0];
+		const path = first?.path ? `${first.path}: ` : "";
+		throw new Error(`Custom endpoint "${endpointId}" compat is invalid (${path}${first?.message ?? "schema validation failed"})`);
+	}
+	return record;
+}
+
+function buildCustomEndpointProvider(endpoint: CustomEndpointConfig): Provider {
+	const id = typeof endpoint.id === "string" ? endpoint.id.trim() : "";
+	if (!id) throw new Error("Custom endpoint id is required");
+	if (Object.hasOwn(BUILT_IN_PROVIDERS, id) || id === "faux" || id === "probe") {
+		throw new Error(`Custom endpoint id "${id}" conflicts with a reserved provider`);
+	}
+	if (endpoint.api !== "openai-completions" && endpoint.api !== "anthropic-messages") {
+		throw new Error(`Custom endpoint "${id}": unsupported api "${String(endpoint.api)}"`);
+	}
+	const baseUrl = typeof endpoint.baseUrl === "string" ? endpoint.baseUrl.trim() : "";
+	const urlCheck = validateFetchURL(baseUrl);
+	if (!urlCheck.ok) {
+		throw new Error(`Custom endpoint "${id}": ${urlCheck.message}`);
+	}
+	if (!Array.isArray(endpoint.models) || endpoint.models.length === 0) {
+		throw new Error(`Custom endpoint "${id}": at least one model is required`);
+	}
+	const compat = validateCustomEndpointCompat(endpoint.api, endpoint.compat, id);
+	const hasThinkingCompat = Boolean(
+		compat && (compat.thinkingFormat || compat.chatTemplateKwargs || compat.forceAdaptiveThinking),
+	);
+	const displayName = (typeof endpoint.name === "string" && endpoint.name.trim()) || id;
+	const models = endpoint.models.map((entry) => {
+		const modelId = typeof entry.id === "string" ? entry.id.trim() : "";
+		if (!modelId) throw new Error(`Custom endpoint "${id}": model id is required`);
+		return {
+			id: modelId,
+			name: (typeof entry.name === "string" && entry.name.trim()) || modelId,
+			api: endpoint.api,
+			provider: id,
+			baseUrl,
+			reasoning: entry.reasoning ?? hasThinkingCompat,
+			input: ["text"] as ("text" | "image")[],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: typeof entry.contextWindow === "number" && entry.contextWindow > 0 ? entry.contextWindow : 128_000,
+			maxTokens: typeof entry.maxTokens === "number" && entry.maxTokens > 0 ? entry.maxTokens : 16_384,
+			...(compat ? { compat } : {}),
+		};
+	});
+
+	const apiMap =
+		endpoint.api === "openai-completions"
+			? { "openai-completions": openAICompletionsApi() }
+			: { "anthropic-messages": anthropicMessagesApi() };
+
+	return createProvider({
+		id,
+		name: displayName,
+		baseUrl,
+		auth: {
+			apiKey: {
+				name: `${displayName} API key`,
+				resolve: async ({ credential }) => {
+					const key = credential?.key?.trim();
+					if (key) return { auth: { apiKey: key }, source: "API key" };
+					return { auth: { apiKey: "not-needed" }, source: "No key" };
+				},
+			},
+		},
+		models,
+		api: apiMap,
+	} as Parameters<typeof createProvider>[0]);
+}
+
+function applyCustomEndpoints(models: MutableModels, endpoints: CustomEndpointConfig[] | undefined): void {
+	const nextProviders: Provider[] = [];
+	const nextIds = new Set<string>();
+	const nextFailed = new Map<string, string>();
+	for (const endpoint of endpoints ?? []) {
+		const rawId = typeof endpoint?.id === "string" ? endpoint.id.trim() : "";
+		try {
+			const provider = buildCustomEndpointProvider(endpoint);
+			nextProviders.push(provider);
+			nextIds.add(provider.id);
+			nextFailed.delete(provider.id);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.warn(`Skipping invalid custom endpoint${rawId ? ` "${rawId}"` : ""}: ${message}`);
+			if (rawId) {
+				nextFailed.set(rawId, message);
+			}
+		}
+	}
+	for (const existingId of registeredCustomEndpointIds) {
+		if (!nextIds.has(existingId)) {
+			models.deleteProvider(existingId);
+		}
+	}
+	for (const provider of nextProviders) {
+		models.setProvider(provider);
+	}
+	registeredCustomEndpointIds = nextIds;
+	failedCustomEndpoints = nextFailed;
+}
+
 function configuredProvider(base: BuiltInProvider, baseUrl: string | undefined): BuiltInProvider {
 	if (!baseUrl) return base;
 	return {
@@ -464,9 +616,14 @@ async function open(json: string): Promise<string> {
 			? config.providers
 			: Object.keys(BUILT_IN_PROVIDERS);
 	for (const providerId of enabledProviders) {
-		const factory = BUILT_IN_PROVIDERS[providerId];
+		const factory = Object.hasOwn(BUILT_IN_PROVIDERS, providerId) ? BUILT_IN_PROVIDERS[providerId] : undefined;
 		if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
 		models.setProvider(configuredProvider(factory(), config.baseUrl));
+	}
+	registeredCustomEndpointIds = new Set();
+	failedCustomEndpoints = new Map();
+	if (config.customEndpoints?.length) {
+		applyCustomEndpoints(models, config.customEndpoints);
 	}
 	if (config.faux) {
 		const faux = fauxProvider({ provider: "faux", models: [{ id: config.model.modelId }] });
@@ -491,9 +648,20 @@ async function open(json: string): Promise<string> {
 		context,
 	);
 	harness = opened;
+	activeModels = models;
 	openConfig = config;
 	rootSession = undefined;
 	workspacePrompt = config.workspacePrompt || undefined;
+	return "{}";
+}
+
+/** Replaces the registered custom endpoints on an open session runtime. */
+async function setCustomEndpoints(json: string): Promise<string> {
+	requireHarness();
+	if (!activeModels) throw new Error("PiDevice.open has not run");
+	const endpoints = JSON.parse(json) as CustomEndpointConfig[];
+	if (!Array.isArray(endpoints)) throw new Error("customEndpoints must be an array");
+	applyCustomEndpoints(activeModels, endpoints);
 	return "{}";
 }
 
@@ -538,6 +706,15 @@ async function snapshot(): Promise<string> {
 
 async function submit(text: string, requestId: string, whenBusy?: string): Promise<string> {
 	const session = await ensureRoot();
+	const agent = await requireHarness().snapshot(AgentDoc, session.conversation.id, context);
+	const activeProvider =
+		(agent as { model?: { provider?: string } } | undefined)?.model?.provider ?? openConfig?.model.provider;
+	if (activeProvider) {
+		const endpointError = failedCustomEndpoints.get(activeProvider);
+		if (endpointError) {
+			throw new Error(endpointError);
+		}
+	}
 	session.firstPartialAt = undefined;
 	const at = performance.now();
 	const mode = whenBusy === "steer" || whenBusy === "followUp" || whenBusy === "reject" ? whenBusy : undefined;
@@ -627,6 +804,9 @@ async function close(): Promise<string> {
 		rootSession = undefined;
 	}
 	harness = undefined;
+	activeModels = undefined;
+	registeredCustomEndpointIds = new Set();
+	failedCustomEndpoints = new Map();
 	openConfig = undefined;
 	workspacePrompt = undefined;
 	await active.close(context);
@@ -634,7 +814,7 @@ async function close(): Promise<string> {
 }
 
 async function providerModels(providerId: string): Promise<string> {
-	const factory = BUILT_IN_PROVIDERS[providerId];
+	const factory = Object.hasOwn(BUILT_IN_PROVIDERS, providerId) ? BUILT_IN_PROVIDERS[providerId] : undefined;
 	if (!factory) throw new Error(`Unknown built-in provider: ${providerId}`);
 	const ids = factory()
 		.getModels()
@@ -655,6 +835,7 @@ globalThis.PiDevice = {
 	abort,
 	configure,
 	setWorkspacePrompt,
+	setCustomEndpoints,
 	wait,
 	transcript,
 	resume,

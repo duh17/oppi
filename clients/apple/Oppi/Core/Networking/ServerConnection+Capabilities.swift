@@ -82,6 +82,13 @@ extension ServerConnection {
     var offersGit: Bool { serverCapabilities?.offersGit ?? true }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
     var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? true }
+    /// Custom model endpoints capability advertised by the host (`capabilities.customEndpoints`).
+    var customEndpointsCapability: ServerInfo.CustomEndpointsCapability? {
+        guard let capability = serverCapabilities?.customEndpoints, capability.version >= 1 else { return nil }
+        return capability
+    }
+    /// Whether this host manages user-configured custom model endpoints (`capabilities.customEndpoints`).
+    var offersCustomEndpoints: Bool { customEndpointsCapability != nil }
     /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
     /// load, as a feature is, and on every server that does not say.
     var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }

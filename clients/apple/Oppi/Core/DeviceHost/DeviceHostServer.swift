@@ -121,8 +121,10 @@ actor DeviceHostServer {
     let storage: DeviceHostStorage
     let runtime: any DeviceSessionRuntime
     private let defaultModelBox: DefaultModelBox
+    private let endpointStore: any DeviceModelEndpointStoring
     private let modelCatalog: DeviceModelCatalog
     private let providerAuthHandler: DeviceProviderAuthHandler
+    private let modelEndpointsHandler: DeviceModelEndpointsHandler
     private let startedAt = Date()
     let runtimeEpoch = "device-host-\(UUID().uuidString.lowercased().prefix(8))"
 
@@ -140,8 +142,11 @@ actor DeviceHostServer {
         storage: DeviceHostStorage,
         runtime: any DeviceSessionRuntime,
         providerCredentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
-        modelCatalogSource: any DeviceModelCatalogSource = PiDeviceCatalogModelSource(),
+        endpointStore: (any DeviceModelEndpointStoring)? = nil,
+        modelCatalogSource: (any DeviceModelCatalogSource)? = nil,
         modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil,
+        proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
+        endpointProbeFetcher: DeviceModelEndpointsHandler.ProbeFetcher? = nil,
         localAssistBackend: any LocalAssistBackend = LocalAssist.systemBackend()
     ) {
         self.displayName = displayName
@@ -150,20 +155,25 @@ actor DeviceHostServer {
         self.localAssist = DeviceHostLocalAssist(backend: localAssistBackend, settingsURL: storage.builtInPluginsURL)
         let defaultModelBox = DefaultModelBox(Self.loadPersistedDefaultModel(from: storage.defaultModelURL))
         self.defaultModelBox = defaultModelBox
+        let resolvedEndpointStore: any DeviceModelEndpointStoring = endpointStore
+            ?? FileDeviceModelEndpointStore(fileURL: storage.modelEndpointsURL)
+        self.endpointStore = resolvedEndpointStore
+        let resolvedCatalogSource: any DeviceModelCatalogSource = modelCatalogSource
+            ?? PiDeviceCatalogModelSource(endpointStore: resolvedEndpointStore)
         let personalizer: any DeviceModelCatalogPersonalizing = modelCatalogPersonalizer
             ?? OpenRouterModelPersonalizer(
                 credentialStore: providerCredentialStore,
                 cacheURL: storage.openRouterAllowedModelsURL
             )
         self.modelCatalog = DeviceModelCatalog(
-            source: modelCatalogSource,
+            source: resolvedCatalogSource,
             credentialStore: providerCredentialStore,
             defaultModel: { defaultModelBox.current },
             personalizer: personalizer
         )
         self.providerAuthHandler = DeviceProviderAuthHandler(
             credentialStore: providerCredentialStore,
-            catalogSource: modelCatalogSource,
+            catalogSource: resolvedCatalogSource,
             onProviderCredentialChanged: { providerId, hasCredential in
                 await personalizer.clearCache(for: providerId)
                 if hasCredential {
@@ -171,6 +181,15 @@ actor DeviceHostServer {
                         _ = await personalizer.allowedModelIds(for: providerId)
                     }
                 }
+            }
+        )
+        self.modelEndpointsHandler = DeviceModelEndpointsHandler(
+            endpointStore: resolvedEndpointStore,
+            credentialStore: providerCredentialStore,
+            proxyRouteProvider: proxyRouteProvider,
+            probeFetcher: endpointProbeFetcher,
+            onEndpointsChanged: { [runtime] endpoints in
+                await runtime.setCustomEndpoints(endpoints)
             }
         )
     }
@@ -473,6 +492,10 @@ actor DeviceHostServer {
                 serverSettings: false,
                 piExtensions: false,
                 reload: false
+            ),
+            customEndpoints: .init(
+                version: 1,
+                apis: CustomEndpointApi.allCases.map(\.rawValue)
             )
         )
 
@@ -510,6 +533,8 @@ actor DeviceHostServer {
         let handled: DeviceHostRouteResponse?
         if let auth = await providerAuthHandler.handle(method: method, path: path, body: body) {
             handled = auth
+        } else if let endpoints = await modelEndpointsHandler.handle(method: method, path: path, body: body) {
+            handled = endpoints
         } else {
             handled = await modelCatalog.handle(method: method, path: path)
         }
@@ -1285,26 +1310,47 @@ actor DeviceHostServer {
 }
 
 /// Model catalog source backed by the pinned `@earendil-works/pi-ai` built-in provider catalogs
-/// bundled inside `PiDeviceKit` (`anthropic-models.json`, `openrouter-models.json`).
+/// bundled inside `PiDeviceKit` (`anthropic-models.json`, `openrouter-models.json`) plus
+/// user-configured custom model endpoints from `DeviceModelEndpointStoring`.
 struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
-    private static let providers: [DeviceProviderDescriptor] = [
+    private static let builtInProviders: [DeviceProviderDescriptor] = [
         .anthropicDefault,
         .openRouterDefault,
     ]
 
+    private let endpointStore: (any DeviceModelEndpointStoring)?
+
+    init(endpointStore: (any DeviceModelEndpointStoring)? = nil) {
+        self.endpointStore = endpointStore
+    }
+
     func supportedProviders() async throws -> [DeviceProviderDescriptor] {
-        Self.providers
+        var providers = Self.builtInProviders
+        if let endpointStore {
+            for endpoint in endpointStore.list() {
+                providers.append(DeviceProviderDescriptor(
+                    id: endpoint.id,
+                    name: endpoint.name,
+                    supportsApiKey: true,
+                    oauth: nil,
+                    destination: endpoint.destination,
+                    defaultModelId: endpoint.models.first?.id,
+                    requiresCredential: false
+                ))
+            }
+        }
+        return providers
     }
 
     func catalogModels() async throws -> [ModelInfo] {
         let destinationsByProvider = Dictionary(
-            Self.providers.compactMap { descriptor in
+            Self.builtInProviders.compactMap { descriptor in
                 descriptor.destination.map { (descriptor.id, $0) }
             },
             uniquingKeysWith: { first, _ in first }
         )
-        let bundled = try PiDeviceCatalog.allModels(forProviders: Self.providers.map(\.id))
-        return bundled.map { model in
+        let bundled = try PiDeviceCatalog.allModels(forProviders: Self.builtInProviders.map(\.id))
+        var models: [ModelInfo] = bundled.map { model in
             let levels = model.thinkingLevels?.compactMap(ThinkingLevel.init(rawValue:))
             return ModelInfo(
                 id: model.id,
@@ -1317,5 +1363,25 @@ struct PiDeviceCatalogModelSource: DeviceModelCatalogSource {
                 destination: destinationsByProvider[model.provider]
             )
         }
+        if let endpointStore {
+            for endpoint in endpointStore.list() {
+                let destination = endpoint.destination
+                for entry in endpoint.models {
+                    let levels: [ThinkingLevel]? = endpoint.supportsReasoning(for: entry)
+                        ? [.off, .minimal, .low, .medium, .high]
+                        : nil
+                    models.append(ModelInfo(
+                        id: entry.id,
+                        name: entry.name ?? entry.id,
+                        provider: endpoint.id,
+                        contextWindow: entry.contextWindow ?? 128_000,
+                        thinkingLevels: levels,
+                        isDefault: false,
+                        destination: destination
+                    ))
+                }
+            }
+        }
+        return models
     }
 }

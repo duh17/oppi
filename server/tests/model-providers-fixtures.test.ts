@@ -8,9 +8,17 @@ import {
 } from "./model-providers-fixtures.js";
 
 interface Fixture {
-  _meta: { modelCount: number; providerCount: number };
+  _meta: { modelCount: number; providerCount: number; endpointCount: number };
   models: Array<{ id: string; destination?: { kind: string; name: string; forwardsTo?: string } }>;
   providers: Array<{ id: string; destination?: { kind: string; name: string; forwardsTo?: string } }>;
+  customEndpointsCapability: { version: number; apis: string[] };
+  endpoints: Array<{
+    id: string;
+    api: string;
+    baseUrl: string;
+    destination?: { kind: string; name: string };
+  }>;
+  probeResponse: { modelIds: string[]; destination: { kind: string; name: string } };
 }
 
 function committed(): Fixture {
@@ -27,14 +35,25 @@ describe("model-providers protocol fixture", () => {
     );
   });
 
-  it("covers host, network, and cloud destinations across models and providers", () => {
+  it("covers host, network, and cloud destinations across models, providers, and endpoints", () => {
     const fixture = committed();
     expect(fixture._meta.modelCount).toBe(fixture.models.length);
     expect(fixture._meta.providerCount).toBe(fixture.providers.length);
+    expect(fixture._meta.endpointCount).toBe(fixture.endpoints.length);
 
     const modelKinds = new Set(fixture.models.map((model) => model.destination?.kind));
     const providerKinds = new Set(fixture.providers.map((provider) => provider.destination?.kind));
     expect(modelKinds).toEqual(VALID_DESTINATION_KINDS);
     expect(providerKinds).toEqual(VALID_DESTINATION_KINDS);
+
+    expect(fixture.customEndpointsCapability).toEqual({
+      version: 1,
+      apis: ["openai-completions", "anthropic-messages"],
+    });
+    expect(new Set(fixture.endpoints.map((ep) => ep.api))).toEqual(
+      new Set(["openai-completions", "anthropic-messages"]),
+    );
+    expect(fixture.probeResponse.modelIds.length).toBeGreaterThan(0);
+    expect(fixture.probeResponse.destination.kind).toBe("network");
   });
 });

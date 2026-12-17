@@ -106,6 +106,10 @@ struct DeviceHostTests {
                 piExtensions: false,
                 reload: false
             ))
+            #expect(info.capabilities?.customEndpoints == .init(
+                version: 1,
+                apis: ["openai-completions", "anthropic-messages"]
+            ))
             #expect(info.stats.modelCount == 0)
 
             // Models come from the mounted DeviceModelCatalog: empty until a provider key is stored.

@@ -227,6 +227,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/types/protocol.ts`).
         /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
         var surfaces: ServerSurfacesCapability? = nil
+        /// User-configured custom model endpoints (`CustomEndpointsCapability` in `server/src/types/protocol.ts`).
+        /// Hosts that advertise this capability serve `/model-endpoints*`; nil means not supported.
+        var customEndpoints: CustomEndpointsCapability? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -367,6 +370,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var piExtensions: Bool? = nil
         /// Nil from Oppi servers, whose extension changes wait for a reload.
         var reload: Bool? = nil
+    }
+
+    /// `capabilities.customEndpoints`: user-configured custom model endpoints (`CustomEndpointsCapability`).
+    struct CustomEndpointsCapability: Codable, Sendable, Equatable {
+        let version: Int
+        let apis: [String]
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

@@ -1388,6 +1388,35 @@ const rawApiRouteSpecs = [
     auth: "owner",
   },
 
+  {
+    method: "GET",
+    path: "/model-endpoints",
+    operationId: "listModelEndpoints",
+    surface: "admin",
+    auth: "owner",
+  },
+  {
+    method: "POST",
+    path: "/model-endpoints/probe",
+    operationId: "probeModelEndpoint",
+    surface: "admin",
+    auth: "owner",
+  },
+  {
+    method: "PUT",
+    path: "/model-endpoints/{id}",
+    operationId: "putModelEndpoint",
+    surface: "admin",
+    auth: "owner",
+  },
+  {
+    method: "DELETE",
+    path: "/model-endpoints/{id}",
+    operationId: "deleteModelEndpoint",
+    surface: "admin",
+    auth: "owner",
+  },
+
   { method: "GET", path: "/skills", operationId: "listSkills", surface: "admin", auth: "owner" },
   {
     method: "GET",

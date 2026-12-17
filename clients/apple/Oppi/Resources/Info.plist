@@ -55,7 +55,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Oppi uses Face ID to unlock the app when App Lock is on, to confirm new or changed servers, and to approve protected actions like removing a server or setting an API key.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Oppi needs local network access to connect to your paired self-hosted server.</string>
+	<string>Oppi needs local network access to connect to your paired self-hosted server and custom model endpoints on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Oppi uses the microphone for dictation and Live Voice calls. With Server dictation or Live Voice, your audio goes to your Oppi server and the speech or voice service it uses.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

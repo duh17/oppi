@@ -17,9 +17,14 @@ extension ConnectionCoordinator {
         _ server: PairedServer,
         apiClient: APIClient? = nil,
         durableSessions: Bool = false,
-        serverMenu: [PluginScreenSidebarEntry]? = nil
+        serverMenu: [PluginScreenSidebarEntry]? = nil,
+        customEndpoints: Bool = false
     ) -> ServerConnection {
-        let info = Self.previewServerInfo(durableSessions: durableSessions, serverMenu: serverMenu)
+        let info = Self.previewServerInfo(
+            durableSessions: durableSessions,
+            serverMenu: serverMenu,
+            customEndpoints: customEndpoints
+        )
         _serverInfoBootstrapForTesting = { _, _ in info }
         _initialLANEndpointForTesting = { _ in nil }
         if let apiClient {
@@ -41,13 +46,23 @@ extension ConnectionCoordinator {
         return .init(version: 1, sandbox: !off.contains("sandbox"))
     }
 
-    private static func previewServerInfo(durableSessions: Bool, serverMenu: [PluginScreenSidebarEntry]?) -> ServerInfo {
+    private static func previewServerInfo(
+        durableSessions: Bool,
+        serverMenu: [PluginScreenSidebarEntry]?,
+        customEndpoints: Bool
+    ) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
             dictationStream: nil,
             appEventStream: nil,
             sessionEngines: durableSessions ? .durable : nil
         )
+        if customEndpoints {
+            capabilities.customEndpoints = .init(
+                version: 1,
+                apis: ["openai-completions", "anthropic-messages"]
+            )
+        }
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
         // a view as the screen of the Pinned place (`PaneRestorePinned`). A preview fixture that
         // pins one of its sessions (`SCREENSHOT_PIN_ORCH`) keeps pins too, without a places view.

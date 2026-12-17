@@ -1334,23 +1334,178 @@ async function requestBody(request: RequestShim): Promise<string | Uint8Array | 
  * `fetch` over the host's URLSession. The response resolves at the headers; its body streams chunk by chunk as
  * URLSession delivers them, so server-sent events reach the reader as they arrive.
  */
-function isAllowedFetchURL(url: string): boolean {
+type EndpointHostClass =
+	| "loopback"
+	| "tailscaleIP"
+	| "tailscaleMagicDNS"
+	| "rfc1918"
+	| "linkLocal"
+	| "dotLocal"
+	| "unqualifiedName"
+	| "publicHost";
+
+const TAILSCALE_MAGIC_DNS_SUFFIXES = [".ts.net", ".beta.tailscale.net"];
+
+function normalizeEndpointHost(rawHost: string): string {
+	let host = rawHost.trim().toLowerCase();
+	if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+	while (host.endsWith(".")) host = host.slice(0, -1);
+	return host;
+}
+
+function parseStrictIPv4(host: string): [number, number, number, number] | undefined {
+	const parts = host.split(".");
+	if (parts.length !== 4) return undefined;
+	const out: number[] = [];
+	for (const part of parts) {
+		if (!/^(0|[1-9]\d{0,2})$/.test(part)) return undefined;
+		const value = Number(part);
+		if (value > 255) return undefined;
+		out.push(value);
+	}
+	return [out[0]!, out[1]!, out[2]!, out[3]!];
+}
+
+function parseStrictIPv6(host: string): Uint8Array | undefined {
+	if (!host.includes(":")) return undefined;
+	const doubleColon = host.indexOf("::");
+	if (doubleColon !== -1 && host.indexOf("::", doubleColon + 2) !== -1) return undefined;
+
+	const parseSide = (side: string, allowTrailingIPv4: boolean): number[] | undefined => {
+		if (side === "") return [];
+		const parts = side.split(":");
+		const words: number[] = [];
+		for (let i = 0; i < parts.length; i++) {
+			const part = parts[i]!;
+			if (allowTrailingIPv4 && i === parts.length - 1 && part.includes(".")) {
+				const v4 = parseStrictIPv4(part);
+				if (!v4) return undefined;
+				words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+			} else {
+				if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
+				words.push(parseInt(part, 16));
+			}
+		}
+		return words;
+	};
+
+	let words: number[];
+	if (doubleColon !== -1) {
+		const left = parseSide(host.slice(0, doubleColon), false);
+		const right = parseSide(host.slice(doubleColon + 2), true);
+		if (!left || !right) return undefined;
+		const missing = 8 - (left.length + right.length);
+		if (missing < 1) return undefined;
+		words = [...left, ...new Array<number>(missing).fill(0), ...right];
+	} else {
+		const full = parseSide(host, true);
+		if (!full || full.length !== 8) return undefined;
+		words = full;
+	}
+
+	const bytes = new Uint8Array(16);
+	for (let i = 0; i < 8; i++) {
+		bytes[i * 2] = (words[i]! >> 8) & 0xff;
+		bytes[i * 2 + 1] = words[i]! & 0xff;
+	}
+	return bytes;
+}
+
+function classifyIPv4(v4: [number, number, number, number]): EndpointHostClass {
+	const [b0, b1] = v4;
+	if (b0 === 127) return "loopback";
+	if (b0 === 100 && (b1 & 0xc0) === 64) return "tailscaleIP";
+	if (b0 === 10 || (b0 === 172 && b1 >= 16 && b1 <= 31) || (b0 === 192 && b1 === 168)) return "rfc1918";
+	if (b0 === 169 && b1 === 254) return "linkLocal";
+	return "publicHost";
+}
+
+function classifyIPv6(bytes: Uint8Array): EndpointHostClass {
+	let isV4Mapped = true;
+	for (let i = 0; i < 10; i++) if (bytes[i] !== 0) isV4Mapped = false;
+	if (isV4Mapped && bytes[10] === 0xff && bytes[11] === 0xff) {
+		return classifyIPv4([bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!]);
+	}
+	let isLoopback = true;
+	for (let i = 0; i < 15; i++) if (bytes[i] !== 0) isLoopback = false;
+	if (isLoopback && bytes[15] === 1) return "loopback";
+	if (
+		bytes[0] === 0xfd &&
+		bytes[1] === 0x7a &&
+		bytes[2] === 0x11 &&
+		bytes[3] === 0x5c &&
+		bytes[4] === 0xa1 &&
+		bytes[5] === 0xe0
+	) {
+		return "tailscaleIP";
+	}
+	if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) return "linkLocal";
+	if ((bytes[0]! & 0xfe) === 0xfc) return "rfc1918";
+	return "publicHost";
+}
+
+function classifyEndpointHost(rawHost: string): EndpointHostClass | undefined {
+	const host = normalizeEndpointHost(rawHost);
+	if (!host || host.includes("%")) return undefined;
+	for (let i = 0; i < host.length; i++) {
+		const code = host.charCodeAt(i);
+		if (code <= 0x20 || code === 0x7f) return undefined;
+	}
+	const v4 = parseStrictIPv4(host);
+	if (v4) return classifyIPv4(v4);
+	const v6 = parseStrictIPv6(host);
+	if (v6) return classifyIPv6(v6);
+	if (host.includes(":")) return undefined;
+	if (host === "localhost") return "loopback";
+	for (const suffix of TAILSCALE_MAGIC_DNS_SUFFIXES) {
+		if (host.endsWith(suffix) && host.length > suffix.length) return "tailscaleMagicDNS";
+	}
+	if (host.endsWith(".local") && host.length > ".local".length) return "dotLocal";
+	if (!host.includes(".")) return "unqualifiedName";
+	return "publicHost";
+}
+
+export function validateFetchURL(url: string): { ok: true; host: string; hostClass: EndpointHostClass } | { ok: false; message: string } {
 	let parsed: URLShim;
 	try {
 		parsed = new URLShim(url);
 	} catch {
-		return false;
+		return { ok: false, message: "Enter a valid URL starting with https:// (or http:// for Tailscale IP addresses and localhost)." };
 	}
-	if (parsed.protocol === "https:") return true;
-	if (parsed.protocol !== "http:") return false;
-	const host = parsed.hostname.toLowerCase();
-	return host === "127.0.0.1" || host === "::1" || host === "[::1]" || host === "localhost";
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+		return { ok: false, message: "Only https:// URLs are allowed (or http:// for Tailscale IP addresses and localhost)." };
+	}
+	const hostClass = classifyEndpointHost(parsed.hostname);
+	if (!hostClass) {
+		return { ok: false, message: "Enter a valid host name or IP address." };
+	}
+	const host = normalizeEndpointHost(parsed.hostname);
+	if (parsed.protocol === "http:" && hostClass !== "loopback" && hostClass !== "tailscaleIP") {
+		if (hostClass === "tailscaleMagicDNS") {
+			return {
+				ok: false,
+				message: `Plain HTTP is not allowed for MagicDNS names (${host}). Use https:// (for example with tailscale serve) or a Tailscale IP address.`,
+			};
+		}
+		if (hostClass === "rfc1918" || hostClass === "linkLocal" || hostClass === "dotLocal" || hostClass === "unqualifiedName") {
+			return {
+				ok: false,
+				message: `Plain HTTP is not allowed for local network hosts (${host}). Use https:// or connect over Tailscale.`,
+			};
+		}
+		return {
+			ok: false,
+			message: `Plain HTTP is not allowed for ${host}. Use https:// or connect over Tailscale.`,
+		};
+	}
+	return { ok: true, host, hostClass };
 }
 
 async function fetchShim(input: string | URLShim | RequestShim, init?: RequestInit): Promise<ResponseShim> {
 	const request = input instanceof RequestShim && init === undefined ? input : new RequestShim(input, init);
-	if (!isAllowedFetchURL(request.url)) {
-		throw new TypeError(`fetch allows only https, or http to loopback, not ${request.url}`);
+	const checked = validateFetchURL(request.url);
+	if (!checked.ok) {
+		throw new TypeError(checked.message);
 	}
 	const signal = request.signal;
 	signal.throwIfAborted();

@@ -375,6 +375,9 @@ struct ModelPickerHeaderViewTests {
                 }
                 answers.answered(request)
                 return try mockJSONResponse(encoding: quotas, for: request)
+            case let path? where path.hasSuffix("/provider-auth/status"):
+                answers.answered(request)
+                return try mockJSONResponse(json: #"{"providers":[]}"#, for: request)
             default:
                 throw TestURLProtocol.UnplannedRoute(route: request.url?.path ?? "")
             }
@@ -682,6 +685,81 @@ struct ModelPickerHeaderViewTests {
         collectionView.layoutIfNeeded()
         #expect(label(withText: try #require(hostDest.displayLabel(hostLabel: "This server")), in: collectionView) == nil)
         #expect(label(withText: try #require(cloudDest.displayLabel(providerTitle: "P")), in: collectionView) == nil)
+    }
+
+    @Test func providerHeaderUsesDisplayNameFromProviderAuthStatus() async throws {
+        let recentKey = "RecentModelIDs"
+        let savedRecents = UserDefaults.standard.array(forKey: recentKey)
+        defer {
+            if let savedRecents {
+                UserDefaults.standard.set(savedRecents, forKey: recentKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: recentKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: recentKey)
+
+        let destination = ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+        let models = [
+            ModelInfo(
+                id: "mac-studio-omlx/qwen4-35b-a3b",
+                name: "Qwen4 35B A3B",
+                provider: "mac-studio-omlx",
+                contextWindow: 131_072,
+                destination: destination
+            ),
+        ]
+        struct ModelsEnvelope: Encodable { let models: [ModelInfo] }
+        struct ProvidersEnvelope: Encodable { let providers: [ProviderAuthProviderStatus] }
+
+        let statuses = [
+            ProviderAuthProviderStatus(
+                id: "mac-studio-omlx",
+                name: "Mac Studio oMLX",
+                supportsApiKey: true,
+                oauth: nil,
+                authenticated: true,
+                credentialType: nil,
+                expiresAt: nil,
+                maskedKey: nil,
+                destination: destination
+            ),
+        ]
+        let routes = TestURLProtocol.routeScope { request in
+            switch request.url?.path {
+            case let path? where path.hasSuffix("/models"):
+                return try mockJSONResponse(encoding: ModelsEnvelope(models: models), for: request)
+            case let path? where path.hasSuffix("/provider-auth/status"):
+                return try mockJSONResponse(encoding: ProvidersEnvelope(providers: statuses), for: request)
+            case let path? where path.hasSuffix("/server/provider-quotas"):
+                return try mockJSONResponse(encoding: ProviderQuotasInfo(providers: [], fetchedAt: 0), for: request)
+            default:
+                throw TestURLProtocol.UnplannedRoute(route: request.url?.path ?? "")
+            }
+        }
+        defer { routes.end() }
+
+        let chatState = ChatSessionState()
+        chatState.cachedModels = models
+        chatState.modelsCacheReady = true
+        let picker = ModelPickerViewController(
+            currentModel: nil,
+            chatState: chatState,
+            apiClient: makeTestURLProtocolClient(),
+            onSelect: { _ in }
+        )
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 600))
+        window.rootViewController = RouterNavigationController(rootViewController: picker)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.layoutIfNeeded()
+            picker.view.layoutIfNeeded()
+            return self.label(withText: "Mac Studio oMLX", in: picker.view) != nil
+        })
+        #expect(label(withText: "Mac Studio Omlx", in: picker.view) == nil)
     }
 
     // MARK: - Helpers

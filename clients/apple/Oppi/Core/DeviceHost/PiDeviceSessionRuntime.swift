@@ -15,6 +15,10 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "PiDe
 actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     struct Configuration: Sendable {
         var credentialStore: any DeviceProviderCredentialStoring
+        /// Returns currently enabled custom model endpoints (non-secret config only).
+        var customEndpointsProvider: (@Sendable () -> [StoredModelEndpoint])?
+        /// Optional per-host proxy route provider (e.g. embedded Tailscale SOCKS5 proxy).
+        var proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)?
         /// Overrides the API base URL for every built-in provider registered in the runtime
         /// (tests point this at a local stub server).
         var baseURL: String?
@@ -25,11 +29,15 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
         init(
             credentialStore: any DeviceProviderCredentialStoring = KeychainDeviceProviderCredentialStore.app,
+            customEndpointsProvider: (@Sendable () -> [StoredModelEndpoint])? = nil,
+            proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             baseURL: String? = nil,
             partialIntervalMs: Int? = nil,
             beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil
         ) {
             self.credentialStore = credentialStore
+            self.customEndpointsProvider = customEndpointsProvider
+            self.proxyRouteProvider = proxyRouteProvider
             self.baseURL = baseURL
             self.partialIntervalMs = partialIntervalMs
             self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
@@ -46,6 +54,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     private struct OpenRequest: Codable {
         let model: ModelRef
         let providers: [String]
+        let customEndpoints: [StoredModelEndpoint]?
         let thinkingLevel: String?
         let baseUrl: String?
         let partialIntervalMs: Int?
@@ -248,6 +257,23 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             } catch {
                 logger.error(
                     "Failed to update instructions of session \(sessionId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    func setCustomEndpoints(_ endpoints: [StoredModelEndpoint]) async {
+        guard let encoded = try? JSONEncoder().encode(endpoints) else { return }
+        let json = String(decoding: encoded, as: UTF8.self)
+        for (_, opening) in openingSessionTasks {
+            _ = try? await opening.value
+        }
+        for (sessionId, handle) in openSessions {
+            do {
+                _ = try await handle.runtime.call("setCustomEndpoints", json)
+            } catch {
+                logger.error(
+                    "Failed to update custom endpoints of session \(sessionId, privacy: .public): \(error.localizedDescription, privacy: .public)"
                 )
             }
         }
@@ -675,7 +701,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 configuration: PiRuntime.Configuration(
                     workspace: workspace.config.workspaceURL,
                     store: storeURL,
-                    credentialProvider: credentialProvider
+                    credentialProvider: credentialProvider,
+                    proxyRouteProvider: config.proxyRouteProvider
                 ),
                 onLog: Self.logHandler,
                 onEvent: { name, json in
@@ -684,9 +711,11 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             )
 
             do {
+                let customEndpoints = config.customEndpointsProvider?() ?? []
                 let openRequest = OpenRequest(
                     model: modelRef,
                     providers: PiDeviceCatalog.builtInProviderIds,
+                    customEndpoints: customEndpoints.isEmpty ? nil : customEndpoints,
                     thinkingLevel: thinkingLevel,
                     baseUrl: config.baseURL,
                     partialIntervalMs: config.partialIntervalMs,

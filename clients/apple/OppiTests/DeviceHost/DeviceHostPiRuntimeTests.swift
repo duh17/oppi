@@ -137,8 +137,10 @@ struct DeviceHostPiRuntimeTests {
             if let gate {
                 hook = { @Sendable sessionId, call in await gate.hook(sessionId, call) }
             }
+            let endpointStore = FileDeviceModelEndpointStore(fileURL: storage.modelEndpointsURL)
             let runtime = PiDeviceSessionRuntime(configuration: .init(
                 credentialStore: credentialStore,
+                customEndpointsProvider: { endpointStore.list() },
                 baseURL: baseURL,
                 partialIntervalMs: 1,
                 beforeRuntimeCallForTesting: hook
@@ -148,6 +150,7 @@ struct DeviceHostPiRuntimeTests {
                 storage: storage,
                 runtime: runtime,
                 providerCredentialStore: credentialStore,
+                endpointStore: endpointStore,
                 modelCatalogPersonalizer: NoopCatalogPersonalizer()
             )
             let transport = DeviceHostTransport(server: server)
@@ -1081,6 +1084,79 @@ struct DeviceHostPiRuntimeTests {
         #expect(stub.requests.count == 2)
         #expect(stub.requests[0].path.hasSuffix("/chat/completions"))
         #expect(stub.requests[0].headers["authorization"] == "Bearer \(openRouterKey)")
+        await fixture.closeRuntime()
+    }
+
+    @Test("Adds a custom endpoint via APIClient, probes /models, lists it, and runs a tool turn")
+    func customEndpointProbeRegisterAndToolTurnThroughDeviceHost() async throws {
+        let modelId = "qwen4-35b-a3b"
+        let stub = try AnthropicStubServer(responses: [
+            .json(status: 200, statusText: "OK", body: #"{"data":[{"id":"qwen4-35b-a3b"}]}"#),
+            .sse(try OpenAICompletionsSSE.toolCall(
+                completionId: "chatcmpl_ep_1",
+                model: modelId,
+                toolCallId: "call_ep_write_1",
+                toolName: "write",
+                arguments: ["path": "omlx.txt", "content": "from custom endpoint"]
+            ), chunkDelayMs: 2),
+            .sse(try OpenAICompletionsSSE.text(
+                completionId: "chatcmpl_ep_2",
+                model: modelId,
+                chunks: ["Saved omlx.txt."]
+            ), chunkDelayMs: 2),
+        ])
+        defer { stub.stop() }
+
+        let fixture = try await Fixture(baseURL: stub.baseURL)
+        defer { fixture.clearKeychainAndFiles() }
+
+        let endpointBaseURL = "\(stub.baseURL)/v1"
+        let probed = try await fixture.apiClient.probeModelEndpoint(
+            ProbeModelEndpointRequest(api: .openAICompletions, baseUrl: endpointBaseURL)
+        )
+        #expect(probed.modelIds == [modelId])
+        #expect(probed.destination == ModelDestination(kind: .network, name: "127.0.0.1"))
+
+        let saved = try await fixture.apiClient.putModelEndpoint(
+            id: "studio-omlx",
+            request: PutModelEndpointRequest(
+                name: "Studio oMLX",
+                api: .openAICompletions,
+                baseUrl: endpointBaseURL,
+                models: [ModelEndpointModel(id: modelId, name: "Qwen4 35B A3B")],
+                compat: ["maxTokensField": .string("max_tokens")]
+            )
+        )
+        #expect(saved.id == "studio-omlx")
+        #expect(saved.destination == ModelDestination(kind: .network, name: "127.0.0.1"))
+
+        // Model appears in /models with no API key stored.
+        let models = try await fixture.apiClient.listModels()
+        let listed = try #require(models.first { $0.id == "studio-omlx/\(modelId)" })
+        #expect(listed.destination == ModelDestination(kind: .network, name: "127.0.0.1"))
+
+        // Run a real Pi session turn on the custom endpoint.
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "oMLX Turn",
+            model: "studio-omlx/\(modelId)",
+            prompt: "Write omlx.txt",
+            engine: .durable
+        )
+        let finished = await Self.waitUntil(timeout: .seconds(15)) {
+            let summary = try? await fixture.runtime.sessionSummary(id: created.session.id)
+            return summary?.lastMessage == "Saved omlx.txt." && summary?.status.isRunning == false
+        }
+        #expect(finished)
+
+        let workspaceFolder = try #require(await fixture.server.workspaceFolderURL(for: workspaceId))
+        let written = try String(contentsOf: workspaceFolder.appendingPathComponent("omlx.txt"), encoding: .utf8)
+        #expect(written == "from custom endpoint")
+
+        #expect(stub.requests.count == 3)
+        #expect(stub.requests[0].path == "/v1/models")
+        #expect(stub.requests[1].path == "/v1/chat/completions")
         await fixture.closeRuntime()
     }
 

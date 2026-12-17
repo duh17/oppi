@@ -1,4 +1,5 @@
 import Foundation
+import PiDeviceKit
 
 /// Registry mapping a `URLSessionConfiguration` token to its in-process `DeviceHostServer`.
 ///
@@ -415,17 +416,33 @@ final class DeviceHostTransport {
         let model = DeviceHostIdentity.currentDeviceModel()
         let name = DeviceHostIdentity.displayName(deviceModel: model)
         let storage = DeviceHostStorage.appDefault()
+        let endpointStore = FileDeviceModelEndpointStore(fileURL: storage.modelEndpointsURL)
+        let proxyProvider: @Sendable (String) -> PiRuntimeProxyRoute? = { host in
+            DeviceHostTailnetProxy.route(forHost: host)
+        }
         let runtime: any DeviceSessionRuntime
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "oppi.deviceHostScriptedRuntime") {
             runtime = ScriptedDeviceSessionRuntime()
         } else {
-            runtime = PiDeviceSessionRuntime()
+            runtime = PiDeviceSessionRuntime(configuration: .init(
+                customEndpointsProvider: { endpointStore.list() },
+                proxyRouteProvider: proxyProvider
+            ))
         }
         #else
-        runtime = PiDeviceSessionRuntime()
+        runtime = PiDeviceSessionRuntime(configuration: .init(
+            customEndpointsProvider: { endpointStore.list() },
+            proxyRouteProvider: proxyProvider
+        ))
         #endif
-        let server = DeviceHostServer(displayName: name, storage: storage, runtime: runtime)
+        let server = DeviceHostServer(
+            displayName: name,
+            storage: storage,
+            runtime: runtime,
+            endpointStore: endpointStore,
+            proxyRouteProvider: proxyProvider
+        )
         return DeviceHostTransport(server: server)
     }
 }

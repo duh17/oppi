@@ -77,6 +77,13 @@ struct DeviceHostStorage: Sendable, Equatable {
             .standardizedFileURL
     }
 
+    /// Persisted user-configured custom model endpoints (non-secret metadata only; keys stay in Keychain).
+    var modelEndpointsURL: URL {
+        hostMetadataRootURL
+            .appendingPathComponent("model-endpoints.json", isDirectory: false)
+            .standardizedFileURL
+    }
+
     /// Workspace folder URL inside `workspacesRootURL` (visible in Files under On My iPhone › Oppi).
     func workspaceURL(folderName: String) -> URL {
         let safe = Self.sanitizedFolderName(folderName)

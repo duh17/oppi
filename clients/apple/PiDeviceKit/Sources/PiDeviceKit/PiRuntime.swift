@@ -1,7 +1,27 @@
 import Foundation
 import JavaScriptCore
+import Network
 import os
 import SQLite3
+
+/// Optional per-host proxy configuration applied to a `PiRuntime` fetch `URLSession`
+/// (for example, Oppi's embedded Tailscale SOCKS5 proxy).
+public struct PiRuntimeProxyRoute: @unchecked Sendable {
+    public let cacheKey: String
+    public let proxyConfigurations: [ProxyConfiguration]
+    /// True when this route tunnels requests through Oppi's embedded Tailscale node.
+    public let routesOverTailscale: Bool
+
+    public init(
+        cacheKey: String,
+        proxyConfigurations: [ProxyConfiguration],
+        routesOverTailscale: Bool = false
+    ) {
+        self.cacheKey = cacheKey
+        self.proxyConfigurations = proxyConfigurations
+        self.routesOverTailscale = routesOverTailscale
+    }
+}
 
 /// One JavaScriptCore context running the pinned Pi bundle on one serial queue. The queue owns the context and
 /// everything the context reaches: timers, the URLSession delegate, the SQLite connection and open files.
@@ -15,15 +35,25 @@ public final class PiRuntime: @unchecked Sendable {
         /// The runtime cannot refresh or write credentials: the host refreshes OAuth itself and must return an
         /// access token valid for at least 5 more minutes, or pi-ai's own refresh attempt fails the turn.
         public var credentialProvider: @Sendable (String) async throws -> String?
+        /// Optional per-host proxy route provider (e.g. Oppi's embedded Tailscale SOCKS5 proxy).
+        /// Return `nil` or empty configurations to route directly through the system network stack.
+        public var proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)?
+        /// System network interface snapshot provider used at request time to verify Tailscale
+        /// connectivity for plain `http://` requests to Tailscale IP literals. Injectable for tests.
+        public var networkInterfacesProvider: @Sendable () -> [PiNetworkInterfaceAddress]
 
         public init(
             workspace: URL,
             store: URL,
-            credentialProvider: @escaping @Sendable (String) async throws -> String? = { _ in nil }
+            credentialProvider: @escaping @Sendable (String) async throws -> String? = { _ in nil },
+            proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
+            networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces
         ) {
             self.workspace = workspace
             self.store = store
             self.credentialProvider = credentialProvider
+            self.proxyRouteProvider = proxyRouteProvider
+            self.networkInterfacesProvider = networkInterfacesProvider
         }
     }
 
@@ -61,9 +91,13 @@ public final class PiRuntime: @unchecked Sendable {
     private var context: JSContext?
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 1
-    private var fetches: [Int: (task: URLSessionDataTask, callbacks: JSValue)] = [:]
+    private var fetches: [Int: (task: URLSessionDataTask, callbacks: JSValue, proxyCacheKey: String?)] = [:]
     private var rejectedRedirects: Set<Int> = []
     private var session: URLSession?
+    private var delegateQueue: OperationQueue?
+    private var proxiedSessions: [String: URLSession] = [:]
+    private var nextFetchId = 1
+    private var taskToFetchId: [ObjectIdentifier: Int] = [:]
     private var database: NativeSQLite?
     private var descriptors: Set<Int32> = []
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
@@ -71,6 +105,9 @@ public final class PiRuntime: @unchecked Sendable {
 
     deinit {
         session?.invalidateAndCancel()
+        for proxied in proxiedSessions.values {
+            proxied.invalidateAndCancel()
+        }
     }
 
     /// Time from the start of `init` until the bundle finished evaluating.
@@ -191,8 +228,15 @@ public final class PiRuntime: @unchecked Sendable {
                 self.timers.removeAll()
                 for fetch in self.fetches.values { fetch.task.cancel() }
                 self.fetches.removeAll()
+                self.taskToFetchId.removeAll()
+                self.rejectedRedirects.removeAll()
                 self.session?.invalidateAndCancel()
                 self.session = nil
+                for proxied in self.proxiedSessions.values {
+                    proxied.invalidateAndCancel()
+                }
+                self.proxiedSessions.removeAll()
+                self.delegateQueue = nil
                 for descriptor in self.descriptors { close(descriptor) }
                 self.descriptors.removeAll()
                 if let database = self.database {
@@ -246,11 +290,8 @@ public final class PiRuntime: @unchecked Sendable {
         let delegateQueue = OperationQueue()
         delegateQueue.underlyingQueue = queue
         delegateQueue.maxConcurrentOperationCount = 1
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.timeoutIntervalForRequest = 600
-        sessionConfiguration.httpCookieStorage = nil
-        sessionConfiguration.urlCache = nil
-        session = URLSession(configuration: sessionConfiguration, delegate: FetchDelegate(runtime: self), delegateQueue: delegateQueue)
+        self.delegateQueue = delegateQueue
+        session = makeURLSession(proxyConfigurations: [], delegateQueue: delegateQueue)
 
         let native = JSValue(newObjectIn: context)!
         installCore(native, context: context)
@@ -382,13 +423,69 @@ public final class PiRuntime: @unchecked Sendable {
 
     // MARK: Fetch
 
+    private func makeURLSession(
+        proxyConfigurations: [ProxyConfiguration],
+        delegateQueue: OperationQueue
+    ) -> URLSession {
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.timeoutIntervalForRequest = 600
+        sessionConfiguration.httpCookieStorage = nil
+        sessionConfiguration.urlCache = nil
+        if !proxyConfigurations.isEmpty {
+            sessionConfiguration.proxyConfigurations = proxyConfigurations
+        }
+        return URLSession(
+            configuration: sessionConfiguration,
+            delegate: FetchDelegate(runtime: self),
+            delegateQueue: delegateQueue
+        )
+    }
+
+    private func sessionForHost(_ host: String) -> (session: URLSession, proxyCacheKey: String?, routesOverTailscale: Bool)? {
+        guard let directSession = session else { return nil }
+        guard let route = configuration.proxyRouteProvider?(host),
+              !route.proxyConfigurations.isEmpty,
+              let delegateQueue else {
+            return (directSession, nil, false)
+        }
+        if let cached = proxiedSessions[route.cacheKey] {
+            return (cached, route.cacheKey, route.routesOverTailscale)
+        }
+        // Keep the proxied session cache small; invalidate stale entries when generation rotates.
+        if proxiedSessions.count >= 8 {
+            for (key, oldSession) in proxiedSessions where key != route.cacheKey {
+                oldSession.finishTasksAndInvalidate()
+                proxiedSessions.removeValue(forKey: key)
+            }
+        }
+        let proxied = makeURLSession(proxyConfigurations: route.proxyConfigurations, delegateQueue: delegateQueue)
+        proxiedSessions[route.cacheKey] = proxied
+        return (proxied, route.cacheKey, route.routesOverTailscale)
+    }
+
     private func installFetch(_ native: JSValue, context: JSContext) {
         define(native, "fetchStart", { [weak self] (method: String, url: String, headers: JSValue, body: JSValue, callbacks: JSValue) -> Int in
-            guard let self, let session else { return 0 }
+            guard let self else { return 0 }
             return throwing { () -> Any? in
-                guard let target = URL(string: url) else { throw ConfinedFileSystem.Failure(code: "invalid", message: "invalid URL \(url)") }
-                guard Self.allowedFetchURL(target) else {
-                    throw ConfinedFileSystem.Failure(code: "invalid", message: "fetch allows only https, or http to loopback, not \(target.absoluteString)")
+                guard let target = URL(string: url) else {
+                    throw ConfinedFileSystem.Failure(code: "invalid", message: "invalid URL \(url)")
+                }
+                let validation: PiEndpointURLValidation
+                switch PiEndpointURLPolicy.validate(target) {
+                case .success(let validated):
+                    validation = validated
+                case .failure(let failure):
+                    throw ConfinedFileSystem.Failure(code: "invalid", message: failure.message)
+                }
+                guard let resolved = self.sessionForHost(validation.normalizedHost) else {
+                    return 0
+                }
+                if let tailscaleRefusal = PiEndpointURLPolicy.verifyTailscaleTransport(
+                    for: validation,
+                    routedOverEmbeddedTailnet: resolved.routesOverTailscale,
+                    interfaces: self.configuration.networkInterfacesProvider
+                ) {
+                    throw ConfinedFileSystem.Failure(code: "invalid", message: tailscaleRefusal)
                 }
                 var request = URLRequest(url: target)
                 request.httpMethod = method
@@ -403,23 +500,26 @@ public final class PiRuntime: @unchecked Sendable {
                 } else if !body.isNull, !body.isUndefined {
                     try withBytes(of: body) { request.httpBody = Data($0) }
                 }
-                let task = session.dataTask(with: request)
-                fetches[task.taskIdentifier] = (task, callbacks)
+                let task = resolved.session.dataTask(with: request)
+                let fetchId = self.nextFetchId
+                self.nextFetchId += 1
+                self.fetches[fetchId] = (task, callbacks, resolved.proxyCacheKey)
+                self.taskToFetchId[ObjectIdentifier(task)] = fetchId
                 task.resume()
-                return task.taskIdentifier
+                return fetchId
             } as? Int ?? 0
         } as @convention(block) (String, String, JSValue, JSValue, JSValue) -> Int)
 
         define(native, "fetchCancel", { [weak self] (id: Int) in
-            self?.fetches.removeValue(forKey: id)?.task.cancel()
+            guard let self, let entry = self.fetches.removeValue(forKey: id) else { return }
+            self.taskToFetchId.removeValue(forKey: ObjectIdentifier(entry.task))
+            self.rejectedRedirects.remove(id)
+            entry.task.cancel()
         } as @convention(block) (Int) -> Void)
     }
 
     private static func allowedFetchURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return false }
-        if scheme == "https" { return true }
-        guard scheme == "http" else { return false }
-        return host == "127.0.0.1" || host == "::1" || host == "localhost"
+        PiEndpointURLPolicy.isAllowedFetchURL(url)
     }
 
     private static func sameOrigin(_ first: URL, _ second: URL) -> Bool {
@@ -434,8 +534,32 @@ public final class PiRuntime: @unchecked Sendable {
     }
 
     fileprivate func fetchRedirect(_ task: URLSessionTask, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let target = newRequest.url, Self.allowedFetchURL(target) else {
-            rejectedRedirects.insert(task.taskIdentifier)
+        let fetchId = taskToFetchId[ObjectIdentifier(task)]
+        guard let target = newRequest.url,
+              case .success(let validated) = PiEndpointURLPolicy.validate(target) else {
+            if let fetchId { rejectedRedirects.insert(fetchId) }
+            completionHandler(nil)
+            return
+        }
+        // Refuse redirects whenever the proxy route changes (including direct <-> proxied),
+        // so neither a proxied session nor a direct session can bounce traffic across route boundaries.
+        let nextRoute = configuration.proxyRouteProvider?(validated.normalizedHost)
+        let nextProxyKey = (nextRoute?.proxyConfigurations.isEmpty == false) ? nextRoute?.cacheKey : nil
+        if let fetchId, let entry = fetches[fetchId] {
+            let activeProxyKey = entry.proxyCacheKey
+            if nextProxyKey != activeProxyKey {
+                rejectedRedirects.insert(fetchId)
+                completionHandler(nil)
+                return
+            }
+        }
+        let nextRoutedOverTailscale = (nextRoute?.routesOverTailscale == true) && (nextRoute?.proxyConfigurations.isEmpty == false)
+        if PiEndpointURLPolicy.verifyTailscaleTransport(
+            for: validated,
+            routedOverEmbeddedTailnet: nextRoutedOverTailscale,
+            interfaces: configuration.networkInterfacesProvider
+        ) != nil {
+            if let fetchId { rejectedRedirects.insert(fetchId) }
             completionHandler(nil)
             return
         }
@@ -452,9 +576,11 @@ public final class PiRuntime: @unchecked Sendable {
     }
 
     fileprivate func fetchResponse(_ task: URLSessionTask, response: URLResponse) {
-        guard let fetch = fetches[task.taskIdentifier] else { return }
-        if rejectedRedirects.remove(task.taskIdentifier) != nil {
-            fetches.removeValue(forKey: task.taskIdentifier)
+        guard let fetchId = taskToFetchId[ObjectIdentifier(task)],
+              let fetch = fetches[fetchId] else { return }
+        if rejectedRedirects.remove(fetchId) != nil {
+            fetches.removeValue(forKey: fetchId)
+            taskToFetchId.removeValue(forKey: ObjectIdentifier(task))
             task.cancel()
             fetch.callbacks.invokeMethod("end", withArguments: ["redirect to an unsupported URL"])
             reportUncaught()
@@ -477,15 +603,18 @@ public final class PiRuntime: @unchecked Sendable {
     }
 
     fileprivate func fetchData(_ task: URLSessionTask, data: Data) {
-        guard let context, let fetch = fetches[task.taskIdentifier] else { return }
+        guard let context,
+              let fetchId = taskToFetchId[ObjectIdentifier(task)],
+              let fetch = fetches[fetchId] else { return }
         let chunk = data.withUnsafeBytes { Self.makeBytes($0, in: context) }
         fetch.callbacks.invokeMethod("chunk", withArguments: [chunk as Any])
         reportUncaught()
     }
 
     fileprivate func fetchComplete(_ task: URLSessionTask, error: Error?) {
-        rejectedRedirects.remove(task.taskIdentifier)
-        guard let fetch = fetches.removeValue(forKey: task.taskIdentifier) else { return }
+        guard let fetchId = taskToFetchId.removeValue(forKey: ObjectIdentifier(task)) else { return }
+        rejectedRedirects.remove(fetchId)
+        guard let fetch = fetches.removeValue(forKey: fetchId) else { return }
         fetch.callbacks.invokeMethod("end", withArguments: [error.map { $0.localizedDescription as Any } ?? NSNull()])
         reportUncaught()
     }

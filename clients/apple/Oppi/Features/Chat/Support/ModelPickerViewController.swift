@@ -45,6 +45,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private var query = ""
     private var collapsedProviders: Set<String> = []
     private var providerQuotas: ProviderQuotasInfo?
+    private var providerDisplayNames: [String: String] = [:]
     private var quotaReferenceDate = Date()
     private var modelLoadError: String?
     private var isSavingDefault = false {
@@ -122,7 +123,8 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             guard let self, let api = apiClient else { return }
             async let refresh: Void = loadModels(api: api)
             async let usage: Void = loadProviderQuotas(api: api)
-            _ = await (refresh, usage)
+            async let names: Void = loadProviderDisplayNames(api: api)
+            _ = await (refresh, usage, names)
         }
     }
 
@@ -347,6 +349,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             }
             header.configure(
                 provider: provider,
+                displayName: providerDisplayNames[provider],
                 destination: group.destination,
                 hostLabel: hostLabel,
                 badges: badges,
@@ -438,6 +441,21 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         guard let quotas = try? await api.fetchProviderQuotas() else { return }
         providerQuotas = quotas
         quotaReferenceDate = Date()
+        refreshHeaders()
+    }
+
+    private func loadProviderDisplayNames(api: APIClient) async {
+        // Missing auth status must not block model selection; fall back to providerDisplayLabel.
+        guard let statuses = try? await api.listProviderAuthStatus() else { return }
+        var next: [String: String] = [:]
+        for status in statuses {
+            let trimmed = status.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                next[status.id] = trimmed
+            }
+        }
+        guard next != providerDisplayNames else { return }
+        providerDisplayNames = next
         refreshHeaders()
     }
 }

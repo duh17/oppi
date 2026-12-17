@@ -22,8 +22,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     let target: ModelProvidersNavTarget
 
     enum Section: Hashable, Sendable {
-        case signInAttempt, state, connected, available, signInOff, vault, vaultWaitingRoutes, vaultApprovedRoutes,
-             vaultChanges, error
+        case signInAttempt, state, connected, available, customEndpoints, signInOff, vault,
+             vaultWaitingRoutes, vaultApprovedRoutes, vaultChanges, error
     }
 
     enum Item: Hashable, Sendable {
@@ -31,6 +31,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case onboarding
         case provider(String)
         case allConnected
+        case customEndpoint(String)
+        case addEndpoint
         /// Provider Sign-In is off on this server: the one line that says so.
         case signInOff
         case vaultMode
@@ -60,11 +62,15 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     private let root: AppRootEnvironment
+    private let aiConsent: AISharingConsent
     private var switcher: SessionListServerSwitcher?
     private var foregroundObserver: NSObjectProtocol?
 
     // Host-local state, reset when the visible server changes.
     private var statuses: [ProviderAuthProviderStatus] = [] {
+        didSet { setNeedsUpdateProperties() }
+    }
+    private var customEndpoints: [ModelEndpoint] = [] {
         didSet { setNeedsUpdateProperties() }
     }
     private var setupState: ProviderSetupState = .unknown {
@@ -100,12 +106,21 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         didSet { setNeedsUpdateProperties() }
     }
     private weak var apiKeySheet: ProviderAPIKeyViewController?
+    private weak var endpointEditorSheet: ModelEndpointEditorViewController?
+    /// Tracks capability transitions so a server whose `/server/info` lands after the first load
+    /// immediately fetches `/model-endpoints`.
+    private var lastOffersCustomEndpoints = false
     /// The attempt's last settled state, so settling reloads the providers once.
     private var attemptWasSettled = false
 
-    init(target: ModelProvidersNavTarget, root: AppRootEnvironment) {
+    init(
+        target: ModelProvidersNavTarget,
+        root: AppRootEnvironment,
+        aiConsent: AISharingConsent = .device
+    ) {
         self.target = target
         self.root = root
+        self.aiConsent = aiConsent
         super.init(
             title: HostSwitcherDestination.modelProviders.title,
             listIdentifier: "server.modelProviders.list",
@@ -175,6 +190,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             reloadIfVisible(serverId: attempt.serverId)
         }
         attemptWasSettled = settled
+        let currentCustomEndpointsCap = offersCustomEndpoints
+        if currentCustomEndpointsCap != lastOffersCustomEndpoints {
+            lastOffersCustomEndpoints = currentCustomEndpointsCap
+            if currentCustomEndpointsCap, setupState != .unknown {
+                setNeedsLoad()
+            }
+        }
         super.updateProperties()
     }
 
@@ -194,13 +216,16 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// to its own server's client and keeps polling.
     override func subjectDidChange() {
         statuses = []
+        customEndpoints = []
         setupState = .unknown
         quotas = nil
         vaultStatus = nil
         quotaReadFailed = false
         quotaTask?.cancel()
         errorMessage = nil
+        lastOffersCustomEndpoints = offersCustomEndpoints
         if let apiKeySheet { Router.finish(apiKeySheet) }
+        if let endpointEditorSheet { Router.finish(endpointEditorSheet) }
     }
 
     // MARK: - Bar
@@ -259,11 +284,22 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 return .failed
             }
         }
+        let fetchCustomEndpoints = offersCustomEndpoints
+        let endpointsTask: Task<[ModelEndpoint], Error>? = fetchCustomEndpoints
+            ? Task { try await client.listModelEndpoints() }
+            : nil
         let loaded: [ProviderAuthProviderStatus]
+        let loadedEndpoints: [ModelEndpoint]
         do {
             loaded = try await client.listProviderAuthStatus()
+            loadedEndpoints = if let endpointsTask {
+                (try? await endpointsTask.value) ?? []
+            } else {
+                []
+            }
         } catch {
             usage.cancel()
+            endpointsTask?.cancel()
             if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                 vault.cancel()
                 throw error
@@ -276,14 +312,17 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         guard !Task.isCancelled else {
             usage.cancel()
             vault.cancel()
+            endpointsTask?.cancel()
             return
         }
         let vaultRead = await vault.value
         guard !Task.isCancelled else {
             usage.cancel()
+            endpointsTask?.cancel()
             return
         }
         statuses = loaded
+        customEndpoints = loadedEndpoints
         setupState = ProviderSetupState(providerStatuses: loaded)
         if case .loaded(let fetchedVault) = vaultRead {
             vaultStatus = fetchedVault
@@ -321,12 +360,33 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     // MARK: - List
 
+    private var customEndpointIds: Set<String> {
+        guard offersCustomEndpoints else { return [] }
+        return Set(customEndpoints.map(\.id))
+    }
+
     private var connectedProviders: [ProviderAuthProviderStatus] {
-        statuses.filter(\.authenticated).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let excluded = customEndpointIds
+        return statuses
+            .filter { $0.authenticated && !excluded.contains($0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private var availableProviders: [ProviderAuthProviderStatus] {
-        statuses.filter { !$0.authenticated }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let excluded = customEndpointIds
+        return statuses
+            .filter { !$0.authenticated && !excluded.contains($0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Whether the visible host advertises `capabilities.customEndpoints`.
+    private var offersCustomEndpoints: Bool {
+        loadConnection()?.offersCustomEndpoints ?? false
+    }
+
+    private var supportedEndpointAPIs: [CustomEndpointApi] {
+        let advertised = loadConnection()?.customEndpointsCapability?.apis.compactMap(CustomEndpointApi.init(rawValue:)) ?? []
+        return advertised.isEmpty ? CustomEndpointApi.allCases : advertised
     }
 
     /// Every connected provider says something about its usage, even when
@@ -368,12 +428,24 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             for group in groups {
                 switch group.section {
                 case .connected:
+                    // If the user already configured custom endpoints, omit the empty onboarding card.
+                    if group.items == [.onboarding], offersCustomEndpoints, !customEndpoints.isEmpty {
+                        continue
+                    }
                     sections.append(ListSection(.connected, header: "Connected", footer: connectedFooterText, items: group.items))
                 case .available:
                     sections.append(ListSection(.available, header: "Available", items: group.items))
                 default:
                     sections.append(ListSection(group.section, items: group.items))
                 }
+            }
+            if signInOn, offersCustomEndpoints {
+                let endpointItems = customEndpoints.map { Item.customEndpoint($0.id) } + [.addEndpoint]
+                sections.append(ListSection(
+                    .customEndpoints,
+                    header: String(localized: "Custom Endpoints"),
+                    items: endpointItems
+                ))
             }
         }
         if let vaultModel = vaultSectionModel,
@@ -431,7 +503,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// sign-in attempt, state, sign-in-off, and error rows do not.
     override func showsHeader(for section: Section) -> Bool {
         switch section {
-        case .connected, .available, .vault, .vaultWaitingRoutes, .vaultApprovedRoutes, .vaultChanges:
+        case .connected, .available, .customEndpoints, .vault, .vaultWaitingRoutes, .vaultApprovedRoutes, .vaultChanges:
             true
         case .signInAttempt, .state, .signInOff, .error:
             false
@@ -473,6 +545,15 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
             ])
+        case .customEndpoint(let id):
+            guard let endpoint = customEndpoints.first(where: { $0.id == id }) else { return AnyHashable(0) }
+            return AnyHashable([
+                AnyHashable(endpoint),
+                AnyHashable(actionInFlightId == id),
+                AnyHashable(actionInFlightId != nil),
+            ])
+        case .addEndpoint:
+            return AnyHashable(actionInFlightId != nil)
         case .vaultMode:
             return AnyHashable([
                 AnyHashable(vaultSectionModel?.mode),
@@ -504,7 +585,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             vaultSectionModel?.waitingRouteRow(for: id)?.approvalCommand
         case .vaultApprovedRoute(let id):
             vaultSectionModel?.approvedRouteRow(for: id)?.endpoint
-        case .signInAttempt, .onboarding, .provider, .allConnected, .signInOff,
+        case .signInAttempt, .onboarding, .provider, .allConnected, .customEndpoint, .addEndpoint, .signInOff,
              .vaultMode, .vaultUnavailable, .vaultRekey, .vaultProvider, .vaultChange, .error:
             nil
         }
@@ -568,6 +649,24 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 now: Date(),
                 hostLabel: hostLabel
             )
+        case .customEndpoint(let id):
+            configureCustomEndpointRow(cell, id: id, palette: palette)
+        case .addEndpoint:
+            let enabled = actionInFlightId == nil
+            ListScreen.buttonRow(
+                cell,
+                identifier: "server.modelProviders.addEndpoint",
+                label: String(localized: "Add Endpoint"),
+                enabled: enabled
+            ) { [weak self] in
+                self?.presentEndpointEditor(existing: nil)
+            }
+            var content = UIListContentConfiguration.cell()
+            content.text = String(localized: "Add Endpoint")
+            content.textProperties.color = enabled ? palette.ui.blue : palette.ui.comment
+            content.image = UIImage(systemName: "plus.circle.fill")
+            content.imageProperties.tintColor = enabled ? palette.ui.blue : palette.ui.comment
+            cell.contentConfiguration = content
         case .allConnected:
             ListScreen.staticRow(cell)
             var content = UIListContentConfiguration.cell()
@@ -745,6 +844,279 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         }
         apiKeySheet = editor
         Router.present(editor, presentation: .sheet.inNavigation(), from: self)
+    }
+
+    // MARK: - Custom endpoints
+
+    private func configureCustomEndpointRow(_ cell: SidebarListCell, id: String, palette: ThemePalette) {
+        guard let endpoint = customEndpoints.first(where: { $0.id == id }) else {
+            ListScreen.staticRow(cell)
+            return
+        }
+        let activeServerId = server?.id ?? target.serverId
+        let hostLabel = DeviceHostIdentity.isDeviceHost(activeServerId)
+            ? DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
+            : String(localized: "This server")
+        let destinationText = endpoint.destination?.displayLabel(
+            providerTitle: endpoint.name,
+            hostLabel: hostLabel
+        )
+        let modelCount = endpoint.models.count
+        let modelWord = modelCount == 1 ? "model" : "models"
+        let keyPart = endpoint.hasApiKey == true ? " · API key" : ""
+        let summaryText = "\(endpoint.api.displayName) · \(modelCount) \(modelWord)\(keyPart)"
+        let busy = actionInFlightId == endpoint.id
+
+        ListScreen.buttonRow(
+            cell,
+            identifier: "server.modelProviders.customEndpoint.\(endpoint.id)",
+            label: endpoint.name,
+            value: [summaryText, destinationText].compactMap(\.self).joined(separator: ", "),
+            enabled: actionInFlightId == nil
+        ) { [weak self] in
+            self?.presentEndpointEditor(existing: endpoint)
+        }
+
+        let manageMenu = customEndpointMenu(for: endpoint)
+        let manageButton: UIButton?
+        if busy {
+            manageButton = nil
+            cell.trailingControls = []
+            cell.accessibilityElements = nil
+        } else {
+            let button = UIButton(type: .system)
+            var config = UIButton.Configuration.plain()
+            config.image = .scaledSymbol("ellipsis.circle", style: .title3)
+            config.baseForegroundColor = palette.ui.comment
+            config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 0)
+            button.configuration = config
+            button.menu = manageMenu
+            button.showsMenuAsPrimaryAction = true
+            button.accessibilityLabel = "Manage \(endpoint.name)"
+            button.accessibilityIdentifier = "server.modelProviders.\(endpoint.id).manage"
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            manageButton = button
+            cell.trailingControls = [button]
+            cell.accessibilityElements = [cell.element, button]
+        }
+
+        cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
+            let icon = UIImageView(image: UIImage(systemName: "server.rack"))
+            icon.tintColor = palette.ui.blue
+            icon.contentMode = .scaleAspectFit
+            NSLayoutConstraint.activate([
+                icon.widthAnchor.constraint(equalToConstant: 18),
+                icon.heightAnchor.constraint(equalToConstant: 18),
+            ])
+
+            let titleLabel = ControlRowViews.label(endpoint.name, style: .body, color: palette.ui.fg)
+            let summaryLabel = ControlRowViews.label(summaryText, style: .caption1, color: palette.ui.green)
+            var textViews: [UIView] = [titleLabel, summaryLabel]
+            if let destinationText, !destinationText.isEmpty {
+                let destLabel = ControlRowViews.label(destinationText, style: .caption1, color: palette.ui.comment)
+                destLabel.accessibilityIdentifier = "server.modelProviders.\(endpoint.id).destination"
+                textViews.append(destLabel)
+            }
+            let textStack = ControlRowViews.stack(textViews, spacing: 2)
+
+            let trailing: UIView
+            if let manageButton {
+                trailing = manageButton
+            } else {
+                let spinner = UIActivityIndicatorView(style: .medium)
+                spinner.startAnimating()
+                trailing = spinner
+            }
+            return ControlRowViews.stack(
+                [icon, textStack, ControlRowViews.spacer(), trailing],
+                axis: .horizontal,
+                spacing: 12,
+                alignment: .center
+            )
+        }
+    }
+
+    private func customEndpointMenu(for endpoint: ModelEndpoint) -> UIMenu {
+        var actions: [UIMenuElement] = [
+            UIAction(title: String(localized: "Edit Endpoint"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
+                self?.presentEndpointEditor(existing: endpoint)
+            },
+            UIAction(
+                title: endpoint.hasApiKey == true ? String(localized: "Replace API Key") : String(localized: "Set API Key"),
+                image: UIImage(systemName: "key")
+            ) { [weak self] _ in
+                let status = ProviderAuthProviderStatus(
+                    id: endpoint.id,
+                    name: endpoint.name,
+                    supportsApiKey: true,
+                    oauth: nil,
+                    authenticated: true,
+                    credentialType: endpoint.hasApiKey == true ? .apiKey : nil,
+                    expiresAt: nil,
+                    maskedKey: nil,
+                    destination: endpoint.destination
+                )
+                self?.presentAPIKeyEditor(for: status)
+            },
+        ]
+        if endpoint.hasApiKey == true {
+            actions.append(UIAction(
+                title: String(localized: "Remove API Key"),
+                image: UIImage(systemName: "key.slash"),
+                attributes: .destructive
+            ) { [weak self] _ in
+                self?.removeEndpointAPIKey(endpoint)
+            })
+        }
+        actions.append(UIAction(
+            title: String(localized: "Delete Endpoint"),
+            image: UIImage(systemName: "trash"),
+            attributes: .destructive
+        ) { [weak self] _ in
+            self?.confirmDeleteEndpoint(endpoint)
+        })
+        return UIMenu(children: actions)
+    }
+
+    private func presentEndpointEditor(existing: ModelEndpoint?) {
+        let existingIds = Set(customEndpoints.map(\.id))
+        let editor = ModelEndpointEditorViewController(
+            existingEndpoint: existing,
+            supportedAPIs: supportedEndpointAPIs,
+            existingIds: existingIds,
+            root: root,
+            onProbe: { [weak self] request in
+                guard let api = self?.apiClient() else {
+                    throw DeviceModelEndpointsError.badRequest("Invalid server address")
+                }
+                return try await api.probeModelEndpoint(request)
+            },
+            onSave: { [weak self] payload in
+                self?.saveCustomEndpoint(payload)
+            },
+            onDelete: existing == nil ? nil : { [weak self] endpoint in
+                self?.confirmDeleteEndpoint(endpoint, dismissEditor: true)
+            }
+        )
+        endpointEditorSheet = editor
+        Router.present(editor, presentation: .sheet.inNavigation(), from: self)
+    }
+
+    func saveCustomEndpoint(_ payload: ModelEndpointEditorViewController.SavePayload) {
+        guard let api = apiClient() else {
+            endpointEditorSheet?.saveErrorMessage = "Invalid server address"
+            return
+        }
+        let editor = endpointEditorSheet
+        let serverId = server?.id
+        let previousBaseUrl = customEndpoints.first(where: { $0.id == payload.id })?.baseUrl
+        actionInFlightId = payload.id
+        editor?.isSaving = true
+        editor?.saveErrorMessage = nil
+        Task { [weak self, weak editor] in
+            defer {
+                self?.actionInFlightId = nil
+                editor?.isSaving = false
+            }
+            if payload.apiKey != nil {
+                guard await AppLockService.shared.authorizeProtectedAction(
+                    reason: String(localized: "Save the \(payload.request.name) API key")
+                ) else { return }
+            }
+            do {
+                let saved = try await api.putModelEndpoint(id: payload.id, request: payload.request)
+                if let serverId,
+                   let previousBaseUrl,
+                   DeviceModelEndpointsHandler.didChangeHost(from: previousBaseUrl, to: saved.baseUrl) {
+                    self?.aiConsent.withdrawModelProvider(payload.id, serverId: serverId)
+                }
+                if let key = payload.apiKey, !key.isEmpty {
+                    try await api.setProviderAPIKey(providerId: payload.id, key: key)
+                }
+                if let editor { Router.finish(editor) }
+                self?.refreshCachedModels(using: api)
+                self?.setNeedsLoad()
+            } catch {
+                editor?.saveErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func confirmDeleteEndpoint(_ endpoint: ModelEndpoint, dismissEditor: Bool = false) {
+        let presenter: UIViewController = (dismissEditor ? endpointEditorSheet : nil) ?? self
+        Confirmation(
+            title: String(localized: "Delete \(endpoint.name)?"),
+            message: String(localized: "This removes the endpoint configuration and any API key saved for it on this host."),
+            actionTitle: String(localized: "Delete")
+        ).present(from: presenter, anchor: nil) { [weak self] in
+            self?.deleteCustomEndpoint(endpoint, dismissEditor: dismissEditor)
+        }
+    }
+
+    func deleteCustomEndpoint(_ endpoint: ModelEndpoint, dismissEditor: Bool) {
+        guard let api = apiClient() else {
+            errorMessage = "Invalid server address"
+            return
+        }
+        let serverId = server?.id
+        actionInFlightId = endpoint.id
+        endpointEditorSheet?.isSaving = true
+        Task { [weak self] in
+            defer {
+                self?.actionInFlightId = nil
+                self?.endpointEditorSheet?.isSaving = false
+            }
+            do {
+                try await api.deleteModelEndpoint(id: endpoint.id)
+                if let serverId {
+                    self?.aiConsent.withdrawModelProvider(endpoint.id, serverId: serverId)
+                }
+                if dismissEditor, let editor = self?.endpointEditorSheet {
+                    Router.finish(editor)
+                }
+                self?.errorMessage = nil
+                self?.refreshCachedModels(using: api)
+                self?.setNeedsLoad()
+            } catch {
+                let message = "Failed to delete endpoint: \(error.localizedDescription)"
+                if dismissEditor {
+                    self?.endpointEditorSheet?.saveErrorMessage = message
+                } else {
+                    self?.errorMessage = message
+                }
+            }
+        }
+    }
+
+    private func removeEndpointAPIKey(_ endpoint: ModelEndpoint) {
+        guard let api = apiClient() else {
+            errorMessage = "Invalid server address"
+            return
+        }
+        actionInFlightId = endpoint.id
+        Task { [weak self] in
+            defer { self?.actionInFlightId = nil }
+            guard await AppLockService.shared.authorizeProtectedAction(
+                reason: String(localized: "Remove the \(endpoint.name) API key")
+            ) else { return }
+            do {
+                try await api.removeProviderCredential(providerId: endpoint.id)
+                self?.errorMessage = nil
+                self?.setNeedsLoad()
+            } catch {
+                self?.errorMessage = "Failed to remove API key: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func refreshCachedModels(using api: APIClient) {
+        guard let connection = loadConnection() else { return }
+        Task {
+            if let models = try? await api.listModels() {
+                connection.chatState.cachedModels = models
+            }
+        }
     }
 
     // MARK: - Credential changes

@@ -305,6 +305,28 @@ struct AISharingConsentTests {
         #expect(!customCopy.contains("passes it to"))
         #expect(!customCopy.contains("A cloud service:"))
         #expect(!customCopy.contains("Your server"))
+
+        // Keyless cloud custom endpoint (authKind == nil) must not claim "your <host> key".
+        let keylessCloudCatalog = [
+            ModelInfo(
+                id: "open-proxy/qwen",
+                name: "Qwen",
+                provider: "open-proxy",
+                contextWindow: 128_000,
+                authKind: nil,
+                destination: ModelDestination(kind: .cloud, name: "api.example.com")
+            ),
+        ]
+        let keylessCloud = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: "open-proxy/qwen", catalog: keylessCloudCatalog)
+        )
+        #expect(keylessCloud.hasCredential == false)
+        let keylessCopy = AISharingConsentSheetViewController.Copy.message(
+            for: keylessCloud,
+            host: .device(name: "This iPhone")
+        )
+        #expect(keylessCopy.hasPrefix("This iPhone sends what you give this session to api.example.com, a third-party AI service, using the endpoint settings stored on this iPhone."))
+        #expect(!keylessCopy.contains("key stored on"))
     }
 
     @Test func pairedServerCopyComposesNaturalSentencesAndNeverSkipsConsentForDestinationKind() throws {
@@ -396,8 +418,48 @@ struct AISharingConsentTests {
             for: network,
             host: .device(name: "This iPhone")
         )
-        #expect(networkDeviceCopy.hasPrefix("This iPhone sends what you give this session to mac-studio.local, a third-party AI service, using your mac-studio.local key stored on this iPhone."))
+        #expect(networkDeviceCopy.hasPrefix("This iPhone sends what you give this session to mac-studio.local on your network using the endpoint settings stored on this iPhone."))
+        #expect(!networkDeviceCopy.contains("not a third party"))
         #expect(!networkDeviceCopy.contains("not a cloud third party"))
+
+        // Tailscale MagicDNS and Tailscale IP network endpoints on This iPhone mention Tailscale
+        // explicitly, never claim "not a third party", and still require per-endpoint consent.
+        let tailscaleModel = ModelInfo(
+            id: "mac-studio-omlx/qwen4-35b-a3b",
+            name: "Qwen4 35B A3B",
+            provider: "mac-studio-omlx",
+            contextWindow: 131_072,
+            destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+        )
+        let tailscaleRecipient = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: "mac-studio-omlx/qwen4-35b-a3b", catalog: [tailscaleModel])
+        )
+        #expect(consent.decide([tailscaleRecipient], serverId: DeviceHostIdentity.serverId, canAsk: true) == .ask(tailscaleRecipient))
+        let tsCopy = AISharingConsentSheetViewController.Copy.message(
+            for: tailscaleRecipient,
+            host: .device(name: "This iPhone")
+        )
+        #expect(tsCopy.hasPrefix("This iPhone sends what you give this session to mac-studio.example.ts.net on your network (over Tailscale) using the endpoint settings stored on this iPhone."))
+        #expect(!tsCopy.contains("not a third party"))
+        #expect(!tsCopy.contains("third-party AI service"))
+        #expect(tsCopy.contains("Oppi asks once for each service on this iPhone."))
+
+        let tailscaleIPModel = ModelInfo(
+            id: "studio-ip/qwen4-35b-a3b",
+            name: "Qwen4",
+            provider: "studio-ip",
+            contextWindow: 131_072,
+            destination: ModelDestination(kind: .network, name: "100.64.1.2")
+        )
+        let tsIPRecipient = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: "studio-ip/qwen4-35b-a3b", catalog: [tailscaleIPModel])
+        )
+        let tsIPCopy = AISharingConsentSheetViewController.Copy.message(
+            for: tsIPRecipient,
+            host: .device(name: "This iPhone")
+        )
+        #expect(tsIPCopy.hasPrefix("This iPhone sends what you give this session to 100.64.1.2 on your network (over Tailscale) using"))
+        #expect(!tsIPCopy.contains("not a third party"))
     }
 
     @Test @MainActor func hostResolverMapsDeviceAndRemoteServerIds() {
@@ -793,6 +855,47 @@ struct AISharingConsentGateTests {
         sheet.answer(.notNow)
         #expect(await window.consentSheetCloses())
         #expect(await task.value == false)
+    }
+
+    @Test func deviceHostNetworkEndpointConsentSheetShowsTailscaleWordingAndAsksOnce() async throws {
+        let serverId = DeviceHostIdentity.serverId
+        let defaults = try #require(UserDefaults(suiteName: "AISharingConsentGateTests.network.\(UUID().uuidString)"))
+        let consent = AISharingConsent(defaults: defaults)
+        let catalog = [
+            ModelInfo(
+                id: "mac-studio-omlx/qwen4-35b-a3b",
+                name: "Qwen4 35B A3B",
+                provider: "mac-studio-omlx",
+                contextWindow: 131_072,
+                destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+            ),
+        ]
+        let recipient = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: "mac-studio-omlx/qwen4-35b-a3b", catalog: catalog)
+        )
+        let window = ConsentWindow(UIViewController())
+        window.window.traitOverrides.preferredContentSizeCategory = .large
+        defer { window.close() }
+
+        let task = Task {
+            await AISharingConsentPrompt.request(
+                [recipient],
+                serverId: serverId,
+                from: window.presenter,
+                consent: consent
+            )
+        }
+
+        let sheet = try #require(await window.consentSheet())
+        let body = try #require(sheet.message)
+        #expect(body.contains("to mac-studio.example.ts.net on your network (over Tailscale) using"))
+        #expect(!body.contains("not a third party"))
+
+        sheet.answer(.allow)
+        #expect(await window.consentSheetCloses())
+        #expect(await task.value == true)
+        // Second request for the same endpoint does not ask again.
+        #expect(consent.decide([recipient], serverId: serverId, canAsk: true) == .send)
     }
 }
 

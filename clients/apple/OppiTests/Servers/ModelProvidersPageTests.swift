@@ -824,6 +824,245 @@ struct ModelProvidersPageTests {
         return result
     }
 
+    @Test("Add Endpoint shows only when host advertises capabilities.customEndpoints")
+    func customEndpointsSectionFollowsHostCapability() async throws {
+        let customEndpoint = ModelEndpoint(
+            id: "mac-studio-omlx",
+            name: "Mac Studio oMLX",
+            api: .openAICompletions,
+            baseUrl: "https://mac-studio.example.ts.net:8444/v1",
+            models: [ModelEndpointModel(id: "qwen4-35b-a3b")],
+            hasApiKey: false,
+            destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+        )
+        let answers = ProviderHostAnswers(
+            providers: [
+                provider("anthropic", name: "Anthropic", authenticated: false),
+                provider(
+                    "mac-studio-omlx",
+                    name: "Mac Studio oMLX",
+                    authenticated: true,
+                    destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+                ),
+            ],
+            endpoints: [customEndpoint]
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        // Without capabilities.customEndpoints, Add Endpoint is absent and /model-endpoints is not called.
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("anthropic"))
+        })
+        #expect(!page.shownItems.contains(.addEndpoint))
+        #expect(answers.endpointListRequests == 0)
+
+        // Advertising capabilities.customEndpoints reveals the section, lists the endpoint once
+        // (not duplicated in Connected), and shows its destination subtitle.
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.customEndpoints = ServerInfo.CustomEndpointsCapability(
+            version: 1,
+            apis: ["openai-completions", "anthropic-messages"]
+        )
+        page.setNeedsUpdateProperties()
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.addEndpoint) && page.shownItems.contains(.customEndpoint("mac-studio-omlx"))
+        })
+        #expect(!page.shownItems.contains(.provider("mac-studio-omlx")), "custom endpoint must not be duplicated in Connected")
+        #expect(answers.endpointListRequests >= 1)
+
+        page.view.layoutIfNeeded()
+        let destLabel = Self.view(withIdentifier: "server.modelProviders.mac-studio-omlx.destination", in: page.view) as? UILabel
+        #expect(destLabel?.text == "Your network: mac-studio.example.ts.net")
+    }
+
+    @Test("Custom endpoint editor validates URL host policy, probes models, and saves")
+    func customEndpointEditorValidatesProbesAndSaves() async throws {
+        let root = try await makeRoot()
+        var savedPayloads: [ModelEndpointEditorViewController.SavePayload] = []
+        var probedRequests: [ProbeModelEndpointRequest] = []
+
+        // 1. Disallowed plain HTTP LAN address shows refusal and disables Save.
+        let refusedEditor = ModelEndpointEditorViewController(
+            initialDraft: .init(
+                name: "LAN Box",
+                api: .openAICompletions,
+                baseUrl: "http://192.168.1.20:8444/v1",
+                modelIds: ["qwen4-35b-a3b"]
+            ),
+            root: root,
+            onProbe: { _ in
+                Issue.record("Probe should be disabled for disallowed plain HTTP URL")
+                return ProbeModelEndpointResponse(modelIds: [], destination: ModelDestination(kind: .cloud, name: "192.168.1.20"))
+            },
+            onSave: { savedPayloads.append($0) }
+        )
+        let refusedWindow = try show(refusedEditor)
+        defer { hide(refusedWindow) }
+        refusedEditor.view.layoutIfNeeded()
+        #expect(refusedEditor.shownItems.contains(.urlError))
+        #expect(refusedEditor.navigationItem.rightBarButtonItem?.isEnabled == false)
+
+        // 2. Valid Tailscale HTTPS endpoint shows destination preview, probes models, and saves cleanly.
+        let validEditor = ModelEndpointEditorViewController(
+            initialDraft: .init(
+                name: "Mac Studio oMLX",
+                api: .openAICompletions,
+                baseUrl: "https://mac-studio.example.ts.net:8444/v1",
+                compatJSON: #"{"thinkingFormat":"chat-template","maxTokensField":"max_tokens"}"#
+            ),
+            root: root,
+            onProbe: { request in
+                probedRequests.append(request)
+                return ProbeModelEndpointResponse(
+                    modelIds: ["qwen4-35b-a3b"],
+                    destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
+                )
+            },
+            onSave: { savedPayloads.append($0) }
+        )
+        let validWindow = try show(validEditor)
+        defer { hide(validWindow) }
+        validEditor.view.layoutIfNeeded()
+        #expect(validEditor.shownItems.contains(.urlDestination))
+        #expect(!validEditor.shownItems.contains(.urlError))
+        // Save is disabled until at least one model ID is present.
+        #expect(validEditor.navigationItem.rightBarButtonItem?.isEnabled == false)
+
+        // Trigger Fetch Models button row.
+        let fetchIndex = try #require(validEditor.indexPath(for: .fetchModels))
+        validEditor.collectionView.scrollToItem(at: fetchIndex, at: .centeredVertically, animated: false)
+        validEditor.collectionView.layoutIfNeeded()
+        let fetchCell = try #require(validEditor.collectionView.cellForItem(at: fetchIndex) as? SidebarListCell)
+        fetchCell.element.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            validEditor.shownItems.contains(.model("qwen4-35b-a3b"))
+                && validEditor.navigationItem.rightBarButtonItem?.isEnabled == true
+        })
+        #expect(probedRequests.count == 1)
+        #expect(probedRequests.first?.baseUrl == "https://mac-studio.example.ts.net:8444/v1")
+
+        // Trigger Save.
+        let saveButton = try #require(validEditor.navigationItem.rightBarButtonItem)
+        saveButton.primaryAction?.performWithSender(nil, target: nil)
+        #expect(savedPayloads.count == 1)
+        let payload = try #require(savedPayloads.first)
+        #expect(payload.id == "mac-studio-omlx")
+        #expect(payload.request.api == .openAICompletions)
+        #expect(payload.request.models.map(\.id) == ["qwen4-35b-a3b"])
+        #expect(payload.request.compat?["maxTokensField"] == .string("max_tokens"))
+        #expect(payload.apiKey == nil)
+    }
+
+    @Test("Host change on PUT and DELETE revoke AI-sharing consent for the endpoint")
+    func customEndpointHostChangeAndDeleteRevokeAISharingConsent() async throws {
+        let suiteName = "oppi.tests.consent.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let consent = AISharingConsent(defaults: defaults)
+
+        let customEndpoint = ModelEndpoint(
+            id: "mac-studio-omlx",
+            name: "Mac Studio oMLX",
+            api: .openAICompletions,
+            baseUrl: "http://100.64.1.2:8444/v1",
+            models: [ModelEndpointModel(id: "qwen4-35b-a3b")],
+            hasApiKey: false,
+            destination: ModelDestination(kind: .network, name: "100.64.1.2")
+        )
+        let answers = ProviderHostAnswers(
+            providers: [
+                provider(
+                    "mac-studio-omlx",
+                    name: "Mac Studio oMLX",
+                    authenticated: true,
+                    destination: ModelDestination(kind: .network, name: "100.64.1.2")
+                ),
+            ],
+            endpoints: [customEndpoint]
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+
+        let deviceServerId = DeviceHostIdentity.serverId
+        let root = try await makeTestAppRoot(readyServers: [
+            TestReadyServer(
+                id: deviceServerId,
+                name: "This iPhone",
+                host: "ready-server.test",
+                client: makeTestURLProtocolClient(host: "ready-server.test")
+            ),
+        ])
+        let connection = try #require(root.coordinator.connection(for: deviceServerId))
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.customEndpoints = ServerInfo.CustomEndpointsCapability(
+            version: 1,
+            apis: ["openai-completions", "anthropic-messages"]
+        )
+
+        let recipient = try #require(AISharingConsent.Recipient.modelProvider("mac-studio-omlx"))
+        consent.grant(recipient, serverId: deviceServerId)
+        #expect(consent.isGranted(recipient, serverId: deviceServerId))
+
+        let page = ModelProvidersViewController(
+            target: ModelProvidersNavTarget(serverId: deviceServerId),
+            root: root,
+            aiConsent: consent
+        )
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.customEndpoint("mac-studio-omlx"))
+        })
+
+        // Same-host update keeps consent intact.
+        page.saveCustomEndpoint(.init(
+            id: "mac-studio-omlx",
+            request: PutModelEndpointRequest(
+                name: "Mac Studio oMLX",
+                api: .openAICompletions,
+                baseUrl: "http://100.64.1.2:8444/v2",
+                models: [ModelEndpointModel(id: "qwen4-35b-a3b")]
+            ),
+            apiKey: nil
+        ))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            answers.putEndpointRequests == 1
+        })
+        #expect(consent.isGranted(recipient, serverId: deviceServerId))
+
+        // Host change revokes consent for (DeviceHostIdentity.serverId, endpoint id).
+        page.saveCustomEndpoint(.init(
+            id: "mac-studio-omlx",
+            request: PutModelEndpointRequest(
+                name: "Cloud Endpoint",
+                api: .openAICompletions,
+                baseUrl: "https://api.some-cloud.example/v1",
+                models: [ModelEndpointModel(id: "qwen4-35b-a3b")]
+            ),
+            apiKey: nil
+        ))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            !consent.isGranted(recipient, serverId: deviceServerId)
+        })
+
+        // Re-grant consent, then DELETE endpoint -> consent is revoked again.
+        consent.grant(recipient, serverId: deviceServerId)
+        #expect(consent.isGranted(recipient, serverId: deviceServerId))
+        page.deleteCustomEndpoint(customEndpoint, dismissEditor: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            !consent.isGranted(recipient, serverId: deviceServerId)
+        })
+    }
+
     private static func describeSpinner(_ spinner: UIActivityIndicatorView) -> String {
         var chain: [String] = []
         var cursor: UIView? = spinner
@@ -873,25 +1112,34 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     private struct SetAPIKeyBody: Decodable { let providerId: String?; let key: String? }
 
     private var providers: [ProviderAuthProviderStatus]
+    private var endpoints: [ModelEndpoint]
     private let quotas: ProviderQuotasInfo
     private let vaultStatus: VaultStatus?
     private let lock = NSLock()
     private var statusCount = 0
+    private var endpointsCount = 0
+    private var putEndpointsCount = 0
+    private var deleteEndpointsCount = 0
     private var cancelsNextStatus = false
     private var holdsAPIKeySave = false
     private var heldAPIKeySaves: [@Sendable () -> Void] = []
 
     init(
         providers: [ProviderAuthProviderStatus],
+        endpoints: [ModelEndpoint] = [],
         quotas: ProviderQuotasInfo = ProviderQuotasInfo(providers: [], fetchedAt: 0),
         vaultStatus: VaultStatus? = nil
     ) {
         self.providers = providers
+        self.endpoints = endpoints
         self.quotas = quotas
         self.vaultStatus = vaultStatus
     }
 
     var statusRequests: Int { lock.withLock { statusCount } }
+    var endpointListRequests: Int { lock.withLock { endpointsCount } }
+    var putEndpointRequests: Int { lock.withLock { putEndpointsCount } }
+    var deleteEndpointRequests: Int { lock.withLock { deleteEndpointsCount } }
 
     /// Ends the next usage read as a cancel instead of answering it.
     func cancelNextStatusRequest() { lock.withLock { cancelsNextStatus = true } }
@@ -976,6 +1224,42 @@ private final class ProviderHostAnswers: @unchecked Sendable {
                 return try mockJSONResponse(encoding: vaultStatus, for: request)
             }
             return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        case let path? where path.hasSuffix("/model-endpoints"):
+            let snapshot = lock.withLock {
+                endpointsCount += 1
+                return endpoints
+            }
+            return try mockJSONResponse(encoding: ModelEndpointsListResponse(endpoints: snapshot), for: request)
+        case let path? where path.contains("/model-endpoints/"):
+            let id = String(path.split(separator: "/").last ?? "")
+            if request.httpMethod == "PUT",
+               let body = Self.bodyData(from: request),
+               let decoded = try? JSONDecoder().decode(PutModelEndpointRequest.self, from: body) {
+                let updated = ModelEndpoint(
+                    id: id,
+                    name: decoded.name,
+                    api: decoded.api,
+                    baseUrl: decoded.baseUrl,
+                    models: decoded.models,
+                    compat: decoded.compat,
+                    hasApiKey: false,
+                    destination: StoredModelEndpoint.destination(forBaseURL: decoded.baseUrl)
+                )
+                lock.withLock {
+                    putEndpointsCount += 1
+                    endpoints.removeAll { $0.id == id }
+                    endpoints.append(updated)
+                }
+                return try mockJSONResponse(encoding: ModelEndpointResponse(endpoint: updated), for: request)
+            }
+            if request.httpMethod == "DELETE" {
+                lock.withLock {
+                    deleteEndpointsCount += 1
+                    endpoints.removeAll { $0.id == id }
+                }
+                return try mockJSONResponse(encoding: OKResponse(ok: true), for: request)
+            }
+            return nil
         case let path? where path.hasSuffix("/server/provider-quotas"):
             // Held reads wait off the URLSession thread, which the status read needs.
             if lock.withLock({ holdsQuotas }) {

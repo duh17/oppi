@@ -214,11 +214,27 @@ struct ModelInfoCodableTests {
         struct Fixture: Decodable {
             let models: [ModelInfo]
             let providers: [ProviderAuthProviderStatus]
+            let customEndpointsCapability: ServerInfo.CustomEndpointsCapability
+            let endpoints: [ModelEndpoint]
+            let probeResponse: ProbeModelEndpointResponse
         }
 
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("model-providers.json"))
         #expect(fixture.models.count >= 4)
         #expect(fixture.providers.count >= 4)
+        #expect(fixture.customEndpointsCapability == ServerInfo.CustomEndpointsCapability(
+            version: 1,
+            apis: ["openai-completions", "anthropic-messages"]
+        ))
+        #expect(fixture.endpoints.count == 2)
+        let omlx = try #require(fixture.endpoints.first { $0.id == "mac-studio-omlx" })
+        #expect(omlx.api == .openAICompletions)
+        #expect(omlx.hasApiKey == false)
+        #expect(omlx.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
+        #expect(omlx.compat?["thinkingFormat"] == .string("chat-template"))
+        #expect(omlx.compat?["maxTokensField"] == .string("max_tokens"))
+        #expect(fixture.probeResponse.modelIds == ["qwen4-35b-a3b", "llama-4-8b"])
+        #expect(fixture.probeResponse.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
 
         let modelKinds = Set(fixture.models.compactMap { $0.destination?.kind })
         let providerKinds = Set(fixture.providers.compactMap { $0.destination?.kind })
