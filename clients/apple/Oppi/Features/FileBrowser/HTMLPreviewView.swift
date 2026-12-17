@@ -28,9 +28,13 @@ final class HTMLContentTracker {
     private(set) var isReady = false
 
     /// Set desired content. Returns HTML to load now, or nil if deferred/unchanged.
+    /// Pass `force: true` to reload even when `html` matches the last loaded hash.
     @discardableResult
-    func setContent(_ html: String) -> String? {
+    func setContent(_ html: String, force: Bool = false) -> String? {
         currentHTML = html
+        if force {
+            forceReload = true
+        }
         return evaluateLoad()
     }
 
@@ -106,16 +110,29 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         let schemeHandler: SandboxWebSchemeHandler
         let entryRelativePath: String
         let entryURL: URL
+        let localFolderURL: URL?
     }
 
     private let webView: ReviewCommentWKWebView
     private let hostedSession: HostedSession?
     private let contentTracker = HTMLContentTracker()
     private let pickController: HTMLDOMPickController
+    private var folderWatcher: SandboxWebFolderWatcher?
+    /// Scroll distance from top-left preserved across hosted live reloads.
+    private var pendingReloadScrollDistance: CGPoint?
     /// Whether a hosted view's network blocker is in place; it loads nothing before.
     private var networkBlocker = NetworkBlockerState.missing
     /// Where this load of a hosted page stands with its open-link confirm.
     private var linkConfirmState = LinkConfirmState.ready
+    /// Monotonic load counter so an old confirm's answer never affects a newer load.
+    private var linkConfirmLoadGeneration: UInt64 = 0
+    /// Notified when the local page folder changes on disk.
+    /// Polling runs only while an owner is attached and the view is in a foreground scene.
+    var onHostedFolderChanged: (() -> Void)? {
+        didSet {
+            folderWatcher?.setEnabled(onHostedFolderChanged != nil)
+        }
+    }
     /// A change reaches the reader through the picker's `onPickStateChange`:
     /// what can be picked and whether Annotate can snapshot change together.
     private(set) var isRenderReady = false
@@ -156,7 +173,8 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
                 hosted = HostedSession(
                     schemeHandler: handler,
                     entryRelativePath: pageContext.entryRelativePath,
-                    entryURL: entryURL
+                    entryURL: entryURL,
+                    localFolderURL: (pageContext.pageSource as? LocalFolderPageSource)?.rootURL
                 )
                 wv = SandboxWebHost.makeHostedDocumentWebView(
                     schemeHandler: handler,
@@ -183,6 +201,11 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
         configureWebView(htmlString: htmlString)
         pickController.configure(router: reviewCommentRouter, sourceContext: sourceContext)
+        if let localFolderURL = hosted?.localFolderURL {
+            self.folderWatcher = SandboxWebFolderWatcher(rootURL: localFolderURL, isEnabled: false) { [weak self] in
+                self?.onHostedFolderChanged?()
+            }
+        }
     }
 
     private static func configureChrome(on webView: ReviewCommentWKWebView) {
@@ -220,9 +243,12 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         return SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
     }
 
-    private func loadTrackedContent(_ content: String) {
+    private func loadTrackedContent(_ content: String, captureFolderBaseline: Bool = true) {
+        if hostedSession != nil, isRenderReady {
+            captureScrollDistanceForReload()
+        }
         setRenderReady(false)
-        linkConfirmState = .ready
+        beginLinkConfirmLoad()
         guard let hostedSession else {
             webView.loadHTMLString(content, baseURL: nil)
             return
@@ -231,9 +257,16 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             relativePath: hostedSession.entryRelativePath,
             html: content
         )
+        if captureFolderBaseline {
+            folderWatcher?.captureBaselineNow()
+        }
+        loadHostedRequest(for: hostedSession)
+    }
+
+    private func loadHostedRequest(for hostedSession: HostedSession) {
         switch networkBlocker {
         case .installed:
-            webView.load(URLRequest(url: hostedSession.entryURL))
+            webView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
         case .installing:
             break
         case .missing:
@@ -245,9 +278,56 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
                 else { return }
                 networkBlocker = .installed
                 // The entry override holds the latest content by now.
-                webView.load(URLRequest(url: hostedSession.entryURL))
+                webView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
+    }
+
+    private func beginLinkConfirmLoad() {
+        linkConfirmLoadGeneration &+= 1
+        if linkConfirmState != .asking {
+            linkConfirmState = .ready
+        }
+    }
+
+    private func captureScrollDistanceForReload() {
+        let scrollView = webView.scrollView
+        let insets = scrollView.adjustedContentInset
+        let distance = CGPoint(
+            x: max(0, scrollView.contentOffset.x + insets.left),
+            y: max(0, scrollView.contentOffset.y + insets.top)
+        )
+        pendingReloadScrollDistance = (distance.x > 0.5 || distance.y > 0.5) ? distance : nil
+    }
+
+    private func restoreScrollDistanceAfterReloadIfNeeded() {
+        guard let distance = pendingReloadScrollDistance else { return }
+        pendingReloadScrollDistance = nil
+        let loadGeneration = linkConfirmLoadGeneration
+        applyClampedScrollDistance(distance)
+        // WebKit occasionally finalizes document contentSize after didFinish.
+        let reapply: () -> Void = { [weak self] in
+            guard let self, self.linkConfirmLoadGeneration == loadGeneration else { return }
+            let scrollView = self.webView.scrollView
+            guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
+            self.applyClampedScrollDistance(distance)
+        }
+        DispatchQueue.main.async(execute: reapply)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60), execute: reapply)
+    }
+
+    private func applyClampedScrollDistance(_ distance: CGPoint) {
+        let scrollView = webView.scrollView
+        let insets = scrollView.adjustedContentInset
+        let minX = -insets.left
+        let minY = -insets.top
+        let maxX = max(minX, scrollView.contentSize.width - scrollView.bounds.width + insets.right)
+        let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + insets.bottom)
+        let clamped = CGPoint(
+            x: min(max(distance.x - insets.left, minX), maxX),
+            y: min(max(distance.y - insets.top, minY), maxY)
+        )
+        scrollView.setContentOffset(clamped, animated: false)
     }
 
     private enum NetworkBlockerState {
@@ -261,6 +341,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        folderWatcher?.updateAttachment(onScreen: window != nil, windowScene: window?.windowScene)
         if window != nil {
             flushIfReady()
         } else {
@@ -276,11 +357,13 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     // MARK: - Content updates
 
     /// Load new HTML content. Loads immediately if ready, otherwise deferred.
-    func load(_ htmlString: String) {
+    /// Pass `force: true` to reload even when `htmlString` matches the last loaded
+    /// HTML (e.g. when a sibling asset in the page folder changed on disk).
+    func load(_ htmlString: String, force: Bool = false) {
         let tracked = trackedSource(for: htmlString)
         pickController.setLoadedSource(tracked)
-        if let html = contentTracker.setContent(tracked) {
-            loadTrackedContent(html)
+        if let html = contentTracker.setContent(tracked, force: force) {
+            loadTrackedContent(html, captureFolderBaseline: !force)
         }
     }
 
@@ -326,6 +409,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
     // swiftlint:disable:next no_force_unwrap_production
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        restoreScrollDistanceAfterReloadIfNeeded()
         setRenderReady(true)
     }
 
@@ -362,6 +446,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         // A page that keeps clicking can't stack confirms, and after Cancel it
         // gets none until the next load.
         guard linkConfirmState == .ready, let screen = nearestViewController else { return }
+        let loadGeneration = linkConfirmLoadGeneration
         linkConfirmState = .asking
         SandboxWebHost.externalLinkConfirmation(for: url).present(
             from: screen,
@@ -369,10 +454,16 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             onConfirm: { [weak self] in
                 guard let self else { return }
                 linkConfirmState = .ready
+                guard linkConfirmLoadGeneration == loadGeneration else { return }
                 AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
             },
             onCancel: { [weak self] in
-                self?.linkConfirmState = .refused
+                guard let self else { return }
+                linkConfirmState = linkConfirmLoadGeneration == loadGeneration ? .refused : .ready
+            },
+            onUnableToPresent: { [weak self] in
+                guard let self else { return }
+                linkConfirmState = .ready
             }
         )
     }
@@ -467,4 +558,5 @@ extension HTMLRenderView {
     var navigationGenerationForTesting: UInt64 { pickController.navigationGeneration }
     var hostedViewHostForTesting: String? { hostedSession?.schemeHandler.viewHost }
     var hostedEntryURLForTesting: URL? { hostedSession?.entryURL }
+    var isFolderWatcherPollingForTesting: Bool { folderWatcher?.isPolling ?? false }
 }

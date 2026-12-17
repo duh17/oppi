@@ -46,6 +46,11 @@ extension ServerConnection {
         case .gitStatus(let workspaceId, let worktreeId, let status):
             gitStatusStore.handleGitStatusPush(workspaceId: workspaceId, worktreeId: worktreeId, status: status)
             fileIndexStore.invalidate()
+            Self.postWorkspaceFilesChanged(
+                serverId: currentServerId,
+                workspaceId: workspaceId,
+                worktreeId: worktreeId
+            )
 
         case .agentStart:
             silenceWatchdog.start()

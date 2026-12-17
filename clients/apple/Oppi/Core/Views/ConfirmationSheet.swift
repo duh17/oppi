@@ -273,6 +273,8 @@ struct Confirmation {
     ///   - onConfirm: runs after the person confirms.
     ///   - onCancel: runs when the person cancels, also when a popover is
     ///     dismissed with a tap outside it.
+    ///   - onUnableToPresent: runs when presentation cannot happen (the screen
+    ///     is dismissing, left its window, or retries ran out).
     /// - Returns: the controller, so a screen can refuse to stack a second one.
     @MainActor
     @discardableResult
@@ -281,10 +283,17 @@ struct Confirmation {
         anchor: UIView?,
         barItem: UIBarButtonItem? = nil,
         onConfirm: @escaping () -> Void,
-        onCancel: (() -> Void)? = nil
+        onCancel: (() -> Void)? = nil,
+        onUnableToPresent: (@MainActor () -> Void)? = nil
     ) -> UIAlertController {
         let alert = buildAlert(onConfirm: onConfirm, onCancel: onCancel)
-        AlertAnchor.present(alert, from: screen, anchor: anchor, barItem: barItem)
+        AlertAnchor.present(
+            alert,
+            from: screen,
+            anchor: anchor,
+            barItem: barItem,
+            onUnableToPresent: onUnableToPresent
+        )
         return alert
     }
 

@@ -99,6 +99,8 @@ Opens native iOS formats: USD (`.usdz`, `.usd`, `.usda`, `.usdc`) and `.reality`
 
 Workspace HTML files — paired server workspaces, Git revisions, session files, and **This iPhone** workspaces — open on a per-view sandboxed `oppi-view://` origin with no persistent storage, no app privileges, and **no network access**: Oppi serves only the files in the HTML file's own folder. Relative sibling assets (CSS, ES modules, images, fonts, CSV/JSON/glTF files in the same folder or below) load normally, and Oppi injects the bundled import map below; remote `http(s)` scripts, fetches, and external navigations are blocked. Host files outside a workspace (and session-touched files) stay in the single-document sandboxed viewer, without sibling files or bundled imports.
 
+**Live reload (for agents):** While an HTML page is open on **This iPhone**, Oppi watches its folder and reloads the page automatically when files in that folder change (on a paired server, it reloads when the entry HTML file changes). Reloads keep the same web view, the same `oppi-view://` origin, and document scroll position — store state you want to keep across reloads (such as camera pose, game state, or toggles) in `sessionStorage`.
+
 Oppi injects an import map so workspace pages can import bundled libraries offline:
 
 - `three` — three.js r187

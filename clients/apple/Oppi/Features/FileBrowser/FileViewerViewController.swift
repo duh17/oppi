@@ -101,6 +101,17 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             self.localWorkspaceRoot = localWorkspaceRoot
         }
 
+        init(
+            apiClientProvider: @escaping @MainActor () -> APIClient?,
+            localWorkspaceRoot: @escaping @MainActor (String) -> URL? = { _ in nil }
+        ) {
+            self.apiClient = apiClientProvider
+            self.audioPlayer = nil
+            self.sessionStore = nil
+            self.pins = { nil }
+            self.localWorkspaceRoot = localWorkspaceRoot
+        }
+
         static func makeLocalWorkspaceRootResolver(connection: ServerConnection) -> @MainActor (String) -> URL? {
             { [weak connection] workspaceId in
                 guard let connection, connection.transportKind == .inProcess else { return nil }
@@ -167,25 +178,28 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var content: Phase = .loading {
         didSet {
             if content != oldValue {
-                contentGeneration &+= 1
+                if !suppressContentGenerationBump {
+                    contentGeneration &+= 1
+                }
                 if case .rendered(let renderer, _) = oldValue { renderer.release() }
             }
             setNeedsUpdateProperties()
         }
     }
     private var contentGeneration = 0
+    private var suppressContentGenerationBump = false
     /// Path whose text `content` holds, so a re-shown viewer revalidates instead of rebuilding.
-    private var loadedTextPath: String?
+    var loadedTextPath: String?
     /// The version a kept renderer (audio, video, binary) shows: a re-show keeps
     /// it only while the server answers that version is still current.
     private var renderedVersion: FileVersion?
     /// The host path the shown text resolved to; reader resources resolve against it.
-    private var loadedHostFilePath: String?
+    var loadedHostFilePath: String?
     private var isExpensiveNetwork = false {
         didSet { if isExpensiveNetwork != oldValue { setNeedsUpdateProperties() } }
     }
     /// The API client of the last load, for reader resources and the editor.
-    private var loadedApiClient: APIClient?
+    var loadedApiClient: APIClient?
     /// Resolved on-device workspace root (`Documents/<workspace>`) for This iPhone HTML pages.
     private var loadedLocalWorkspaceRootURL: URL?
     /// The tagged read of the displayed bytes, the open editor, and the edit
@@ -197,7 +211,15 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var settledHidesHostBar = false
 
     private var loadTask: Task<Void, Never>?
+    var hostedRefreshTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
+    /// Monotonic counter ordering concurrent text reads (re-show, live reload, full load)
+    /// so an older slow read can never overwrite newer HTML.
+    var textReadGeneration: UInt64 = 0
+    private lazy var workspaceHTMLWatcher = SandboxWebWorkspaceChangeWatcher { [weak self] in
+        guard let self, self.loadedLocalWorkspaceRootURL == nil else { return }
+        await self.refreshHostedHTML(forceReload: false)
+    }
     private(set) var isOnScreen = false
 
     // MARK: Views
@@ -250,6 +272,12 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    isolated deinit {
+        loadTask?.cancel()
+        hostedRefreshTask?.cancel()
+        networkTask?.cancel()
+    }
+
     /// Shows another file of the same origin in place: a list's new
     /// selection. The file previous/next already moved to stays as it is.
     func show(_ selection: FileBrowserSelection, navigationContext: FileBrowserNavigationContext?) {
@@ -264,6 +292,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // open editor and its session; another file's entry starts over before
         // its bytes are read, so no control outlives the previous file.
         guard !alreadyShown else { return }
+        workspaceHTMLWatcher.cancelPending()
+        hostedRefreshTask?.cancel()
+        hostedRefreshTask = nil
+        textReadGeneration &+= 1
         editOwner.begin(subject: editSubject(for: selection.path))
         content = .loading
         if isOnScreen { startLoad() }
@@ -309,6 +341,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
+        workspaceHTMLWatcher.start(
+            serverId: configuration.serverId, workspaceId: configuration.workspaceId, worktreeId: configuration.worktreeId
+        )
         // Like SwiftUI's `.task(id:)`: every appearance reads the file again.
         startLoad()
         networkTask?.cancel()
@@ -321,8 +356,11 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         isOnScreen = false
+        workspaceHTMLWatcher.stop()
         loadTask?.cancel()
         loadTask = nil
+        hostedRefreshTask?.cancel()
+        hostedRefreshTask = nil
         networkTask?.cancel()
         networkTask = nil
         if case .rendered(let renderer, _) = content {
@@ -380,7 +418,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         )
     }
 
-    private var currentFilePath: String { currentSelection.path }
+    var currentFilePath: String { currentSelection.path }
     private var currentFileName: String { currentSelection.name }
 
     private var viewerTitle: String {
@@ -438,6 +476,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 // reloads what it must (a deleted file's draft discarded).
                 didFinishEditing: { [weak self] in
                     guard let self, let session = editOwner.session else { return }
+                    hostedRefreshTask?.cancel()
+                    hostedRefreshTask = nil
+                    textReadGeneration &+= 1
                     content = .text(session.currentText)
                 },
                 didReload: { [weak self] in self?.startLoad(force: true) },
@@ -744,6 +785,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // Without a bar of its own, the reader's Find, Outline, Copy, source
         // toggle, and Viewing Options join this viewer's (`updateBar`).
         reader.onBarOffersChange = { [weak self] in self?.updateBar() }
+        reader.onHostedFolderChanged = { [weak self] in
+            self?.startHostedHTMLRefresh(forceReload: true)
+        }
         let page = UIView()
         addPage(page)
         mountChild(reader) {
@@ -1049,11 +1093,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // reader there recreates every inline player, so re-read first and
         // rebuild only when the shown text changed. Transient failures keep its
         // inline players; missing or denied files must not show stale text.
-        if !force, loadedTextPath == requestedPath, case .text(let shownText) = content {
+        if !force, loadedTextPath == requestedPath, case .text = content {
             do {
-                guard let read = try await readText(api: api, path: requestedPath) else { return }
-                if case .bytes(let data, let editedText, _) = read,
-                   readerText(data: data, editedText: editedText, path: requestedPath) == shownText {
+                if try await revalidateLoadedText(api: api, path: requestedPath, forceHostedReload: false) == .handled {
                     return
                 }
             } catch {
@@ -1092,7 +1134,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 await rendered.finishLoading()
                 return
             }
+            textReadGeneration &+= 1
+            let readGeneration = textReadGeneration
             guard let read = try await readText(api: api, path: requestedPath) else { return }
+            guard readGeneration == textReadGeneration else { return }
             switch read {
             case .deletedDraft(let text):
                 // Gone on the server: a kept draft reopens in the
@@ -1200,7 +1245,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         )
     }
 
-    private enum ReaderRead {
+    enum ReaderRead {
         case bytes(Data, editedText: String?, resolvedHostPath: String?)
         /// The file is gone; its kept draft opens in the editor.
         case deletedDraft(String)
@@ -1209,7 +1254,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// One read of a text file. Editable text goes through the edit entry's
     /// tagged read, so a live or recovered draft wins over disk. Nil when the
     /// person moved to another file meanwhile.
-    private func readText(api: APIClient, path: String) async throws -> ReaderRead? {
+    func readText(api: APIClient, path: String) async throws -> ReaderRead? {
         switch await editOwner.read() {
         case .ownRead:
             break
@@ -1232,7 +1277,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// The text the reader shows, or nil when the bytes are not text it shows.
     /// Only text-category files get here, so a web string is HTML; its edit
     /// draft does not apply.
-    private func readerText(data: Data, editedText: String?, path: String) -> String? {
+    func readerText(data: Data, editedText: String?, path: String) -> String? {
         if showsAsWebString(path) {
             return String(data: data, encoding: .utf8)
         }
@@ -1272,8 +1317,23 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         return nil
     }
 
-    private func isCurrentFile(_ requestedPath: String) -> Bool {
+    func isCurrentFile(_ requestedPath: String) -> Bool {
         !Task.isCancelled && currentFilePath == requestedPath
+    }
+
+    var isEditingText: Bool { editOwner.isEditing }
+    var shownTextContent: String? {
+        if case .text(let text) = content { return text }
+        return nil
+    }
+    var refreshAPIClient: APIClient? { loadedApiClient ?? services.apiClient() }
+
+    func syncHostedHTMLTextInPlace(_ text: String) {
+        guard loadedTextPath == currentFilePath else { return }
+        suppressContentGenerationBump = true
+        content = .text(text)
+        suppressContentGenerationBump = false
+        shareItemKey = nil
     }
 
     private static func isHTTPError(_ error: Error, statusCodes: Set<Int>) -> Bool {
@@ -1309,6 +1369,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         )
         let outgoing = spec == nil ? nil : pageView.snapshotView(afterScreenUpdates: false)
         activeSelection = next
+        workspaceHTMLWatcher.cancelPending()
+        hostedRefreshTask?.cancel()
+        hostedRefreshTask = nil
+        textReadGeneration &+= 1
         content = .loading
         onNavigationSelectionChange?(next)
         startLoad()

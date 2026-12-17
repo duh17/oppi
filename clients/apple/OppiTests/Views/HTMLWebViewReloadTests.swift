@@ -119,6 +119,18 @@ struct HTMLContentTrackerTests {
         #expect(tracker.setContent("<h1>Hello</h1>") == nil)
     }
 
+    @Test func forceReloadReloadsIdenticalContent() {
+        let tracker = HTMLContentTracker()
+        _ = tracker.markReady()
+        #expect(tracker.setContent("<h1>Hello</h1>") == "<h1>Hello</h1>")
+        #expect(tracker.setContent("<h1>Hello</h1>", force: true) == "<h1>Hello</h1>")
+        #expect(tracker.setContent("<h1>Hello</h1>") == nil)
+
+        tracker.markNotReady()
+        #expect(tracker.setContent("<h1>Hello</h1>", force: true) == nil)
+        #expect(tracker.markReady() == "<h1>Hello</h1>")
+    }
+
     @Test func resetLoadedContentAllowsSameContentToReloadWhileReady() {
         let tracker = HTMLContentTracker()
         _ = tracker.markReady()

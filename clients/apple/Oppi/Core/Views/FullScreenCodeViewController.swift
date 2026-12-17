@@ -65,7 +65,7 @@ final class FullScreenCodeViewController: UIViewController {
         let viewportIntent: FullScreenMarkdownViewportIntent?
     }
 
-    private let content: FullScreenCodeContent
+    var content: FullScreenCodeContent
     private let presentationMode: PresentationMode
     private let reviewCommentSelectionContext: ReviewCommentSelectionContext?
     private var pendingMarkdownViewportIntent: FullScreenMarkdownViewportIntent?
@@ -104,6 +104,7 @@ final class FullScreenCodeViewController: UIViewController {
         primaryAction: UIAction { [weak self] _ in self?.mainPaneSidebarItem?.toggle() }
     )
     private var showSource = false
+    var isShowingSourceForHostedHTML: Bool { showSource }
     private var largeFileNote: LargeFileNoteView?
     private var previewNoteView: LargeFileNoteView?
     private var completeRawText: String?
@@ -120,6 +121,8 @@ final class FullScreenCodeViewController: UIViewController {
     private(set) var barOffers: [ReaderBarAction: [UIBarButtonItem]] = [:]
     /// Runs when `barOffers` change, so the embedding screen lays out its bar.
     var onBarOffersChange: (() -> Void)?
+    /// Runs when a local hosted HTML page's folder changes on disk.
+    var onHostedFolderChanged: (() -> Void)? { didSet { syncHostedFolderObserver(on: installedBodyView) } }
     private var annotateBarItem: UIBarButtonItem?
     private var stashBarItem: UIBarButtonItem?
     private var backSwipeDismissHandler: HorizontalBackSwipeGestureInstaller?
@@ -517,6 +520,7 @@ final class FullScreenCodeViewController: UIViewController {
         if let commentButton {
             viewController.view.bringSubviewToFront(commentButton)
         }
+        syncHostedFolderObserver(on: bodyView)
         if let picker = bodyView.picker {
             picker.usesExternalPickControls = true
             // Also fires when a page's render state changes, which is when

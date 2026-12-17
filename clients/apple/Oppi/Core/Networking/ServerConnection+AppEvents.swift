@@ -273,6 +273,25 @@ extension ServerConnection {
 
     static let workspaceDeletedNotification = Notification.Name("ServerConnection.workspaceDeleted")
 
+    /// Posted when a workspace's files changed on the server (`workspace_git_changed`
+    /// or a `git_status` push), so open viewers can revalidate in place.
+    static let workspaceFilesChangedNotification = Notification.Name("ServerConnection.workspaceFilesChanged")
+
+    static func postWorkspaceFilesChanged(
+        serverId: String?,
+        workspaceId: String,
+        worktreeId: String?
+    ) {
+        var userInfo: [AnyHashable: Any] = ["workspaceId": workspaceId]
+        if let serverId { userInfo["serverId"] = serverId }
+        if let worktreeId { userInfo["worktreeId"] = worktreeId }
+        NotificationCenter.default.post(
+            name: workspaceFilesChangedNotification,
+            object: nil,
+            userInfo: userInfo
+        )
+    }
+
     /// What a pane can offer while this connection's server is unreachable
     /// (`PaneConnectionStatus.unreachable`). Every connection today is to a
     /// remote server, which can be tried again unless it refused this device's
@@ -348,5 +367,10 @@ extension ServerConnection {
         if let serverId = currentServerId {
             Task { await FileBrowserCache.shared.invalidateWorkspaceCaches(for: workspaceId, serverId: serverId) }
         }
+        Self.postWorkspaceFilesChanged(
+            serverId: currentServerId,
+            workspaceId: workspaceId,
+            worktreeId: worktreeId
+        )
     }
 }
