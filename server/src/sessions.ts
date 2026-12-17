@@ -23,11 +23,6 @@ import type { HeldTurnInput } from "./agent-runtime-transport.js";
 import type { BackendRunState } from "./agent-backend.js";
 import { SessionRestartHold } from "./session-restart-hold.js";
 import { managedSessionMessageOrigin } from "./cli/managed-session-message.js";
-import {
-  abandonQueuedResume,
-  openQueuedStore,
-  RESTORE_CONCURRENCY,
-} from "./session-restart-resume.js";
 import type {
   ChatAttachmentRef,
   MessageQueueState,
@@ -78,8 +73,6 @@ import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
 
 const log = createLogger({ base: { component: "sessions" } });
-/** A store-open fence at least this slow logs at info; faster ones log at debug. */
-const FENCE_SLOW_MS = 50;
 
 // ─── Types ───
 
@@ -90,24 +83,17 @@ type ActiveSession = SessionStartActiveSession;
 import type { DurableHarness, SessionHost } from "./durable-harness.js";
 import type { DurableExtensionReport } from "./durable-plugin-catalog.js";
 import { DurableSessionAccess } from "./durable-session-access.js";
+import { DurablePluginSwitches } from "./durable-plugin-switches.js";
+import { DurableStartupRestore } from "./durable-startup-restore.js";
 import type { PluginCatalog } from "./plugin-host.js";
-import {
-  loadedViews,
-  viewSwitchesChanged,
-  type ViewHost,
-  type ViewSessions,
-} from "./plugin-views.js";
+import { loadedViews, type ViewHost, type ViewSessions } from "./plugin-views.js";
 import { createViewSessions } from "./view-sessions.js";
 import { enabledSources, type HostedSource } from "./sources.js";
 import { loadDurableHarness, type ServerLiveStreams } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
 import { readConfigSetting } from "./settings/config-settings.js";
 import { isDurableOnly } from "./server-profile.js";
-import {
-  durableSessionConversations,
-  durableStoreId,
-  hasServerDurableBinding,
-} from "./session-runtime-capabilities.js";
+import { durableSessionConversations, durableStoreId } from "./session-runtime-capabilities.js";
 import type { ConversationId } from "@earendil-works/pi-durable";
 
 export class SessionManager extends EventEmitter implements AgentRuntimeTransport {
@@ -131,18 +117,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   private readonly starting = new StartingRegistry();
   /** Callers of `withIncomingWork` per session whose work has not committed yet. */
   private readonly incomingWork = new Map<string, number>();
-  /**
-   * Durable stores a restart left sessions queued in, each with its bound sessions, until its
-   * restore ends (`planDurableRestore`). One restore runs per store: the background pass and a
-   * client asking for one of its sessions share it, and the client's starts it at once.
-   */
-  private readonly durableRestores = new Map<
-    string,
-    { sessions: Session[]; run?: Promise<void> }
-  >();
-  private durableRestorePlan?: Promise<void>;
-  /** The sessions of `durableRestores`' stores, until their store's restore ends. */
-  private readonly restoringSessions = new Set<string>();
+  /** Durable startup restore and store fencing (durable-startup-restore.ts). */
+  private readonly durableRestore: DurableStartupRestore;
+  /** The plugin switches in the server config (durable-plugin-switches.ts). */
+  private readonly pluginSwitches: DurablePluginSwitches;
   private readonly config: ServerConfig;
   /**
    * `experimental.serverDurable` as this server runs it: read at startup, then set by the
@@ -238,10 +216,25 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     // (tests), `[]` excludes nothing, as no catalog does.
     const builtinPluginFacts = (): Promise<readonly AgentBuiltinPluginFact[] | null> =>
       this.builtinPluginFacts?.() ?? Promise.resolve([]);
+    this.durableRestore = new DurableStartupRestore({
+      storage,
+      harness: () => this.durableHarness,
+      closed: () => this.closed,
+      isActive: (sessionId) => this.isActive(sessionId),
+      startingPriorStatus: (sessionId) =>
+        this.starting.get(this.sessionKey(sessionId))?.start?.priorStatus,
+      start: (sessionId, workspace) => this.startSessionNow(sessionId, workspace),
+      stop: (sessionId) => this.stopSession(sessionId),
+    });
+    this.pluginSwitches = new DurablePluginSwitches({
+      storage,
+      harness: () => this.durableHarness,
+      startedHarness: () => this.durableHarnessLoad,
+    });
     this.loadDurableHarness = () =>
       loadDurableHarness({
         storage,
-        fenceStopped: (hosts) => this.fenceStopped(hosts),
+        fenceStopped: (hosts) => this.durableRestore.fenceStopped(hosts),
         recoverSessions: (host, failure) => this.recoverDurableSessions(host, failure),
         threads: {
           withIncomingWork: (sessionId, workspace, submit) =>
@@ -428,7 +421,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
    * which starts now if the background pass has not reached it.
    */
   async startSession(sessionId: string, workspace?: Workspace): Promise<Session> {
-    await this.awaitDurableRestore(sessionId);
+    await this.durableRestore.awaitDurableRestore(sessionId);
     return this.startSessionNow(sessionId, workspace);
   }
 
@@ -577,7 +570,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     const held = this.restartHold.hold(sessionId, message, opts);
     if (held) return held;
     // Input to a session startup has not restored yet waits for it, and restores it first.
-    await this.awaitDurableRestore(sessionId);
+    await this.durableRestore.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     // Another session's message (`oppi session send`, `oppi session create`) is stored as that
     // session's, so people see its card instead of a bubble of their own. Context items lead
@@ -619,7 +612,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       requestId?: string;
     },
   ): Promise<void> {
-    await this.awaitDurableRestore(sessionId);
+    await this.durableRestore.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     await this.inputCoordinator.sendSteer(key, message, opts);
     this.claimFromRestartResume(sessionId);
@@ -642,7 +635,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   ): Promise<void | HeldTurnInput> {
     const held = this.restartHold.hold(sessionId, message, opts, true);
     if (held) return held;
-    await this.awaitDurableRestore(sessionId);
+    await this.durableRestore.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     await this.inputCoordinator.sendFollowUp(key, message, opts);
     this.claimFromRestartResume(sessionId);
@@ -767,124 +760,19 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return this.loadedDurableHarness.discoveredOwnerPlugins();
   }
 
-  /**
-   * Enable or disable the installed durable extension `name` in the server config: in
-   * `experimental.durableExtensions.enabled` for a built-in that ships off, else in `disabled`.
-   * New sessions follow at once; a bound session at its next attach or `/reload`. A required built-in stays on
-   * whatever the config says.
-   */
-  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
-    const harness = await this.durableHarness;
-    // The plugins say which built-ins ship off.
-    await harness.ensureShared();
-    const list = harness.offByDefault(name) ? "enabled" : "disabled";
-    const listed = list === "enabled" ? enabled : !enabled;
-    // From the file as it is now: `oppi config set` writes it from another process.
-    this.storage.mutateConfig((latest) => {
-      const experimental = latest.experimental ?? {};
-      const switches = experimental.durableExtensions ?? {};
-      const others = (switches[list] ?? []).filter((other) => other !== name);
-      // A built-in that ships off has one list, `enabled`: a `disabled` entry left from before
-      // it shipped off goes, so the two never disagree.
-      const disabled =
-        list === "enabled" && switches.disabled
-          ? { disabled: switches.disabled.filter((other) => other !== name) }
-          : {};
-      return {
-        experimental: {
-          ...experimental,
-          durableExtensions: {
-            ...switches,
-            ...disabled,
-            [list]: listed ? [...others, name] : others,
-          },
-        },
-      };
-    });
-    // Its views follow the switch: chats' pills, `/server/info`, and pages watched now.
-    viewSwitchesChanged();
+  /** Enable or disable an installed durable extension (`DurablePluginSwitches`). */
+  setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.pluginSwitches.setPluginEnabled(name, enabled);
   }
 
-  /**
-   * Remove the built-in plugin `name` (it no longer loads), or restore it, in the server config's
-   * `experimental.durableExtensions.removed`, then reload the plugins so it unloads or loads now.
-   * A session that selected it loses it at its next request, as with an uninstalled package.
-   */
-  async setPluginRemoved(name: string, removed: boolean): Promise<void> {
-    const knownExtension = removed ? await this.knownExtensionNameFor(name) : undefined;
-    this.storage.mutateConfig((latest) => {
-      const experimental = latest.experimental ?? {};
-      const switches = experimental.durableExtensions ?? {};
-      const others = (switches.removed ?? []).filter((other) => other !== name);
-      const pluginExtensions =
-        removed && knownExtension && knownExtension !== name
-          ? { ...(switches.pluginExtensions ?? {}), [name]: knownExtension }
-          : switches.pluginExtensions;
-      return {
-        experimental: {
-          ...experimental,
-          durableExtensions: {
-            ...switches,
-            removed: removed ? [...others, name] : others,
-            ...(pluginExtensions ? { pluginExtensions } : {}),
-          },
-        },
-      };
-    });
-    await (await this.durableHarness).reloadExtensions();
-    viewSwitchesChanged();
+  /** Remove or restore a built-in plugin (`DurablePluginSwitches`). */
+  setPluginRemoved(name: string, removed: boolean): Promise<void> {
+    return this.pluginSwitches.setPluginRemoved(name, removed);
   }
 
-  /**
-   * Turn owner plugin `name` off (unloaded and not imported) or on again in the server config's
-   * `experimental.durableExtensions.ownerOff`, separate from built-ins' `removed`, then reload the
-   * plugins. Turning it off records its extension name when different so saved Agents naming it by
-   * extension name still fail closed. Turning it back on clears any persisted crash-disabled reason
-   * and any legacy `disabled` entry of the same name, then lets the reload load it once so
-   * `switchOwnerPlugin` can clear a differently named extension entry.
-   */
-  async setOwnerPluginOff(name: string, off: boolean): Promise<void> {
-    const knownExtension = off ? await this.knownExtensionNameFor(name) : undefined;
-    this.storage.mutateConfig((latest) => {
-      const experimental = latest.experimental ?? {};
-      const switches = experimental.durableExtensions ?? {};
-      const others = (switches.ownerOff ?? []).filter((other) => other !== name);
-      const nextSwitches = { ...switches };
-      if (!off) {
-        if (nextSwitches.disabled?.includes(name)) {
-          nextSwitches.disabled = nextSwitches.disabled.filter((other) => other !== name);
-        }
-        if (nextSwitches.crashDisabled && name in nextSwitches.crashDisabled) {
-          const remaining = { ...nextSwitches.crashDisabled };
-          delete remaining[name];
-          if (Object.keys(remaining).length > 0) nextSwitches.crashDisabled = remaining;
-          else delete nextSwitches.crashDisabled;
-        }
-      } else if (knownExtension && knownExtension !== name) {
-        nextSwitches.pluginExtensions = {
-          ...(nextSwitches.pluginExtensions ?? {}),
-          [name]: knownExtension,
-        };
-      }
-      nextSwitches.ownerOff = off ? [...others, name] : others;
-      return {
-        experimental: {
-          ...experimental,
-          durableExtensions: nextSwitches,
-        },
-      };
-    });
-    await (await this.durableHarness).reloadExtensions(off ? undefined : { enablingOwner: name });
-    viewSwitchesChanged();
-  }
-
-  /** Best-known extension name for plugin `name` from the currently loaded catalog, if open. */
-  private async knownExtensionNameFor(name: string): Promise<string | undefined> {
-    if (!this.durableHarnessLoad) return undefined;
-    const listing = (await this.durableHarness)
-      .listPlugins()
-      .plugins.find((entry) => entry.name === name);
-    return listing?.extension ?? listing?.knownExtension;
+  /** Turn an owner plugin off or on again (`DurablePluginSwitches`). */
+  setOwnerPluginOff(name: string, off: boolean): Promise<void> {
+    return this.pluginSwitches.setOwnerPluginOff(name, off);
   }
 
   /**
@@ -1226,211 +1114,24 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     }
   }
 
-  /** Abort leftover work of conversations that are neither active nor queued to resume. */
-  private async fenceStopped(hosts: readonly SessionHost[]): Promise<void> {
-    if (!hosts.length) return;
-    const queued = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
-    for (const host of hosts) {
-      // Each store open fences, and a startup opens hundreds of stores: read only this store's
-      // sessions, not a sorted copy of every session on the server.
-      const ids = new Set<ConversationId>();
-      for (const session of this.storage.listDurableStoreSessions(host.storeId)) {
-        const conversationId = session.serverDurable?.conversationId as ConversationId | undefined;
-        if (conversationId === undefined) continue;
-        // Only a queued session needs its workspace read (a file read per session per open). One
-        // with none (a former Oppi Control row) never resumes, so its work is fenced too.
-        const noWorkspace = (): boolean =>
-          !session.workspaceId || !this.storage.getWorkspace(session.workspaceId);
-        if (this.isActive(session.id) || (queued.has(session.id) && !noWorkspace())) continue;
-        // `startSession` opens the store after writing "starting": keep a live session's work, but
-        // still fence a stopped one being reopened so leftover jobs stay aborted.
-        const prior = this.starting.get(this.sessionKey(session.id))?.start?.priorStatus;
-        if (prior !== undefined && prior !== "stopped" && prior !== "stopping") continue;
-        for (const id of durableSessionConversations(session)) ids.add(id as ConversationId);
-      }
-      if (!ids.size) continue;
-      const started = Date.now();
-      await host.abortConversations(ids, { background: true });
-      const elapsedMs = Date.now() - started;
-      // A first start after an upgrade opens every store; only a slow fence is worth an info line.
-      (elapsedMs >= FENCE_SLOW_MS ? log.info : log.debug)("sessions.fence_stopped", {
-        storeId: host.storeId,
-        count: ids.size,
-        elapsedMs,
-      });
-    }
-  }
-
-  /**
-   * Name the durable stores startup restores: those holding a session queued to resume. Runs
-   * before the server accepts connections, so only these stores hold their scheduler until
-   * restored, and a client's start of one of their sessions waits for its store's restore.
-   */
+  /** Name the durable stores startup restores (`DurableStartupRestore`). */
   planDurableRestore(): Promise<void> {
-    this.durableRestorePlan ??= this.planDurableRestoreNow();
-    return this.durableRestorePlan;
+    return this.durableRestore.planDurableRestore();
   }
 
-  private async planDurableRestoreNow(): Promise<void> {
-    const runtime = await this.durableHarness;
-    runtime.startupHeld = true;
-    const queued = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
-    const byStore = new Map<string, Session[]>();
-    for (const session of this.storage.listSessions()) {
-      const storeId = durableStoreId(session);
-      if (storeId === undefined || !hasServerDurableBinding(session)) continue;
-      const sessions = byStore.get(storeId);
-      if (sessions) sessions.push(session);
-      else byStore.set(storeId, [session]);
-    }
-    for (const [storeId, sessions] of byStore) {
-      if (!sessions.some((session) => queued.has(session.id))) continue;
-      this.durableRestores.set(storeId, { sessions });
-      for (const session of sessions) this.restoringSessions.add(session.id);
-    }
-    runtime.restoring = (storeId) => this.durableRestores.has(storeId);
-  }
-
-  /** Whether startup still restores this session (its store's restore resumes it). */
+  /** Whether startup still restores this session (`DurableStartupRestore`). */
   restoresDurably(sessionId: string): boolean {
-    return this.restoringSessions.has(sessionId);
+    return this.durableRestore.restoresDurably(sessionId);
   }
 
-  /**
-   * How clients see `session`: one startup has yet to restore reads `starting`, so a supervisor's
-   * wait does not take its stored `stopped` for a settled session. Its stored row is unchanged.
-   */
+  /** How clients see `session` while startup has yet to restore it (`DurableStartupRestore`). */
   presentRestoring(session: Session): Session {
-    if (!this.restoresDurably(session.id)) return session;
-    const queued = this.storage.listRestartResume().some((entry) => entry.sessionId === session.id);
-    return queued ? { ...session, status: "starting" } : session;
+    return this.durableRestore.presentRestoring(session);
   }
 
-  /** Wait for the restore of the session's durable store, starting it now when it is pending. */
-  private async awaitDurableRestore(sessionId: string): Promise<void> {
-    if (!this.durableRestores.size) return;
-    const storeId = durableStoreId(this.storage.getSession(sessionId) ?? {});
-    if (storeId !== undefined) await this.restoreDurableStore(storeId);
-  }
-
-  /**
-   * Restore every planned durable store, `RESTORE_CONCURRENCY` at a time, then open every
-   * store's scheduler. Once `cancelled` (server shutdown) it starts no further store; those not
-   * reached stay queued for the next start.
-   */
-  async resumeDurableSessions(cancelled: () => boolean = () => false): Promise<void> {
-    await this.planDurableRestore();
-    const runtime = await this.durableHarness;
-    const startedAt = Date.now();
-    const stores = this.durableRestores.size;
-    const stopped = (): boolean => this.closed || cancelled();
-    const order = [...this.durableRestores.keys()];
-    const worker = async (): Promise<void> => {
-      for (let storeId = order.shift(); storeId !== undefined; storeId = order.shift()) {
-        if (stopped()) return;
-        await this.restoreDurableStore(storeId);
-      }
-    };
-    try {
-      await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
-      // A restore a client started on demand may still run.
-      await Promise.all([...this.durableRestores.values()].map((restore) => restore.run));
-    } finally {
-      // A later call plans again from the queue as it is then.
-      this.durableRestorePlan = undefined;
-      if (!stopped()) await this.finishDurableStartup(runtime);
-    }
-    if (stores > 0)
-      log.info("sessions.durable_restore_complete", { stores, elapsedMs: Date.now() - startedAt });
-  }
-
-  /**
-   * Open every store's scheduler. A store still held (opened before startup named its stores, or
-   * one whose restore failed) is fenced first; one that cannot be fenced is closed, never left to
-   * run work no session is attached to.
-   */
-  private async finishDurableStartup(runtime: DurableHarness): Promise<void> {
-    for (const host of runtime.openHosts().filter((open) => open.isResumeHeld)) {
-      try {
-        await this.fenceStopped([host]);
-      } catch (error) {
-        log.error("sessions.durable_startup_fence_failed", {
-          storeId: host.storeId,
-          error: safeErrorMessage(error),
-        });
-        await host.close().catch(() => undefined);
-      }
-    }
-    await runtime.finishStartup();
-  }
-
-  /** Restore store `storeId` once; later callers share that run. Resolves at once when not pending. */
-  private restoreDurableStore(storeId: string): Promise<void> {
-    const restore = this.durableRestores.get(storeId);
-    if (!restore) return Promise.resolve();
-    restore.run ??= this.restoreDurableStoreNow(storeId, restore.sessions)
-      .catch((error: unknown) => {
-        log.error("sessions.durable_restore_failed", { storeId, error: safeErrorMessage(error) });
-        // Shutdown keeps the queue for the next start.
-        if (this.closed) return;
-        // Sessions already attached are back. The rest stay stopped with the reason; the store
-        // stays held until startup fences it (`finishDurableStartup`).
-        const queued = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
-        for (const session of restore.sessions) {
-          if (!queued.has(session.id)) continue;
-          if (this.isActive(session.id)) this.storage.clearRestartResume(session.id);
-          else abandonQueuedResume(this.storage, session.id, error);
-        }
-      })
-      .finally(() => {
-        this.durableRestores.delete(storeId);
-        for (const session of restore.sessions) this.restoringSessions.delete(session.id);
-      });
-    return restore.run;
-  }
-
-  /** Attach the store's crash-resumed projections before enabling its scheduler. */
-  private async restoreDurableStoreNow(storeId: string, bound: readonly Session[]): Promise<void> {
-    const runtime = await this.durableHarness;
-    const opened = await openQueuedStore(runtime, storeId, (hosts) => this.fenceStopped(hosts));
-    for (const session of bound) {
-      // Shutdown keeps every entry still queued for the next start.
-      if (this.closed) return;
-      // Only a workspace session resumes: a former Oppi Control row, which has none, stays stopped.
-      const workspace = session.workspaceId
-        ? this.storage.getWorkspace(session.workspaceId)
-        : undefined;
-      if (!workspace) continue;
-      if (!this.storage.listRestartResume().some((entry) => entry.sessionId === session.id))
-        continue;
-      if (opened) {
-        abandonQueuedResume(this.storage, session.id, opened.failure);
-        continue;
-      }
-      try {
-        await this.startSessionNow(session.id, workspace);
-      } catch (error) {
-        if (this.closed) return;
-        abandonQueuedResume(this.storage, session.id, error);
-      }
-    }
-    if (this.closed) return;
-    for (;;) {
-      const pending = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
-      const attachedStops = bound.filter((session) => {
-        const workspaceGone = Boolean(
-          session.workspaceId && !this.storage.getWorkspace(session.workspaceId),
-        );
-        return this.isActive(session.id) && (!pending.has(session.id) || workspaceGone);
-      });
-      const host = runtime.host(storeId);
-      if (host) await this.fenceStopped([host]);
-      if (!attachedStops.length) break;
-      for (const session of attachedStops) await this.stopSession(session.id);
-    }
-    if (this.closed) return;
-    for (const session of bound) this.storage.clearRestartResume(session.id);
-    await runtime.host(storeId)?.releaseResume();
+  /** Restore every planned durable store, then open every store's scheduler. */
+  resumeDurableSessions(cancelled?: () => boolean): Promise<void> {
+    return this.durableRestore.resumeDurableSessions(cancelled);
   }
 
   async stopAll(): Promise<void> {

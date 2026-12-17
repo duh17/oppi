@@ -9,7 +9,7 @@ Built-in and owner plugins contribute views the app renders natively at its plac
 - `server/src/plugin-server-docs.ts` (`defineServerDoc`): plugin state in `<dataDir>/plugins/<plugin>/<kind>.json`; `PluginHost`'s `ServerDocs` registry binds each to its plugin.
 - `server/src/cli/commands/view.ts`: `oppi view show` and `oppi view run`.
 - `server/src/pins-service.ts`: pins for `/pins` and `oppiHost().pins()` (`plugins/pinned`).
-- `PluginHost` composes `Views` in its core facet (chat index first) so watched pages survive reloads (`viewsReloaded`). View-only plugins have no switch. `SessionManager.setPluginEnabled` triggers `viewSwitchesChanged`.
+- `PluginHost` composes `Views` in its core facet (chat index first) so watched pages survive reloads (`viewsReloaded`). View-only plugins have no switch. The plugin switches (`DurablePluginSwitches`, `durable-plugin-switches.ts`) trigger `viewSwitchesChanged`.
 - `server/src/view-sessions.ts`: `session:<id>` admits via `admitSessionRoute`; only bound durable sessions provide a `conversation` target.
 - `server/src/screens-stream.ts` (`WS /screens/stream`): one watch per page (full first snapshot, then `diffRevisions` ops). `ScreensStreamMux.featuresChanged` terminates watches when feature switches or listings change (`onSettingApplied` / reload emits `features_changed`).
 - `/server/info` (`routes/identity.ts`) separates `sidebar` (sidebar + Settings), `serverMenu`, `chat` (`opens`, `size`), `places`, and `capabilities.screens` (`v`, `entries`).
