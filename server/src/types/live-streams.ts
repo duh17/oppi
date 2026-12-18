@@ -75,6 +75,16 @@ export interface LiveStreamOwnerSummary extends LiveStreamSummary {
  */
 export type LiveStreamReadEndReason = "ended" | "paused" | "changed" | "removed" | "off" | "closed";
 
+/**
+ * One line of `GET /media/v1/streams/{name}/watchers` (owner, `oppi stream watch`), JSON lines:
+ * the stream's watchers now, then again at each change. Watchers are the devices watching it and
+ * the local programs reading it.
+ */
+export interface LiveStreamWatchersLine {
+  name: LiveStreamName;
+  watchers: number;
+}
+
 /** The loopback RTMP listener, as the owner sees it. */
 export interface LiveStreamIngestStatus {
   /** The Live Streams switch is on. */

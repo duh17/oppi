@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { isRecord } from "../json-shape.js";
+import type { LiveStreamWatchersLine } from "../types.js";
 import { LIVE_STREAMS_PATH, type LiveStreams } from "../live-streams/live-streams.js";
 import type { StreamOrigin } from "../live-streams/store.js";
 import { isLocalRequest } from "../request-trust.js";
@@ -49,6 +50,30 @@ function serveRead(streams: LiveStreams, name: string, res: ServerResponse): voi
   res.on("close", detach);
 }
 
+/** `/media/v1/streams/{name}/watchers`: the stream's watchers as they change. */
+const WATCHERS_PATH = /^\/media\/v1\/streams\/([^/]+)\/watchers$/;
+
+/**
+ * Stream `name`'s watchers as JSON lines: the number now, then each change, until the caller
+ * goes away or the server stops (which ends the response).
+ */
+function serveWatchers(streams: LiveStreams, name: string, res: ServerResponse): void {
+  res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+  res.flushHeaders();
+  const stop = streams.onWatchers(
+    name,
+    (watchers) => {
+      if (res.destroyed) return;
+      const line: LiveStreamWatchersLine = { name, watchers };
+      res.write(`${JSON.stringify(line)}\n`);
+    },
+    () => {
+      if (!res.destroyed) res.end();
+    },
+  );
+  res.on("close", stop);
+}
+
 /** `/media/v1/streams/{name}/show` and `/hide`: the name, and which. */
 const ROW_PATH = /^\/media\/v1\/streams\/([^/]+)\/(show|hide)$/;
 
@@ -79,6 +104,11 @@ function callerOrigin(body: unknown): StreamOrigin {
  * socket only, so it is for programs running as the owner on this Mac, agents included. A
  * request over the network, owner token or not, gets 404.
  *
+ * `GET /media/v1/streams/{name}/watchers` is the owner's (`oppi stream watch`): JSON lines of the
+ * stream's watchers (devices and local readers), the number now and then each change, open until
+ * the caller leaves or the server stops. It follows the name, so it stays open through a pause, a
+ * new publish, or the stream's removal (0).
+ *
  * `POST /media/v1/streams/{name}/show`, `{ sessionId, label? }`, is the owner's (`oppi stream
  * show`, run from a tool call): the stream shows under the row of the tool call that durable
  * session runs now, until that call ends. `/hide`, `{ sessionId }`, takes it off again.
@@ -108,6 +138,21 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
           return true;
         }
         serveRead(streams, name, res);
+        return true;
+      }
+      const watchers = method === "GET" ? WATCHERS_PATH.exec(path) : null;
+      if (watchers) {
+        if (!owner) return false;
+        const name = watchers[1] ?? "";
+        if (!streams.enabled) {
+          helpers.error(res, 404, "Live Streams is off (Server Settings)");
+          return true;
+        }
+        if (!streams.has(name)) {
+          helpers.error(res, 404, `No stream named ${name}`);
+          return true;
+        }
+        serveWatchers(streams, name, res);
         return true;
       }
       if (path === LIVE_STREAMS_PATH && method === "GET") {

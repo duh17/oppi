@@ -141,6 +141,8 @@ function liveStreamsFor(
   return Object.freeze({
     publish: (name: string) => streams.publish(name, sessionId),
     viewers: (name: string) => streams.viewers(name),
+    onWatchers: (name: string, listener: (watchers: number) => void) =>
+      streams.onWatchers(name, listener),
   });
 }
 
@@ -252,10 +254,11 @@ const durableHost: OppiDurableHost = {
     const rows = host?.toolRows.get(api.conversationId);
     if (!host || !streams || !rows) return undefined;
     const sessionId = host.runtime.sessionIdOf(host.storeId, api.conversationId);
-    const { publish, viewers } = liveStreamsFor(streams, sessionId);
+    const { publish, viewers, onWatchers } = liveStreamsFor(streams, sessionId);
     return Object.freeze({
       publish,
       viewers,
+      onWatchers,
       showOnRunningCall: ({ name, label }: OppiToolLiveStream) =>
         rows.showLiveStream({ name: String(name), ...(label ? { label: String(label) } : {}) }),
     });

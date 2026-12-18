@@ -6,6 +6,8 @@ An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent works
 
 When the agent works in a watched browser with a browser tool (by the [configuration](#configuration)), the chat shows that browser live under the row of the call running then, with **Open** for the full viewer (beside the chat on iPad). A code mode script that drives the browser with those tools shows it under the code mode row. It stops 20 seconds after the browser goes quiet, and the view keeps the last picture, marked **Paused · waiting for the agent**, until the agent's next step in the browser starts it again; it goes as soon as the turn ends.
 
+It captures the tab only while someone watches the stream (a device, or `oppi stream read`): with nobody watching, the screencast stops and ffmpeg sits idle while the stream stays live, and the picture comes back within about a second of someone opening it. **Stop Stream** in the app stops it until you resume the stream, when it comes back by itself.
+
 The stream is `browser` (`browser-2` to `browser-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
 
 ## When it starts
@@ -78,7 +80,7 @@ An Agent gets a plugin it names even while the plugin is off for other sessions.
 | `controller.ts` | When the view runs, which tab it shows, and which row shows it: names the stream on the running call's row with `oppiHost().sessionLiveStreams(api, context).showOnRunningCall()` |
 | `watch.ts` | One watched browser: tab creation, address changes, and the front tab |
 | `cdp.ts` | The observe-only CDP client |
-| `live-view.ts` | The tab's screencast JPEGs through ffmpeg (x264 `zerolatency`, a keyframe every 2 s, one 1280×800 frame size so it can switch tabs) into the stream's FLV publish |
+| `live-view.ts` | The tab's screencast JPEGs through ffmpeg (x264 `zerolatency`, a keyframe every 2 s, one 1280×800 frame size so it can switch tabs) into the stream's FLV publish; the screencast runs only while someone watches (`onWatchers`), and a publish the server lets go of is published again with backoff |
 | `agent-browser.ts` | An agent-browser session's tab and browser, read without starting anything |
 | `config.ts` | `live-browser.json`, and which calls are browser work |
 

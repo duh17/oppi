@@ -20,7 +20,7 @@ import {
 } from "../output.js";
 
 const USAGE =
-  "Usage: oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> | show <name> [--label <text>] | hide <name> [--session <id>] [--json]";
+  "Usage: oppi stream add <name> | list | read <name> | watch <name> | pause <name> | resume <name> | remove <name> | show <name> [--label <text>] | hide <name> [--session <id>] [--json]";
 
 /** Why the server ended a read, as its trailer names it; the first three are a whole read. */
 const READ_ENDS: Readonly<Record<string, string | undefined>> = {
@@ -62,6 +62,33 @@ async function readStream(connection: LocalApiConnection, name: string): Promise
   }
   const failure = READ_ENDS[reason];
   if (failure) throw new Error(`The read of ${name} ended: ${failure}`);
+}
+
+/**
+ * `oppi stream watch`: the stream's watchers as JSON lines on stdout (`{"name","watchers"}`), the
+ * number now and then each change. It runs until the server goes away, then exits 1, so a
+ * producer that idles on it falls back to running; a reader that closes stdout ends it quietly.
+ */
+async function watchWatchers(connection: LocalApiConnection, name: string): Promise<void> {
+  const response = await localApiStream(
+    connection,
+    `/media/v1/streams/${encodeURIComponent(name)}/watchers`,
+  );
+  const stdoutClosed = await new Promise<boolean>((resolve) => {
+    const stdoutError = (): void => {
+      response.destroy();
+      resolve(true);
+    };
+    process.stdout.once("error", stdoutError);
+    response.on("error", () => resolve(false));
+    response.on("end", () => {
+      process.stdout.off("error", stdoutError);
+      resolve(false);
+    });
+    response.pipe(process.stdout, { end: false });
+  });
+  if (stdoutClosed) return;
+  throw new Error(`The watch of ${name} ended: the server stopped or the connection dropped`);
 }
 
 /**
@@ -189,6 +216,13 @@ export async function cmdStream(
         if (json)
           throw new Error("oppi stream read writes FLV video to stdout; it takes no --json");
         await readStream(connection, name);
+        return;
+      }
+      case "watch": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        // Its lines are JSON either way.
+        await watchWatchers(connection, name);
         return;
       }
       case "pause":

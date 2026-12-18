@@ -41,6 +41,9 @@
  * ends a waiting one too. The same backlog rule as a viewer's skips a slow reader to the next
  * keyframe. A frame's FLV tag is made once, when a reader first needs it, and shared.
  *
+ * A stream's watchers are its viewers and its readers together: whatever takes its frames now.
+ * `audience` hears each change of that number, so a producer can stop capturing while it is 0.
+ *
  * Each publish ends in one `server.live_stream_publish` event: counts and bytes for the whole
  * publish, viewers and readers apart, never the stream's name or a viewer's identity.
  */
@@ -292,18 +295,25 @@ export class LiveStreamRelay {
   private readonly channels = new Map<string, Channel>();
   private readonly now: () => number;
   private readonly changed: () => void;
+  private readonly audience: (name: string) => void;
   private readonly metrics: ServerTelemetry | undefined;
 
   /**
    * `changed` runs when what `list()` says of a stream's state may have changed: a stream was
    * defined or removed, went live or stopped being live, or was paused or resumed. Not for
-   * viewers or frames.
+   * viewers or frames. `audience` runs when stream `name`'s `watchers` may have changed.
    */
   constructor(
-    options: { now?: () => number; changed?: () => void; metrics?: ServerTelemetry } = {},
+    options: {
+      now?: () => number;
+      changed?: () => void;
+      audience?: (name: string) => void;
+      metrics?: ServerTelemetry;
+    } = {},
   ) {
     this.now = options.now ?? Date.now;
     this.changed = options.changed ?? (() => {});
+    this.audience = options.audience ?? (() => {});
     this.metrics = options.metrics;
   }
 
@@ -342,6 +352,12 @@ export class LiveStreamRelay {
   /** Local programs reading stream `name` now; 0 for a stream that is not defined. */
   readers(name: string): number {
     return this.channels.get(name)?.readers.size ?? 0;
+  }
+
+  /** Viewers and readers of stream `name` now; 0 for a stream that is not defined. */
+  watchers(name: string): number {
+    const channel = this.channels.get(name);
+    return channel ? channel.viewers.size + channel.readers.size : 0;
   }
 
   list(): LiveStreamSummary[] {
@@ -479,8 +495,9 @@ export class LiveStreamRelay {
       audio: channel.audioConfig !== undefined,
     });
     this.startVideo(channel, viewer);
+    this.audience(name);
     return () => {
-      channel.viewers.delete(viewer);
+      if (channel.viewers.delete(viewer)) this.audience(name);
     };
   }
 
@@ -546,8 +563,9 @@ export class LiveStreamRelay {
       }
       reader.needsKeyframe = false;
     }
+    this.audience(name);
     return () => {
-      channel.readers.delete(reader);
+      if (channel.readers.delete(reader)) this.audience(name);
     };
   }
 
@@ -568,11 +586,14 @@ export class LiveStreamRelay {
    * no later publish can undo.
    */
   private endReadersOf(channel: Channel, reason: LiveStreamReadEndReason, all: boolean): void {
+    let ended = false;
     for (const reader of channel.readers) {
       if (!all && !reader.started) continue;
       channel.readers.delete(reader);
       reader.sink.end(reason);
+      ended = true;
     }
+    if (ended) this.audience(channel.name);
   }
 
   private flvTag(codec: LiveStreamCodec, frame: Frame): Buffer[] {
@@ -840,7 +861,10 @@ export class LiveStreamRelay {
       this.sendJson(viewer.socket, { type: "ended", reason });
       if (viewer.socket.readyState === OPEN) viewer.socket.close(1000, reason);
     }
-    channel.viewers.clear();
+    if (channel.viewers.size > 0) {
+      channel.viewers.clear();
+      this.audience(channel.name);
+    }
   }
 
   private sendFrame(channel: Channel, socket: ViewerSocket, wire: Buffer): void {

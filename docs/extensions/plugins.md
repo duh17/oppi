@@ -266,7 +266,7 @@ const deploy = defineTool({
 | `oppiHost().sessionName(api, context)` | `{ sessionId, get(), set(name) }` |
 | `oppiHost().sessionActivity(api, context)` | Read-only `{ sessionId, changedFiles, children }` |
 | `oppiHost().composerSuggestions(api, context)` | `{ set(items, { after } \| { request }) }`: chips above the chat's empty composer ([below](#suggest-next-messages)) |
-| `oppiHost().liveStreams(api.env)` | `{ publish(name), viewers(name) }` ([below](#stream-a-tools-work-live)) |
+| `oppiHost().liveStreams(api.env)` | `{ publish(name), viewers(name), onWatchers(name, listener) }` ([below](#stream-a-tools-work-live)) |
 | `oppiHost().sessionLiveStreams(api, context)` | Same from a hook/task, plus `showOnRunningCall(stream)` ([below](#show-work-you-watch)) |
 | `oppiHost().execPids(api.env)` | PIDs of commands running in `api.env` (empty in a sandbox) |
 | `oppiHost().deviceHost()` | Hostname paired devices use to reach this server (`publicUrl`, Tailscale, or local name), or `undefined` |
@@ -345,7 +345,7 @@ await api.details({ liveStream: { name: publish.name, label: "My tool" } }, cont
 const ffmpeg = spawn("ffmpeg", [
   "-probesize", "32", "-analyzeduration", "0", "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0",
   "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-  "-bf", "0", "-force_key_frames", "expr:gte(t,n_forced*2)", "-pix_fmt", "yuv420p", "-f", "flv", "pipe:1",
+  "-bf", "0", "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2))", "-pix_fmt", "yuv420p", "-f", "flv", "pipe:1",
 ]);
 ffmpeg.stdout.on("data", (chunk) => publish.write(chunk));
 // Feed frames to ffmpeg.stdin while working, then finish:
@@ -357,7 +357,9 @@ return { output: [{ type: "text", text: "Done." }], details: { liveStream: { nam
 
 - `publish(name)` creates an in-memory stream if none exists (dropped ~10 minutes after last live/watched or on restart; max 32 streams; never exposes a publish key) or publishes to an existing `oppi stream add` stream. It rejects if **Live Streams** is off, the name is invalid, or another publisher is active.
 - Pipe FLV with H.264/HEVC, keyframes every 1–2 s, and no B-frames (see [Live streams](../live-streams.md#publish)).
-- Call `api.details({ liveStream })` before work begins and return `details.liveStream` in the result. Stop your producer when `publish.ended` settles or at the turn's end (`GenerationTask` `onYield` hook). Use `viewers(name)` to wait for a viewer before starting.
+- Call `api.details({ liveStream })` before work begins and return `details.liveStream` in the result. Stop your producer when `publish.ended` settles or at the turn's end (`GenerationTask` `onYield` hook). `viewers(name)` is the devices watching now.
+- `onWatchers(name, listener)` calls `listener(watchers)` with the devices watching plus local readers, soon after the call (never during it) and then at each change; it returns the call that stops it. It follows the name through publishes, pauses and the stream's removal, so a producer that publishes again keeps it. Stop capturing and encoding at 0 and keep the publish open (an in-process publish has no idle timeout); at the next watcher, capture again and send a keyframe first (`-force_key_frames 'expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2))'` makes the first frame after a pause of 2 s or more one). Stop the listener when the producer stops: nothing else does.
+- `publish.ended` with `closed` means the server let go (the stream was stopped from the app, or the server is stopping): a producer that should keep going publishes again with backoff; `removed` and `off` are the owner's choice, so stop.
 - Plugin publishes are attributed to the calling session and trigger **Live Stream Started** once per session and stream ([Who started a stream](../live-streams.md#who-started-a-stream)).
 
 ### Show work you watch

@@ -22,6 +22,11 @@
  *   tools that name streams per run leave nothing behind. A stream `oppi stream add` made stays.
  * - A local program reads a stream as FLV (`read`, `GET /media/v1/streams/{name}/flv` on the
  *   owner's socket only); the owner's list counts these readers apart from `viewers`.
+ * - A stream's watchers are its devices and readers together. `onWatchers` tells a listener the
+ *   number, at once and at each change, by the stream's name, so a listener outlives a publish,
+ *   a pause and the stream's removal (it hears 0) and hears the stream again once it is back:
+ *   what `oppiHost().liveStreams(env).onWatchers` and `GET /media/v1/streams/{name}/watchers`
+ *   (`oppi stream watch`) give a producer that stops capturing while nobody watches.
  * - Every list says who started each stream (`origin`) and, while live, its publish
  *   (`publisher`), so the owner always knows what the Mac streams: the owner, a session (whose
  *   `oppi stream add` or `show` named it), or a plugin. A publish whose starter names a session
@@ -88,6 +93,14 @@ interface ShowClaim {
   idleSince?: number;
 }
 
+/** One `onWatchers` listener; `last` is the count it heard last. */
+interface WatchersListener {
+  changed: (watchers: number) => void;
+  /** The server is stopping: it hears nothing more. */
+  ended?: () => void;
+  last?: number;
+}
+
 /** A stream a plugin's publish added: in memory only. */
 interface PluginStream extends StoredLiveStream {
   /** When a check first found it neither live nor watched; undefined while it is either. */
@@ -148,16 +161,22 @@ export class LiveStreams {
   private readonly claims = new Map<string, ShowClaim>();
   /** The extension publish being handed to the relay now, so its start is the plugin's. */
   private extensionPublish: { name: string; origin: StreamOrigin } | undefined;
+  /** `onWatchers` listeners by stream name. */
+  private readonly watcherListeners = new Map<string, Set<WatchersListener>>();
+  /** Streams whose watchers may have changed since the listeners last heard. */
+  private readonly audienceChanged = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly options: LiveStreamsOptions) {
     this.now = options.now ?? Date.now;
     this.relay = new LiveStreamRelay({
+      now: this.now,
       // Each publish's start and end calls this as it happens, so a reconnect is seen as two.
       changed: () => {
         this.notePublishes();
         this.queueChanged();
       },
+      audience: (name) => this.queueAudience(name),
       metrics: options.metrics,
     });
     this.store = new LiveStreamStore(options.dataDir);
@@ -336,6 +355,25 @@ export class LiveStreams {
   }
 
   /**
+   * Calls `changed` with the watchers of stream `name` (devices and local readers): soon after
+   * this call, then at each change, once per turn with the number then, until the returned call
+   * stops it. A stream that does not exist has 0. `ended` runs when the server stops, after which
+   * nothing more comes. A listener that throws is logged and keeps listening.
+   */
+  onWatchers(name: string, changed: (watchers: number) => void, ended?: () => void): () => void {
+    const listener: WatchersListener = { changed, ...(ended ? { ended } : {}) };
+    let listeners = this.watcherListeners.get(name);
+    if (!listeners) this.watcherListeners.set(name, (listeners = new Set()));
+    listeners.add(listener);
+    this.queueAudience(name);
+    return () => {
+      const current = this.watcherListeners.get(name);
+      if (!current?.delete(listener)) return;
+      if (current.size === 0) this.watcherListeners.delete(name);
+    };
+  }
+
+  /**
    * A local reader of stream `name` (`GET /media/v1/streams/{name}/flv`); the call that removes
    * it, or undefined while the switch is off or for an unknown stream.
    */
@@ -424,6 +462,10 @@ export class LiveStreams {
     this.sweepTimer = undefined;
     // A read's response stays open until it ends, and the local server waits for it to close.
     this.relay.endReaders("closed");
+    // So does a watch of the watchers.
+    const listeners = [...this.watcherListeners.values()].flatMap((set) => [...set]);
+    this.watcherListeners.clear();
+    for (const listener of listeners) listener.ended?.();
     await this.syncing;
     await this.ingest.close();
     this.boundPort = undefined;
@@ -534,6 +576,33 @@ export class LiveStreams {
       ...(names?.sessionName ? { sessionName: names.sessionName } : {}),
       ...(names?.agentName ? { agentName: names.agentName } : {}),
     };
+  }
+
+  /** Tells each listener of `name` its watchers after this turn, when they changed. */
+  private queueAudience(name: string): void {
+    if (!this.watcherListeners.has(name)) return;
+    if (this.audienceChanged.size === 0) queueMicrotask(() => this.tellAudience());
+    this.audienceChanged.add(name);
+  }
+
+  private tellAudience(): void {
+    const names = [...this.audienceChanged];
+    this.audienceChanged.clear();
+    for (const name of names) {
+      const watchers = this.relay.watchers(name);
+      for (const listener of this.watcherListeners.get(name) ?? []) {
+        if (listener.last === watchers) continue;
+        listener.last = watchers;
+        try {
+          listener.changed(watchers);
+        } catch (error) {
+          log.warn("live_stream.watchers_listener_failed", {
+            stream: name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
   }
 
   /** Once for the changes of one turn: a pause drops a publisher and pauses in one call. */

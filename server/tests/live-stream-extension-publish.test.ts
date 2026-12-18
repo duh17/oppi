@@ -295,3 +295,90 @@ describe("an extension's publish into a live stream", () => {
     expect(streams.viewers("browser")).toBe(0);
   });
 });
+
+/** A local reader that takes everything at once. */
+const READER = { backlog: 0, write: () => {}, end: () => {} };
+
+/** Lets the turn's watcher changes reach the listeners. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("the watchers of a live stream, for a producer that idles while nobody watches", () => {
+  it("tells a listener the devices and readers soon after it listens, then each change, until it stops", async () => {
+    const streams = liveStreams();
+    await streams.publish("browser");
+    const heard: number[] = [];
+    const stop = streams.onWatchers("browser", (watchers) => heard.push(watchers));
+    // Never during the call: a producer may hold its own state half made there.
+    expect(heard).toEqual([]);
+    await settle();
+    expect(heard).toEqual([0]);
+
+    // A device and a reader in one turn: one change, to the number then.
+    const unwatch = streams.relay.watch("browser", new Viewer())!;
+    const unread = streams.read("browser", READER)!;
+    await settle();
+    expect(heard).toEqual([0, 2]);
+    // A device that leaves and one that comes in the same turn change nothing.
+    unwatch();
+    const second = streams.relay.watch("browser", new Viewer())!;
+    await settle();
+    expect(heard).toEqual([0, 2]);
+    second();
+    await settle();
+    expect(heard).toEqual([0, 2, 1]);
+
+    stop();
+    unread();
+    await settle();
+    expect(heard).toEqual([0, 2, 1]);
+  });
+
+  it("follows the stream's name through a publish that ends, a pause, a new publish and its removal", async () => {
+    const streams = liveStreams();
+    const first = await streams.publish("browser");
+    const heard: number[] = [];
+    streams.onWatchers("browser", (watchers) => heard.push(watchers));
+    streams.relay.watch("browser", new Viewer());
+    await settle();
+    expect(heard).toEqual([1]);
+
+    // The producer's publish drops, the owner stops and resumes the stream: the device stays.
+    first.end();
+    streams.setPaused("browser", true, true);
+    streams.setPaused("browser", false, true);
+    const again = await streams.publish("browser");
+    await settle();
+    expect(heard).toEqual([1]);
+
+    // Removed: its device is ended, and the listener hears 0; a stream of the name back counts.
+    await streams.remove("browser");
+    await again.ended;
+    await settle();
+    expect(heard).toEqual([1, 0]);
+    await streams.publish("browser");
+    streams.relay.watch("browser", new Viewer());
+    await settle();
+    expect(heard).toEqual([1, 0, 1]);
+  });
+
+  it("keeps telling the others when a listener throws, and ends them all when the server stops", async () => {
+    const streams = liveStreams();
+    await streams.publish("browser");
+    const heard: number[] = [];
+    let ended = 0;
+    streams.onWatchers("browser", () => {
+      throw new Error("a broken plugin");
+    });
+    streams.onWatchers(
+      "browser",
+      (watchers) => heard.push(watchers),
+      () => (ended += 1),
+    );
+    streams.relay.watch("browser", new Viewer());
+    await settle();
+    expect(heard).toEqual([1]);
+
+    await streams.stop();
+    expect(ended).toBe(1);
+  });
+});

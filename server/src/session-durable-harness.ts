@@ -48,7 +48,7 @@ export interface DurableHarnessOwner {
 }
 
 /** What plugins reach of the server's live streams: a publish says who made it. */
-export type ServerLiveStreams = Pick<LiveStreams, "publish" | "viewers">;
+export type ServerLiveStreams = Pick<LiveStreams, "publish" | "viewers" | "onWatchers">;
 
 /**
  * A Session's changed files as paths inside its working folder `root`: a relative path as the
@@ -245,6 +245,11 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
         return streams.publish(name, { kind: "plugin", ...(sessionId ? { sessionId } : {}) });
       },
       viewers: (name: string) => owner.liveStreams()?.viewers(name) ?? 0,
+      onWatchers: (name: string, listener: (watchers: number) => void) => {
+        const streams = owner.liveStreams();
+        if (!streams) throw new Error("This Oppi server has no live streams");
+        return streams.onWatchers(name, listener);
+      },
     }),
   });
   return runtime;

@@ -3,6 +3,7 @@
  * loopback RTMP ingest fed a recorded ffmpeg publish, the owner's routes on the local socket,
  * and a device's pause and resume, which outlast a restart.
  */
+import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -625,6 +626,57 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     await watcher.until("state:true");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(streamAlerts()).toHaveLength(1);
+  });
+
+  it("prints the watchers as devices come and go through oppi stream watch, and exits 1 when the server stops", async () => {
+    const cli = spawn("bun", ["src/cli.ts", "stream", "watch", "fixture"], {
+      cwd: join(import.meta.dirname, ".."),
+      env: { ...process.env, OPPI_DATA_DIR: dataDir },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exit = new Promise<number | null>((resolve) => cli.on("close", resolve));
+    let stdout = "";
+    let stderr = "";
+    cli.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+    cli.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+    const lines = () =>
+      stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as unknown);
+    const until = async (count: number): Promise<void> => {
+      const deadline = Date.now() + 15_000;
+      while (lines().length < count) {
+        if (Date.now() > deadline) throw new Error(`${count} lines? ${stdout} ${stderr}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
+    await until(1);
+    const device = enroll(storage);
+    const watcher = watch(device.token);
+    await watcher.until("hello:false");
+    await until(2);
+    watcher.ws.close();
+    await until(3);
+    expect(lines()).toEqual([
+      { name: "fixture", watchers: 0 },
+      { name: "fixture", watchers: 1 },
+      { name: "fixture", watchers: 0 },
+    ]);
+
+    // A producer idling on it learns the server went away, and goes back to running.
+    await server.stop();
+    expect(await exit).toBe(1);
+    expect(stderr).toContain("The watch of fixture ended");
+  });
+
+  it("streams the watchers to the owner only, of a stream that exists while the switch is on", async () => {
+    const device = enroll(storage);
+    expect((await network("/media/v1/streams/fixture/watchers", device.token)).status).toBe(404);
+    expect((await local("/media/v1/streams/nothing/watchers")).status).toBe(404);
+    expect((await local("/server/features", "PUT", { liveStreams: false })).status).toBe(200);
+    expect((await local("/media/v1/streams/fixture/watchers")).status).toBe(404);
   });
 
   it("refuses a read anywhere but the owner's local socket", async () => {

@@ -713,6 +713,15 @@ const rawApiRouteSpecs = [
   },
   {
     method: "GET",
+    path: "/media/v1/streams/{name}/watchers",
+    operationId: "watchLiveStreamWatchers",
+    surface: "admin",
+    auth: "owner",
+    description:
+      "Owner only: JSON lines of the stream's watchers (devices and local readers), now and at each change, until the caller leaves.",
+  },
+  {
+    method: "GET",
     path: "/media/v1/streams/{name}",
     operationId: "watchLiveStream",
     surface: "core",

@@ -13,6 +13,7 @@ Part of [Oppi server architecture](../architecture-server.md). Local programs pu
 | FLV video (AVC/HEVC, Enhanced RTMP) & AAC audio tags | `live-streams/flv-video.ts`, `live-streams/flv-audio.ts` |
 | Tool-row attachment (`showOnRunningCall`, `oppi stream show/hide`) | `showStreamOnRow` (`durable-conversation-stream.ts`), `DurableClassicEvents.showLiveStream` |
 | Keyframe group cache, backpressure drops, `subscribe` tracks, local FLV read | `live-streams/relay.ts`, `live-streams/flv-writer.ts` |
+| Watcher count signal (`onWatchers`, `GET …/watchers`, `oppi stream watch`) | `LiveStreams.onWatchers` over the relay's `audience` callback; `routes/live-streams.ts` |
 | 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
 | HTTP/CLI/pins & Live chat view | `routes/live-streams.ts`, `cli/commands/stream.ts`, `storage/pins-store.ts`, `live-streams/session-streams.ts`, `server/plugins/live-streams` |
 
@@ -23,6 +24,7 @@ Part of [Oppi server architecture](../architecture-server.md). Local programs pu
 - **Auth:** `WS /media/v1/streams/{name}` admits device `at_` principals only (owner tokens get 404 before upgrade, matching unknown/off). Revocation/rotation closes it; supports `auth_renew`. Devices can pause/resume, never add/remove/read keys.
 - **Frames & tracks:** Sent uncompressed (`compress: false`), shared buffer per frame. Viewers receive video only until `subscribe` opts into audio (keeps pre-audio clients safe); unsupported audio drops without killing video. Backpressure drops skip to the next keyframe (`relay.ts` holds limits).
 - **Lifecycle:** `ended` (removed/switch off) is final; other closes reconnect. Paused state persists across restarts, keeps viewers connected, denies keys (`NetStream.Publish.Denied`), and rate-limits refusal logs (`RefusalLog`).
+- **Watchers:** devices plus local readers. Listeners follow the stream name, so they survive reconnects, pauses and removal.
 - **Attribution & local reads:** CLI origins pass `OPPI_CALLER_SESSION_ID` (informational only); sandbox VMs reach neither ingest nor API. `GET …/flv` (`oppi stream read`) is Unix-socket only (`isLocalRequest`), excluded from `viewers`, and ends cleanly on publish end/config change/pause/stop (`X-Oppi-Read-End`).
 
 ## Apple client

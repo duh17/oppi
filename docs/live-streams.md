@@ -12,6 +12,7 @@ Watch live video and audio from the server's Mac in Oppi: the iOS Simulator, a h
 | `oppi stream add <name>` | Creates a stream (1–32 lowercase letters, digits, hyphens) and prints its push URL |
 | `oppi stream list` | Shows status (`live`, `not live`, `paused`), viewer/reader counts, origin, and push URL |
 | `oppi stream read <name>` | Writes the stream as FLV to stdout ([Read a stream](#read-a-stream)) |
+| `oppi stream watch <name>` | Prints the stream's watchers as JSON lines, now and at each change ([Idle while nobody watches](#idle-while-nobody-watches)) |
 | `oppi stream pause\|resume <name>` | Stops and refuses publishers across restarts, or resumes accepting them |
 | `oppi stream remove <name>` | Deletes the stream and disconnects publishers and viewers |
 | `oppi stream show <name>` | Run inside a durable tool call (or code mode bash) to show the stream under that call's row (`--label <text>`, `--session <id>`) |
@@ -70,6 +71,21 @@ Piping rendered frames straight to `ffmpeg` needs no Screen Recording permission
 - Close `ffmpeg`'s stdin to stop (`Paused` on viewers), and check whether `ffmpeg` exited (e.g. if the user stopped or removed the stream) before writing the next frame.
 
 For a complete Blender example (fast `PRE_VIEW` framebuffer readback vs offscreen rendering), see [`pi-extensions/live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender).
+
+## Idle while nobody watches
+
+A stream's **watchers** are the paired devices watching it plus the local programs reading it (`oppi stream read`). The server tells a producer each time that number changes, so it can stop capturing and encoding while it is 0 instead of polling `oppi stream list`:
+
+```bash
+oppi stream watch blender
+{"name":"blender","watchers":0}
+{"name":"blender","watchers":1}
+```
+
+- It prints the number at once, then one line at each change. It follows the name: it keeps running through a publish that ends, a pause, and the stream's removal (`0`).
+- It exits `1` when the server stops or the connection drops, so the producer can fall back to running and start the watch again.
+- An RTMP publisher that sends nothing for 30 seconds is dropped. At 0, end the publish (stop `ffmpeg`); at the next watcher, publish again: the new publish starts with a keyframe, so the picture appears at once.
+- Plugins get the same signal in process: `onWatchers(name, listener)` ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). The [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) and [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) plugins stop capturing at 0, keep their publish open, and show a picture within about a second of a viewer joining.
 
 ## Who started a stream
 

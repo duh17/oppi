@@ -296,6 +296,17 @@ export interface OppiLiveStreams {
   publish(name: string): Promise<OppiLiveStreamPublisher>;
   /** Devices watching stream `name` now; 0 for a stream the server does not have. */
   viewers(name: string): number;
+  /**
+   * Calls `listener` with stream `name`'s watchers: the devices watching it plus the local
+   * programs reading it (`oppi stream read`), everything that takes its frames. It hears the
+   * number soon after this call (never during it), then at each change, until the returned call
+   * stops it. It follows the name, not one publish: it keeps listening through a publish that
+   * ends and a new one, a pause, and the stream's removal (0, and the number again once a stream
+   * of that name is back). A producer stops capturing and encoding at 0, keeps its publish open,
+   * and at the next watcher sends a keyframe at once. Stop it when the producer stops; nothing
+   * else does.
+   */
+  onWatchers(name: string, listener: (watchers: number) => void): () => void;
 }
 
 /** A live stream as a tool row names it: `details.liveStream`. */

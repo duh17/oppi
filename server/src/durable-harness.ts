@@ -1322,6 +1322,7 @@ export class SessionHost {
 export interface DurableLiveStreams {
   publish(name: string, sessionId: string | undefined): Promise<OppiLiveStreamPublisher>;
   viewers(name: string): number;
+  onWatchers(name: string, listener: (watchers: number) => void): () => void;
 }
 
 /** What the server injects into its durable runtime after constructing it, each read at use. */

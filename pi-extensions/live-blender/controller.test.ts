@@ -47,6 +47,7 @@ function session(streams: LiveStreams, running: () => string | undefined) {
   const api: OppiSessionLiveStreams = {
     publish: (name) => streams.publish(name),
     viewers: (name) => streams.viewers(name),
+    onWatchers: (name, listener) => streams.onWatchers(name, listener),
     showOnRunningCall(stream) {
       const callId = running();
       if (callId) named.push({ callId, stream });
@@ -64,6 +65,21 @@ async function until(check: () => boolean, what: string, timeoutMs = 10_000): Pr
   }
 }
 
+/** How long until `viewer`, just joined, gets a keyframe, in ms. */
+async function firstKeyframe(viewer: Viewer): Promise<number> {
+  const joined = Date.now();
+  await until(() => viewer.log().includes("K"), "a keyframe");
+  return Date.now() - joined;
+}
+
+/** How long until `viewer` gets a keyframe after the ones it has, in ms. */
+async function nextKeyframe(viewer: Viewer): Promise<number> {
+  const since = Date.now();
+  const had = viewer.log().filter((entry) => entry === "K").length;
+  await until(() => viewer.log().filter((entry) => entry === "K").length > had, "a keyframe");
+  return Date.now() - since;
+}
+
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -74,7 +90,11 @@ async function setup(config: Partial<LiveBlenderConfig> = {}, blenderOptions?: T
   const blender = await TestBlender.launch(blenderOptions);
   cleanups.push(() => blender.close());
   const dataDir = mkdtempSync(join(tmpdir(), "live-blender-streams-"));
-  const streams = new LiveStreams({ dataDir, enabled: () => true, rtmpPort: () => 0 });
+  const streams = new LiveStreams({
+    dataDir,
+    enabled: () => true,
+    rtmpPort: () => 0,
+  });
   cleanups.push(
     () => rmSync(dataDir, { recursive: true, force: true }),
     () => streams.stop(),
@@ -203,14 +223,48 @@ describe("LiveBlenderController", () => {
     expect(blender.frames).toHaveLength(2);
   });
 
-  it("stops Blender when the server ends the publish", async () => {
-    const { blender, streams, controller, chat, run } = await setup();
+  it("stops Blender while the owner has the stream stopped, and streams again once they resume it", async () => {
+    const { blender, streams, controller, chat, viewer, run } = await setup();
     run(SCENE.id);
     controller.callStarted("chat", SCENE, chat.api);
     await until(() => blender.drawing, "Blender drawing");
+    streams.relay.watch(STREAM, viewer);
+    await until(() => viewer.log().includes("K"), "a keyframe");
     // The owner's Stop in the app.
     streams.setPaused(STREAM, true, true);
-    await until(() => !blender.drawing && controller.view.name === undefined, "the stop");
+    await until(() => !blender.drawing, "Blender to stop drawing");
+    expect(controller.view.name).toBe(STREAM);
+
+    viewer.sent.length = 0;
+    streams.setPaused(STREAM, false, true);
+    await until(() => blender.frames.length === 2 && blender.capturing, "Blender drawing again");
+    await until(() => viewer.log().includes("K"), "a keyframe after the resume");
+  });
+
+  it("draws only while someone watches, and a joiner after a pause sees the view within a second", async () => {
+    const { blender, streams, controller, chat, viewer, run } = await setup();
+    run(SCENE.id);
+    controller.callStarted("chat", SCENE, chat.api);
+    await until(() => blender.drawing, "Blender connected");
+    // Nobody watches: Blender captures nothing.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(blender.capturing).toBe(false);
+
+    const unwatch = streams.relay.watch(STREAM, viewer)!;
+    expect(await firstKeyframe(viewer)).toBeLessThan(1_500);
+    expect(blender.capturing).toBe(true);
+    unwatch();
+    await until(() => !blender.capturing, "Blender to pause");
+
+    // Nobody watches for a while. A joiner gets the picture from before at once, then Blender's
+    // fresh keyframe.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const joiner = new Viewer();
+    streams.relay.watch(STREAM, joiner);
+    expect(joiner.log().slice(0, 3)).toEqual(["hello", "config", "K"]);
+    expect(await nextKeyframe(joiner)).toBeLessThan(1_500);
+    // One connection all along: Blender was paused, never started again.
+    expect(blender.frames).toHaveLength(1);
   });
 
   it("says why when Blender is not running, without a stream, and tries again at the next call", async () => {

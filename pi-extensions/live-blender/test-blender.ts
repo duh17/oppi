@@ -2,7 +2,8 @@
  * Tests only: a stand-in for the Blender MCP add-on on an ephemeral port of 127.0.0.1. It speaks
  * the add-on's protocol (one JSON command, one JSON reply) and, for the `start(...)` call that
  * `viewport.py` ends with, does what that Python does in Blender: connects to the frame listener,
- * sends the header with the call's token, and sends RGBA frames until the connection closes.
+ * sends the header with the call's token, and sends RGBA frames until the connection closes,
+ * none while the plugin has it paused (`0` on the connection, until `1`).
  */
 import { createServer, connect, type Server, type Socket } from "node:net";
 
@@ -18,7 +19,7 @@ export interface TestBlenderOptions {
 
 export class TestBlender {
   /** Frame connections it opened, and whether each is still open. */
-  readonly frames: { socket: Socket; open: boolean }[] = [];
+  readonly frames: { socket: Socket; open: boolean; paused: boolean }[] = [];
   /** `execute_code` commands it received. */
   readonly commands: string[] = [];
 
@@ -45,9 +46,14 @@ export class TestBlender {
     for (const frame of this.frames) frame.socket.end();
   }
 
-  /** Whether it draws for a stream now. */
+  /** Whether it is connected to a stream now, drawing or paused. */
   get drawing(): boolean {
     return this.frames.some((frame) => frame.open);
+  }
+
+  /** Whether it sends frames now: connected and not paused. */
+  get capturing(): boolean {
+    return this.frames.some((frame) => frame.open && !frame.paused);
   }
 
   async close(): Promise<void> {
@@ -95,11 +101,15 @@ export class TestBlender {
     });
     socket.on("error", () => {});
     socket.write(`${token} ${w} ${h} ${transfer}\n`);
-    const entry = { socket, open: true };
+    // It starts paused, as `viewport.py` does.
+    const entry = { socket, open: true, paused: true };
     this.frames.push(entry);
+    // The plugin's pause and resume, as `viewport.py` reads them.
+    socket.on("data", (control: Buffer) => (entry.paused = control.at(-1) === 0x30));
     let shade = 0;
     const timer = setInterval(
       () => {
+        if (entry.paused) return;
         shade = (shade + 8) % 256;
         socket.write(Buffer.alloc(w * h * 4, shade));
       },

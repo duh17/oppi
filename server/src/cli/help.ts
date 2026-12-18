@@ -724,6 +724,11 @@ const HELP_TOPICS: HelpTopic[] = [
           "write the stream as FLV to stdout, from its last keyframe; waits for a publish and exits 0 when it ends",
       },
       {
+        name: "watch <name>",
+        summary:
+          'print the stream\'s watchers (devices watching plus local readers) as JSON lines, {"name","watchers"}: now, then at each change',
+      },
+      {
         name: "pause <name>",
         summary:
           "stop a stream: its publisher drops and its key is refused until you resume it, across restarts",
@@ -755,6 +760,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",
       "Open a stream in the app with oppi://stream/<name>; show it in Markdown with ![label](stream:<name>).",
       "add and show run from a session's tool call make the stream, or its publish, that session's (OPPI_CALLER_SESSION_ID): the app shows who started each live stream, and a session's start alerts devices with push on, once per session and stream.",
+      "watch is for a producer that stops work while nobody watches: it pushes each change, so there is nothing to poll. It stays open through pauses, publishes and the stream's removal (0), and exits 1 when the server stops or the connection drops, so the producer can go back to running. An RTMP publisher that sends nothing for 30 s is dropped: stop the publish at 0 and publish again at the next watcher, which then gets a keyframe at once.",
       "read is for programs on this Mac, agents included: pipe it to ffmpeg to record or take a frame. It ends at the publish's end or a change of resolution or codec, and exits 1 when the stream is removed, Live Streams goes off, or the server stops. A reader that falls behind skips to the next keyframe. It takes no --json.",
     ],
     examples: [

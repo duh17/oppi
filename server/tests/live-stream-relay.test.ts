@@ -109,6 +109,39 @@ describe("LiveStreamRelay", () => {
     expect(late.log().at(-1)).toBe("P5");
   });
 
+  it("counts viewers and local readers as a stream's watchers, and says each time that may change", () => {
+    const heard: string[] = [];
+    const relay = new LiveStreamRelay({ audience: (name) => heard.push(name) });
+    relay.define([
+      { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" },
+      { name: "other", key: "other-key-aaaaaaaaaaaaaaaaaaaa" },
+    ]);
+    const count = () => [relay.watchers("sim"), heard.splice(0)];
+    const unwatch = relay.watch("sim", new FakeViewer())!;
+    expect(count()).toEqual([1, ["sim"]]);
+    const unread = relay.read("sim", new FakeReader())!;
+    expect(count()).toEqual([2, ["sim"]]);
+    relay.watch("other", new FakeViewer());
+    expect(count()).toEqual([2, ["other"]]);
+    unwatch();
+    unwatch();
+    expect(count()).toEqual([1, ["sim"]]);
+    unread();
+    expect(count()).toEqual([0, ["sim"]]);
+
+    // The relay ending them counts too: the switch going off, and a removed stream.
+    relay.watch("sim", new FakeViewer());
+    relay.read("sim", new FakeReader());
+    heard.splice(0);
+    relay.endAll("off");
+    expect(relay.watchers("sim")).toBe(0);
+    expect(new Set(heard.splice(0))).toEqual(new Set(["sim", "other"]));
+    relay.watch("sim", new FakeViewer());
+    heard.splice(0);
+    relay.define([{ name: "other", key: "other-key-aaaaaaaaaaaaaaaaaaaa" }]);
+    expect([relay.watchers("sim"), heard]).toEqual([0, ["sim"]]);
+  });
+
   it("holds a joiner with no cached group until the next keyframe", () => {
     const { relay, sink } = relayWith({ now: 0 });
     sink.config("h264", RECORD);

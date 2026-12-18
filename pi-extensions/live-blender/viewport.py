@@ -7,7 +7,12 @@ text a model wrote.
 `start` connects to the plugin's frame listener on 127.0.0.1, sends one line
 `<token> <width> <height> <transfer>`, then sends raw RGBA frames of that size, bottom row first
 (ffmpeg flips and scales them), up to `fps` a second. A thread sends only the newest frame, so a
-slow stream drops frames instead of holding Blender up. Two captures:
+slow stream drops frames instead of holding Blender up.
+
+The plugin pauses and resumes it with one byte on the connection: `0` while nobody watches the
+stream, `1` again once someone does; it starts paused. Paused, it captures nothing and
+asks for no redraw, so Blender draws only what it would without the stream; resumed, it captures
+at once. Two captures:
 
 - `viewport` (the default): reads back the picture Blender already rendered for the 3D view, with
   no second render. A `PRE_VIEW` draw handler reads the region's colour buffer, which at that
@@ -110,6 +115,7 @@ def start(port, token, fps, width, capture):
         "frame": None,
         "ready": threading.Event(),
         "stopping": False,
+        "paused": True,
     }
 
     def send():
@@ -133,7 +139,7 @@ def start(port, token, fps, width, capture):
     def read_viewport():
         """`PRE_VIEW` draw handler: the region's colour buffer holds its previous frame."""
         try:
-            if s["stopping"] or bpy.context.region != s["region"]:
+            if s["stopping"] or s["paused"] or bpy.context.region != s["region"]:
                 return
         except ReferenceError:
             return  # Another file was opened: the timer finds the new view.
@@ -167,9 +173,17 @@ def start(port, token, fps, width, capture):
         s["pre"] = None
 
     def closed():
-        """Whether the plugin closed the connection: it never sends, so readable means closed."""
+        """Reads the plugin's pause and resume bytes; whether it closed the connection."""
         try:
-            return bool(select.select([sock], [], [], 0)[0])
+            while select.select([sock], [], [], 0)[0]:
+                control = sock.recv(64)
+                if not control:
+                    return True
+                paused = control[-1:] == b"0"
+                if s["paused"] and not paused:
+                    s["due"] = 0.0  # Capture at the first redraw.
+                s["paused"] = paused
+            return False
         except (OSError, ValueError):
             return True
 
@@ -197,6 +211,8 @@ def start(port, token, fps, width, capture):
         if s["stopping"] or closed():
             stop(token)
             return None
+        if s["paused"]:
+            return 1 / fps
         started = time.perf_counter()
         try:
             view = _largest_view()
