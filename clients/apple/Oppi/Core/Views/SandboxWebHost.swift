@@ -3,30 +3,26 @@ import UIKit
 import WebKit
 
 /// The one owner of Oppi's sandboxed web views: their configuration, content
-/// security policy and navigation decisions, in two profiles.
+/// security policy and navigation decisions.
 ///
-/// - `.image` draws image bytes (SVG, formats only WebKit decodes) with page
+/// - Image views (`makeImageWebView`) draw image bytes (SVG, formats only WebKit decodes) with page
 ///   scripts off and only the first, app-started load allowed.
-/// - `.document` runs agent HTML with its own scripts and no network. Every
-///   HTML page view is a hosted `.document` view on its own
-///   `oppi-view://<uuid>/` origin (`makeHostedDocumentWebView`); the plain
-///   `.document` view, a single string with only local (about, data, blob)
-///   navigations, is left to offscreen PDF export.
+/// - Hosted HTML pages (`makeHostedDocumentWebView`) run agent HTML on a
+///   per-view `oppi-view://<uuid>/` origin with scripts enabled, pinned CDN
+///   assets through `oppi-cdn://` and no direct network unless the person
+///   allows internet for that view. The full-screen reader and offscreen
+///   PDF/image share export use the same configuration; export never allows
+///   internet.
 ///
-/// Both use a non-persistent data store, refuse script-opened windows, need a
-/// user action for media and are not inspectable. The browser pane is not a
-/// profile: it needs a persistent store and the network.
+/// Both use a non-persistent data store, refuse script-opened windows, and need
+/// a user action for media. The browser pane is not managed here: it needs a
+/// persistent store and the network.
 enum SandboxWebHost {
     /// Custom URL scheme for per-view isolated HTML pages and bundled libraries.
     static let viewScheme = "oppi-view"
     /// Custom URL scheme giving each allowlisted CDN its own isolated origin
     /// (`oppi-cdn://<cdn-host>/...`) so root-relative module imports resolve natively.
     static let cdnScheme = "oppi-cdn"
-
-    enum Profile {
-        case image
-        case document
-    }
 
     enum NavigationDecision: Equatable {
         case allow
@@ -52,14 +48,8 @@ enum SandboxWebHost {
         return components.url
     }
 
-    static func contentSecurityPolicy(for profile: Profile) -> String {
-        switch profile {
-        case .image:
-            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src data:"
-        case .document:
-            "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src data: blob:; media-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'"
-        }
-    }
+    static let imageContentSecurityPolicy =
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src data:"
 
     /// Header `Content-Security-Policy` for every response served over `oppi-view://<uuid>/`
     /// and `oppi-cdn://<cdn-host>/` in the default (offline + app-cached CDN) mode.
@@ -69,14 +59,15 @@ enum SandboxWebHost {
     /// origin while blocking cross-view `oppi-view://` and all `http(s):` fetches).
     /// Widened only for `oppi-cdn:` (handled natively by the scheme handler with strict pinned-CDN rules).
     /// `connect-src` also allows `blob:` and `data:`: in-memory payloads such as a
-    /// model loader's embedded textures, which never reach the network.
+    /// model loader's embedded textures, which never reach the network. `font-src`
+    /// allows `data:` for inline `@font-face` fonts (lil-gui injects one).
     static let hostedDocumentContentSecurityPolicy: String = {
         [
             "default-src 'none'",
             "script-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
             "style-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
             "img-src \(viewScheme): \(cdnScheme): data: blob:",
-            "font-src \(viewScheme): \(cdnScheme):",
+            "font-src \(viewScheme): \(cdnScheme): data:",
             "media-src \(viewScheme): \(cdnScheme): blob:",
             "connect-src 'self' \(cdnScheme): blob: data:",
             "worker-src 'none'",
@@ -185,17 +176,22 @@ enum SandboxWebHost {
     }
 
     @MainActor
-    static func makeConfiguration(for profile: Profile) -> WKWebViewConfiguration {
+    static func makeImageConfiguration() -> WKWebViewConfiguration {
+        makeBaseConfiguration(allowsContentJavaScript: false)
+    }
+
+    @MainActor
+    private static func makeBaseConfiguration(allowsContentJavaScript: Bool) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = profile == .document
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = allowsContentJavaScript
         return configuration
     }
 
-    /// `.document` configuration wired with a per-view `oppi-view://` and `oppi-cdn://`
-    /// scheme handler and a fresh non-persistent data store.
+    /// Hosted document configuration wired with a per-view `oppi-view://` and
+    /// `oppi-cdn://` scheme handler and a fresh non-persistent data store.
     ///
     /// When `allowInternet` is false (default), CSP does not govern two channels, so the
     /// hosted view closes them itself: its data store sends every network connection
@@ -212,7 +208,7 @@ enum SandboxWebHost {
         schemeHandler: any WKURLSchemeHandler,
         allowInternet: Bool = false
     ) -> WKWebViewConfiguration {
-        let configuration = makeConfiguration(for: .document)
+        let configuration = makeBaseConfiguration(allowsContentJavaScript: true)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: viewScheme)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: cdnScheme)
         if !allowInternet {
@@ -284,20 +280,19 @@ enum SandboxWebHost {
     })();
     """
 
-    /// A web view of `profile`, built by `make` (a `WKWebView` subclass's
-    /// initializer) from the profile's configuration.
+    /// An image web view, built by `make` (a `WKWebView` subclass's
+    /// initializer) from the image configuration.
     @MainActor
-    static func makeWebView<View: WKWebView>(
-        _ profile: Profile,
+    static func makeImageWebView<View: WKWebView>(
         frame: CGRect = .zero,
         _ make: (CGRect, WKWebViewConfiguration) -> View
     ) -> View {
-        let webView = make(frame, makeConfiguration(for: profile))
+        let webView = make(frame, makeImageConfiguration())
         webView.isInspectable = false
         return webView
     }
 
-    /// A `.document` web view hosted on `oppi-view://<view-id>/` with its own
+    /// A hosted HTML web view on `oppi-view://<view-id>/` with its own
     /// scheme handler and non-persistent data store. Inspectable in DEBUG only.
     @MainActor
     static func makeHostedDocumentWebView<View: WKWebView>(
@@ -312,26 +307,6 @@ enum SandboxWebHost {
         )
         webView.isInspectable = hostedWebViewInspectable
         return webView
-    }
-
-    /// Puts the `.document` policy in a `<meta>` tag at the top of `<head>`,
-    /// making a head (and wrapping fragments) where there is none.
-    static func injectContentSecurityPolicy(into html: String) -> String {
-        let metaTag = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(contentSecurityPolicy(for: .document))\">"
-
-        if let headRange = html.range(of: "<head\\b[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var secured = html
-            secured.insert(contentsOf: metaTag, at: headRange.upperBound)
-            return secured
-        }
-
-        if let htmlRange = html.range(of: "<html\\b[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var secured = html
-            secured.insert(contentsOf: "<head>\(metaTag)</head>", at: htmlRange.upperBound)
-            return secured
-        }
-
-        return "<head>\(metaTag)</head>\(html)"
     }
 
     /// A page as the hosted view serves it: `<script src>` and `<link href>`
@@ -520,36 +495,36 @@ enum SandboxWebHost {
         return updated
     }
 
-    static func navigationDecision(
-        _ profile: Profile,
+    static func imageNavigationDecision(
         url: URL?,
-        navigationType: WKNavigationType,
-        allowedViewHost: String? = nil
+        navigationType: WKNavigationType
     ) -> NavigationDecision {
         if isCurrentFileReadURL(url) {
             return .cancel
         }
-        switch profile {
-        case .image:
-            return navigationType == .other ? .allow : .cancel
-        case .document:
-            if let allowedViewHost {
-                if navigationType == .formSubmitted {
-                    return .cancel
-                }
-                if let url,
-                   url.scheme?.lowercased() == viewScheme,
-                   url.host?.lowercased() == allowedViewHost.lowercased() {
-                    return .allow
-                }
-                if let url, isHTTPURL(url), navigationType == .linkActivated {
-                    return .openExternally(url)
-                }
-                return .cancel
-            }
-            // Offscreen (PDF export): a link has nowhere to open.
-            return allowsEmbeddedNavigation(to: url) ? .allow : .cancel
+        return navigationType == .other ? .allow : .cancel
+    }
+
+    /// Navigation policy for a hosted `oppi-view://<allowedViewHost>/` page:
+    /// allows only navigations on its own view host (no form submissions), hands
+    /// tapped `http(s)` links to the app's opener, and cancels everything else.
+    static func hostedDocumentNavigationDecision(
+        url: URL?,
+        navigationType: WKNavigationType,
+        allowedViewHost: String
+    ) -> NavigationDecision {
+        if isCurrentFileReadURL(url) || navigationType == .formSubmitted {
+            return .cancel
         }
+        if let url,
+           url.scheme?.lowercased() == viewScheme,
+           url.host?.lowercased() == allowedViewHost.lowercased() {
+            return .allow
+        }
+        if let url, isHTTPURL(url), navigationType == .linkActivated {
+            return .openExternally(url)
+        }
+        return .cancel
     }
 
     /// A page's request for a new window never gets a web view; only a tapped
@@ -558,11 +533,6 @@ enum SandboxWebHost {
     static func newWindowLink(for url: URL?, navigationType: WKNavigationType) -> URL? {
         guard navigationType == .linkActivated, let url, !isCurrentFileReadURL(url), isHTTPURL(url) else { return nil }
         return url
-    }
-
-    static func allowsEmbeddedNavigation(to url: URL?) -> Bool {
-        guard let scheme = url?.scheme?.lowercased() else { return true }
-        return scheme == "about" || scheme == "data" || scheme == "blob"
     }
 
     static func isHTTPURL(_ url: URL?) -> Bool {
@@ -586,7 +556,7 @@ enum SandboxWebHost {
     }
 }
 
-/// The `.image` profile's navigation delegate: applies its decisions and
+/// The image web view's navigation delegate: applies its decisions and
 /// reports load results.
 final class SandboxImageNavigationDelegate: NSObject, WKNavigationDelegate {
     var onDidFinish: (() -> Void)?
@@ -598,8 +568,7 @@ final class SandboxImageNavigationDelegate: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        let decision = SandboxWebHost.navigationDecision(
-            .image,
+        let decision = SandboxWebHost.imageNavigationDecision(
             url: navigationAction.request.url,
             navigationType: navigationAction.navigationType
         )

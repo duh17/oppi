@@ -10,6 +10,7 @@ extension FullScreenCodeViewController: FindHosting {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        syncContentPopGesture(onScreen: true)
         claimFindFocus()
     }
 

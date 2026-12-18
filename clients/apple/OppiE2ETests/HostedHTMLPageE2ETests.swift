@@ -13,7 +13,8 @@ import XCTest
 /// `cdn.html` (unpkg and jsDelivr URLs) and `map.html` (its own standard
 /// import map and a module file). Each prints its load status and a probe
 /// line counting the orbit drags, pinch zooms and shape taps its own handlers
-/// saw. A fourth page steers on raw touch events.
+/// saw. A fourth page steers on raw touch events; a fifth only listens, so a
+/// mid-page drag stays on it and an edge swipe goes back.
 @MainActor
 final class HostedHTMLPageE2ETests: E2ETestCase {
     nonisolated(unsafe) private var workspaceName = ""
@@ -47,11 +48,14 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         // A folder no workspace mounts: every page there is a plain host file.
         hostFolder = try writeFixtureFolder("stage-demo-host-\(suffix)", files: Self.pageFiles + [
             ("game.html", Self.gamePage),
+            ("drag.html", Self.plainDragPage),
             ("notes.md", Self.note),
             ("d3.html", Self.d3Page),
             ("chartjs.html", Self.chartJSPage),
             ("blocked.html", Self.blockedInternetPage),
             ("long-url.html", Self.longURLBlockedPage),
+            ("cube-theme.js", Self.cubeThemeModule),
+            ("cube.html", Self.cubePage),
         ]).folder
     }
 
@@ -63,6 +67,7 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
             "[[\(hostFolder)/cdn.html|Open the CDN page]]",
             "[[\(hostFolder)/map.html|Open the import map page]]",
             "[[\(hostFolder)/game.html|Open the steering game]]",
+            "[[\(hostFolder)/drag.html|Open the plain drag page]]",
         ].joined(separator: "\n\n"))
         openChatLink("Open the stage demo")
         try expectThreeDRender(screenshot: "hosted-page-a-host-link", sibling: true)
@@ -136,6 +141,30 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         )
         XCTAssertTrue(web.exists, "A vertical drag on the game dismissed the reader")
         try saveLabScreenshot(name: "hosted-page-game-steer")
+
+        // A page that never cancels touches still gets a mid-page left-to-right drag,
+        // and the screen-edge swipe still goes back.
+        goBackToChat()
+        openChatLink("Open the plain drag page")
+        let drag = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'drag '")).firstMatch
+        XCTAssertTrue(drag.waitForExistence(timeout: 20), "The drag page did not run: \(app.debugDescription)")
+        let page = app.webViews.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6)))
+        XCTAssertTrue(
+            waitFor(timeout: 10) {
+                let counts = Self.counts(in: drag.exists ? drag.label : "")
+                return (counts["ups"] ?? 0) > 0
+            },
+            "A mid-page left-to-right drag did not reach the page: \(drag.exists ? drag.label : "page gone")"
+        )
+        XCTAssertEqual(Self.counts(in: drag.label)["cancels"], 0, "Something else took the page's drag: \(drag.label)")
+        let timeline = app.descendants(matching: .any)["chat.timeline"]
+        XCTAssertFalse(timeline.isHittable, "A mid-page left-to-right drag went back to the chat")
+        try saveLabScreenshot(name: "hosted-page-plain-drag")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(waitFor(timeout: 10) { timeline.isHittable }, "An edge swipe on the page did not go back to the chat")
     }
 
     func testTheFilesPanelAndANoteEmbedOpenTheStageDemoHosted() throws {
@@ -284,6 +313,71 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "offline-mismatch-notice")
     }
 
+    func testToolRowHTMLPagesResolveSiblingModulesAndExportCubeToPDF() throws {
+        waitForRequiredSplitStreamCapabilities()
+        waitForWebSocketConnected()
+        let sessionId = waitForFocusedSessionId(timeout: 20)
+        try clearE2EHarnessResponses(sessionId: sessionId)
+
+        let cubePath = "\(hostFolder)/cube.html"
+        let writeId = "tool-html-write-e2e"
+        let readId = "tool-html-read-e2e"
+
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "extension_ui_notification",
+            "method": "setToolsExpanded",
+            "toolsExpanded": false,
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_start"])
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "tool_start",
+            "tool": "write",
+            "toolCallId": writeId,
+            "args": [
+                "path": cubePath,
+                "content": Self.cubePage,
+            ],
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "tool_end",
+            "tool": "write",
+            "toolCallId": writeId,
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "tool_start",
+            "tool": "read",
+            "toolCallId": readId,
+            "args": ["path": cubePath],
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "tool_output",
+            "toolCallId": readId,
+            "output": Self.cubePage,
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, [
+            "type": "tool_end",
+            "tool": "read",
+            "toolCallId": readId,
+        ])
+        try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_end"])
+        try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_settled"])
+
+        // 1. Write tool row opens full screen with its sibling module and three.js cube.
+        openToolRowFullScreen(toolId: writeId)
+        try expectToolCubeRender(screenshot: "hosted-page-tool-write-cube")
+        goBackToChat()
+
+        // 2. Read tool row opens full screen directly through ToolTimelineRowFullScreenSupport.
+        openToolRowFullScreen(toolId: readId)
+        try expectToolCubeRender(screenshot: "hosted-page-tool-read-cube")
+
+        // 3. Share exports the hosted three.js cube page to PDF (default format for HTML).
+        tapShareOnReaderBar()
+        let shareSheet = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(shareSheet.waitForExistence(timeout: 20), "Share did not present the PDF share sheet: \(app.debugDescription)")
+        try saveLabScreenshot(name: "hosted-page-tool-cube-share-pdf")
+    }
+
     // MARK: Steps
 
     private func postLinks(_ message: String) throws {
@@ -332,6 +426,51 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         }
         XCTAssertTrue(timeline.waitForExistence(timeout: 10), "Back did not return to chat")
+    }
+
+    private func openToolRowFullScreen(toolId: String) {
+        let row = app.descendants(matching: .any)["chat.timeline.row.\(toolId)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "Tool row \(toolId) did not appear: \(app.debugDescription)")
+        let collapsedHeight = row.frame.height
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25)).tap()
+        _ = waitFor(timeout: 5) { row.frame.height > collapsedHeight + 24 }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65)).doubleTap()
+    }
+
+    private func expectToolCubeRender(screenshot: String) throws {
+        let statusElement = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "three.js 187 cube rendering"))
+            .firstMatch
+        let loaded = statusElement.waitForExistence(timeout: 30)
+        // Give the spinning cube a beat to paint visibly before capturing the screenshot.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        try saveLabScreenshot(name: screenshot)
+        XCTAssertTrue(loaded, "Tool-row HTML cube page did not render: \(app.debugDescription)")
+        let status = statusElement.label
+        XCTAssertTrue(status.contains("Sibling cube-theme.js loaded"), "Sibling ES module did not load: \(status)")
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "not available offline")).firstMatch.exists,
+            "The tool-row page shows an offline load error"
+        )
+    }
+
+    private func tapShareOnReaderBar() {
+        let barShare = app.buttons["fileViewer.share"].firstMatch
+        if barShare.waitForExistence(timeout: 5), barShare.isHittable {
+            barShare.tap()
+            return
+        }
+        let more = app.buttons.matching(NSPredicate(format: "identifier == 'readerBar.more' OR label == 'More'")).firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "Neither Share nor More button found on reader bar: \(app.debugDescription)")
+        more.tap()
+        let shareRow = app.buttons["share.menu.share"].firstMatch
+        if shareRow.waitForExistence(timeout: 5) {
+            hold(for: 0.5)
+            shareRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            tapMenuItem("Share")
+        }
     }
 
     /// The page's own status: three.js imported (the 3D render, not the 2D
@@ -619,6 +758,29 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
     </html>
     """#
 
+    /// A page that only listens: passive pointer listeners count moves, lifts and
+    /// cancels (a cancel means a native gesture took the touch).
+    nonisolated private static let plainDragPage = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #201810; color: #eef; font: 14px -apple-system, sans-serif; }</style>
+    </head>
+    <body>
+      <div id="drag" style="padding-top: 120px">drag 0, ups 0, cancels 0</div>
+      <script>
+        let moves = 0, ups = 0, cancels = 0;
+        const show = () => { document.getElementById("drag").textContent = `drag ${moves}, ups ${ups}, cancels ${cancels}`; };
+        addEventListener("pointermove", () => { moves++; show(); }, { passive: true });
+        addEventListener("pointerup", () => { ups++; show(); }, { passive: true });
+        addEventListener("pointercancel", () => { cancels++; show(); }, { passive: true });
+      </script>
+    </body>
+    </html>
+    """#
+
     /// Pinned d3@7.9.0 via jsDelivr +esm rendering a bar chart onto a canvas.
     nonisolated private static let d3Page = #"""
     <!doctype html>
@@ -775,6 +937,73 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
           try { await fetch(u); } catch (_) {}
         }
         document.getElementById("status").textContent = "Long URL fetches blocked";
+      </script>
+    </body>
+    </html>
+    """#
+
+    nonisolated private static let cubeThemeModule = """
+    export const CUBE_COLOR = 0xff5a26;
+    export const CUBE_LABEL = "Sibling cube-theme.js loaded";
+    """
+
+    nonisolated private static let cubePage = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101622; color: #f2f4f8; font: 15px -apple-system, sans-serif; }
+        #hud { position: absolute; top: 0; left: 0; padding: 12px 16px; z-index: 2; }
+        #status { font: 12px ui-monospace, monospace; opacity: 0.85; white-space: pre-wrap; }
+      </style>
+    </head>
+    <body>
+      <div id="hud">
+        <div><b>Spinning Cube</b></div>
+        <div id="status">Starting…</div>
+      </div>
+      <script type="module">
+        import * as THREE from "three";
+        import { CUBE_COLOR, CUBE_LABEL } from "./cube-theme.js";
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(devicePixelRatio);
+        renderer.setSize(innerWidth, innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x101622);
+        const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+        camera.position.set(0, 1.4, 3.6);
+        camera.lookAt(0, 0, 0);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+        const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+        sun.position.set(3, 5, 4);
+        scene.add(sun);
+
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(1.6, 1.6, 1.6),
+          new THREE.MeshStandardMaterial({ color: CUBE_COLOR })
+        );
+        cube.rotation.set(0.45, 0.65, 0.1);
+        scene.add(cube);
+
+        addEventListener("resize", () => {
+          camera.aspect = innerWidth / innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(innerWidth, innerHeight);
+        });
+
+        renderer.setAnimationLoop(() => {
+          cube.rotation.y += 0.015;
+          cube.rotation.x += 0.008;
+          renderer.render(scene, camera);
+        });
+
+        document.getElementById("status").textContent = CUBE_LABEL + "\nthree.js " + THREE.REVISION + " cube rendering";
       </script>
     </body>
     </html>

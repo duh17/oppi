@@ -9,6 +9,8 @@ struct ToolDiffDocument: Sendable {
     let lines: [DiffLine]
     let filePath: String?
     let copyText: String
+    /// Hosted page folder context for rendering an `.html` diff's new side.
+    var htmlPageContext: SandboxWebPageContext? = nil
 
     var reconstructedNewSideText: String {
         lines

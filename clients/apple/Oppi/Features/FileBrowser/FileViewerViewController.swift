@@ -978,19 +978,25 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private func shareBarItem() -> UIBarButtonItem? {
         if shareItemKey == contentGeneration, let shareItem { return shareItem }
         shareItemKey = contentGeneration
-        shareItem = switch content {
+        switch content {
         case .text(let text):
-            // The reader's own reads: an image or PDF export shows the charts
-            // and tables the document's links read, not placeholder boxes.
-            ShareableFile.loaded(
+            // The reader's own reads: an image or PDF export shows the charts,
+            // tables and HTML page folder assets the document's reader reads.
+            let fullScreen = fullScreenContent(text: text)
+            let shareable: FileShareService.ShareableContent = if case .html(let html, let filePath, let pageContext) = fullScreen {
+                .html(html, fileName: filePath, pageContext: pageContext)
+            } else {
                 .fromText(
                     text,
                     filePath: currentFilePath,
-                    resourceAccess: fullScreenContent(text: text).resourceAccess
+                    resourceAccess: fullScreen.resourceAccess
                 )
-            ).barItem(from: self)
-        case .rendered(let renderer, _): renderer.share.barItem(from: self)
-        case .loading, .sizeWarning, .error, .missing: nil
+            }
+            shareItem = ShareableFile.loaded(shareable).barItem(from: self)
+        case .rendered(let renderer, _):
+            shareItem = renderer.share.barItem(from: self)
+        case .loading, .sizeWarning, .error, .missing:
+            shareItem = nil
         }
         return shareItem
     }

@@ -332,14 +332,14 @@ struct MarkdownExportChartTests {
 
     /// The PNG an image export shares: the image itself, or the temporary file a
     /// document named `report.md` arrives as (`report.png`).
-    private static func exportedImage(_ item: FileShareService.ShareItem) -> UIImage? {
+    private static func exportedImage(_ item: FileShareService.ShareItem?) -> UIImage? {
         switch item {
         case .image(let image):
             return image
         case .file(let url):
             defer { FileShareService.cleanupTempFiles() }
             return (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
-        case .pdf:
+        case .pdf, nil:
             return nil
         }
     }

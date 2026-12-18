@@ -561,7 +561,7 @@ private final class RasterPlaybackGate: @unchecked Sendable {
 
 // MARK: - Animated Image Web View
 
-/// Image bytes drawn by a `SandboxWebHost` `.image` web view: loaded once the
+/// Image bytes drawn by a `SandboxWebHost` image web view: loaded once the
 /// view has a window and a size, and not again for the same bytes unless asked.
 final class AnimatedImageWebContainerView: UIView {
     private let webView: ReviewCommentWKWebView
@@ -582,7 +582,7 @@ final class AnimatedImageWebContainerView: UIView {
     }
 
     override init(frame: CGRect) {
-        self.webView = SandboxWebHost.makeWebView(.image, ReviewCommentWKWebView.init(frame:configuration:))
+        self.webView = SandboxWebHost.makeImageWebView(ReviewCommentWKWebView.init(frame:configuration:))
         super.init(frame: frame)
         setupViews()
     }
@@ -669,7 +669,7 @@ final class AnimatedImageWebContainerView: UIView {
         <html>
         <head>
           <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\">
-          <meta http-equiv="Content-Security-Policy" content="\(SandboxWebHost.contentSecurityPolicy(for: .image))">
+          <meta http-equiv="Content-Security-Policy" content="\(SandboxWebHost.imageContentSecurityPolicy)">
           <style>
             html, body {
               margin: 0;

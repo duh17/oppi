@@ -64,6 +64,10 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     /// its full-screen reader. Tool Markdown hosts file reads only, so inline media
     /// providers stay unset here.
     var resourceAccess: MarkdownResourceAccess = .empty
+    /// Builds the `oppi-view://` page folder context when an HTML tool row opens
+    /// full screen, matching a chat link to the same file path. Nil when no
+    /// session/server context is available; the page then opens entry-only.
+    var makeHTMLPageContext: ((String) -> SandboxWebPageContext?)? = nil
     /// Document location. Relative links and images resolve against it, independent
     /// of which origin serves the bytes.
     var sourceFilePath: String? = nil

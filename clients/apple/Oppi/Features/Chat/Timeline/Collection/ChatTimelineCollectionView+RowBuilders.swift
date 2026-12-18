@@ -751,6 +751,19 @@ extension ChatTimelineController {
         }
         // Tool Markdown hosts file reads only; inline media stays unavailable there.
         configuration.resourceAccess = markdownResourceAccess(includesInlineMedia: false)
+        if let sessionContent {
+            let serverID = serverId
+            let workspaceID = workspaceId
+            let sessionID = sessionId
+            configuration.makeHTMLPageContext = { filePath in
+                sessionContent.htmlPageContext(
+                    for: filePath,
+                    serverID: serverID,
+                    workspaceID: workspaceID,
+                    sessionID: sessionID
+                )
+            }
+        }
         if case .markdown(_, let filePath) = configuration.expandedContent {
             let trimmed = filePath?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let trimmed, !trimmed.isEmpty {

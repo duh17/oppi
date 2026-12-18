@@ -126,6 +126,7 @@ final class FullScreenCodeViewController: UIViewController {
     private var annotateBarItem: UIBarButtonItem?
     private var stashBarItem: UIBarButtonItem?
     private var backSwipeDismissHandler: HorizontalBackSwipeGestureInstaller?
+    weak var contentPopSuppressedNavigation: UINavigationController?
     private(set) var installedBodyView: (any ReaderBody)?
     /// The body's trailing edge, and the width it is held at during a live resize (`+LiveResize`).
     var bodyWidthEdges: (trailing: NSLayoutConstraint, held: NSLayoutConstraint?)?
@@ -520,7 +521,7 @@ final class FullScreenCodeViewController: UIViewController {
         if let commentButton {
             viewController.view.bringSubviewToFront(commentButton)
         }
-        syncHostedFolderObserver(on: bodyView)
+        syncHostedPage(on: bodyView)
         if let picker = bodyView.picker {
             picker.usesExternalPickControls = true
             // Also fires when a page's render state changes, which is when

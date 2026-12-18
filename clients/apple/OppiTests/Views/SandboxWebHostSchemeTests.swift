@@ -316,7 +316,8 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(!policy.contains("nonce-"))
         #expect(policy.contains("style-src oppi-view: oppi-cdn: 'unsafe-inline'"))
         #expect(policy.contains("img-src oppi-view: oppi-cdn: data: blob:"))
-        #expect(policy.contains("font-src oppi-view: oppi-cdn:"))
+        // Inline data: fonts (lil-gui's @font-face) load; fonts still reach no http(s) origin.
+        #expect(policy.contains("font-src oppi-view: oppi-cdn: data:;"))
         #expect(policy.contains("media-src oppi-view: oppi-cdn: blob:"))
         #expect(policy.contains("connect-src 'self' oppi-cdn: blob: data:;"))
         #expect(policy.contains("worker-src 'none'"))
@@ -582,8 +583,7 @@ struct SandboxWebHostSchemeUnitTests {
     ) {
         let url = testUnwrap(URL(string: urlString))
         #expect(
-            SandboxWebHost.navigationDecision(
-                .document,
+            SandboxWebHost.hostedDocumentNavigationDecision(
                 url: url,
                 navigationType: type,
                 allowedViewHost: "view-a"
@@ -598,6 +598,8 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(SandboxWebHost.newWindowLink(for: link, navigationType: .other) == nil)
         #expect(SandboxWebHost.newWindowLink(for: URL(string: "oppi-view://view-b/page/a.html"), navigationType: .linkActivated) == nil)
         #expect(SandboxWebHost.newWindowLink(for: URL(string: "https://example.com/files/current"), navigationType: .linkActivated) == nil)
+        #expect(SandboxWebHost.isCurrentFileReadURL(testUnwrap(URL(string: "https://example.com/files/current?origin=host&path=/tmp/report.html"))))
+        #expect(!SandboxWebHost.isCurrentFileReadURL(testUnwrap(URL(string: "https://example.com/files/currently"))))
     }
 
     @Test("the open-link confirm shortens a long address in the middle and keeps scheme and host whole")
@@ -742,9 +744,14 @@ struct SandboxWebHostSchemeUnitTests {
         )))
         let guestPage = try #require(pageContext(sandboxTouched, path: "/workspace/site/index.html"))
         #expect(try (guestPage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "a.js") == "/workspace/site/a.js")
-        // An absolute path is never a workspace or session page folder.
+        // An absolute path is never a workspace page folder; a session file
+        // (such as a completed `write` tool row) accepts non-broad absolute or
+        // guest folders while still refusing broad folders like `/` or `~/Desktop`.
         #expect(pageContext(access(.workspaceFile), path: "/etc/index.html") == nil)
-        #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "/etc/index.html") == nil)
+        let sessionAbsPage = try #require(pageContext(access(.sessionFile(sessionId: "session-1")), path: "/tmp/demo/index.html"))
+        #expect(try (sessionAbsPage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "/tmp/demo/app.js")
+        #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "/index.html") == nil)
+        #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "~/Desktop/index.html") == nil)
         // Without a server there is nothing to read the folder from.
         #expect(access(.hostFile).makeHTMLPageContext(sourcePath: "/Users/me/site/index.html", api: nil, localWorkspaceRootURL: nil) == nil)
     }
@@ -992,8 +999,7 @@ struct SandboxWebHostIntegrationTests {
         ) {
             let url = navigationAction.request.url?.absoluteString ?? "nil"
             navigationTypes[url] = navigationAction.navigationType
-            switch SandboxWebHost.navigationDecision(
-                .document,
+            switch SandboxWebHost.hostedDocumentNavigationDecision(
                 url: navigationAction.request.url,
                 navigationType: navigationAction.navigationType,
                 allowedViewHost: allowedHost

@@ -140,7 +140,10 @@ enum ToolTimelineRowFullScreenSupport {
                 ToolDiffDocument(
                     lines: lines,
                     filePath: path,
-                    copyText: outputCopyText ?? DiffEngine.formatUnified(lines)
+                    copyText: outputCopyText ?? DiffEngine.formatUnified(lines),
+                    htmlPageContext: FullScreenCodeContent.isHTMLFilePath(path)
+                        ? resolvedHTMLPageContext(for: path, configuration: configuration)
+                        : nil
                 )
             )
 
@@ -168,7 +171,11 @@ enum ToolTimelineRowFullScreenSupport {
             guard !copyText.isEmpty else { return nil }
             // HTML files get rendered preview with source toggle in full-screen
             if language == .html {
-                return .html(content: copyText, filePath: filePath)
+                return .html(
+                    content: copyText,
+                    filePath: filePath,
+                    pageContext: resolvedHTMLPageContext(for: filePath, configuration: configuration)
+                )
             }
             // Document renderers get native rendering in full-screen
             if language == .orgMode {
@@ -234,7 +241,11 @@ enum ToolTimelineRowFullScreenSupport {
         case .code(let text, let language, _, let filePath):
             guard !text.isEmpty else { return nil }
             let renderContent: FullScreenCodeContent? = language == .html
-                ? .html(content: text, filePath: filePath)
+                ? .html(
+                    content: text,
+                    filePath: filePath,
+                    pageContext: resolvedHTMLPageContext(for: filePath, configuration: configuration)
+                )
                 : nil
             return SourceSnapshot(
                 text: text,
@@ -304,6 +315,17 @@ enum ToolTimelineRowFullScreenSupport {
         case .bash, .readMedia, .audioMessage, .status:
             return nil
         }
+    }
+
+    private static func resolvedHTMLPageContext(
+        for filePath: String?,
+        configuration: ToolTimelineRowConfiguration
+    ) -> SandboxWebPageContext? {
+        guard let trimmed = filePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return configuration.makeHTMLPageContext?(trimmed)
     }
 
     private static func resolvedMarkdownFilePath(

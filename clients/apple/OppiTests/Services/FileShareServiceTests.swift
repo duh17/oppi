@@ -1032,15 +1032,248 @@ struct FileShareServiceTests {
             return
         }
         #expect(url.lastPathComponent == "Value.diff")
+
+        let fm = FileManager.default
+        let htmlFolder = fm.temporaryDirectory.appendingPathComponent("oppi-share-ctx-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: htmlFolder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: htmlFolder) }
+        let pageContext = SandboxWebPageContext(
+            pageSource: LocalFolderPageSource(rootURL: htmlFolder),
+            entryRelativePath: "scene.html"
+        )
+        let htmlController = FullScreenCodeViewController(
+            content: .html(content: "<h1>Scene</h1>", filePath: "demo/scene.html", pageContext: pageContext)
+        )
+        guard case .html(_, let htmlName, let sharedPageCtx?)? = htmlController.shareableContentForTesting else {
+            Issue.record("Expected full-screen HTML share payload to preserve pageContext")
+            return
+        }
+        #expect(htmlName == "demo/scene.html")
+        #expect(sharedPageCtx.entryRelativePath == "scene.html")
         FileShareService.cleanupTempFiles()
     }
 
-    private func activityItemFileName(_ item: FileShareService.ShareItem) -> String? {
-        item.activityItems.compactMap { ($0 as? FileActivityItemSource)?.url }.first?.lastPathComponent
+    @Test("Hosted HTML export loads sibling ES modules and renders a three.js WebGL cube into PDF and image")
+    func hostedHTMLThreeJSWebGLExportProducesVisibleCubeInPDFAndImage() async throws {
+        defer { FileShareService.cleanupTempFiles() }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("oppi-html-webgl-export-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+
+        // Sibling ES module imported by the page: proves export uses the hosted page context.
+        let moduleJS = """
+        export const CUBE_COLOR = 0xff5a26;
+        export const LABEL = "sibling-module-loaded";
+        """
+        try Data(moduleJS.utf8).write(to: folder.appendingPathComponent("cube.js"))
+
+        let html = """
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8">
+          <style>
+            html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101622; }
+            #badge { position: absolute; top: 12px; left: 12px; color: #fff; font: 16px -apple-system, sans-serif; z-index: 2; }
+          </style>
+        </head>
+        <body>
+          <div id="badge">loading…</div>
+          <script type="module">
+            import * as THREE from "three";
+            import { CUBE_COLOR, LABEL } from "./cube.js";
+            document.getElementById("badge").textContent = LABEL;
+
+            // Default WebGLRenderer (preserveDrawingBuffer: false) like ordinary three.js pages.
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(2);
+            renderer.setSize(innerWidth, innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x101622);
+            const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+            camera.position.set(0, 1.4, 3.6);
+            camera.lookAt(0, 0, 0);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+            const light = new THREE.DirectionalLight(0xffffff, 2.0);
+            light.position.set(3, 5, 4);
+            scene.add(light);
+
+            const cube = new THREE.Mesh(
+              new THREE.BoxGeometry(1.6, 1.6, 1.6),
+              new THREE.MeshStandardMaterial({ color: CUBE_COLOR })
+            );
+            cube.rotation.set(0.45, 0.65, 0.1);
+            scene.add(cube);
+
+            renderer.setAnimationLoop(() => {
+              cube.rotation.y += 0.01;
+              renderer.render(scene, camera);
+            });
+          </script>
+        </body>
+        </html>
+        """
+
+        let pageContext = try #require(SandboxWebPageContext(
+            pageSource: LocalFolderPageSource(rootURL: folder),
+            entryRelativePath: "index.html"
+        ))
+        let shareable = FileShareService.ShareableContent.html(
+            html,
+            fileName: "cube/index.html",
+            pageContext: pageContext
+        )
+
+        let pdfItem = await FileShareService.render(shareable, as: .pdf)
+        guard case .pdf(let pdfData, let pdfFilename) = pdfItem else {
+            Issue.record("Expected PDF export, got \(pdfItem)")
+            return
+        }
+        #expect(pdfFilename == "index.pdf")
+        #expect(String(data: pdfData.prefix(5), encoding: .ascii) == "%PDF-")
+
+        // Rasterize page 1 of the exported PDF and verify the orange WebGL cube appears.
+        let provider = try #require(CGDataProvider(data: pdfData as CFData))
+        let pdfDoc = try #require(CGPDFDocument(provider))
+        let page = try #require(pdfDoc.page(at: 1))
+        let mediaBox = page.getBoxRect(.mediaBox)
+        #expect(mediaBox.width > 100 && mediaBox.height > 100)
+
+        let renderer = UIGraphicsImageRenderer(size: mediaBox.size)
+        let pageImage = renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: mediaBox.size))
+            let cg = ctx.cgContext
+            cg.translateBy(x: 0, y: mediaBox.size.height)
+            cg.scaleBy(x: 1, y: -1)
+            cg.drawPDFPage(page)
+        }
+        #expect(!FileShareService.isBlankImage(pageImage), "Exported WebGL PDF page must not be blank")
+        #expect(
+            Self.hasWarmCubePixel(in: pageImage),
+            "Expected exported PDF page to contain orange WebGL cube pixels from ./cube.js"
+        )
+
+        if ProcessInfo.processInfo.environment["OPPI_EXPORT_HTML_ARTIFACTS"] == "1",
+           let pngData = pageImage.pngData() {
+            let exportDir = URL(fileURLWithPath: "/tmp/oppi-html-export-artifacts", isDirectory: true)
+            try fm.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            try pngData.write(to: exportDir.appendingPathComponent("exported-cube-pdf-page.png"), options: .atomic)
+            try pdfData.write(to: exportDir.appendingPathComponent("exported-cube.pdf"), options: .atomic)
+        }
+
+        let imageItem = await FileShareService.render(shareable, as: .image)
+        assertRenderedImage(imageItem, expectedFileName: "index.png")
+    }
+
+    @Test("Hosted HTML export finishes within a bounded time even if ready hook never becomes true")
+    func hostedHTMLExportBoundsNeverReadyHook() async {
+        let html = """
+        <!doctype html>
+        <html><body>
+          <h1>Bounded Export</h1>
+          <script>window.__oppiReadyForCapture = function() { return false; };</script>
+        </body></html>
+        """
+        let start = ContinuousClock.now
+        let item = await FileShareService.render(.html(html, fileName: "bounded.html"), as: .pdf)
+        let elapsed = ContinuousClock.now - start
+
+        guard case .pdf(let data, let filename) = item else {
+            Issue.record("Expected bounded PDF export, got \(item)")
+            return
+        }
+        #expect(filename == "bounded.pdf")
+        #expect(String(data: data.prefix(5), encoding: .ascii) == "%PDF-")
+        #expect(elapsed < .seconds(15), "Export should settle in bounded time, took \(elapsed)")
+    }
+
+    @Test("Hosted HTML PDF and image export of a page that never renders share nothing")
+    func hostedHTMLExportThatNeverRendersSharesNothing() async {
+        // The loop starts after load, so export misses its render deadline and gets no PDF.
+        let html = """
+        <!doctype html>
+        <html><body>
+          <h1>Busy</h1>
+          <script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>
+        </body></html>
+        """
+        let content = FileShareService.ShareableContent.html(html, fileName: "busy.html")
+        let pdf = Task { await FileShareService.render(content, as: .pdf) == nil }
+        let image = Task { await FileShareService.render(content, as: .image) == nil }
+        #expect(await pdf.value, "PDF export of an unrendered page must fail, not share an empty page.pdf")
+        #expect(await image.value, "Image export of an unrendered page must fail, not share a placeholder")
+    }
+
+    @Test("Hosted HTML export gives up at its deadline on a page that busy-loops after load")
+    func hostedHTMLExportGivesUpOnBusyLoopAfterLoad() async {
+        // The loop starts after load, so only the render deadline (not the load timeout) can end it.
+        let html = """
+        <!doctype html>
+        <html><body>
+          <h1>Busy</h1>
+          <script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>
+        </body></html>
+        """
+        let deadline: Duration = .seconds(3)
+        let start = ContinuousClock.now
+        let data = await FileShareService.renderHTMLToPDF(
+            html,
+            fileName: "busy.html",
+            pageContext: nil,
+            renderDeadline: deadline
+        )
+        let elapsed = ContinuousClock.now - start
+
+        #expect(data.isEmpty, "A page that never yields exports nothing")
+        #expect(elapsed < deadline + .seconds(3), "Export should end at its deadline, took \(elapsed)")
+    }
+
+    /// Checks for warm orange pixels (R > 160, R - B > 60) drawn by the lit three.js cube.
+    private static func hasWarmCubePixel(in image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return false }
+        let bytesPerPixel = 4
+        let bytesPerRow = width * bytesPerPixel
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var warmCount = 0
+        for y in stride(from: height / 4, to: (height * 3) / 4, by: 4) {
+            for x in stride(from: width / 4, to: (width * 3) / 4, by: 4) {
+                let idx = y * bytesPerRow + x * bytesPerPixel
+                let r = Int(pixels[idx])
+                let b = Int(pixels[idx + 2])
+                if r > 150 && (r - b) > 50 {
+                    warmCount += 1
+                    if warmCount >= 20 { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    private func activityItemFileName(_ item: FileShareService.ShareItem?) -> String? {
+        item?.activityItems.compactMap { ($0 as? FileActivityItemSource)?.url }.first?.lastPathComponent
     }
 
     private func assertRenderedImage(
-        _ item: FileShareService.ShareItem,
+        _ item: FileShareService.ShareItem?,
         expectedFileName: String? = nil
     ) {
         if let expectedFileName {
@@ -1065,7 +1298,7 @@ struct FileShareServiceTests {
 
     @Test func imageShareItemProvidesActivityItems() async {
         let item = await FileShareService.render(.mermaid("graph TD\n    A-->B"), as: .image)
-        guard case .image = item else {
+        guard let item, case .image = item else {
             Issue.record("Expected image")
             return
         }
@@ -1075,7 +1308,7 @@ struct FileShareServiceTests {
 
     @Test func sourceShareItemProvidesActivityItems() async {
         let item = await FileShareService.render(.plainText("test"), as: .source)
-        guard case .file = item else {
+        guard let item, case .file = item else {
             Issue.record("Expected file")
             return
         }

@@ -202,8 +202,10 @@ struct FormatFixtureRenderTests {
         }
     }
 
-    private func expectNotEmpty(_ item: FileShareService.ShareItem, _ path: String) {
+    private func expectNotEmpty(_ item: FileShareService.ShareItem?, _ path: String) {
         switch item {
+        case nil:
+            Issue.record("Share rendered nothing for \(path)")
         case .image(let image):
             #expect(image.size.width > 0 && image.size.height > 0, "Share drew an empty image of \(path)")
         case .pdf(let data, _):

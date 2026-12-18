@@ -418,8 +418,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        switch SandboxWebHost.navigationDecision(
-            .document,
+        switch SandboxWebHost.hostedDocumentNavigationDecision(
             url: navigationAction.request.url,
             navigationType: navigationAction.navigationType,
             allowedViewHost: hostedSession.schemeHandler.viewHost

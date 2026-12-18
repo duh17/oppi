@@ -868,6 +868,76 @@ struct SandboxWebCDNIntegrationTests {
         #expect(await fetchByte("oppi-cdn://unpkg.com/three@0.160.0/build/three.module.js") == 200)
     }
 
+    @Test("uncached CDN fetches run a few at a time, later ones see earlier bytes, and stopped tasks free their slot")
+    func uncachedFetchesShareLimitedSlots() async throws {
+        let appBundle = Bundle(for: HTMLRenderView.self)
+        let manifest = SandboxWebLibraryManifest.loadBundled(bundle: appBundle)
+        let webView = WKWebView(frame: .zero)
+        func makeLoader(_ gauge: FetchGauge) -> StubCDNLoader {
+            StubCDNLoader { validated in
+                gauge.enter(validated.path)
+                defer { gauge.leave() }
+                try await Task.sleep(for: .milliseconds(validated.path.contains("slow") ? 600 : 50))
+                return SandboxWebCDNCachedResponse(
+                    body: Data(repeating: 0x61, count: 600),
+                    contentType: "text/javascript",
+                    finalURL: validated.oppiCDNURL
+                )
+            }
+        }
+        func makeHandler(_ loader: StubCDNLoader, slots: Int, bytes: Int) -> SandboxWebSchemeHandler {
+            SandboxWebSchemeHandler(
+                viewHost: "slot-view",
+                pageSource: EntryOnlyPageSource(),
+                manifest: manifest,
+                libraryResourceRootURL: appBundle.resourceURL,
+                cdnLoader: loader,
+                maxUncachedCDNFetches: 64,
+                maxUncachedCDNBytes: bytes,
+                maxConcurrentUncachedCDNFetches: slots
+            )
+        }
+        func startAll(_ handler: SandboxWebSchemeHandler, count: Int) async -> [SimpleRecordingTask] {
+            let tasks = (0..<count).map { SimpleRecordingTask("oppi-cdn://unpkg.com/mod\($0)@1.0.0/index.js") }
+            for task in tasks { handler.webView(webView, start: task) }
+            _ = await waitForMainActorCondition(timeout: .seconds(10)) { tasks.allSatisfy(\.finished) }
+            return tasks
+        }
+
+        // A roomy budget: every queued fetch completes, never more than 3 at once.
+        let roomyGauge = FetchGauge()
+        let roomy = await startAll(makeHandler(makeLoader(roomyGauge), slots: 3, bytes: 1_000_000), count: 10)
+        #expect(roomy.allSatisfy { $0.finished && $0.statusCode == 200 })
+        #expect(roomyGauge.paths.count == 10)
+        #expect(roomyGauge.maxInFlight == 3)
+
+        // A budget the first response fills: only the first slot holders fetch before any bytes
+        // are charged; queued fetches then see the spent budget and are refused without downloading.
+        let tightGauge = FetchGauge()
+        let tight = await startAll(makeHandler(makeLoader(tightGauge), slots: 3, bytes: 600), count: 8)
+        #expect(tight.allSatisfy { $0.finished })
+        #expect(tightGauge.paths.count == 3)
+        #expect(tight.filter { $0.statusCode == 200 }.count == 1)
+        #expect(tight.filter { $0.statusCode == 429 }.count == 7)
+
+        // One slot: stopping the running fetch and the queued one frees the slot for the next.
+        let stopGauge = FetchGauge()
+        let handler = makeHandler(makeLoader(stopGauge), slots: 1, bytes: 1_000_000)
+        let running = SimpleRecordingTask("oppi-cdn://unpkg.com/slow@1.0.0/index.js")
+        let queued = SimpleRecordingTask("oppi-cdn://unpkg.com/queued@1.0.0/index.js")
+        handler.webView(webView, start: running)
+        handler.webView(webView, start: queued)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { stopGauge.paths.count == 1 })
+        handler.webView(webView, stop: queued)
+        handler.webView(webView, stop: running)
+        let next = SimpleRecordingTask("oppi-cdn://unpkg.com/next@1.0.0/index.js")
+        handler.webView(webView, start: next)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { next.finished })
+        #expect(next.statusCode == 200)
+        #expect(!running.finished && !queued.finished)
+        #expect(!stopGauge.paths.contains { $0.contains("queued") })
+    }
+
     @Test("notice box handles error/info kind transitions, dismiss persistence, and overflow scroll pointer-events")
     func noticeKindsDismissAndOverflowScroll() async throws {
         let appBundle = Bundle(for: HTMLRenderView.self)
@@ -1167,6 +1237,24 @@ private final class CounterBox: @unchecked Sendable {
             return true
         }
     }
+}
+
+/// Records the paths a stub loader fetched and the most fetches it ran at once.
+private final class FetchGauge: @unchecked Sendable {
+    private let lock = NSLock()
+    private var inFlight = 0
+    private var maxSeen = 0
+    private var fetched: [String] = []
+    var maxInFlight: Int { lock.withLock { maxSeen } }
+    var paths: [String] { lock.withLock { fetched } }
+    func enter(_ path: String) {
+        lock.withLock {
+            inFlight += 1
+            maxSeen = max(maxSeen, inFlight)
+            fetched.append(path)
+        }
+    }
+    func leave() { lock.withLock { inFlight -= 1 } }
 }
 
 private actor StubCDNLoader: SandboxWebCDNLoading {

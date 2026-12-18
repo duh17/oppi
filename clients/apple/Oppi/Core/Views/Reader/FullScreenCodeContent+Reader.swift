@@ -227,7 +227,11 @@ extension FullScreenCodeContent {
             return .code(content: text, language: "html", filePath: filePath, startLine: 1)
         case .diff(let document):
             guard Self.isHTMLFilePath(document.filePath) else { return nil }
-            return .html(content: document.reconstructedNewSideText, filePath: document.filePath)
+            return .html(
+                content: document.reconstructedNewSideText,
+                filePath: document.filePath,
+                pageContext: document.htmlPageContext
+            )
         case .latex(let text, let filePath):
             return .code(content: text, language: "latex", filePath: filePath, startLine: 1)
         case .orgMode(let text, let filePath, _):
@@ -329,7 +333,8 @@ extension FullScreenCodeContent {
                 documentPath: filePath,
                 resourceAccess: resourceAccess
             )
-        case .html(let text, let filePath, _): return .html(text, fileName: filePath)
+        case .html(let text, let filePath, let pageContext):
+            return .html(text, fileName: filePath, pageContext: pageContext)
         case .graphviz(let text, let filePath): return .code(text, language: "dot", fileName: filePath)
         case .document(let family): return family.shareableContent(fileName: family.filePath)
         case .markdownTable(let document): return .plainText(document.text(.tsv), fileName: "table.tsv")

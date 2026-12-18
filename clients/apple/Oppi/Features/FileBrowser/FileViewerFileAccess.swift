@@ -203,7 +203,7 @@ struct FileViewerFileAccess {
         // On-device "This iPhone" workspace: serve sibling assets directly from the confined local folder.
         if let localWorkspaceRootURL,
            revision == nil,
-           case .workspaceFile = source,
+           source == .workspaceFile || source.routesFileReferencesThroughSession,
            let pageFolderURL = try? LocalFolderPageSource.confinedDirectoryURL(
                relativeDirectory: directory,
                within: localWorkspaceRootURL
@@ -243,11 +243,20 @@ struct FileViewerFileAccess {
                 }
                 pageSource = ServerFolderPageSource(absoluteFolder: folder, fetchBytes: fetch)
                     ?? ServerFolderPageSource(baseDirectory: folder, fetchBytes: fetch)
-            case .workspaceFile, .sessionFile:
+            case .workspaceFile:
                 let origin = currentFileOrigin
                 pageSource = ServerFolderPageSource(baseDirectory: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
                     try await api.currentFileData(origin, path: path, pageRoot: pageRoot)
                 })
+            case .sessionFile(let sessionId):
+                // A session file (including a completed `write` tool row) may name a
+                // workspace-relative path, a sandbox guest path, or a host absolute/home path.
+                let origin = APIClient.CurrentFileOrigin.session(sessionId: sessionId)
+                let fetch = Self.pageFolderRead(offered: offered) { path, pageRoot in
+                    try await api.currentFileData(origin, path: path, pageRoot: pageRoot)
+                }
+                pageSource = ServerFolderPageSource(absoluteFolder: directory, fetchBytes: fetch)
+                    ?? ServerFolderPageSource(baseDirectory: directory, fetchBytes: fetch)
             }
         }
         guard let pageSource else { return nil }

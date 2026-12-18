@@ -81,7 +81,8 @@ enum FileSharePresenter {
         await share(content, format: format, from: screen, loadingToken: loadingToken, sourceItem: sourceItem)
     }
 
-    /// Share content in a specific format, from `screen`'s window.
+    /// Share content in a specific format, from `screen`'s window. Content
+    /// that does not render says so in an alert instead of sharing nothing.
     static func share(
         _ content: FileShareService.ShareableContent,
         format: FileShareService.ExportFormat,
@@ -92,6 +93,15 @@ enum FileSharePresenter {
         loadingToken?.start()
         let item = await FileShareService.render(content, as: format)
         loadingToken?.stop()
+        guard let item else {
+            guard screen.viewIfLoaded?.window != nil else { return }
+            let label = FileShareService.formatDisplayInfo(format, for: content).label
+            Router.topPresenter(from: screen).errorAlerts.show(
+                title: String(localized: "Export Failed"),
+                message: String(localized: "This page did not finish rendering as \(label). Try again, or share it in another format.")
+            )
+            return
+        }
         presentActivityController(item: item, from: screen, sourceItem: sourceItem)
     }
 

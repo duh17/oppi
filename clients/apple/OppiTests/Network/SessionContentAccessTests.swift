@@ -123,6 +123,111 @@ struct SessionContentAccessTests {
         #expect(source.contentTypeHint == "video/mp4")
     }
 
+    @Test("Tool-row HTML page context matches chat links and gates folder reads on htmlPageFolders")
+    func toolRowHTMLPageContextMatchesChatLinksAndGatesOnCapability() async throws {
+        let connection = ServerConnection()
+        let client = try makeClient(host: "server-a.test")
+        connection.setAPIClientForTesting(client)
+        var hostWorkspace = makeTestWorkspace(id: "w-host")
+        hostWorkspace.runtime = .host
+        hostWorkspace.hostMount = "/Users/me/project"
+        connection.workspaceStore.upsert(hostWorkspace, serverId: "server-a")
+        var sandboxWorkspace = makeTestWorkspace(id: "w-sandbox")
+        sandboxWorkspace.runtime = .sandbox
+        connection.workspaceStore.upsert(sandboxWorkspace, serverId: "server-a")
+
+        let content = connection.sessionContent
+
+        // Empty or broad folders stay entry-only (nil).
+        #expect(content.htmlPageContext(for: "", serverID: "server-a", workspaceID: "w-host", sessionID: "s-html") == nil)
+        #expect(content.htmlPageContext(for: "   ", serverID: "server-a", workspaceID: "w-host", sessionID: "s-html") == nil)
+        #expect(content.htmlPageContext(for: "/index.html", serverID: "server-a", workspaceID: "w-host", sessionID: "s-html") == nil)
+        #expect(content.htmlPageContext(for: "~/Desktop/index.html", serverID: "server-a", workspaceID: "w-host", sessionID: "s-html") == nil)
+
+        // Before /server/info advertises htmlPageFolders, no network request leaves the client.
+        let gatedCtx = try #require(content.htmlPageContext(
+            for: "/tmp/stage-demo/index.html",
+            serverID: "server-a",
+            workspaceID: "w-host",
+            sessionID: "s-html"
+        ))
+        #expect(gatedCtx.entryRelativePath == "index.html")
+        await #expect(throws: PageSourceError.notFound) {
+            _ = try await gatedCtx.pageSource.read(relativePath: "helper.js")
+        }
+        #expect(RecordingContentProtocol.requests.isEmpty)
+
+        // Once /server/info advertises htmlPageFolders, reads go through the server with pageRoot and credential exclusion.
+        RecordingContentProtocol.serverInfoJSON = Self.serverInfoJSONWithHTMLPageFolders
+        _ = try await client.serverInfo()
+        RecordingContentProtocol.reset()
+
+        let hostCtx = try #require(content.htmlPageContext(
+            for: "/tmp/stage-demo/index.html",
+            serverID: "server-a",
+            workspaceID: "w-host",
+            sessionID: "s-html"
+        ))
+        _ = try await hostCtx.pageSource.read(relativePath: "helper.js")
+        let hostReq = try #require(RecordingContentProtocol.requests.last)
+        expectCurrentFile(hostReq, origin: "host", file: "/tmp/stage-demo/helper.js")
+        #expect(queryValue("pageRoot", in: hostReq) == "/tmp/stage-demo")
+        #expect(hostReq.value(forHTTPHeaderField: "X-Oppi-Exclude-Credentials") == "1")
+
+        let relativeCtx = try #require(content.htmlPageContext(
+            for: "demo/index.html",
+            serverID: "server-a",
+            workspaceID: "w-host",
+            sessionID: "s-html"
+        ))
+        _ = try await relativeCtx.pageSource.read(relativePath: "helper.js")
+        let relReq = try #require(RecordingContentProtocol.requests.last)
+        expectCurrentFile(relReq, origin: "session", sessionId: "s-html", file: "demo/helper.js")
+        #expect(queryValue("pageRoot", in: relReq) == "demo")
+        #expect(relReq.value(forHTTPHeaderField: "X-Oppi-Exclude-Credentials") == "1")
+
+        let sandboxCtx = try #require(content.htmlPageContext(
+            for: "/workspace/site/index.html",
+            serverID: "server-a",
+            workspaceID: "w-sandbox",
+            sessionID: "s-html"
+        ))
+        _ = try await sandboxCtx.pageSource.read(relativePath: "helper.js")
+        let sbReq = try #require(RecordingContentProtocol.requests.last)
+        expectCurrentFile(sbReq, origin: "session", sessionId: "s-html", file: "/workspace/site/helper.js")
+        #expect(queryValue("pageRoot", in: sbReq) == "/workspace/site")
+
+        // On-device This iPhone workspace serves sibling files directly from disk, under the
+        // root the connection resolves for chat links (here the catalog has no mount yet).
+        let fm = FileManager.default
+        let localRoot = fm.temporaryDirectory.appendingPathComponent("oppi-local-tool-\(UUID().uuidString)", isDirectory: true)
+        let localDemo = localRoot.appendingPathComponent("demo", isDirectory: true)
+        try fm.createDirectory(at: localDemo, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: localRoot) }
+        try Data("export const ok = true;".utf8).write(to: localDemo.appendingPathComponent("helper.js"))
+
+        connection.localWorkspaceRootResolver = { workspaceId in
+            workspaceId == DeviceHostIdentity.defaultWorkspaceId ? localRoot : nil
+        }
+        let requestsBeforeLocal = RecordingContentProtocol.requests.count
+        for path in ["demo/index.html", localDemo.appendingPathComponent("index.html").path] {
+            let localCtx = try #require(content.htmlPageContext(
+                for: path,
+                serverID: DeviceHostIdentity.serverId,
+                workspaceID: DeviceHostIdentity.defaultWorkspaceId,
+                sessionID: "s-local"
+            ))
+            #expect(localCtx.entryRelativePath == "index.html")
+            let (localData, localMime) = try await localCtx.pageSource.read(relativePath: "helper.js")
+            #expect(String(decoding: localData, as: UTF8.self) == "export const ok = true;")
+            #expect(localMime == "text/javascript")
+            await #expect(throws: PageSourceError.self) {
+                _ = try await localCtx.pageSource.read(relativePath: "../escape.js")
+            }
+        }
+        #expect(RecordingContentProtocol.requests.count == requestsBeforeLocal)
+    }
+
     @Test("Cancelling a waiting request throws cancellation and never sends a request")
     func cancellationWhileWaitingSendsNothing() async throws {
         let polls = PollCounter()
@@ -641,6 +746,38 @@ struct SessionContentAccessTests {
         #expect(value("path")?.hasSuffix(file) == true, sourceLocation: sourceLocation)
     }
 
+    private func queryValue(_ name: String, in request: URLRequest) -> String? {
+        guard let url = request.url else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == name })?
+            .value
+    }
+
+    private static let serverInfoJSONWithHTMLPageFolders = """
+    {
+      "name": "test-server",
+      "version": "1.0.0",
+      "uptime": 10,
+      "os": "darwin",
+      "arch": "arm64",
+      "hostname": "test.local",
+      "nodeVersion": "v22.0.0",
+      "piVersion": "1.0.0",
+      "configVersion": 1,
+      "capabilities": {
+        "htmlPageFolders": { "version": 1 }
+      },
+      "stats": {
+        "workspaceCount": 1,
+        "activeSessionCount": 1,
+        "totalSessionCount": 1,
+        "skillCount": 0,
+        "modelCount": 0
+      }
+    }
+    """
+
     private func makeVideoEmbed(_ markdown: String) throws -> MarkdownVideoEmbed {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
         let result = FlatSegment.buildWithSourceLineRanges(
@@ -695,6 +832,7 @@ private final class TaskHandle {
 private final class RecordingContentProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var recorded: [URLRequest] = []
+    nonisolated(unsafe) static var serverInfoJSON: String?
 
     static var requests: [URLRequest] {
         lock.lock()
@@ -705,6 +843,7 @@ private final class RecordingContentProtocol: URLProtocol, @unchecked Sendable {
     static func reset() {
         lock.lock()
         recorded = []
+        serverInfoJSON = nil
         lock.unlock()
     }
 
@@ -715,8 +854,14 @@ private final class RecordingContentProtocol: URLProtocol, @unchecked Sendable {
         do {
             Self.lock.lock()
             Self.recorded.append(request)
+            let serverInfo = Self.serverInfoJSON
             Self.lock.unlock()
-            let body = Data((request.url?.absoluteString ?? "").utf8)
+            let body: Data
+            if request.url?.path == "/server/info", let serverInfo {
+                body = Data(serverInfo.utf8)
+            } else {
+                body = Data((request.url?.absoluteString ?? "").utf8)
+            }
             let response = try #require(HTTPURLResponse(
                 url: (testUnwrap(request.url)),
                 statusCode: 200,

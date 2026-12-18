@@ -252,6 +252,9 @@ enum SandboxWebCDNPolicy {
     static let maxQueryItems = 4
     static let maxUncachedFetchesPerView = 64
     static let maxUncachedBytesPerView = 50 * 1024 * 1024
+    /// Uncached fetches one view runs at once; the rest wait their turn. The byte budget is
+    /// charged when a fetch finishes, so this bounds its overshoot to this many responses.
+    static let maxConcurrentUncachedFetchesPerView = 4
     static let maxResponseBytes = 10 * 1024 * 1024
     static let maxRedirects = 5
     static let requestTimeout: TimeInterval = 15

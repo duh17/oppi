@@ -1280,6 +1280,138 @@ struct ToolTimelineRowFullScreenActivationTests {
         harness.window.isHidden = true
     }
 
+    @Test("HTML tool rows pass their folder page context to full screen and stay entry-only without a file path")
+    func htmlToolRowsPassFolderPageContextWhenFilePathPresent() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("oppi-tool-html-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        try Data("export const label = 'sibling-ok';".utf8).write(to: folder.appendingPathComponent("helper.js"))
+
+        var requestedPaths: [String] = []
+        let factory: (String) -> SandboxWebPageContext? = { path in
+            requestedPaths.append(path)
+            let (_, fileName) = SandboxWebPathConfinement.splitDirectoryAndFileName(for: path)
+            return SandboxWebPageContext(
+                pageSource: LocalFolderPageSource(rootURL: folder),
+                entryRelativePath: fileName
+            )
+        }
+
+        // Completed read/write HTML tool row with file path gets its folder page context.
+        var readConfig = makeTimelineToolConfiguration(
+            expandedContent: .code(text: "<h1>Demo</h1>", language: .html, startLine: 1, filePath: "demo/index.html"),
+            copyOutputText: "<h1>Demo</h1>",
+            toolNamePrefix: "read",
+            isExpanded: true
+        )
+        readConfig.makeHTMLPageContext = factory
+        let staticContent = ToolTimelineRowFullScreenSupport.staticFullScreenContent(
+            configuration: readConfig,
+            outputCopyText: readConfig.copyOutputText,
+            terminalTrace: nil
+        )
+        guard case .html(_, let staticPath, let staticCtx?) = staticContent else {
+            Issue.record("Expected hosted .html full-screen content with pageContext")
+            return
+        }
+        #expect(staticPath == "demo/index.html")
+        #expect(staticCtx.entryRelativePath == "index.html")
+        let (bytes, _) = try await staticCtx.pageSource.read(relativePath: "helper.js")
+        #expect(String(decoding: bytes, as: UTF8.self) == "export const label = 'sibling-ok';")
+
+        // Streaming HTML tool row carries pageContext in its liveSourceSnapshot.
+        var streamingConfig = makeTimelineToolConfiguration(
+            expandedContent: .code(text: "<h1>Live</h1>", language: .html, startLine: 1, filePath: "demo/live.html"),
+            copyOutputText: "<h1>Live</h1>",
+            toolNamePrefix: "write",
+            isExpanded: true,
+            isDone: false
+        )
+        streamingConfig.makeHTMLPageContext = factory
+        let liveSnapshot = try #require(ToolTimelineRowFullScreenSupport.liveSourceSnapshot(
+            configuration: streamingConfig,
+            outputCopyText: streamingConfig.copyOutputText
+        ))
+        guard case .html(_, let livePath, let liveCtx?)? = liveSnapshot.finalContent else {
+            Issue.record("Expected streaming HTML snapshot to carry pageContext")
+            return
+        }
+        #expect(livePath == "demo/live.html")
+        #expect(liveCtx.entryRelativePath == "live.html")
+
+        // HTML tool output without a file path stays entry-only (nil pageContext).
+        let beforeUnnamed = requestedPaths.count
+        var unnamedConfig = makeTimelineToolConfiguration(
+            expandedContent: .code(text: "<p>snippet</p>", language: .html, startLine: 1, filePath: nil),
+            copyOutputText: "<p>snippet</p>",
+            isExpanded: true
+        )
+        unnamedConfig.makeHTMLPageContext = factory
+        guard case .html(_, nil, nil) = ToolTimelineRowFullScreenSupport.staticFullScreenContent(
+            configuration: unnamedConfig,
+            outputCopyText: unnamedConfig.copyOutputText,
+            terminalTrace: nil
+        ) else {
+            Issue.record("Expected unnamed HTML tool output to stay entry-only")
+            return
+        }
+        #expect(requestedPaths.count == beforeUnnamed)
+
+        // Edit diff of an .html file attaches htmlPageContext so Render and Share keep its folder.
+        var editHTMLConfig = makeTimelineToolConfiguration(
+            expandedContent: .diff(
+                lines: [DiffLine(kind: .added, text: "<h1>Edited</h1>", oldLineNumber: nil, newLineNumber: 1)],
+                path: "demo/edited.html"
+            ),
+            copyOutputText: "+<h1>Edited</h1>",
+            toolNamePrefix: "edit",
+            isExpanded: true
+        )
+        editHTMLConfig.makeHTMLPageContext = factory
+        let diffContent = try #require(ToolTimelineRowFullScreenSupport.staticFullScreenContent(
+            configuration: editHTMLConfig,
+            outputCopyText: editHTMLConfig.copyOutputText,
+            terminalTrace: nil
+        ))
+        guard case .html(_, let renderedPath, let renderedCtx?)? = diffContent.sourceContent(completeRaw: nil) else {
+            Issue.record("Expected HTML diff Render toggle to carry pageContext")
+            return
+        }
+        #expect(renderedPath == "demo/edited.html")
+        #expect(renderedCtx.entryRelativePath == "edited.html")
+        // Share stays a patch: the new side is a fragment, never saved under the page's name.
+        guard case .plainText(let patch, let patchName)? = diffContent.shareableContent(showingSource: true, completeRaw: nil) else {
+            Issue.record("Expected rendered HTML diff Share payload to stay a .diff patch")
+            return
+        }
+        #expect(patch == "+<h1>Edited</h1>")
+        #expect(patchName == "edited.diff")
+
+        // Edit diff of a non-HTML file does not request an HTML page context.
+        let beforeSwift = requestedPaths.count
+        var editSwiftConfig = makeTimelineToolConfiguration(
+            expandedContent: .diff(
+                lines: [DiffLine(kind: .added, text: "let x = 1", oldLineNumber: nil, newLineNumber: 1)],
+                path: "Sources/App.swift"
+            ),
+            copyOutputText: "+let x = 1",
+            toolNamePrefix: "edit",
+            isExpanded: true
+        )
+        editSwiftConfig.makeHTMLPageContext = factory
+        guard case .diff(let swiftDoc) = ToolTimelineRowFullScreenSupport.staticFullScreenContent(
+            configuration: editSwiftConfig,
+            outputCopyText: editSwiftConfig.copyOutputText,
+            terminalTrace: nil
+        ) else {
+            Issue.record("Expected diff content for Swift edit")
+            return
+        }
+        #expect(swiftDoc.htmlPageContext == nil)
+        #expect(requestedPaths.count == beforeSwift)
+    }
+
     private struct ActivatedReader {
         let view: ToolTimelineRowContentView
         let payload: ChatReaderPayload

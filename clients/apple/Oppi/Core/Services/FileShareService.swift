@@ -1,6 +1,5 @@
 import CoreGraphics
 import UIKit
-import WebKit
 
 // MARK: - FileShareService
 
@@ -55,7 +54,7 @@ enum FileShareService {
     static let maxImageHeight: CGFloat = 8000
 
     /// Maximum HTML snapshot height.
-    private static let maxHTMLHeight: CGFloat = 16000
+    static let maxHTMLHeight: CGFloat = 16000
 
     // MARK: - Types
 
@@ -84,7 +83,7 @@ enum FileShareService {
             resourceAccess: MarkdownResourceAccess = .empty
         )
         case code(String, language: String?, fileName: String? = nil)
-        case html(String, fileName: String? = nil)
+        case html(String, fileName: String? = nil, pageContext: SandboxWebPageContext? = nil)
         case json(String, fileName: String? = nil)
         case plainText(String, fileName: String? = nil)
         case diff([WorkspaceReviewDiffHunk], filePath: String)
@@ -100,7 +99,7 @@ enum FileShareService {
                  .latex(_, let fileName),
                  .markdown(_, let fileName, _, _),
                  .orgMode(_, let fileName, _, _),
-                 .html(_, let fileName),
+                 .html(_, let fileName, _),
                  .json(_, let fileName),
                  .plainText(_, let fileName):
                 return FileShareService.fileName(fromPath: fileName)
@@ -362,10 +361,11 @@ enum FileShareService {
 
     // MARK: - Rendering
 
-    /// Render content to a specific format.
-    static func render(_ content: ShareableContent, as format: ExportFormat) async -> ShareItem {
+    /// Render content to a specific format. Nil when there is nothing to share:
+    /// an HTML page that did not load or render in time.
+    static func render(_ content: ShareableContent, as format: ExportFormat) async -> ShareItem? {
         let startNs = ChatTimelinePerf.timestampNs()
-        let result: ShareItem
+        let result: ShareItem?
         switch format {
         case .image:
             result = await renderImage(content)
@@ -386,7 +386,7 @@ enum FileShareService {
 
     // MARK: - Image Rendering
 
-    private static func renderImage(_ content: ShareableContent) async -> ShareItem {
+    private static func renderImage(_ content: ShareableContent) async -> ShareItem? {
         if case .imageData(let data, let filename) = content {
             return .file(writeTempData(data: data, filename: fileName(fromPath: filename) ?? filename))
         }
@@ -415,8 +415,11 @@ enum FileShareService {
             image = await orgExportImage(org: source, documentPath: path, resourceAccess: resourceAccess)
         case .code(let source, let language, _):
             image = renderCodeToImage(source, language: language)
-        case .html(let source, _):
-            image = await renderHTMLToImage(source)
+        case .html(let source, let fileName, let pageContext):
+            guard let rendered = await renderHTMLToImage(source, fileName: fileName, pageContext: pageContext) else {
+                return nil
+            }
+            image = rendered
         case .json(let source, _):
             image = renderCodeToImage(source, language: "json")
         case .plainText(let source, _):
@@ -460,12 +463,17 @@ enum FileShareService {
 
     // MARK: - HTML Image Rendering
 
-    /// Render HTML image export through the PDF pipeline.
+    /// Render HTML image export through the hosted PDF pipeline.
     ///
-    /// PDF-first avoids flaky GPU snapshot behavior for offscreen WKWebView and
-    /// keeps image/PDF exports consistent.
-    private static func renderHTMLToImage(_ source: String) async -> UIImage {
-        await rasterizeHTMLViaPDF(source)
+    /// Keeps image and PDF exports consistent on one hosted `oppi-view://` page
+    /// host with the same page context, CSP, and bundled libraries. Nil when the
+    /// page did not render.
+    private static func renderHTMLToImage(
+        _ source: String,
+        fileName: String?,
+        pageContext: SandboxWebPageContext?
+    ) async -> UIImage? {
+        await rasterizeHTMLViaPDF(source, fileName: fileName, pageContext: pageContext)
     }
 
     // periphery:ignore - used by MarkdownTextTests via @testable import
@@ -520,22 +528,22 @@ enum FileShareService {
         return blankCount > points.count / 2
     }
 
-    /// Fallback: render HTML to PDF first, then rasterize the first page.
-    private static func rasterizeHTMLViaPDF(_ source: String) async -> UIImage {
-        let pdfData = await renderHTMLToPDF(source)
-        guard !pdfData.isEmpty else {
-            return placeholderImage()
-        }
+    /// Render HTML to PDF first, then rasterize the first page.
+    private static func rasterizeHTMLViaPDF(
+        _ source: String,
+        fileName: String?,
+        pageContext: SandboxWebPageContext?
+    ) async -> UIImage? {
+        let pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext)
+        guard !pdfData.isEmpty else { return nil }
 
         // PDF parsing + rasterization is pure CPU work — dispatch off the
         // main thread to avoid blocking UI during drawPDFPage (2s+ for
         // large pages at 3x scale).
         let scale = imageScale
-        let image = await Task.detached(priority: .userInitiated) {
+        return await Task.detached(priority: .userInitiated) {
             Self.rasterizePDFPage(from: pdfData, scale: scale)
         }.value
-
-        return image ?? placeholderImage()
     }
 
     /// Parse PDF data and rasterize the first page to a UIImage.
@@ -776,7 +784,7 @@ enum FileShareService {
 
     // MARK: - PDF Rendering
 
-    private static func renderPDF(_ content: ShareableContent) async -> ShareItem {
+    private static func renderPDF(_ content: ShareableContent) async -> ShareItem? {
         let spec = exportSpec(for: content)
         let pdfData: Data
 
@@ -792,8 +800,9 @@ enum FileShareService {
             )
         case .latex(let source, _):
             pdfData = renderLatexToPDF(source)
-        case .html(let source, _):
-            pdfData = await renderHTMLToPDF(source)
+        case .html(let source, let fileName, let pageContext):
+            pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext)
+            guard !pdfData.isEmpty else { return nil }
         case .pdfData(let data, let name):
             return .pdf(data, filename: fileName(fromPath: name) ?? name)
         case .markdown(let source, _, let sourceFilePath, let resourceAccess):
@@ -935,138 +944,6 @@ enum FileShareService {
         )
     }
 
-    /// Render HTML to PDF using an offscreen WKWebView.
-    ///
-    /// Creates a temporary web view, loads the HTML through Oppi's locked-down
-    /// HTML preview policy, waits for inline resources and JavaScript to settle,
-    /// then uses `WKWebView.pdf(configuration:)` for a native PDF export with
-    /// selectable text and proper layout. Canvas elements are rasterized to
-    /// static images in a library-agnostic pass before PDF capture.
-    private static func renderHTMLToPDF(_ source: String) async -> Data {
-        let layoutWidth = textLayoutWidth
-        let webView = SandboxWebHost.makeWebView(
-            .document,
-            frame: CGRect(x: 0, y: 0, width: layoutWidth, height: 1),
-            WKWebView.init(frame:configuration:)
-        )
-        webView.isOpaque = false
-
-        // Load HTML and wait for navigation to complete
-        let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let delegate = PDFNavigationDelegate(continuation: continuation)
-            webView.navigationDelegate = delegate
-            objc_setAssociatedObject(webView, &PDFNavigationDelegate.associatedKey, delegate, .OBJC_ASSOCIATION_RETAIN)
-            webView.loadHTMLString(SandboxWebHost.injectContentSecurityPolicy(into: source), baseURL: nil)
-        }
-
-        guard loaded else { return Data() }
-
-        // Wait for inline resources (images, fonts) to settle and any
-        // embedded JavaScript to execute.
-        await waitForContentReady(webView: webView)
-
-        // Library-agnostic canvas freeze pass:
-        // convert each <canvas> into a static <img> so PDF capture does not
-        // depend on runtime GPU-backed canvas state.
-        //
-        // Optional page hooks:
-        // - window.__oppiReadyForCapture: Bool | () -> Bool
-        // - window.__oppiPrepareForCapture: () -> Void
-        _ = try? await webView.evaluateJavaScript("""
-            (function() {
-                try {
-                    if (typeof window.__oppiReadyForCapture === 'function') {
-                        if (window.__oppiReadyForCapture() === false) return false;
-                    } else if (window.__oppiReadyForCapture === false) {
-                        return false;
-                    }
-
-                    if (typeof window.__oppiPrepareForCapture === 'function') {
-                        window.__oppiPrepareForCapture();
-                    }
-                } catch (_) {}
-
-                document.querySelectorAll('canvas').forEach(function(canvas) {
-                    try {
-                        var dataURL = canvas.toDataURL('image/png');
-                        if (!dataURL || dataURL === 'data:,') return;
-
-                        var img = document.createElement('img');
-                        var rect = canvas.getBoundingClientRect();
-                        img.src = dataURL;
-                        img.style.width = rect.width + 'px';
-                        img.style.height = rect.height + 'px';
-                        img.style.display = 'block';
-                        if (canvas.parentNode) {
-                            canvas.parentNode.replaceChild(img, canvas);
-                        }
-                    } catch (_) {}
-                });
-
-                return true;
-            })();
-        """)
-
-        // Let canvas-to-image swap settle
-        try? await Task.sleep(for: .milliseconds(100))
-
-        // Measure full content height and resize web view
-        let contentHeight = try? await webView.evaluateJavaScript(
-            "document.documentElement.scrollHeight"
-        ) as? CGFloat
-        let fullHeight = max(contentHeight ?? 600, 100)
-        let clampedHeight = min(fullHeight, maxHTMLHeight)
-        webView.frame = CGRect(x: 0, y: 0, width: layoutWidth, height: clampedHeight)
-
-        try? await Task.sleep(for: .milliseconds(50))
-
-        // Generate PDF — omit rect for auto-pagination of full content
-        do {
-            return try await webView.pdf(configuration: WKPDFConfiguration())
-        } catch {
-            let image = renderCodeToImage(source, language: "html")
-            return embedImageInPDF(image)
-        }
-    }
-
-    /// Poll the web view until the document and inline resources have loaded.
-    /// Waits up to 5 seconds for document completion, web fonts, and inline
-    /// images to settle. An optional `window.__oppiReadyForCapture` hook can
-    /// return false to delay capture.
-    private static func waitForContentReady(webView: WKWebView) async {
-        let maxAttempts = 25  // 25 × 200ms = 5 seconds
-        for _ in 0..<maxAttempts {
-            try? await Task.sleep(for: .milliseconds(200))
-
-            let ready = try? await webView.evaluateJavaScript("""
-                (function() {
-                    if (document.readyState !== 'complete') return false;
-
-                    if (document.fonts && document.fonts.status !== 'loaded') {
-                        return false;
-                    }
-
-                    var images = Array.prototype.slice.call(document.images || []);
-                    for (var i = 0; i < images.length; i++) {
-                        if (!images[i].complete) return false;
-                    }
-
-                    try {
-                        if (typeof window.__oppiReadyForCapture === 'function') {
-                            if (window.__oppiReadyForCapture() === false) return false;
-                        } else if (window.__oppiReadyForCapture === false) {
-                            return false;
-                        }
-                    } catch (_) {}
-
-                    return true;
-                })();
-            """) as? Bool
-
-            if ready == true { return }
-        }
-    }
-
     /// Embed a UIImage in a single-page PDF.
     static func embedImageInPDF(_ image: UIImage) -> Data {
         let imageSize = image.size
@@ -1096,7 +973,7 @@ enum FileShareService {
             return .file(writeTempFile(content: text, filename: filename))
         case .code(let text, _, _):
             return .file(writeTempFile(content: text, filename: filename))
-        case .html(let text, _):
+        case .html(let text, _, _):
             return .file(writeTempFile(content: text, filename: filename))
         case .json(let text, _):
             return .file(writeTempFile(content: text, filename: filename))
@@ -1344,59 +1221,3 @@ extension FileShareService {
     }
 }
 #endif
-
-// MARK: - PDF Navigation Delegate
-
-/// One-shot WKNavigationDelegate that resumes a continuation when loading completes.
-private final class PDFNavigationDelegate: NSObject, WKNavigationDelegate {
-    nonisolated(unsafe) static var associatedKey: UInt8 = 0
-    private var continuation: CheckedContinuation<Bool, Never>?
-
-    init(continuation: CheckedContinuation<Bool, Never>) {
-        self.continuation = continuation
-    }
-
-    func webView(
-        _ webView: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
-    ) {
-        // Off screen, a link has nowhere to open: anything but a local load is cancelled.
-        let decision = SandboxWebHost.navigationDecision(
-            .document,
-            url: navigationAction.request.url,
-            navigationType: navigationAction.navigationType
-        )
-        decisionHandler(decision == .allow ? .allow : .cancel)
-    }
-
-    func webView(
-        _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        nil
-    }
-
-    // swiftlint:disable no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        continuation?.resume(returning: true)
-        continuation = nil
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume(returning: false)
-        continuation = nil
-    }
-
-    func webView(
-        _ webView: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
-        withError error: Error
-    ) {
-        continuation?.resume(returning: false)
-        continuation = nil
-    }
-    // swiftlint:enable no_force_unwrap_production
-}

@@ -843,7 +843,16 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         }
 
         guard !diff.currentText.isEmpty else { return nil }
-        return .fromText(diff.currentText, filePath: currentFile.path)
+        let content = FileShareService.ShareableContent.fromText(diff.currentText, filePath: currentFile.path)
+        if case .html(let html, let fileName, nil) = content {
+            let pageContext = currentFileViewerConfiguration.fileAccess.makeHTMLPageContext(
+                sourcePath: currentFile.path,
+                api: apiClient,
+                localWorkspaceRootURL: nil
+            )
+            return .html(html, fileName: fileName, pageContext: pageContext)
+        }
+        return content
     }
 
     /// The bar's … entries (turned-off reader actions, the viewer's document

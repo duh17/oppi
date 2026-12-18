@@ -9,7 +9,7 @@ struct SandboxWebHostImageProfileTests {
     @MainActor
     @Test("image profile disables persistent state and JavaScript")
     func imageProfileDisablesPersistentStateAndJavaScript() {
-        let configuration = SandboxWebHost.makeConfiguration(for: .image)
+        let configuration = SandboxWebHost.makeImageConfiguration()
 
         #expect(configuration.websiteDataStore !== WKWebsiteDataStore.default())
         #expect(!configuration.websiteDataStore.isPersistent)
@@ -21,7 +21,7 @@ struct SandboxWebHostImageProfileTests {
 
     @Test("image profile CSP blocks network and script by default")
     func imageProfileCSPBlocksNetworkAndScriptByDefault() {
-        let policy = SandboxWebHost.contentSecurityPolicy(for: .image)
+        let policy = SandboxWebHost.imageContentSecurityPolicy
 
         #expect(policy.contains("default-src 'none'"))
         #expect(policy.contains("img-src data:"))
@@ -45,13 +45,13 @@ struct SandboxWebHostImageProfileTests {
         expected: SandboxWebHost.NavigationDecision
     ) {
         let url = testUnwrap(URL(string: urlString))
-        #expect(SandboxWebHost.navigationDecision(.image, url: url, navigationType: type) == expected)
+        #expect(SandboxWebHost.imageNavigationDecision(url: url, navigationType: type) == expected)
     }
 
     @MainActor
     @Test("image renderer is not inspectable and runs no page scripts")
     func imageRendererIsNotInspectable() {
-        let webView = SandboxWebHost.makeWebView(.image, WKWebView.init(frame:configuration:))
+        let webView = SandboxWebHost.makeImageWebView(WKWebView.init(frame:configuration:))
         #expect(!webView.isInspectable)
         #expect(!webView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     }
@@ -67,7 +67,7 @@ struct SandboxWebHostImageProfileTests {
         let policy = try await container.webViewForTesting.evaluateJavaScript(
             "document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]').content"
         ) as? String
-        #expect(policy == SandboxWebHost.contentSecurityPolicy(for: .image))
+        #expect(policy == SandboxWebHost.imageContentSecurityPolicy)
     }
 
     @MainActor
@@ -122,98 +122,5 @@ struct SandboxWebHostImageProfileTests {
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\(padding)"
             + "<rect width=\"10\" height=\"10\" fill=\"\(fill)\"/>\(padding)</svg>"
         return "data:image/svg+xml;base64,\(Data(svg.utf8).base64EncodedString())"
-    }
-}
-
-@Suite("Sandbox web host: document profile")
-struct SandboxWebHostDocumentProfileTests {
-    @MainActor
-    @Test("document profile disables persistent state and popups, keeps page scripts")
-    func documentProfileDisablesPersistentStateAndPopups() {
-        let configuration = SandboxWebHost.makeConfiguration(for: .document)
-
-        #expect(configuration.websiteDataStore !== WKWebsiteDataStore.default())
-        #expect(!configuration.websiteDataStore.isPersistent)
-        #expect(configuration.preferences.javaScriptCanOpenWindowsAutomatically == false)
-        #expect(configuration.defaultWebpagePreferences.allowsContentJavaScript == true)
-        #expect(configuration.mediaTypesRequiringUserActionForPlayback == .all)
-        #expect(configuration.userContentController.userScripts.isEmpty)
-    }
-
-    @MainActor
-    @Test("document web view is not inspectable")
-    func documentWebViewIsNotInspectable() {
-        #expect(!SandboxWebHost.makeWebView(.document, WKWebView.init(frame:configuration:)).isInspectable)
-    }
-
-    @Test("document profile CSP blocks remote fetch but allows inline rendering")
-    func documentProfileCSPBlocksRemoteFetchButAllowsInlineRendering() {
-        let policy = SandboxWebHost.contentSecurityPolicy(for: .document)
-
-        #expect(policy.contains("default-src 'none'"))
-        #expect(policy.contains("script-src 'unsafe-inline'"))
-        #expect(policy.contains("style-src 'unsafe-inline'"))
-        #expect(policy.contains("connect-src 'none'"))
-        #expect(policy.contains("img-src data: blob:"))
-        #expect(policy.contains("media-src data: blob:"))
-        #expect(!policy.contains("http:"))
-        #expect(!policy.contains("https:"))
-    }
-
-    @Test("document profile injects CSP into existing head")
-    func documentProfileInjectsCSPIntoExistingHead() {
-        let html = "<html><head><title>Report</title></head><body>Hello</body></html>"
-        let secured = SandboxWebHost.injectContentSecurityPolicy(into: html)
-
-        #expect(secured.contains("<meta http-equiv=\"Content-Security-Policy\""))
-        #expect(secured.contains("<title>Report</title>"))
-    }
-
-    @Test("document profile injects CSP into fragments without a head")
-    func documentProfileInjectsCSPIntoFragmentsWithoutAHead() {
-        let html = "<div>Hello</div>"
-        let secured = SandboxWebHost.injectContentSecurityPolicy(into: html)
-
-        #expect(secured.contains("<head><meta http-equiv=\"Content-Security-Policy\""))
-        #expect(secured.contains("<div>Hello</div>"))
-    }
-
-    @Test("document profile only allows embedded local navigations")
-    func documentProfileOnlyAllowsEmbeddedLocalNavigations() throws {
-        #expect(SandboxWebHost.allowsEmbeddedNavigation(to: testUnwrap(URL(string: "about:blank"))))
-        #expect(SandboxWebHost.allowsEmbeddedNavigation(to: testUnwrap(URL(string: "data:text/html,hi"))))
-        #expect(SandboxWebHost.allowsEmbeddedNavigation(to: testUnwrap(URL(string: "blob:https://example.com/id"))))
-        #expect(!SandboxWebHost.allowsEmbeddedNavigation(to: testUnwrap(URL(string: "file:///tmp/report.html"))))
-        #expect(!SandboxWebHost.allowsEmbeddedNavigation(to: testUnwrap(URL(string: "https://example.com"))))
-        #expect(!SandboxWebHost.allowsEmbeddedNavigation(
-            to: testUnwrap(URL(string: "https://example.com/files/current?origin=host&path=/tmp/report.html"))
-        ))
-        #expect(SandboxWebHost.isCurrentFileReadURL(
-            testUnwrap(URL(string: "https://example.com/files/current?origin=host&path=/tmp/report.html"))
-        ))
-        #expect(!SandboxWebHost.isCurrentFileReadURL(
-            testUnwrap(URL(string: "https://example.com/files/currently"))
-        ))
-    }
-
-    @Test("document profile navigation decisions", arguments: [
-        ("about:blank", WKNavigationType.other, SandboxWebHost.NavigationDecision.allow),
-        ("blob:https://example.com/id", .linkActivated, .allow),
-        ("http://example.com/html", .linkActivated, .cancel),
-        ("https://example.com/html", .formSubmitted, .cancel),
-        ("https://example.com/automatic", .other, .cancel),
-        ("https://example.com/files/current", .linkActivated, .cancel),
-        ("https://example.com/files/current/sidecars", .linkActivated, .cancel),
-        ("https://example.com/files/current/media-info", .linkActivated, .cancel),
-        ("mailto:preview@example.com", .linkActivated, .cancel),
-        ("file:///tmp/report.html", .linkActivated, .cancel),
-    ])
-    func documentProfileNavigationDecisions(
-        urlString: String,
-        type: WKNavigationType,
-        expected: SandboxWebHost.NavigationDecision
-    ) {
-        let url = testUnwrap(URL(string: urlString))
-        #expect(SandboxWebHost.navigationDecision(.document, url: url, navigationType: type) == expected)
     }
 }

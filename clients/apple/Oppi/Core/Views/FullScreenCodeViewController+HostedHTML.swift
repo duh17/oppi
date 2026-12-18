@@ -25,6 +25,36 @@ extension FullScreenCodeViewController {
         return true
     }
 
+    /// Wires a newly installed body: the hosted folder observer and the back gesture.
+    func syncHostedPage(on bodyView: any ReaderBody) {
+        syncHostedFolderObserver(on: bodyView)
+        syncContentPopGesture(onScreen: viewIfLoaded?.window != nil)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        syncContentPopGesture(onScreen: false)
+    }
+
+    /// A parent that swaps this reader out sends no appearance change.
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil { syncContentPopGesture(onScreen: false) }
+    }
+
+    /// A hosted page on screen gets every drag that starts mid-page: the navigation
+    /// controller's full-width back gesture (`interactiveContentPopGestureRecognizer`)
+    /// stays off while it shows, so a left-to-right drag on a canvas does not leave the
+    /// page. The screen-edge back swipe keeps working. `contentPopSuppressedNavigation`
+    /// remembers whose gesture to turn back on when the page goes.
+    func syncContentPopGesture(onScreen: Bool) {
+        let navigation = onScreen && isShowingHostedHTML ? navigationController : nil
+        guard navigation !== contentPopSuppressedNavigation else { return }
+        contentPopSuppressedNavigation?.interactiveContentPopGestureRecognizer?.isEnabled = true
+        navigation?.interactiveContentPopGestureRecognizer?.isEnabled = false
+        contentPopSuppressedNavigation = navigation
+    }
+
     func syncHostedFolderObserver(on bodyView: (any ReaderBody)?) {
         guard let htmlView = bodyView as? HTMLRenderView else { return }
         if onHostedFolderChanged != nil {

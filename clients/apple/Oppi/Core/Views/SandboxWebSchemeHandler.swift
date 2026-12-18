@@ -77,6 +77,7 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private let cdnLoader: any SandboxWebCDNLoading
     private let maxUncachedCDNFetches: Int
     private let maxUncachedCDNBytes: Int
+    private let maxConcurrentUncachedCDNFetches: Int
 
     /// Bundled library bare-specifier mappings (used both offline and when internet is allowed).
     private let bundledImports: [String: String]
@@ -93,6 +94,13 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private var countedUncachedByteKeys: Set<String> = []
     /// Cumulative uncached CDN download bytes during this handler's lifetime (survives reloads).
     private var uncachedCDNBytes = 0
+    /// Uncached CDN fetches holding a slot; at most `maxConcurrentUncachedCDNFetches`.
+    /// Capping them bounds how far the byte budget, charged only after a fetch
+    /// finishes, can be overshot.
+    private var uncachedCDNFetchesInFlight = 0
+    /// Uncached CDN fetches waiting for a slot, oldest first. `stop` removes its task's
+    /// waiter and resumes it with `false`; a freed slot resumes the oldest with `true`.
+    private var uncachedCDNFetchWaiters: [(taskID: ObjectIdentifier, continuation: CheckedContinuation<Bool, Never>)] = []
 
     private var entryOverride: EntryOverride?
     /// Requests WebKit started and has not stopped; only these get a response.
@@ -106,6 +114,7 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         cdnLoader: any SandboxWebCDNLoading = SandboxWebCDNLoader.shared,
         maxUncachedCDNFetches: Int = SandboxWebCDNPolicy.maxUncachedFetchesPerView,
         maxUncachedCDNBytes: Int = SandboxWebCDNPolicy.maxUncachedBytesPerView,
+        maxConcurrentUncachedCDNFetches: Int = SandboxWebCDNPolicy.maxConcurrentUncachedFetchesPerView,
         entryRelativePath: String? = nil,
         entryHTMLOverride: String? = nil
     ) {
@@ -116,6 +125,7 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         self.cdnLoader = cdnLoader
         self.maxUncachedCDNFetches = maxUncachedCDNFetches
         self.maxUncachedCDNBytes = maxUncachedCDNBytes
+        self.maxConcurrentUncachedCDNFetches = maxConcurrentUncachedCDNFetches
 
         let bundled = manifest.imports(forViewHost: viewHost)
         self.bundledImports = bundled
@@ -188,7 +198,11 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        activeTasks.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
+        let taskID = ObjectIdentifier(urlSchemeTask)
+        activeTasks.removeValue(forKey: taskID)?.cancel()
+        if let index = uncachedCDNFetchWaiters.firstIndex(where: { $0.taskID == taskID }) {
+            uncachedCDNFetchWaiters.remove(at: index).continuation.resume(returning: false)
+        }
     }
 
     // MARK: - Page and bundled library serving
@@ -322,8 +336,12 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                     return
                 }
 
-                // 2. Enforce per-handler uncached CDN fetch cap and byte budget before hitting the network.
+                // 2. Wait for a fetch slot, then enforce the per-handler uncached CDN fetch cap and
+                //    byte budget, which by then counts every fetch that finished before this one.
                 guard let self, !Task.isCancelled else { return }
+                guard await self.acquireUncachedFetchSlot(for: taskID) else { return }
+                defer { self.releaseUncachedFetchSlot() }
+                guard !Task.isCancelled else { return }
                 if !self.reserveUncachedFetchBudget(for: validated.canonicalKey) {
                     guard self.activeTasks.removeValue(forKey: taskID) != nil else { return }
                     self.sendDownloadLimitResponse(
@@ -452,6 +470,27 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                 to: urlSchemeTask,
                 url: cdnURL
             )
+        }
+    }
+
+    /// Takes an uncached fetch slot, waiting FIFO behind earlier fetches when all are taken.
+    /// False when WebKit stopped the task while it waited.
+    private func acquireUncachedFetchSlot(for taskID: ObjectIdentifier) async -> Bool {
+        if uncachedCDNFetchesInFlight < maxConcurrentUncachedCDNFetches {
+            uncachedCDNFetchesInFlight += 1
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            uncachedCDNFetchWaiters.append((taskID, continuation))
+        }
+    }
+
+    /// Hands the slot to the oldest waiter, or frees it.
+    private func releaseUncachedFetchSlot() {
+        if uncachedCDNFetchWaiters.isEmpty {
+            uncachedCDNFetchesInFlight -= 1
+        } else {
+            uncachedCDNFetchWaiters.removeFirst().continuation.resume(returning: true)
         }
     }
 
