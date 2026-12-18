@@ -24,7 +24,7 @@ export const MOBILE_OUTPUT_GUIDE = [
   "- Inline and display math render, with align, gather, cases, matrices, \\color, \\overset, \\substack and \\tag; \\newcommand, array, multline, \\cancel, \\not and \\textbf show as source.",
   "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr>, <ul> <ol> <li> lists (in table cells too), and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.",
   "- Linked CSV, HTML, Org, .mmd, GeoJSON and PDF files open in viewers.",
-  "- HTML pages run offline in a sandbox that reads only their own folder (no dot files): write normal HTML/JS; three.js and its addons are available offline.",
+  "- HTML pages run in a sandbox that reads only their own folder (no dot files) with no direct internet by default: prefer bare `three` / `three/addons/…` (bundled offline); for other libraries, pin exact `x.y.z` versions on unpkg.com, cdn.jsdelivr.net, esm.sh, or cdnjs.cloudflare.com (cached on device after first load; unpinned URLs and other hosts are blocked unless the user turns on Allow Internet in the … menu).",
   "- Never link, embed or quote secrets, credentials or private runtime state.",
 ].join("\n");
 

@@ -54,14 +54,14 @@ struct EntryOnlyPageSource: PageSource {
     }
 }
 
-/// Resolved route inside an `oppi-view://<view-host>/...` request.
+/// Resolved route inside an `oppi-view://<view-host>/...` or `oppi-cdn://<cdn-host>/...` request.
 enum SandboxWebRoute: Equatable, Sendable {
     case page(relativePath: String)
     case lib(name: String, version: String, relativePath: String)
-    /// A CDN address the page wrote, `/cdn/<host>/<path>` (`SandboxWebCDN`).
-    case cdn(host: String, path: String)
-    /// The CDN addresses this view asked for that Oppi does not bundle, as JSON.
-    case missingLibraries
+    /// A CDN address routed on its own `oppi-cdn://<cdn-host>/...` origin.
+    case cdn(url: URL)
+    /// On-page notices for this view (blocked/unpinned CDN addresses and offline version fallbacks).
+    case notices
 }
 
 /// Strict path confinement and route parsing for `oppi-view://` requests.
@@ -157,10 +157,18 @@ enum SandboxWebPathConfinement {
         return joined
     }
 
-    /// Parses an `oppi-view://<expectedHost>/...` URL into a confined route.
+    /// Parses an `oppi-view://<expectedHost>/...` or `oppi-cdn://<cdnHost>/...` URL into a confined route.
     /// Inspects both `percentEncodedPath` and decoded segments to block encoded traversal.
     static func parseSchemeRoute(from url: URL, expectedHost: String) throws -> SandboxWebRoute {
-        guard url.scheme?.lowercased() == SandboxWebHost.viewScheme,
+        let scheme = url.scheme?.lowercased()
+        if scheme == SandboxWebHost.cdnScheme {
+            guard let host = url.host?.lowercased(), SandboxWebCDN.hostSet.contains(host) else {
+                throw PageSourceError.forbidden
+            }
+            return .cdn(url: url)
+        }
+
+        guard scheme == SandboxWebHost.viewScheme,
               let host = url.host?.lowercased(),
               !host.isEmpty,
               host == expectedHost.lowercased()
@@ -208,18 +216,8 @@ enum SandboxWebPathConfinement {
             return .lib(name: name, version: version, relativePath: filePath)
         }
 
-        if rawRelative.hasPrefix("cdn/") {
-            let tail = String(rawRelative.dropFirst("cdn/".count))
-            let normalized = try normalizeRelativePath(tail)
-            let parts = normalized.split(separator: "/", maxSplits: 1)
-            guard parts.count == 2, SandboxWebCDN.hosts.contains(String(parts[0])) else {
-                throw PageSourceError.forbidden
-            }
-            return .cdn(host: String(parts[0]), path: String(parts[1]))
-        }
-
-        if rawRelative == "oppi/missing" {
-            return .missingLibraries
+        if rawRelative == "oppi/notices" {
+            return .notices
         }
 
         throw PageSourceError.forbidden

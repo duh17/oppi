@@ -462,6 +462,12 @@
         }
       }
     },
+    "Allow Internet" : {
+
+    },
+    "Allow Internet for This Page?" : {
+
+    },
     "Allow this session" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1775,6 +1781,9 @@
 
     },
     "Inserted Text" : {
+
+    },
+    "Internet Allowed" : {
 
     },
     "Isolated micro-VM. Pick a project to mount." : {
@@ -3439,6 +3448,9 @@
 
     },
     "The loaded Skills catalog has no selectable paths." : {
+
+    },
+    "The page will reload with internet access. Until you close it, the page can send any data from its folder to any website." : {
 
     },
     "The approval request ended before another device approved it." : {

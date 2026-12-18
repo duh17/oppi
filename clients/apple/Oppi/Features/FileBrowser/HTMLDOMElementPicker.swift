@@ -777,6 +777,14 @@ final class HTMLDOMPickController {
         chrome.onComment = { [weak self] in self?.commentOnSelection() }
     }
 
+    /// Rebinds the picker to a replacement `WKWebView` (e.g. after reloading a
+    /// hosted HTML page with internet access enabled).
+    func rebind(webView: WKWebView) {
+        self.webView = webView
+        client.webView = webView
+        noteDocumentChange()
+    }
+
     func attach(to host: HTMLRenderView) {
         self.host = host
         shield.translatesAutoresizingMaskIntoConstraints = false

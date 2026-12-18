@@ -26,8 +26,8 @@
       "reason": "Client entry points: one row of owning files per area (~390 words; headroom kept within prior cap)."
     },
     "dev/architecture-client/media-files.md": {
-      "words": 815,
-      "reason": "Content access, FileVersion caching, current-file routes, workspace file editing, and launch intake (~720 words; headroom kept within prior cap)."
+      "words": 970,
+      "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, workspace file editing, and launch intake (~870 words; headroom max(15%, 100 words))."
     },
     "dev/architecture-server.md": {
       "words": 1820,

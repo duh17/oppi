@@ -96,8 +96,11 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         let localFolderURL: URL?
     }
 
-    private let webView: ReviewCommentWKWebView
+    private var webView: ReviewCommentWKWebView
     private let hostedSession: HostedSession
+    private let reviewCommentRouter: ReviewCommentSelectionRouter?
+    private let sourceContext: ReviewCommentSourceContext?
+    private var currentPageZoom: CGFloat = 1.0
     private let contentTracker = HTMLContentTracker()
     private let pickController: HTMLDOMPickController
     private var folderWatcher: SandboxWebFolderWatcher?
@@ -107,8 +110,16 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     private var networkBlocker = NetworkBlockerState.missing
     /// Where this load of a hosted page stands with its open-link confirm.
     private var linkConfirmState = LinkConfirmState.ready
+    /// Whether the next tracked load is recovering from a process termination or navigation failure.
+    private var pendingRecoveryReload = false
+    /// Prevents stacking two menu-triggered Allow Internet alerts at once.
+    private var isPresentingAllowInternetAlert = false
     /// Monotonic load counter so an old confirm's answer never affects a newer load.
     private var linkConfirmLoadGeneration: UInt64 = 0
+    /// True only after the person explicitly confirmed "Allow Internet" for this view's lifetime.
+    private(set) var isInternetAllowed = false
+    /// Notified when `isInternetAllowed` changes so the owning viewer updates its menu.
+    var onInternetPermissionChanged: (() -> Void)?
     /// Notified when the local page folder changes on disk.
     /// Polling runs only while an owner is attached and the view is in a foreground scene.
     var onHostedFolderChanged: (() -> Void)? {
@@ -157,6 +168,8 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         wv.isFindInteractionEnabled = true
         self.webView = wv
         self.hostedSession = hosted
+        self.reviewCommentRouter = reviewCommentRouter
+        self.sourceContext = sourceContext
         self.pickController = HTMLDOMPickController(webView: wv)
 
         super.init(frame: .zero)
@@ -201,8 +214,11 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         if isRenderReady {
             captureScrollDistanceForReload()
         }
+        let preserveRefusal = pendingRecoveryReload
+        pendingRecoveryReload = false
         setRenderReady(false)
-        beginLinkConfirmLoad()
+        beginLinkConfirmLoad(preserveRefusal: preserveRefusal)
+        hostedSession.schemeHandler.resetForReload()
         hostedSession.schemeHandler.updateEntryHTMLOverride(
             relativePath: hostedSession.entryRelativePath,
             html: content
@@ -214,6 +230,10 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     }
 
     private func loadHostedRequest(for hostedSession: HostedSession) {
+        if isInternetAllowed {
+            webView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
+            return
+        }
         switch networkBlocker {
         case .installed:
             webView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -224,7 +244,8 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             Task { [weak self] in
                 guard let controller = self?.webView.configuration.userContentController,
                       await SandboxWebHost.installNetworkBlocker(in: controller),
-                      let self
+                      let self,
+                      !self.isInternetAllowed
                 else { return }
                 networkBlocker = .installed
                 // The entry override holds the latest content by now.
@@ -233,9 +254,9 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         }
     }
 
-    private func beginLinkConfirmLoad() {
+    private func beginLinkConfirmLoad(preserveRefusal: Bool = false) {
         linkConfirmLoadGeneration &+= 1
-        if linkConfirmState != .asking {
+        if linkConfirmState != .asking && !(preserveRefusal && linkConfirmState == .refused) {
             linkConfirmState = .ready
         }
     }
@@ -310,6 +331,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     /// Pass `force: true` to reload even when `htmlString` matches the last loaded
     /// HTML (e.g. when a sibling asset in the page folder changed on disk).
     func load(_ htmlString: String, force: Bool = false) {
+        pendingRecoveryReload = false
         pickController.setLoadedSource(htmlString)
         if let html = contentTracker.setContent(htmlString, force: force) {
             loadTrackedContent(html, captureFolderBaseline: !force)
@@ -317,8 +339,35 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     }
 
     func applyReaderPreferences(_ preferences: FullScreenReaderPreferences) {
+        currentPageZoom = preferences.textScale
         webView.pageZoom = preferences.textScale
         pickController.refreshHighlightAfterViewportChange()
+    }
+
+    /// Presents the native "Allow Internet for This Page?" confirmation from the viewer's menu.
+    /// Consent is required every time (App Store Guideline 4.7.3) and applies only to
+    /// this view's lifetime; it is never persisted or shared with other views.
+    func requestAllowInternetFromMenu() {
+        guard !isInternetAllowed, !isPresentingAllowInternetAlert, let screen = nearestViewController else {
+            return
+        }
+        isPresentingAllowInternetAlert = true
+        SandboxWebHost.allowInternetConfirmation().present(
+            from: screen,
+            anchor: nil,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                isPresentingAllowInternetAlert = false
+                guard !isInternetAllowed else { return }
+                enableInternetAndReload()
+            },
+            onCancel: { [weak self] in
+                self?.isPresentingAllowInternetAlert = false
+            },
+            onUnableToPresent: { [weak self] in
+                self?.isPresentingAllowInternetAlert = false
+            }
+        )
     }
 
     func renderedSnapshot() async throws -> UIImage {
@@ -383,6 +432,51 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             decisionHandler(.cancel)
             openWebLink(url)
         }
+    }
+
+    /// Replaces the internal `WKWebView` with a network-enabled configuration
+    /// (no dead-end proxy, no network blocker rule list, relaxed http(s) CSP)
+    /// and reloads only this view.
+    private func enableInternetAndReload() {
+        if isRenderReady {
+            captureScrollDistanceForReload()
+        }
+        isInternetAllowed = true
+        hostedSession.schemeHandler.allowInternet = true
+        setRenderReady(false)
+        beginLinkConfirmLoad()
+
+        let oldWebView = webView
+        oldWebView.navigationDelegate = nil
+        oldWebView.uiDelegate = nil
+        oldWebView.stopLoading()
+
+        let newWebView = SandboxWebHost.makeHostedDocumentWebView(
+            schemeHandler: hostedSession.schemeHandler,
+            allowInternet: true,
+            ReviewCommentWKWebView.init(frame:configuration:)
+        )
+        Self.configureChrome(on: newWebView)
+        newWebView.configureReviewCommentRouter(reviewCommentRouter, sourceContext: sourceContext)
+        newWebView.isFindInteractionEnabled = true
+        newWebView.pageZoom = currentPageZoom
+        newWebView.navigationDelegate = self
+        newWebView.uiDelegate = self
+        newWebView.translatesAutoresizingMaskIntoConstraints = false
+
+        insertSubview(newWebView, at: 0)
+        NSLayoutConstraint.activate([
+            newWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            newWebView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            newWebView.topAnchor.constraint(equalTo: topAnchor),
+            newWebView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        oldWebView.removeFromSuperview()
+
+        webView = newWebView
+        pickController.rebind(webView: newWebView)
+        onInternetPermissionChanged?()
+        newWebView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     /// A page's link reaches the opener only after the person confirms its
@@ -468,6 +562,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         }
         pickController.noteDocumentChange()
         setRenderReady(false)
+        pendingRecoveryReload = true
         contentTracker.markProcessTerminated()
         flushIfReady()
     }
@@ -479,6 +574,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         }
         pickController.noteDocumentChange()
         setRenderReady(false)
+        pendingRecoveryReload = true
         contentTracker.markProcessTerminated()
         flushIfReady()
     }
@@ -486,6 +582,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         pickController.noteDocumentChange()
         setRenderReady(false)
+        pendingRecoveryReload = true
         contentTracker.markProcessTerminated()
         flushIfReady()
     }

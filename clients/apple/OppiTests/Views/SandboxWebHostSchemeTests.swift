@@ -308,17 +308,17 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(file.mimeType == "text/javascript")
     }
 
-    @Test("hosted document CSP enforces RD4 unsafe-inline, connect-src self/blob/data, and zero remote network")
+    @Test("hosted document CSP enforces RD4 unsafe-inline, connect-src self/oppi-cdn/blob/data, and zero remote network")
     func hostedDocumentCSPMatchesSpecAndPhase0() {
         let policy = SandboxWebHost.hostedDocumentContentSecurityPolicy
         #expect(policy.contains("default-src 'none'"))
-        #expect(policy.contains("script-src oppi-view: 'unsafe-inline'"))
+        #expect(policy.contains("script-src oppi-view: oppi-cdn: 'unsafe-inline'"))
         #expect(!policy.contains("nonce-"))
-        #expect(policy.contains("style-src oppi-view: 'unsafe-inline'"))
-        #expect(policy.contains("img-src oppi-view: data: blob:"))
-        #expect(policy.contains("font-src oppi-view:"))
-        #expect(policy.contains("media-src oppi-view: blob:"))
-        #expect(policy.contains("connect-src 'self' blob: data:;"))
+        #expect(policy.contains("style-src oppi-view: oppi-cdn: 'unsafe-inline'"))
+        #expect(policy.contains("img-src oppi-view: oppi-cdn: data: blob:"))
+        #expect(policy.contains("font-src oppi-view: oppi-cdn:"))
+        #expect(policy.contains("media-src oppi-view: oppi-cdn: blob:"))
+        #expect(policy.contains("connect-src 'self' oppi-cdn: blob: data:;"))
         #expect(policy.contains("worker-src 'none'"))
         #expect(policy.contains("frame-src 'none'"))
         #expect(policy.contains("object-src 'none'"))
@@ -327,6 +327,11 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(policy.contains("form-action 'none'"))
         #expect(!policy.contains("http:"))
         #expect(!policy.contains("https:"))
+
+        let internetPolicy = SandboxWebHost.hostedDocumentInternetAllowedContentSecurityPolicy
+        #expect(internetPolicy.contains("script-src oppi-view: oppi-cdn: http: https: 'unsafe-inline'"))
+        #expect(internetPolicy.contains("connect-src 'self' oppi-cdn: http: https: blob: data:"))
+        #expect(internetPolicy.contains("frame-ancestors 'none'"))
     }
 
     @Test("import map builder reads manifest web libraries only")
@@ -392,7 +397,7 @@ struct SandboxWebHostSchemeUnitTests {
         let bundled = SandboxWebLibraryManifest.loadBundled(bundle: Bundle(for: HTMLRenderView.self))
         let file = try #require(SandboxWebCDN.libraryFile(host: host, path: path, manifest: bundled), "\(host)/\(path)")
         #expect(file.name == "three")
-        #expect(file.version == "0.187.0")
+        #expect(file.bundledVersion == "0.187.0")
         #expect(file.relativePath == expected)
     }
 
@@ -410,36 +415,40 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(SandboxWebCDN.libraryFile(host: host, path: path, manifest: bundled) == nil, "\(host)/\(path)")
     }
 
-    @Test("CDN routes parse only for known CDN hosts and confined paths")
+    @Test("CDN routes parse only for known CDN hosts on oppi-cdn:// and confined oppi-view:// paths")
     func cdnRouteParsing() throws {
         let host = "view-1"
-        func route(_ path: String) throws -> SandboxWebRoute {
+        func viewRoute(_ path: String) throws -> SandboxWebRoute {
             try SandboxWebPathConfinement.parseSchemeRoute(from: testUnwrap(URL(string: "oppi-view://\(host)/\(path)")), expectedHost: host)
         }
-        #expect(try route("cdn/unpkg.com/three@0.160.0/build/three.module.js")
-            == .cdn(host: "unpkg.com", path: "three@0.160.0/build/three.module.js"))
-        #expect(try route("oppi/missing") == .missingLibraries)
+        let cdnURL = testUnwrap(URL(string: "oppi-cdn://unpkg.com/three@0.160.0/build/three.module.js"))
+        #expect(try SandboxWebPathConfinement.parseSchemeRoute(from: cdnURL, expectedHost: host) == .cdn(url: cdnURL))
+        #expect(try viewRoute("oppi/notices") == .notices)
         for refused in [
-            "cdn/example.com/three.js", "cdn/unpkg.com", "cdn/unpkg.com/../page/index.html",
-            "cdn/unpkg.com/%2e%2e/x.js", "oppi/other",
+            "oppi-cdn://example.com/three.js",
+            "oppi-view://\(host)/cdn/unpkg.com/three.js",
+            "oppi-view://\(host)/oppi/other",
+            "oppi-view://\(host)/oppi/missing",
         ] {
-            #expect(throws: PageSourceError.forbidden, "\(refused)") { _ = try route(refused) }
+            #expect(throws: PageSourceError.forbidden, "\(refused)") {
+                _ = try SandboxWebPathConfinement.parseSchemeRoute(from: testUnwrap(URL(string: refused)), expectedHost: host)
+            }
         }
     }
 
-    @Test("a hosted page gets its CDN addresses rewritten, one merged import map, and the host's head")
+    @Test("a hosted page rewrites only CDN script/link attributes and import-map targets, merges maps, and adds the host's head")
     func hostedPagePreparation() throws {
         let page = """
         <!doctype html><html><head><title>T</title>
-        <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "lil-gui": "https://unpkg.com/lil-gui@0.19/x.js"}}</script>
+        <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "lil-gui": "https://unpkg.com/lil-gui@0.19.0/x.js"}}</script>
         </head><body>
         <script type="module" src="https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js"></script>
         <script type="module">import x from "https://example.com/x.js";</script>
         </body></html>
         """
         let hosted = SandboxWebHost.hostedPage(page, viewHost: "v1", hostImports: ["three/addons/": "oppi-view://v1/lib/three/0.187.0/addons/"])
-        // CDN addresses point at the view's own /cdn/ route; any other host stays, for CSP and the blocker.
-        #expect(hosted.contains(#"src="oppi-view://v1/cdn/unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js""#))
+        // CDN script src and import-map targets route to oppi-cdn://; any other host stays for CSP and the blocker.
+        #expect(hosted.contains(#"src="oppi-cdn://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js""#))
         #expect(hosted.contains("https://example.com/x.js"))
         #expect(!hosted.contains("https://unpkg.com") && !hosted.contains("https://cdn.jsdelivr.net"))
         // One import map: the page's entries over the host's, first in <head>, with the defaults and the notice.
@@ -447,7 +456,7 @@ struct SandboxWebHostSchemeUnitTests {
         let headStart = try #require(hosted.range(of: "<head>"))
         let rest = hosted[headStart.upperBound...]
         #expect(rest.hasPrefix(#"<meta name="viewport" content="width=device-width, initial-scale=1"><style>"#))
-        #expect(hosted.contains(#"<script type="importmap">{"imports":{"lil-gui":"oppi-view://v1/cdn/unpkg.com/lil-gui@0.19/x.js","three":"oppi-view://v1/cdn/cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"oppi-view://v1/lib/three/0.187.0/addons/"}}</script>"#))
+        #expect(hosted.contains(#"<script type="importmap">{"imports":{"lil-gui":"oppi-cdn://unpkg.com/lil-gui@0.19.0/x.js","three":"oppi-cdn://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"oppi-view://v1/lib/three/0.187.0/addons/"}}</script>"#))
         #expect(hosted.contains(SandboxWebHost.loadErrorNoticeScript))
         #expect(hosted.contains(SandboxWebHost.hostedPageDefaults))
 
@@ -872,45 +881,55 @@ struct SandboxWebSchemeHandlerTests {
         }
     }
 
-    @Test("page text gets CDN addresses rewritten; a CDN route serves only bundled files and lists the rest")
+    @Test("page JS/CSS stay untouched; oppi-cdn serves bundled matches and records offline notices")
     func cdnRoutesServeBundledFilesAndListTheRest() async throws {
         let appBundle = Bundle(for: HTMLRenderView.self)
         let manifest = SandboxWebLibraryManifest.loadBundled(bundle: appBundle)
         let source = MemoryPageSource(files: [
             "index.html": (Data("<html><head></head></html>".utf8), "text/html"),
-            "main.js": (Data(#"import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";"#.utf8), "text/javascript"),
+            "main.js": (Data(#"import * as THREE from "https://unpkg.com/three@0.187.0/build/three.module.js";"#.utf8), "text/javascript"),
             "logo.svg": (Data(#"<svg href="https://unpkg.com/x"/>"#.utf8), "image/svg+xml"),
         ])
         let handler = SandboxWebSchemeHandler(
-            viewHost: host, pageSource: source, manifest: manifest, libraryResourceRootURL: appBundle.resourceURL
+            viewHost: host,
+            pageSource: source,
+            manifest: manifest,
+            libraryResourceRootURL: appBundle.resourceURL,
+            cdnLoader: OfflineStubCDNLoader()
         )
         let webView = WKWebView(frame: .zero)
-        func get(_ path: String) async -> RecordingSchemeTask {
-            let task = RecordingSchemeTask("oppi-view://\(host)/\(path)")
+        func get(_ fullURL: String) async -> RecordingSchemeTask {
+            let task = RecordingSchemeTask(fullURL)
             handler.webView(webView, start: task)
             _ = await waitForMainActorCondition(timeout: .seconds(5)) { task.finishCount == 1 }
             return task
         }
 
-        let html = String(decoding: await get("page/index.html").body, as: UTF8.self)
-        #expect(html.contains(#""https://unpkg.com/":"oppi-view://\#(host)/cdn/unpkg.com/""#), "\(html)")
-        #expect(String(decoding: await get("page/main.js").body, as: UTF8.self)
-            == #"import * as THREE from "oppi-view://\#(host)/cdn/unpkg.com/three@0.160.0/build/three.module.js";"#)
-        // Only HTML, scripts and stylesheets are rewritten.
-        #expect(String(decoding: await get("page/logo.svg").body, as: UTF8.self).contains("https://unpkg.com/x"))
+        let html = String(decoding: await get("oppi-view://\(host)/page/index.html").body, as: UTF8.self)
+        #expect(html.contains(#""https://unpkg.com/":"oppi-cdn://unpkg.com/""#), "\(html)")
+        // No blanket text replace in sibling JS or SVG files.
+        #expect(String(decoding: await get("oppi-view://\(host)/page/main.js").body, as: UTF8.self)
+            == #"import * as THREE from "https://unpkg.com/three@0.187.0/build/three.module.js";"#)
+        #expect(String(decoding: await get("oppi-view://\(host)/page/logo.svg").body, as: UTF8.self).contains("https://unpkg.com/x"))
 
-        let module = await get("cdn/unpkg.com/three@0.160.0/build/three.module.js")
+        let module = await get("oppi-cdn://unpkg.com/three@0.187.0/build/three.module.js")
         #expect(module.responses.first?.statusCode == 200)
         #expect(module.responses.first?.value(forHTTPHeaderField: "Content-Type") == "text/javascript; charset=utf-8")
+        #expect(module.responses.first?.value(forHTTPHeaderField: "Access-Control-Allow-Origin") == "*")
         let bundledModule = try Data(contentsOf: try #require(appBundle.resourceURL)
             .appendingPathComponent("Libraries/three/0.187.0/three.module.js"))
         #expect(module.body == bundledModule)
 
-        let missing = await get("cdn/unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
-        #expect(missing.responses.first?.statusCode == 404)
-        _ = await get("cdn/unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
-        let list = await get("oppi/missing")
-        #expect(try JSONSerialization.jsonObject(with: list.body) as? [String] == ["https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js"])
+        let missing = await get("oppi-cdn://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
+        #expect(missing.responses.first?.statusCode == 502)
+        _ = await get("oppi-cdn://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
+        let noticesTask = await get("oppi-view://\(host)/oppi/notices")
+        let json = try #require(try JSONSerialization.jsonObject(with: noticesTask.body) as? [String: Any])
+        let list = try #require(json["notices"] as? [[String: Any]])
+        #expect(list.count == 1)
+        #expect((list[0]["text"] as? String) == "Not available offline: https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js")
+        #expect((list[0]["kind"] as? String) == "error")
+        #expect((list[0]["blocked"] as? Bool) == false)
     }
 
     @Test("a stopped request is never answered, and a later request on the same task identity is")
@@ -1698,6 +1717,7 @@ struct SandboxWebHostIntegrationTests {
     /// would, and waits for `window.__probe`.
     private func runHostedProbe(
         _ files: [String: String],
+        cdnLoader: any SandboxWebCDNLoading = OfflineStubCDNLoader(),
         width: CGFloat = 320,
         height: CGFloat = 480
     ) async throws -> (probe: [String: Any], webView: WKWebView, handler: SandboxWebSchemeHandler) {
@@ -1709,7 +1729,8 @@ struct SandboxWebHostIntegrationTests {
                 (name, (Data(text.utf8), SandboxWebMIME.mimeType(forPath: name)))
             })),
             manifest: SandboxWebLibraryManifest.loadBundled(bundle: appBundle),
-            libraryResourceRootURL: appBundle.resourceURL
+            libraryResourceRootURL: appBundle.resourceURL,
+            cdnLoader: cdnLoader
         )
         let delegate = ProbeDelegate(allowedHost: viewHost)
         let config = SandboxWebHost.makeHostedDocumentConfiguration(schemeHandler: handler)
@@ -1766,7 +1787,7 @@ struct SandboxWebHostIntegrationTests {
       };
     """
 
-    @Test("a page written like the three.js docs with CDN imports runs offline on the bundled three.js")
+    @Test("a page written like the three.js docs with matching CDN imports runs offline on the bundled three.js")
     func cdnImportsRunOnBundledThree() async throws {
         // Exactly as the three.js docs and examples write it: no Oppi-specific code.
         let html = """
@@ -1775,8 +1796,8 @@ struct SandboxWebHostIntegrationTests {
         <head><meta charset="utf-8"><title>CDN cube</title></head>
         <body>
           <script type="module">
-            import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
-            import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js";
+            import * as THREE from "https://unpkg.com/three@0.187.0/build/three.module.js";
+            import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/controls/OrbitControls.js";
         \(Self.threeProbeScript)
           </script>
         </body>
@@ -1807,8 +1828,8 @@ struct SandboxWebHostIntegrationTests {
           <script type="importmap">
             {
               "imports": {
-                "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+                "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
               }
             }
           </script>
@@ -1831,7 +1852,7 @@ struct SandboxWebHostIntegrationTests {
         #expect(probe["notice"] is NSNull, "\(probe)")
     }
 
-    @Test("an unbundled CDN package or another host fails with a notice on the page, and nothing reaches the network")
+    @Test("an unbundled CDN package offline or another host fails with a notice pointing to ··· > Allow Internet, and opens no connection")
     func unbundledImportsShowANoticeAndOpenNoConnection() async throws {
         let tcp = try LoopbackListener(parameters: .tcp)
         defer { tcp.cancel() }
@@ -1842,16 +1863,26 @@ struct SandboxWebHostIntegrationTests {
         <script type="module" src="http://localhost:\(port)/game.js"></script>
         <script type="module">import { GUI } from "lil-gui";</script>
         <script>setTimeout(() => {
-          window.__probe = { notice: document.querySelector("[data-oppi-load-error]")?.textContent ?? "" };
+          const box = document.querySelector("[data-oppi-load-error]");
+          window.__probe = {
+            notice: box?.textContent ?? "",
+            role: box?.getAttribute("role") ?? "",
+            hasAllowButton: !!box?.querySelector("[data-oppi-allow-internet]"),
+            hasDismissButton: !!box?.querySelector('button[aria-label="Dismiss"]'),
+          };
         }, 2500);</script>
         </body></html>
         """
         let (probe, _, _) = try await runHostedProbe(["index.html": html])
         let notice = try #require(probe["notice"] as? String)
+        #expect(notice.contains("Internet is off for this page. To allow it, use ··· > Allow Internet."), "\(notice)")
         #expect(notice.contains("Not available offline: https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.js"), "\(notice)")
-        #expect(notice.contains("http://localhost:\(port)/game.js"), "\(notice)")
+        #expect(notice.contains("Blocked: http://localhost:\(port)/game.js"), "\(notice)")
+        #expect(!notice.contains("Blocked: http://localhost:\(port)/game.js."), "\(notice)")
         #expect(notice.contains("lil-gui"), "\(notice)")
-        #expect(notice.contains("Oppi bundles three.js and its addons"), "\(notice)")
+        #expect(probe["role"] as? String == "alert")
+        #expect(probe["hasAllowButton"] as? Bool == false, "\(probe)")
+        #expect(probe["hasDismissButton"] as? Bool == true, "\(probe)")
         try? await Task.sleep(for: .milliseconds(500))
         #expect(tcp.connectionCount == 0)
     }
@@ -2186,5 +2217,15 @@ private final class LockedArray<Element: Sendable>: @unchecked Sendable {
 
     var snapshot: [Element] {
         lock.withLock { storage }
+    }
+}
+
+private struct OfflineStubCDNLoader: SandboxWebCDNLoading {
+    func cachedResponse(for validated: SandboxWebCDNPolicy.ValidatedURL) async -> SandboxWebCDNCachedResponse? {
+        nil
+    }
+
+    func fetchAndCache(_ validated: SandboxWebCDNPolicy.ValidatedURL) async throws -> SandboxWebCDNCachedResponse {
+        throw SandboxWebCDNFetchError.offline
     }
 }

@@ -560,7 +560,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         if !loading, holder == .reader || !readerDrawsChrome {
             offers.merge(editOwner.readerOffers) { own, _ in own }
             if holder == .viewer { offers.merge(reader?.barOffers ?? [:]) { own, _ in own } }
-            menu = documentMenu
+            menu = documentMenu + (holder == .viewer ? (reader?.barDocumentActions ?? []) : [])
         }
         // A text reader shares the text it shows; a book shares the archive
         // only this viewer read.

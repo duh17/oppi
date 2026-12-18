@@ -147,7 +147,7 @@ final class FullScreenCodeViewController: UIViewController {
     private let addToChatDestination: ComposerCanvasDestination?
     private(set) var didDismissAfterCanvasDeliveryForTesting = false
 
-    private var bodyThemeID: ThemeID {
+    var bodyThemeID: ThemeID {
         appliedThemeID ?? ThemeRuntimeState.currentThemeID()
     }
 
@@ -707,7 +707,7 @@ final class FullScreenCodeViewController: UIViewController {
     /// reader offers, laid out by the person's Reader Bar (`ReaderBar`).
     /// Persistent viewer controls join the side rail when the system says the
     /// bar is vertical.
-    private func installRightBarItems(on viewController: UIViewController, palette: ThemePalette) {
+    func installRightBarItems(on viewController: UIViewController, palette: ThemePalette) {
         let sideRail = SystemVerticalBar.isActive(viewController)
         // What this screen can offer, from the content on screen (the file, or
         // its Source) and the body drawing it: the one table the bar, its …
@@ -792,7 +792,7 @@ final class FullScreenCodeViewController: UIViewController {
             onBarOffersChange?()
             return
         }
-        readerBar.update(offers: offers, documentActions: hostMenu)
+        readerBar.update(offers: offers, documentActions: hostMenu + hostedHTMLMenuActions)
         viewController.navigationItem.rightBarButtonItems = readerBar.trailingItems
         viewController.navigationItem.additionalOverflowItems = readerBar.overflow
         // New items carry the app palette's tints; a body on paper wants its ink.

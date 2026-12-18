@@ -19,6 +19,9 @@ import WebKit
 enum SandboxWebHost {
     /// Custom URL scheme for per-view isolated HTML pages and bundled libraries.
     static let viewScheme = "oppi-view"
+    /// Custom URL scheme giving each allowlisted CDN its own isolated origin
+    /// (`oppi-cdn://<cdn-host>/...`) so root-relative module imports resolve natively.
+    static let cdnScheme = "oppi-cdn"
 
     enum Profile {
         case image
@@ -58,22 +61,24 @@ enum SandboxWebHost {
         }
     }
 
-    /// Header `Content-Security-Policy` for every response served over `oppi-view://<uuid>/`.
+    /// Header `Content-Security-Policy` for every response served over `oppi-view://<uuid>/`
+    /// and `oppi-cdn://<cdn-host>/` in the default (offline + app-cached CDN) mode.
     ///
-    /// Matches render-scope §3.4, RD4 (`script-src oppi-view: 'unsafe-inline'` with no nonce),
+    /// Matches render-scope §3.4, RD4 (`script-src oppi-view: oppi-cdn: 'unsafe-inline'` with no nonce),
     /// and Phase 0 check (c) (`connect-src 'self'` matches only the view's own `oppi-view://<uuid>`
     /// origin while blocking cross-view `oppi-view://` and all `http(s):` fetches).
+    /// Widened only for `oppi-cdn:` (handled natively by the scheme handler with strict pinned-CDN rules).
     /// `connect-src` also allows `blob:` and `data:`: in-memory payloads such as a
     /// model loader's embedded textures, which never reach the network.
     static let hostedDocumentContentSecurityPolicy: String = {
         [
             "default-src 'none'",
-            "script-src \(viewScheme): 'unsafe-inline'",
-            "style-src \(viewScheme): 'unsafe-inline'",
-            "img-src \(viewScheme): data: blob:",
-            "font-src \(viewScheme):",
-            "media-src \(viewScheme): blob:",
-            "connect-src 'self' blob: data:",
+            "script-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
+            "style-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
+            "img-src \(viewScheme): \(cdnScheme): data: blob:",
+            "font-src \(viewScheme): \(cdnScheme):",
+            "media-src \(viewScheme): \(cdnScheme): blob:",
+            "connect-src 'self' \(cdnScheme): blob: data:",
             "worker-src 'none'",
             "frame-src 'none'",
             "object-src 'none'",
@@ -82,6 +87,40 @@ enum SandboxWebHost {
             "form-action 'none'",
         ].joined(separator: "; ")
     }()
+
+    /// Relaxed `Content-Security-Policy` used only after the person explicitly
+    /// confirms "Allow Internet for This Page?" for this view's lifetime.
+    static let hostedDocumentInternetAllowedContentSecurityPolicy: String = {
+        [
+            "default-src 'none'",
+            "script-src \(viewScheme): \(cdnScheme): http: https: 'unsafe-inline'",
+            "style-src \(viewScheme): \(cdnScheme): http: https: 'unsafe-inline'",
+            "img-src \(viewScheme): \(cdnScheme): http: https: data: blob:",
+            "font-src \(viewScheme): \(cdnScheme): http: https: data:",
+            "media-src \(viewScheme): \(cdnScheme): http: https: blob:",
+            "connect-src 'self' \(cdnScheme): http: https: blob: data:",
+            "worker-src 'none'",
+            "frame-src 'none'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ].joined(separator: "; ")
+    }()
+
+    /// Native confirmation required every time before granting a hosted HTML view
+    /// direct internet access (App Store Guideline 4.7.3: consent each time, never persisted).
+    static func allowInternetConfirmation() -> Confirmation {
+        Confirmation(
+            title: String(localized: "Allow Internet for This Page?"),
+            message: String(localized: "The page will reload with internet access. Until you close it, the page can send any data from its folder to any website."),
+            actionTitle: String(localized: "Allow Internet"),
+            style: .alert,
+            isDestructive: true,
+            actionIdentifier: "sandbox-web.allow-internet",
+            cancelIdentifier: "sandbox-web.allow-internet-cancel"
+        )
+    }
 
     /// The native confirm a hosted page's http(s) link needs before it reaches
     /// the app's opener: WebKit reports a script's `a.click()` as a tapped
@@ -155,30 +194,36 @@ enum SandboxWebHost {
         return configuration
     }
 
-    /// `.document` configuration wired with a per-view `oppi-view://` scheme handler
-    /// and a fresh non-persistent data store.
+    /// `.document` configuration wired with a per-view `oppi-view://` and `oppi-cdn://`
+    /// scheme handler and a fresh non-persistent data store.
     ///
-    /// CSP does not govern two channels, so the hosted view closes them itself:
-    /// its data store sends every network connection (preconnect included) to
-    /// a proxy that refuses it, and WebRTC is removed from the page before any
-    /// page script runs. CSP's `frame-src 'none'` and `worker-src 'none'` keep
-    /// the page from making a fresh realm that would still have WebRTC.
+    /// When `allowInternet` is false (default), CSP does not govern two channels, so the
+    /// hosted view closes them itself: its data store sends every network connection
+    /// (preconnect included) to a proxy that refuses it, and WebRTC is removed from the
+    /// page before any page script runs. CSP's `frame-src 'none'` and `worker-src 'none'`
+    /// keep the page from making a fresh realm that would still have WebRTC. The caller
+    /// must `installNetworkBlocker(in:)` on the view's user content controller before its
+    /// first load.
     ///
-    /// The caller must `installNetworkBlocker(in:)` on the view's user content
-    /// controller before its first load.
+    /// When `allowInternet` is true (explicit per-view user consent), neither the dead-end
+    /// proxy nor the network blocker is installed so http(s) requests reach the network.
     @MainActor
     static func makeHostedDocumentConfiguration(
-        schemeHandler: any WKURLSchemeHandler
+        schemeHandler: any WKURLSchemeHandler,
+        allowInternet: Bool = false
     ) -> WKWebViewConfiguration {
         let configuration = makeConfiguration(for: .document)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: viewScheme)
-        configuration.websiteDataStore.proxyConfigurations = [deadEndProxy]
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: removeWebRTCScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false,
-            in: .page
-        ))
+        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: cdnScheme)
+        if !allowInternet {
+            configuration.websiteDataStore.proxyConfigurations = [deadEndProxy]
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: removeWebRTCScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false,
+                in: .page
+            ))
+        }
         return configuration
     }
 
@@ -257,10 +302,14 @@ enum SandboxWebHost {
     @MainActor
     static func makeHostedDocumentWebView<View: WKWebView>(
         schemeHandler: any WKURLSchemeHandler,
+        allowInternet: Bool = false,
         frame: CGRect = .zero,
         _ make: (CGRect, WKWebViewConfiguration) -> View
     ) -> View {
-        let webView = make(frame, makeHostedDocumentConfiguration(schemeHandler: schemeHandler))
+        let webView = make(
+            frame,
+            makeHostedDocumentConfiguration(schemeHandler: schemeHandler, allowInternet: allowInternet)
+        )
         webView.isInspectable = hostedWebViewInspectable
         return webView
     }
@@ -285,47 +334,25 @@ enum SandboxWebHost {
         return "<head>\(metaTag)</head>\(html)"
     }
 
-    /// A page as the hosted view serves it: its CDN addresses pointed at the
-    /// view's `/cdn/` route (`SandboxWebCDN`), its own import maps folded into
-    /// one with the host's entries (the page's win; a map that is not JSON is
-    /// left for WebKit to report), and the host's head first in `<head>`:
-    /// a viewport when the page sets none, `hostedPageDefaults`, the import
-    /// map, and `loadErrorNoticeScript`.
-    static func hostedPage(_ html: String, viewHost: String, hostImports: [String: String]) -> String {
-        var page = SandboxWebCDN.rewrite(html, viewHost: viewHost)
-        var imports = hostImports
-        var scopes: [String: Any] = [:]
-        let mapPattern = #"<script\b[^>]*\btype\s*=\s*["']?importmap["']?[^>]*>([\s\S]*?)</script\s*>"#
-        if let regex = try? NSRegularExpression(pattern: mapPattern, options: [.caseInsensitive]) {
-            let matches = regex.matches(in: page, range: NSRange(page.startIndex..., in: page))
-            for match in matches.reversed() {
-                guard let whole = Range(match.range, in: page),
-                      let body = Range(match.range(at: 1), in: page),
-                      let map = try? JSONSerialization.jsonObject(with: Data(page[body].utf8)) as? [String: Any]
-                else { continue }
-                // Reversed, so an earlier map's entry wins over a later one's, as with two maps.
-                for (specifier, target) in map["imports"] as? [String: String] ?? [:] {
-                    imports[specifier] = target
-                }
-                for (prefix, entries) in map["scopes"] as? [String: Any] ?? [:] {
-                    scopes[prefix] = entries
-                }
-                page.removeSubrange(whole)
-            }
-        }
-        var map: [String: Any] = ["imports": imports]
-        if !scopes.isEmpty { map["scopes"] = scopes }
-        let mapJSON = (try? JSONSerialization.data(withJSONObject: map, options: [.sortedKeys, .withoutEscapingSlashes]))
-            .map { String(decoding: $0, as: UTF8.self) } ?? #"{"imports":{}}"#
-        var head = ""
-        if page.range(of: #"<meta\b[^>]*\bname\s*=\s*["']?viewport"#, options: [.regularExpression, .caseInsensitive]) == nil {
-            head += #"<meta name="viewport" content="width=device-width, initial-scale=1">"#
-        }
-        head += "<style>\(hostedPageDefaults)</style>"
-        // A `</` in a specifier must not close the script early.
-        head += #"<script type="importmap">"# + mapJSON.replacingOccurrences(of: "</", with: #"<\/"#) + "</script>"
-        head += "<script>\(loadErrorNoticeScript)</script>"
-        return insertingAtHeadStart(head, into: page)
+    /// A page as the hosted view serves it: `<script src>` and `<link href>`
+    /// CDN attributes rewritten to `oppi-cdn://` (when offline), its own import
+    /// maps tokenized and folded into one with the host's entries (earlier page
+    /// maps win over later ones; page entries win over host defaults; invalid
+    /// JSON maps stay for WebKit to report), and the host's head first in `<head>`:
+    /// a viewport when the page sets none, `hostedPageDefaults`, the merged import
+    /// map, and `loadErrorNoticeScript` (when offline).
+    static func hostedPage(
+        _ html: String,
+        viewHost: String,
+        hostImports: [String: String],
+        allowInternet: Bool = false
+    ) -> String {
+        SandboxWebHTMLRewriter.hostedPage(
+            html,
+            viewHost: viewHost,
+            hostImports: hostImports,
+            allowInternet: allowInternet
+        )
     }
 
     /// What a plain page gets without asking, each under `:where` so any rule
@@ -339,50 +366,141 @@ enum SandboxWebHost {
         ":where(body > canvas){display:block;touch-action:none}",
     ].joined()
 
-    /// Shows, on the page, why something it needed did not load: a script or
-    /// stylesheet that failed, a module that did not resolve, an address CSP
-    /// refused, and the CDN addresses the view asked for that Oppi does not
-    /// bundle (`/oppi/missing`). Pages never reach the network, so a blank
-    /// screen would otherwise hide the reason.
+    /// Shows, on the page, why something it needed did not load or fell back:
+    /// a script or stylesheet that failed, a module that did not resolve, an
+    /// address CSP refused, and scheme-handler notices (`/oppi/notices`: blocked
+    /// or unpinned CDN addresses and offline/limit bundled-version fallbacks).
+    ///
+    /// Notices carry a kind (`error` or `info`): the box stays neutral with
+    /// `role="status"` when holding only info notices, and turns red with
+    /// `role="alert"` while holding at least one error. Blocked requests never
+    /// render an in-page consent trigger; they point the person to the viewer's
+    /// `··· > Allow Internet` menu item instead.
     static let loadErrorNoticeScript = #"""
     (() => {
-      const offline = " This page opens offline: Oppi bundles three.js and its addons, nothing else from the network.";
+      const blockedLead = "Internet is off for this page. To allow it, use \u00b7\u00b7\u00b7 > Allow Internet.";
       const said = new Set();
       let box = null;
-      const say = (text) => {
-        if (said.has(text)) return;
-        said.add(text);
-        if (!box) {
-          box = document.createElement("div");
-          box.setAttribute("role", "alert");
-          box.setAttribute("data-oppi-load-error", "");
-          box.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;padding:10px 12px;border-radius:10px;background:#b3261e;color:#fff;font:13px/1.4 -apple-system,system-ui,sans-serif;white-space:pre-wrap;pointer-events:none";
-          (document.body || document.documentElement).append(box);
-        }
-        box.textContent += (box.textContent ? "\n" : "") + text;
+      let textEl = null;
+      let hasError = false;
+      let blockedLeadShown = false;
+      const syncScrollability = () => {
+        if (!box) return;
+        box.style.pointerEvents = box.scrollHeight > box.clientHeight + 1 ? "auto" : "none";
       };
-      const shown = (url) => String(url).replace(/^oppi-view:\/\/[^/]+\/cdn\//, "https://").replace(/^oppi-view:\/\/[^/]+\/page\//, "");
-      const missing = () => fetch("/oppi/missing").then((r) => r.json())
-        .then((list) => list.forEach((url) => say("Not available offline: " + url + "." + offline))).catch(() => {});
+      const applyStyle = () => {
+        if (!box) return;
+        box.setAttribute("role", hasError ? "alert" : "status");
+        box.setAttribute("data-oppi-notice-kind", hasError ? "error" : "info");
+        if (hasError) {
+          box.style.background = "#b3261e";
+          box.style.color = "#fff";
+        } else {
+          box.style.background = "light-dark(rgba(242,242,247,0.96),rgba(44,44,46,0.96))";
+          box.style.color = "light-dark(#000,#fff)";
+        }
+      };
+      const ensureBox = () => {
+        if (box) return;
+        box = document.createElement("div");
+        box.setAttribute("data-oppi-load-error", "");
+        box.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 84px);z-index:2147483647;padding:10px 12px;border-radius:10px;color-scheme:light dark;font:-apple-system-footnote;white-space:pre-wrap;pointer-events:none;display:flex;align-items:flex-start;gap:10px;max-height:30vh;overflow-y:auto;box-sizing:border-box";
+        textEl = document.createElement("div");
+        textEl.style.cssText = "flex:1;min-width:0;overflow-wrap:anywhere";
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", "Dismiss");
+        closeBtn.textContent = "\u2715";
+        closeBtn.style.cssText = "flex:none;pointer-events:auto;width:44px;height:44px;margin:-10px -12px -10px 0;border:0;background:none;color:inherit;font-size:15px";
+        closeBtn.addEventListener("click", () => {
+          if (box) box.remove();
+          box = null;
+          textEl = null;
+          hasError = false;
+        });
+        box.append(textEl, closeBtn);
+        (document.body || document.documentElement).append(box);
+      };
+      const appendLine = (line) => {
+        textEl.textContent += (textEl.textContent ? "\n" : "") + line;
+      };
+      const say = (text, kind = "error", blocked = false) => {
+        if (!text || said.has(text)) return;
+        said.add(text);
+        if (kind !== "info") hasError = true;
+        ensureBox();
+        applyStyle();
+        if (blocked && !blockedLeadShown) {
+          blockedLeadShown = true;
+          appendLine(blockedLead);
+        }
+        appendLine(text);
+        syncScrollability();
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncScrollability);
+      };
+      const shown = (url) => String(url)
+        .replace(/^oppi-cdn:\/\//, "https://")
+        .replace(/^oppi-view:\/\/[^/]+\/page\//, "");
+      let noticeTimer = null;
+      const fetchNotices = () => fetch("/oppi/notices")
+        .then((r) => r.ok ? r.json() : null)
+        .then((data) => {
+          const list = (data && Array.isArray(data.notices)) ? data.notices : [];
+          for (const item of list) {
+            if (item && typeof item.text === "string") {
+              say(item.text, item.kind === "info" ? "info" : "error", !!item.blocked);
+            }
+          }
+          return list.length;
+        })
+        .catch(() => 0);
+      const scheduleNotices = () => {
+        if (noticeTimer) return;
+        noticeTimer = setTimeout(() => { noticeTimer = null; fetchNotices(); }, 100);
+      };
       addEventListener("error", (event) => {
         const el = event.target;
         if (el && (el.tagName === "SCRIPT" || el.tagName === "LINK")) {
           const url = el.src || el.href || "";
-          if (!url) say("A module this page imports did not load." + offline);
-          else say("Could not load " + shown(url) + (/^oppi-view:\/\/[^/]+\/page\//.test(url) ? ": no such file beside the page." : "." + offline));
-          missing();
+          if (!url) {
+            fetchNotices().then((n) => { if (!n) say("A module this page imports did not load.", "error", false); });
+          } else if (/^oppi-view:\/\/[^/]+\/page\//.test(url)) {
+            say("Could not load " + shown(url) + ": no such file beside the page.", "error", false);
+          } else if (/^oppi-cdn:\/\//.test(url)) {
+            fetchNotices().then((n) => { if (!n) say("Could not load " + shown(url), "error", false); });
+          } else {
+            say("Blocked: " + shown(url), "error", true);
+            fetchNotices();
+          }
         } else if (el === window && /module|resolve|import/i.test(event.message || "")) {
-          say(event.message + offline);
-          missing();
+          const msg = event.message || "A module could not be resolved.";
+          fetchNotices().then(() => { say(msg, "error", false); });
         }
       }, true);
       addEventListener("unhandledrejection", (event) => {
         const message = String((event.reason && event.reason.message) || event.reason);
-        if (/module|resolve|import/i.test(message)) { say(message + offline); missing(); }
+        if (/module|resolve|import/i.test(message)) {
+          fetchNotices().then(() => { say(message, "error", false); });
+        }
       });
       document.addEventListener("securitypolicyviolation", (event) => {
-        if (/^(script|style|connect)/.test(event.effectiveDirective)) say("Blocked " + event.blockedURI + "." + offline);
+        if (/^(script|style|connect|img|font|media)/.test(event.effectiveDirective)) {
+          say("Blocked: " + shown(event.blockedURI), "error", true);
+        }
       });
+      addEventListener("DOMContentLoaded", syncScrollability);
+      addEventListener("resize", syncScrollability);
+      addEventListener("load", () => { fetchNotices(); syncScrollability(); });
+      if (typeof PerformanceObserver === "function") {
+        try {
+          const observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              if (entry.name && entry.name.startsWith("oppi-cdn://")) { scheduleNotices(); break; }
+            }
+          });
+          observer.observe({ type: "resource", buffered: true });
+        } catch (_) {}
+      }
     })();
     """#
 

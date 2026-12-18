@@ -26,6 +26,16 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
     override func configureE2ELaunch(_ application: XCUIApplication) {
         application.launchEnvironment["OPPI_E2E_AUTO_CREATE_SESSION"] = "1"
         application.launchEnvironment["OPPI_E2E_DIAGNOSTICS"] = "1"
+        // Isolate the on-device CDN cache per test launch so online and offline tests are deterministic.
+        application.launchEnvironment["OPPI_E2E_CDN_CACHE_DIR"] = "OppiCDNCache-e2e-\(UUID().uuidString.prefix(8))"
+        let themeID = name.contains("LightAppearance") ? "light" : "dark"
+        application.launchArguments += [
+            "-dev.chenda.Oppi.theme.mode", "manual",
+            "-dev.chenda.Oppi.theme.id", themeID,
+        ]
+        if name.contains("OfflineVersionMismatch") {
+            application.launchEnvironment["OPPI_E2E_CDN_OFFLINE"] = "1"
+        }
     }
 
     override func seedE2EFixtures() throws {
@@ -38,6 +48,10 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         hostFolder = try writeFixtureFolder("stage-demo-host-\(suffix)", files: Self.pageFiles + [
             ("game.html", Self.gamePage),
             ("notes.md", Self.note),
+            ("d3.html", Self.d3Page),
+            ("chartjs.html", Self.chartJSPage),
+            ("blocked.html", Self.blockedInternetPage),
+            ("long-url.html", Self.longURLBlockedPage),
         ]).folder
     }
 
@@ -93,14 +107,14 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         let discard = app.buttons["Discard"]
         if discard.waitForExistence(timeout: 2) { discard.tap() }
 
-        // Pages written with CDN URLs and with their own import map run on the bundled three.js.
+        // Pages written with pinned CDN URLs fetch and cache the requested version natively.
         goBackToChat()
         openChatLink("Open the CDN page")
-        try expectThreeDRender(screenshot: "hosted-page-cdn-imports")
+        try expectThreeDRender(screenshot: "hosted-page-cdn-imports", expectedRevision: "160")
         try expectTouchesReachThePage(screenshot: "hosted-page-cdn-touch", pinch: false)
         goBackToChat()
         openChatLink("Open the import map page")
-        try expectThreeDRender(screenshot: "hosted-page-import-map")
+        try expectThreeDRender(screenshot: "hosted-page-import-map", expectedRevision: "170")
         try expectTouchesReachThePage(screenshot: "hosted-page-import-map-touch", pinch: false)
 
         // A game that steers on raw touch events gets both drag directions.
@@ -142,6 +156,132 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
         tap(row, named: "index.html row")
         try expectThreeDRender(screenshot: "hosted-page-b-files", sibling: true)
         try expectTouchesReachThePage(screenshot: "hosted-page-b-touch")
+    }
+
+    func testCDNCachePagesD3ChartJSAndAllowInternetFlow() throws {
+        try postLinks([
+            "[[\(hostFolder)/d3.html|Open D3 CDN page]]",
+            "[[\(hostFolder)/chartjs.html|Open Chart.js CDN page]]",
+            "[[\(hostFolder)/blocked.html|Open blocked page]]",
+        ].joined(separator: "\n\n"))
+
+        // 1. Pinned d3@7.9.0 via jsDelivr +esm (with ~44 root-relative sub-modules) renders non-blank canvas.
+        openChatLink("Open D3 CDN page")
+        let d3Ready = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "d3 rendered, sum=351")).firstMatch
+        XCTAssertTrue(d3Ready.waitForExistence(timeout: 45), "D3 page did not render: \(app.debugDescription)")
+        XCTAssertTrue(d3Ready.label.contains("canvas lit"), "D3 canvas was blank: \(d3Ready.label)")
+        try assertNoLoadErrorNotice()
+        try saveLabScreenshot(name: "cdn-page-d3")
+
+        // 2. Classic <script src> Chart.js via cdnjs renders non-blank canvas with no error notice.
+        goBackToChat()
+        openChatLink("Open Chart.js CDN page")
+        let chartReady = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Chart.js 4.4.1 rendered")).firstMatch
+        XCTAssertTrue(chartReady.waitForExistence(timeout: 30), "Chart.js page did not render: \(app.debugDescription)")
+        XCTAssertTrue(chartReady.label.contains("canvas lit"), "Chart.js canvas was blank: \(chartReady.label)")
+        try assertNoLoadErrorNotice()
+        try saveLabScreenshot(name: "cdn-page-chartjs")
+
+        // 3. Blocked request shows on-page notice pointing to ··· > Allow Internet (with NO in-page Allow button),
+        //    then grants internet via the … menu and reloads with live network access.
+        goBackToChat()
+        openChatLink("Open blocked page")
+        let blockedLead = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Internet is off for this page. To allow it, use ··· > Allow Internet.")).firstMatch
+        XCTAssertTrue(blockedLead.waitForExistence(timeout: 20), "Blocked notice lead did not appear: \(app.debugDescription)")
+        let blockedLine = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Blocked: https://cdn.jsdelivr.net/npm/three@0.187.0/package.json")).firstMatch
+        XCTAssertTrue(blockedLine.waitForExistence(timeout: 10), "Blocked URL notice did not appear: \(app.debugDescription)")
+        // Security S2: the in-page notice must never render a page-clickable Allow Internet button.
+        let inPageAllow = app.webViews.firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Allow Internet'")).firstMatch
+        XCTAssertFalse(inPageAllow.exists, "Notice must not include an in-page Allow Internet button")
+        let dismissBtn = app.webViews.firstMatch.buttons["Dismiss"].firstMatch
+        XCTAssertTrue(dismissBtn.waitForExistence(timeout: 5), "Notice must include a Dismiss button: \(app.debugDescription)")
+        try saveLabScreenshot(name: "blocked-notice-dark")
+
+        // Open the … overflow menu and verify Allow Internet sits in its own menu section.
+        tapOverflowMenuButton()
+        let allowMenuAction = app.buttons["fileViewer.menu.allowInternet"].firstMatch
+        XCTAssertTrue(allowMenuAction.waitForExistence(timeout: 10), "Allow Internet menu item did not appear: \(app.debugDescription)")
+        hold(for: 0.5)
+        try saveLabScreenshot(name: "allow-internet-menu")
+
+        // Tap Allow Internet from the menu -> native alert appears with expected message.
+        allowMenuAction.tap()
+        let confirmButton = app.buttons["sandbox-web.allow-internet"].firstMatch
+        XCTAssertTrue(confirmButton.waitForExistence(timeout: 10), "Native Allow Internet alert did not appear: \(app.debugDescription)")
+        let alertMessage = app.staticTexts["The page will reload with internet access. Until you close it, the page can send any data from its folder to any website."].firstMatch
+        XCTAssertTrue(alertMessage.exists, "Expected updated Allow Internet alert message: \(app.debugDescription)")
+        try saveLabScreenshot(name: "allow-internet-alert")
+
+        // Dismiss via Cancel first and verify the page stays blocked.
+        tap(app.buttons["sandbox-web.allow-internet-cancel"].firstMatch, named: "Allow Internet Cancel")
+        XCTAssertTrue(confirmButton.waitUntilGone(timeout: 5), "Allow Internet alert did not dismiss")
+
+        // Open … again, confirm Allow Internet, and verify the page reloads with working network access.
+        tapOverflowMenuButton()
+        XCTAssertTrue(allowMenuAction.waitForExistence(timeout: 10), "Allow Internet menu item did not reappear after Cancel")
+        allowMenuAction.tap()
+        XCTAssertTrue(confirmButton.waitForExistence(timeout: 10), "Native Allow Internet alert did not reappear")
+        tap(confirmButton, named: "Confirm Allow Internet")
+
+        let reloadedOK = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Internet enabled: fetched three@0.187.0")).firstMatch
+        XCTAssertTrue(reloadedOK.waitForExistence(timeout: 30), "Page did not succeed after Allow Internet reload: \(app.debugDescription)")
+        try assertNoLoadErrorNotice()
+        try saveLabScreenshot(name: "allow-internet-reloaded")
+
+        // Verify the … menu now shows the disabled "Internet Allowed" state.
+        tapOverflowMenuButton()
+        let allowedMenuAction = app.buttons["fileViewer.menu.internetAllowed"].firstMatch
+        XCTAssertTrue(allowedMenuAction.waitForExistence(timeout: 10), "Internet Allowed menu state did not appear: \(app.debugDescription)")
+        XCTAssertFalse(allowedMenuAction.isEnabled, "Internet Allowed menu item should be disabled")
+    }
+
+    func testBlockedNoticeLightAppearanceAndLongURL() throws {
+        try postLinks([
+            "[[\(hostFolder)/blocked.html|Open light blocked page]]",
+            "[[\(hostFolder)/long-url.html|Open long URL page]]",
+        ].joined(separator: "\n\n"))
+
+        // 1. Blocked notice in Light Mode + Dismiss removes the box.
+        openChatLink("Open light blocked page")
+        let blockedLead = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Internet is off for this page. To allow it, use ··· > Allow Internet.")).firstMatch
+        XCTAssertTrue(blockedLead.waitForExistence(timeout: 20), "Light blocked notice did not appear: \(app.debugDescription)")
+        try saveLabScreenshot(name: "blocked-notice-light")
+
+        let dismissBtn = app.webViews.firstMatch.buttons["Dismiss"].firstMatch
+        XCTAssertTrue(dismissBtn.waitForExistence(timeout: 5), "Dismiss button missing in light blocked notice")
+        dismissBtn.tap()
+        XCTAssertTrue(blockedLead.waitUntilGone(timeout: 5), "Dismiss button did not remove the notice")
+
+        // 2. Long URL notice wraps cleanly inside max-height:30vh.
+        goBackToChat()
+        openChatLink("Open long URL page")
+        let longBlocked = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Blocked: https://api.example.com/v2/workspaces/")).firstMatch
+        XCTAssertTrue(longBlocked.waitForExistence(timeout: 20), "Long URL notice did not appear: \(app.debugDescription)")
+        try saveLabScreenshot(name: "long-url-notice")
+    }
+
+    func testOfflineVersionMismatchFallsBackToBundledThreeWithNotice() throws {
+        try postLinks("[[\(hostFolder)/cdn.html|Open offline three r160 page]]")
+        openChatLink("Open offline three r160 page")
+
+        // Offline fallback: renders 3D shapes on bundled r187 and displays the neutral info notice.
+        let rendering = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Rendering 3 shapes")).firstMatch
+        XCTAssertTrue(rendering.waitForExistence(timeout: 30), "Offline fallback page did not render: \(app.debugDescription)")
+        XCTAssertTrue(rendering.label.contains("three.js 187 loaded"), "Expected bundled r187 fallback: \(rendering.label)")
+
+        let mismatchNotice = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Offline: using built-in three r187 instead of the r160 this page asked for.")).firstMatch
+        XCTAssertTrue(mismatchNotice.waitForExistence(timeout: 15), "Offline mismatch notice did not appear: \(app.debugDescription)")
+        try saveLabScreenshot(name: "offline-mismatch-notice")
     }
 
     // MARK: Steps
@@ -196,21 +336,38 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
 
     /// The page's own status: three.js imported (the 3D render, not the 2D
     /// fallback), the scene rendering, and the sibling file read.
-    private func expectThreeDRender(screenshot: String, sibling: Bool = false) throws {
+    private func expectThreeDRender(
+        screenshot: String,
+        sibling: Bool = false,
+        expectedRevision: String = "187"
+    ) throws {
         let rendering = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Rendering 3 shapes")).firstMatch
         let loaded = rendering.waitForExistence(timeout: 30)
         try saveLabScreenshot(name: screenshot)
         XCTAssertTrue(loaded, "The page did not reach its 3D render: \(app.debugDescription)")
         let status = rendering.label
-        XCTAssertTrue(status.contains("three.js 187 loaded"), "Imports did not resolve: \(status)")
+        XCTAssertTrue(status.contains("three.js \(expectedRevision) loaded"), "Imports did not resolve to r\(expectedRevision): \(status)")
         if sibling {
             XCTAssertTrue(status.contains("Sibling scene.json: stage-demo"), "The sibling file did not load: \(status)")
         }
         XCTAssertFalse(status.contains("2D fallback"), "The page fell back to 2D: \(status)")
-        XCTAssertFalse(
-            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "not available offline")).firstMatch.exists,
-            "The page shows a load error"
-        )
+        try assertNoLoadErrorNotice()
+    }
+
+    private func tapOverflowMenuButton() {
+        let all = app.buttons.matching(NSPredicate(format: "label IN %@", ["More", "Actions"]))
+        let more = all.element(boundBy: max(all.count - 1, 0))
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "The viewer … menu button is not on screen: \(app.debugDescription)")
+        more.tap()
+    }
+
+    private func assertNoLoadErrorNotice() throws {
+        for needle in ["Not available offline", "Blocked:", "Could not load", "Offline: using built-in", "Download limit reached"] {
+            XCTAssertFalse(
+                app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", needle)).firstMatch.exists,
+                "The page shows an unexpected load notice containing '\(needle)'"
+            )
+        }
     }
 
     private func expectTouchesReachThePage(screenshot: String, pinch: Bool = true) throws {
@@ -457,6 +614,167 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
           last = t; moves++; e.preventDefault(); show();
         }, { passive: false });
         document.addEventListener("touchend", () => { last = null; });
+      </script>
+    </body>
+    </html>
+    """#
+
+    /// Pinned d3@7.9.0 via jsDelivr +esm rendering a bar chart onto a canvas.
+    nonisolated private static let d3Page = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body { margin: 0; background: #141a26; color: #f2f4f8; font: 15px -apple-system, sans-serif; }
+        #hud { position: fixed; top: 64px; left: 16px; right: 16px; z-index: 2; }
+        #status { font: 12px ui-monospace, monospace; opacity: 0.85; margin-top: 4px; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+      </style>
+    </head>
+    <body>
+      <div id="hud">
+        <div><b>D3.js CDN Cache Demo</b></div>
+        <div id="status">Loading d3@7.9.0…</div>
+      </div>
+      <canvas id="chart"></canvas>
+      <script type="module">
+        import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7.9.0/+esm";
+        const canvas = document.getElementById("chart");
+        const w = innerWidth, h = innerHeight;
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#141a26";
+        ctx.fillRect(0, 0, w, h);
+        const data = [18, 42, 31, 65, 54, 79, 62];
+        const x = d3.scaleBand().domain(data.map((_, i) => i)).range([32, w - 32]).padding(0.22);
+        const y = d3.scaleLinear().domain([0, d3.max(data)]).range([h - 90, 150]);
+        const colors = d3.schemeTableau10;
+        data.forEach((v, i) => {
+          ctx.fillStyle = colors[i % colors.length];
+          ctx.fillRect(x(i), y(v), x.bandwidth(), (h - 90) - y(v));
+        });
+        const img = ctx.getImageData(0, 0, w, h).data;
+        let litCount = 0;
+        for (let i = 0; i < img.length; i += 256) {
+          if (Math.abs(img[i] - 0x14) + Math.abs(img[i + 1] - 0x1a) + Math.abs(img[i + 2] - 0x26) > 30) litCount++;
+        }
+        const lit = litCount > 50;
+        document.getElementById("status").textContent =
+          "d3 rendered, sum=" + d3.sum(data) + (lit ? ", canvas lit" : ", canvas blank");
+      </script>
+    </body>
+    </html>
+    """#
+
+    /// Classic `<script src>` Chart.js via cdnjs rendering a bar chart onto a canvas.
+    nonisolated private static let chartJSPage = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body { margin: 0; padding: 80px 16px 24px; background: #141a26; color: #f2f4f8; font: 15px -apple-system, sans-serif; box-sizing: border-box; }
+        #status { font: 12px ui-monospace, monospace; opacity: 0.85; margin: 6px 0 18px; }
+        #wrap { position: relative; height: 320px; }
+      </style>
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    </head>
+    <body>
+      <div><b>Chart.js Classic Script Demo</b></div>
+      <div id="status">Loading Chart.js…</div>
+      <div id="wrap"><canvas id="c"></canvas></div>
+      <script>
+        const canvas = document.getElementById("c");
+        new Chart(canvas.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+            datasets: [{ label: "Cached Hits", data: [12, 28, 19, 34, 41], backgroundColor: ["#3fa7ff", "#6ad28a", "#e07020", "#b87cff", "#ffcf4a"] }]
+          },
+          options: { animation: false, responsive: true, maintainAspectRatio: false }
+        });
+        const ctx = canvas.getContext("2d");
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let nonZero = 0;
+        for (let i = 3; i < img.length; i += 64) { if (img[i] > 0) nonZero++; }
+        document.getElementById("status").textContent =
+          "Chart.js " + Chart.version + " rendered" + (nonZero > 50 ? ", canvas lit" : ", canvas blank");
+      </script>
+    </body>
+    </html>
+    """#
+
+    /// Page whose direct HTTPS fetch is blocked by CSP until Allow Internet reloads it.
+    /// Adapts to light and dark appearance via `color-scheme: light dark`.
+    nonisolated private static let blockedInternetPage = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        :root { color-scheme: light dark; }
+        body {
+          margin: 0;
+          padding: 96px 20px;
+          background: light-dark(#f7f8fa, #1c2230);
+          color: light-dark(#111827, #f2f4f8);
+          font: 16px/1.5 -apple-system, sans-serif;
+        }
+        #status { font: 13px ui-monospace, monospace; opacity: 0.85; margin-top: 8px; }
+      </style>
+    </head>
+    <body>
+      <div><b>External Network Request</b></div>
+      <div id="status">Requesting package metadata…</div>
+      <script type="module">
+        try {
+          const resp = await fetch("https://cdn.jsdelivr.net/npm/three@0.187.0/package.json");
+          const pkg = await resp.json();
+          document.getElementById("status").textContent = "Internet enabled: fetched " + pkg.name + "@" + pkg.version;
+        } catch (e) {
+          document.getElementById("status").textContent = "External fetch blocked while internet is off";
+        }
+      </script>
+    </body>
+    </html>
+    """#
+
+    /// Page triggering several very long blocked URLs to verify wrapping and max-height scroll.
+    nonisolated private static let longURLBlockedPage = #"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        :root { color-scheme: light dark; }
+        body {
+          margin: 0;
+          padding: 96px 20px;
+          background: light-dark(#f7f8fa, #1c2230);
+          color: light-dark(#111827, #f2f4f8);
+          font: 16px/1.5 -apple-system, sans-serif;
+        }
+        #status { font: 13px ui-monospace, monospace; opacity: 0.85; margin-top: 8px; }
+      </style>
+    </head>
+    <body>
+      <div><b>Long URL Notice Test</b></div>
+      <div id="status">Requesting long external URLs…</div>
+      <script type="module">
+        const urls = [
+          "https://api.example.com/v2/workspaces/analytics-production-us-west-2/exports/2026-12-18/very-long-unbroken-segment-0123456789abcdef0123456789abcdef0123456789abcdef/summary.json?include=metrics&format=compact",
+          "https://cdn-assets.example.org/releases/2026/12/18/bundles/dashboard-telemetry-visualization-runtime-chunk-9f8e7d6c5b4a3210fedcba9876543210.min.js",
+          "https://storage.example.net/buckets/reports/quarterly/engineering/mobile-performance-benchmark-dataset-with-extremely-verbose-filename-v42.csv",
+        ];
+        for (const u of urls) {
+          try { await fetch(u); } catch (_) {}
+        }
+        document.getElementById("status").textContent = "Long URL fetches blocked";
       </script>
     </body>
     </html>

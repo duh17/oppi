@@ -1,27 +1,36 @@
 import Foundation
 import WebKit
 
-/// `WKURLSchemeHandler` for `oppi-view://<view-host>/` serving a single view's
-/// isolated origin:
-/// - `/page/<rel>` from the view's confined `PageSource`
-/// - `/lib/<name>/<version>/<path>` from bundled web libraries in `libraries.json`
+/// `WKURLSchemeHandler` for both `oppi-view://<view-host>/` and `oppi-cdn://<cdn-host>/`:
+/// - `oppi-view://<id>/page/<rel>` from the view's confined `PageSource` (no blanket JS/CSS text replace;
+///   only HTML passes through `SandboxWebHost.hostedPage`)
+/// - `oppi-view://<id>/lib/<name>/<version>/<path>` from bundled web libraries in `libraries.json`
+/// - `oppi-view://<id>/oppi/notices` JSON notices for this view (blocked/unpinned CDN addresses and
+///   offline bundled-version fallbacks)
+/// - `oppi-cdn://<cdn-host>/<path>` allowlisted CDN assets: served instantly from the bundle when the
+///   pinned version matches (or an unpinned address names a bundled library), otherwise served from the
+///   immutable on-device CDN cache or fetched natively under `SandboxWebCDNPolicy` (falling back to the
+///   bundled copy with an on-page notice when offline for a different version of a bundled library)
 ///
-/// - `/cdn/<host>/<path>` a CDN address the page wrote, from the bundled
-///   library file it names, or not found (`SandboxWebCDN`)
-/// - `/oppi/missing` the CDN addresses this view asked for that Oppi does not
-///   bundle, for the page's load-error notice
+/// Every response, whatever its type or status, carries the view's `Content-Security-Policy` header
+/// and `Cache-Control: no-store`. `oppi-cdn://` responses also carry `Access-Control-Allow-Origin: *`
+/// and use the final post-redirect `oppi-cdn://` URL on `HTTPURLResponse` so WebKit resolves relative
+/// module imports against the final URL.
 ///
-/// Every response, whatever its type or status, carries the hosted
-/// `Content-Security-Policy` header and `Cache-Control: no-store`: a page can
-/// navigate to any sibling (an SVG, XML) and that document must stay offline.
-/// Text from the page's folder has its CDN addresses pointed at `/cdn/`, and
-/// HTML gets the host's head (`SandboxWebHost.hostedPage`): defaults, one
-/// import map, and the load-error notice.
-///
-/// WebKit calls `start` and `stop` on the main thread; every task's state is
-/// main-actor-only.
+/// WebKit calls `start` and `stop` on the main thread; every task's state is main-actor-only.
 @MainActor
 final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
+    enum NoticeKind: String, Equatable, Sendable {
+        case error
+        case info
+    }
+
+    struct PageNotice: Equatable, Sendable {
+        let text: String
+        let kind: NoticeKind
+        let isBlockedRequest: Bool
+    }
+
     private struct EntryOverride: Sendable {
         let relativePath: String
         let html: String
@@ -30,24 +39,60 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private struct SchemeResponse: Sendable {
         let statusCode: Int
         let mimeType: String
+        let contentTypeHeader: String?
         let body: Data
+        let responseURL: URL?
+
+        init(
+            statusCode: Int,
+            mimeType: String,
+            contentTypeHeader: String? = nil,
+            body: Data,
+            responseURL: URL? = nil
+        ) {
+            self.statusCode = statusCode
+            self.mimeType = mimeType
+            self.contentTypeHeader = contentTypeHeader
+            self.body = body
+            self.responseURL = responseURL
+        }
 
         static let forbidden = Self(statusCode: 403, mimeType: "text/plain", body: Data("Forbidden".utf8))
-        static let notBundled = Self(
-            statusCode: 404, mimeType: "text/plain",
-            body: Data("Not available offline: Oppi bundles three.js and its addons.".utf8)
-        )
+        static let notFound = Self(statusCode: 404, mimeType: "text/plain", body: Data("Not Found".utf8))
     }
 
     let viewHost: String
+    /// True only after the person explicitly confirmed "Allow Internet for This Page?".
+    var allowInternet: Bool = false {
+        didSet {
+            if allowInternet != oldValue {
+                notices.removeAll()
+            }
+        }
+    }
+
     private let pageSource: any PageSource
     private let manifest: SandboxWebLibraryManifest
     private let libraryResourceRootURL: URL?
-    /// The bundled libraries' and CDN origins' import-map entries every HTML response gets.
-    private let hostImports: [String: String]
-    /// CDN addresses this view asked for that match no bundled file, oldest first.
-    private var missingCDNAddresses: [String] = []
-    private static let missingCDNAddressLimit = 20
+    private let cdnLoader: any SandboxWebCDNLoading
+    private let maxUncachedCDNFetches: Int
+    private let maxUncachedCDNBytes: Int
+
+    /// Bundled library bare-specifier mappings (used both offline and when internet is allowed).
+    private let bundledImports: [String: String]
+    /// Bundled library mappings plus the four CDN origin prefixes -> `oppi-cdn://<host>/` (offline mode).
+    private let offlineHostImports: [String: String]
+
+    /// Notices recorded for this view, oldest first, deduplicated by text.
+    private var notices: [PageNotice] = []
+    private static let noticeLimit = 20
+
+    /// Distinct uncached CDN canonical keys fetched during this handler's lifetime (survives reloads).
+    private var uncachedCDNKeys: Set<String> = []
+    /// Distinct uncached CDN canonical keys already charged to `uncachedCDNBytes`.
+    private var countedUncachedByteKeys: Set<String> = []
+    /// Cumulative uncached CDN download bytes during this handler's lifetime (survives reloads).
+    private var uncachedCDNBytes = 0
 
     private var entryOverride: EntryOverride?
     /// Requests WebKit started and has not stopped; only these get a response.
@@ -58,6 +103,9 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         pageSource: any PageSource,
         manifest: SandboxWebLibraryManifest = .loadBundled(),
         libraryResourceRootURL: URL? = Bundle.main.resourceURL,
+        cdnLoader: any SandboxWebCDNLoading = SandboxWebCDNLoader.shared,
+        maxUncachedCDNFetches: Int = SandboxWebCDNPolicy.maxUncachedFetchesPerView,
+        maxUncachedCDNBytes: Int = SandboxWebCDNPolicy.maxUncachedBytesPerView,
         entryRelativePath: String? = nil,
         entryHTMLOverride: String? = nil
     ) {
@@ -65,13 +113,21 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         self.pageSource = pageSource
         self.manifest = manifest
         self.libraryResourceRootURL = libraryResourceRootURL
-        var imports = manifest.imports(forViewHost: viewHost)
+        self.cdnLoader = cdnLoader
+        self.maxUncachedCDNFetches = maxUncachedCDNFetches
+        self.maxUncachedCDNBytes = maxUncachedCDNBytes
+
+        let bundled = manifest.imports(forViewHost: viewHost)
+        self.bundledImports = bundled
+        var offline = bundled
         for host in SandboxWebCDN.hosts {
+            let prefix = SandboxWebCDN.routePrefix(host: host)
             for scheme in ["https", "http"] {
-                imports["\(scheme)://\(host)/"] = SandboxWebCDN.routePrefix(host: host, viewHost: viewHost)
+                offline["\(scheme)://\(host)/"] = prefix
             }
         }
-        self.hostImports = imports
+        self.offlineHostImports = offline
+
         if let entryRelativePath,
            let entryHTMLOverride,
            let normalized = try? SandboxWebPathConfinement.normalizeRelativePath(entryRelativePath) {
@@ -91,51 +147,87 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
+    /// Clears recorded notices when starting a fresh page reload.
+    /// Per-handler uncached CDN fetch and byte budgets survive reloads for this handler's lifetime.
+    func resetForReload() {
+        notices.removeAll()
+    }
+
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
-        guard var route = try? SandboxWebPathConfinement.parseSchemeRoute(from: url, expectedHost: viewHost) else {
+        guard let route = try? SandboxWebPathConfinement.parseSchemeRoute(from: url, expectedHost: viewHost) else {
             send(.forbidden, to: urlSchemeTask, url: url)
             return
         }
+
         switch route {
-        case .missingLibraries:
-            let body = (try? JSONSerialization.data(withJSONObject: missingCDNAddresses)) ?? Data("[]".utf8)
+        case .notices:
+            let payload: [String: Any] = [
+                "notices": notices.map { notice in
+                    [
+                        "text": notice.text,
+                        "kind": notice.kind.rawValue,
+                        "blocked": notice.isBlockedRequest,
+                    ]
+                },
+            ]
+            let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(#"{"notices":[]}"#.utf8)
             send(SchemeResponse(statusCode: 200, mimeType: "application/json", body: body), to: urlSchemeTask, url: url)
             return
-        case .cdn(let host, let path):
-            guard let file = SandboxWebCDN.libraryFile(host: host, path: path, manifest: manifest) else {
-                let address = "https://\(host)/\(path)"
-                if !missingCDNAddresses.contains(address), missingCDNAddresses.count < Self.missingCDNAddressLimit {
-                    missingCDNAddresses.append(address)
-                }
-                send(.notBundled, to: urlSchemeTask, url: url)
-                return
-            }
-            route = .lib(name: file.name, version: file.version, relativePath: file.relativePath)
-        case .page, .lib:
-            break
-        }
 
+        case .cdn(let cdnURL):
+            handleCDNRequest(cdnURL: cdnURL, urlSchemeTask: urlSchemeTask)
+            return
+
+        case .page, .lib:
+            startPageOrLibTask(route: route, url: url, urlSchemeTask: urlSchemeTask)
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        activeTasks.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
+    }
+
+    // MARK: - Page and bundled library serving
+
+    private func startPageOrLibTask(
+        route: SandboxWebRoute,
+        url: URL,
+        responseURL: URL? = nil,
+        urlSchemeTask: any WKURLSchemeTask
+    ) {
         let taskID = ObjectIdentifier(urlSchemeTask)
         let override = entryOverride
         let pageSource = pageSource
         let manifest = manifest
         let libraryResourceRootURL = libraryResourceRootURL
-        let hostImports = hostImports
+        let allowInternet = allowInternet
+        let hostImports = allowInternet ? bundledImports : offlineHostImports
         let viewHost = viewHost
+
         activeTasks[taskID] = Task { [weak self] in
-            let response = await Self.response(
+            var response = await Self.response(
                 for: route,
                 override: override,
                 pageSource: pageSource,
                 manifest: manifest,
                 libraryResourceRootURL: libraryResourceRootURL,
                 viewHost: viewHost,
-                hostImports: hostImports
+                hostImports: hostImports,
+                allowInternet: allowInternet
             )
+            if let responseURL, response.statusCode == 200 {
+                response = SchemeResponse(
+                    statusCode: response.statusCode,
+                    mimeType: response.mimeType,
+                    contentTypeHeader: response.contentTypeHeader,
+                    body: response.body,
+                    responseURL: responseURL
+                )
+            }
             // WebKit forbids answering a stopped task. `stop` cancels this work and
             // drops its entry; a cancelled run must not take the entry of a later
             // task that reuses the same identity.
@@ -144,9 +236,289 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        activeTasks.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
+    private func bundledLibraryURL(name: String, version: String, relativePath: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = SandboxWebHost.viewScheme
+        components.host = viewHost
+        components.path = "/lib/\(name)/\(version)/\(relativePath)"
+        return components.url
     }
+
+    // MARK: - CDN routing, cache, native fetch, and offline fallback
+
+    private func handleCDNRequest(cdnURL: URL, urlSchemeTask: any WKURLSchemeTask) {
+        switch SandboxWebCDNPolicy.validate(oppiCDNURL: cdnURL) {
+        case .refused:
+            recordNotice(
+                "Blocked: \(Self.displayHTTPSURL(cdnURL))",
+                kind: .error,
+                isBlockedRequest: true
+            )
+            send(.forbidden, to: urlSchemeTask, url: cdnURL)
+
+        case .unpinned(let host, let path, _):
+            // An unpinned address is served from the bundle when it names a bundled library,
+            // preserving offline behavior; otherwise it is refused with a notice.
+            if let bundled = SandboxWebCDN.libraryFile(host: host, path: path, manifest: manifest) {
+                startPageOrLibTask(
+                    route: .lib(name: bundled.name, version: bundled.bundledVersion, relativePath: bundled.relativePath),
+                    url: cdnURL,
+                    responseURL: bundledLibraryURL(
+                        name: bundled.name,
+                        version: bundled.bundledVersion,
+                        relativePath: bundled.relativePath
+                    ),
+                    urlSchemeTask: urlSchemeTask
+                )
+            } else {
+                recordNotice(
+                    "Blocked: \(Self.displayHTTPSURL(cdnURL))",
+                    kind: .error,
+                    isBlockedRequest: true
+                )
+                send(.forbidden, to: urlSchemeTask, url: cdnURL)
+            }
+
+        case .allowed(let validated):
+            let pathWithoutLeadingSlash = String(validated.path.dropFirst())
+            let bundled = SandboxWebCDN.libraryFile(
+                host: validated.host,
+                path: pathWithoutLeadingSlash,
+                manifest: manifest
+            )
+
+            // Bundled wins instantly offline when the requested version equals the bundled version.
+            if let bundled, bundled.matchesBundledVersion {
+                startPageOrLibTask(
+                    route: .lib(name: bundled.name, version: bundled.bundledVersion, relativePath: bundled.relativePath),
+                    url: cdnURL,
+                    responseURL: bundledLibraryURL(
+                        name: bundled.name,
+                        version: bundled.bundledVersion,
+                        relativePath: bundled.relativePath
+                    ),
+                    urlSchemeTask: urlSchemeTask
+                )
+                return
+            }
+
+            let taskID = ObjectIdentifier(urlSchemeTask)
+            let cdnLoader = cdnLoader
+            let manifest = manifest
+            let libraryResourceRootURL = libraryResourceRootURL
+
+            activeTasks[taskID] = Task { [weak self] in
+                // 1. Always check the immutable on-device cache first (never counts against fetch cap).
+                if let cached = await cdnLoader.cachedResponse(for: validated) {
+                    guard !Task.isCancelled, let self, self.activeTasks.removeValue(forKey: taskID) != nil else { return }
+                    let response = SchemeResponse(
+                        statusCode: 200,
+                        mimeType: SandboxWebMIME.mimeType(forPath: validated.path),
+                        contentTypeHeader: cached.contentType,
+                        body: cached.body,
+                        responseURL: cached.finalURL
+                    )
+                    self.send(response, to: urlSchemeTask, url: cdnURL)
+                    return
+                }
+
+                // 2. Enforce per-handler uncached CDN fetch cap and byte budget before hitting the network.
+                guard let self, !Task.isCancelled else { return }
+                if !self.reserveUncachedFetchBudget(for: validated.canonicalKey) {
+                    guard self.activeTasks.removeValue(forKey: taskID) != nil else { return }
+                    self.sendDownloadLimitResponse(
+                        bundled: bundled,
+                        validated: validated,
+                        cdnURL: cdnURL,
+                        urlSchemeTask: urlSchemeTask
+                    )
+                    return
+                }
+
+                // 3. Fetch natively and cache 200 responses.
+                do {
+                    let fetched = try await cdnLoader.fetchAndCache(validated)
+                    guard !Task.isCancelled, self.activeTasks.removeValue(forKey: taskID) != nil else { return }
+                    guard self.consumeUncachedByteBudget(for: validated.canonicalKey, bytes: fetched.body.count) else {
+                        self.sendDownloadLimitResponse(
+                            bundled: bundled,
+                            validated: validated,
+                            cdnURL: cdnURL,
+                            urlSchemeTask: urlSchemeTask
+                        )
+                        return
+                    }
+                    let response = SchemeResponse(
+                        statusCode: 200,
+                        mimeType: SandboxWebMIME.mimeType(forPath: validated.path),
+                        contentTypeHeader: fetched.contentType,
+                        body: fetched.body,
+                        responseURL: fetched.finalURL
+                    )
+                    self.send(response, to: urlSchemeTask, url: cdnURL)
+                } catch {
+                    guard !Task.isCancelled, self.activeTasks.removeValue(forKey: taskID) != nil else { return }
+                    // Offline/fetch failure for a different version of a bundled library:
+                    // fall back to the bundled file and display a clear on-page notice.
+                    if let bundled,
+                       let file = try? manifest.readLibraryFile(
+                        name: bundled.name,
+                        version: bundled.bundledVersion,
+                        relativePath: bundled.relativePath,
+                        resourceRootURL: libraryResourceRootURL
+                       ) {
+                        self.recordNotice(
+                            SandboxWebCDN.offlineFallbackNotice(
+                                libraryName: bundled.name,
+                                requestedVersion: validated.version,
+                                bundledVersion: bundled.bundledVersion
+                            ),
+                            kind: .info,
+                            isBlockedRequest: false
+                        )
+                        self.send(
+                            SchemeResponse(
+                                statusCode: 200,
+                                mimeType: file.mimeType,
+                                body: file.data,
+                                responseURL: self.bundledLibraryURL(
+                                    name: bundled.name,
+                                    version: bundled.bundledVersion,
+                                    relativePath: bundled.relativePath
+                                )
+                            ),
+                            to: urlSchemeTask,
+                            url: cdnURL
+                        )
+                        return
+                    }
+
+                    let (message, isBlocked) = Self.failureNotice(for: validated.canonicalKey, error: error)
+                    self.recordNotice(message, kind: .error, isBlockedRequest: isBlocked)
+                    self.send(
+                        SchemeResponse(statusCode: 502, mimeType: "text/plain", body: Data(message.utf8)),
+                        to: urlSchemeTask,
+                        url: cdnURL
+                    )
+                }
+            }
+        }
+    }
+
+    private func sendDownloadLimitResponse(
+        bundled: SandboxWebCDN.BundledMatch?,
+        validated: SandboxWebCDNPolicy.ValidatedURL,
+        cdnURL: URL,
+        urlSchemeTask: any WKURLSchemeTask
+    ) {
+        if let bundled,
+           let file = try? manifest.readLibraryFile(
+            name: bundled.name,
+            version: bundled.bundledVersion,
+            relativePath: bundled.relativePath,
+            resourceRootURL: libraryResourceRootURL
+           ) {
+            recordNotice(
+                SandboxWebCDN.downloadLimitFallbackNotice(
+                    libraryName: bundled.name,
+                    requestedVersion: validated.version,
+                    bundledVersion: bundled.bundledVersion
+                ),
+                kind: .info,
+                isBlockedRequest: false
+            )
+            send(
+                SchemeResponse(
+                    statusCode: 200,
+                    mimeType: file.mimeType,
+                    body: file.data,
+                    responseURL: bundledLibraryURL(
+                        name: bundled.name,
+                        version: bundled.bundledVersion,
+                        relativePath: bundled.relativePath
+                    )
+                ),
+                to: urlSchemeTask,
+                url: cdnURL
+            )
+        } else {
+            recordNotice(
+                "Blocked: \(validated.canonicalKey)",
+                kind: .error,
+                isBlockedRequest: true
+            )
+            send(
+                SchemeResponse(statusCode: 429, mimeType: "text/plain", body: Data("Too Many Requests".utf8)),
+                to: urlSchemeTask,
+                url: cdnURL
+            )
+        }
+    }
+
+    private func reserveUncachedFetchBudget(for canonicalKey: String) -> Bool {
+        guard uncachedCDNBytes < maxUncachedCDNBytes else {
+            return false
+        }
+        if uncachedCDNKeys.contains(canonicalKey) {
+            return true
+        }
+        guard uncachedCDNKeys.count < maxUncachedCDNFetches else {
+            return false
+        }
+        uncachedCDNKeys.insert(canonicalKey)
+        return true
+    }
+
+    private func consumeUncachedByteBudget(for canonicalKey: String, bytes: Int) -> Bool {
+        if countedUncachedByteKeys.insert(canonicalKey).inserted {
+            uncachedCDNBytes += bytes
+        }
+        return uncachedCDNBytes <= maxUncachedCDNBytes
+    }
+
+    private func recordNotice(_ text: String, kind: NoticeKind, isBlockedRequest: Bool) {
+        if let index = notices.firstIndex(where: { $0.text == text }) {
+            let existing = notices[index]
+            let mergedKind: NoticeKind = (existing.kind == .error || kind == .error) ? .error : .info
+            let mergedBlocked = existing.isBlockedRequest || isBlockedRequest
+            if mergedKind != existing.kind || mergedBlocked != existing.isBlockedRequest {
+                notices[index] = PageNotice(text: text, kind: mergedKind, isBlockedRequest: mergedBlocked)
+            }
+            return
+        }
+        guard notices.count < Self.noticeLimit else { return }
+        notices.append(PageNotice(text: text, kind: kind, isBlockedRequest: isBlockedRequest))
+    }
+
+    private static func displayHTTPSURL(_ cdnURL: URL) -> String {
+        guard var components = URLComponents(url: cdnURL, resolvingAgainstBaseURL: false) else {
+            return cdnURL.absoluteString
+        }
+        components.scheme = "https"
+        return components.string ?? cdnURL.absoluteString
+    }
+
+    private static func failureNotice(for canonicalKey: String, error: any Error) -> (String, Bool) {
+        if let fetchError = error as? SandboxWebCDNFetchError {
+            switch fetchError {
+            case .offline:
+                return ("Not available offline: \(canonicalKey)", false)
+            case .disallowedRedirect:
+                return ("Blocked: \(canonicalKey)", true)
+            case .httpStatus(let status):
+                return ("Could not load \(canonicalKey) (HTTP \(status))", false)
+            case .disallowedContentType:
+                return ("Blocked: \(canonicalKey)", true)
+            case .responseTooLarge:
+                return ("Blocked: \(canonicalKey)", true)
+            case .transport(let detail):
+                return ("Could not load \(canonicalKey): \(detail)", false)
+            }
+        }
+        return ("Could not load \(canonicalKey): \(error.localizedDescription)", false)
+    }
+
+    // MARK: - Off-main reading
 
     /// Reads the route off the main actor.
     nonisolated private static func response(
@@ -156,7 +528,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         manifest: SandboxWebLibraryManifest,
         libraryResourceRootURL: URL?,
         viewHost: String,
-        hostImports: [String: String]
+        hostImports: [String: String],
+        allowInternet: Bool
     ) async -> SchemeResponse {
         do {
             switch route {
@@ -171,22 +544,21 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                     data = read.data
                     mimeType = read.mimeType
                 }
-                switch mimeType {
-                case "text/html":
+                if mimeType == "text/html" {
                     let page = SandboxWebHost.hostedPage(
-                        String(decoding: data, as: UTF8.self), viewHost: viewHost, hostImports: hostImports
+                        String(decoding: data, as: UTF8.self),
+                        viewHost: viewHost,
+                        hostImports: hostImports,
+                        allowInternet: allowInternet
                     )
                     return SchemeResponse(statusCode: 200, mimeType: mimeType, body: Data(page.utf8))
-                case "text/javascript", "text/css":
-                    let text = SandboxWebCDN.rewrite(String(decoding: data, as: UTF8.self), viewHost: viewHost)
-                    return SchemeResponse(statusCode: 200, mimeType: mimeType, body: Data(text.utf8))
-                default:
-                    return SchemeResponse(statusCode: 200, mimeType: mimeType, body: data)
                 }
+                return SchemeResponse(statusCode: 200, mimeType: mimeType, body: data)
 
-            case .cdn, .missingLibraries:
-                // `start` answers both or turns a CDN address into its library file.
+            case .cdn, .notices:
+                // `start` handles both directly.
                 return .forbidden
+
             case .lib(let name, let version, let relativePath):
                 let file = try manifest.readLibraryFile(
                     name: name,
@@ -199,21 +571,27 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         } catch PageSourceError.forbidden {
             return .forbidden
         } catch PageSourceError.notFound {
-            return SchemeResponse(statusCode: 404, mimeType: "text/plain", body: Data("Not Found".utf8))
+            return .notFound
         } catch {
             return SchemeResponse(statusCode: 500, mimeType: "text/plain", body: Data("Read Error".utf8))
         }
     }
 
     private func send(_ response: SchemeResponse, to task: any WKURLSchemeTask, url: URL) {
-        let headers = [
-            "Content-Security-Policy": SandboxWebHost.hostedDocumentContentSecurityPolicy,
+        let csp = allowInternet
+            ? SandboxWebHost.hostedDocumentInternetAllowedContentSecurityPolicy
+            : SandboxWebHost.hostedDocumentContentSecurityPolicy
+        var headers = [
+            "Content-Security-Policy": csp,
             "Cache-Control": "no-store",
-            "Content-Type": SandboxWebMIME.contentTypeHeader(for: response.mimeType),
+            "Content-Type": response.contentTypeHeader ?? SandboxWebMIME.contentTypeHeader(for: response.mimeType),
             "Content-Length": String(response.body.count),
         ]
+        if url.scheme?.lowercased() == SandboxWebHost.cdnScheme {
+            headers["Access-Control-Allow-Origin"] = "*"
+        }
         guard let httpResponse = HTTPURLResponse(
-            url: url,
+            url: response.responseURL ?? url,
             statusCode: response.statusCode,
             httpVersion: "HTTP/1.1",
             headerFields: headers

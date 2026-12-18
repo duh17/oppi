@@ -34,5 +34,42 @@ extension FullScreenCodeViewController {
         } else {
             htmlView.onHostedFolderChanged = nil
         }
+        htmlView.onInternetPermissionChanged = { [weak self] in
+            self?.refreshHostedHTMLMenu()
+        }
+    }
+
+    /// Document-level … menu actions exported when `.contentOnly` lets the embedding viewer own the bar.
+    var barDocumentActions: [UIMenuElement] { hostedHTMLMenuActions }
+
+    /// Rebuilds bar items and … menu after hosted HTML state changes (e.g. Allow Internet).
+    func refreshHostedHTMLMenu() {
+        guard isViewLoaded, let host = contentHostController else { return }
+        installRightBarItems(on: host, palette: bodyThemeID.palette)
+    }
+
+    /// Menu action for granting a hosted HTML page direct internet access for this view's lifetime.
+    var hostedHTMLMenuActions: [UIMenuElement] {
+        guard isShowingHostedHTML, let htmlView = installedBodyView as? HTMLRenderView else {
+            return []
+        }
+        if htmlView.isInternetAllowed {
+            let allowed = UIAction(
+                title: String(localized: "Internet Allowed"),
+                image: UIImage(systemName: "globe"),
+                attributes: .disabled,
+                state: .on
+            ) { _ in }
+            allowed.accessibilityIdentifier = "fileViewer.menu.internetAllowed"
+            return [UIMenu(options: .displayInline, children: [allowed])]
+        }
+        let allow = UIAction(
+            title: String(localized: "Allow Internet"),
+            image: UIImage(systemName: "globe")
+        ) { [weak htmlView] _ in
+            htmlView?.requestAllowInternetFromMenu()
+        }
+        allow.accessibilityIdentifier = "fileViewer.menu.allowInternet"
+        return [UIMenu(options: .displayInline, children: [allow])]
     }
 }
