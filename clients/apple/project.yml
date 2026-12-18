@@ -954,6 +954,12 @@ targets:
     sources:
       - path: OppiE2ETests
         type: group
+        excludes:
+          - "Fixtures/hosted-corpus"
+      # Sandboxed HTML proof corpus pages and assets, kept as a folder reference for bundle enumeration.
+      - path: OppiE2ETests/Fixtures/hosted-corpus
+        type: folder
+        buildPhase: resources
       - path: OppiTests/Fixtures/known-good-h264.mp4
         buildPhase: resources
       - path: QAVerificationSupport

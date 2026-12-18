@@ -1,0 +1,62 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "name": "North Bay", "color": "#3fa7ff" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.52, 37.82],
+          [-122.36, 37.82],
+          [-122.36, 37.94],
+          [-122.52, 37.94],
+          [-122.52, 37.82]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "City Core", "color": "#6ad28a" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.50, 37.71],
+          [-122.38, 37.71],
+          [-122.38, 37.80],
+          [-122.50, 37.80],
+          [-122.50, 37.71]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "East Shore", "color": "#e07020" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.32, 37.73],
+          [-122.18, 37.73],
+          [-122.18, 37.86],
+          [-122.32, 37.86],
+          [-122.32, 37.73]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Golden Gate", "kind": "landmark" },
+      "geometry": { "type": "Point", "coordinates": [-122.4783, 37.8199] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Ferry Building", "kind": "landmark" },
+      "geometry": { "type": "Point", "coordinates": [-122.3937, 37.7955] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Lake Merritt", "kind": "landmark" },
+      "geometry": { "type": "Point", "coordinates": [-122.2585, 37.8012] }
+    }
+  ]
+}

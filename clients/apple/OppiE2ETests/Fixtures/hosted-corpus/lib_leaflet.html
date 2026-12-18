@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leaflet CDN + Local GeoJSON Proof</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #141a26; color: #f2f4f8; font: 14px -apple-system, sans-serif; }
+    #map { width: 100vw; height: 100vh; background: #182334; touch-action: none; }
+    #hud { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 54px; right: 12px; z-index: 1000; padding: 8px 10px; border-radius: 8px; background: rgba(10, 14, 22, 0.8); pointer-events: none; }
+    #status, #probe { font: 12px ui-monospace, monospace; opacity: 0.9; margin-top: 3px; }
+  </style>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+  <div id="hud">
+    <div><b>Leaflet 1.9.4 (unpkg JS + CSS + Markers, Local GeoJSON)</b></div>
+    <div id="status">Loading Leaflet…</div>
+    <div id="probe">moves 0, taps 0</div>
+  </div>
+  <div id="map"></div>
+  <script>
+    (async () => {
+      if (typeof L === "undefined") return;
+
+      const map = L.map("map", { attributionControl: false, zoomControl: true }).setView([37.80, -122.36], 11);
+      let moves = 0, taps = 0;
+      const updateProbe = () => {
+        document.getElementById("probe").textContent = `moves ${moves}, taps ${taps}`;
+      };
+      map.on("moveend", () => { moves++; updateProbe(); });
+      map.on("click", () => { taps++; updateProbe(); });
+
+      const resp = await fetch("./leaflet-regions.geojson");
+      const geojson = await resp.json();
+
+      let polygonCount = 0;
+      let markerCount = 0;
+      const layer = L.geoJSON(geojson, {
+        style: (feature) => ({
+          color: "#ffffff",
+          weight: 2,
+          fillColor: (feature.properties && feature.properties.color) || "#3fa7ff",
+          fillOpacity: 0.55
+        }),
+        pointToLayer: (feature, latlng) => {
+          markerCount++;
+          return L.marker(latlng).bindPopup((feature.properties && feature.properties.name) || "Point");
+        },
+        onEachFeature: (feature) => {
+          if (feature.geometry && feature.geometry.type === "Polygon") polygonCount++;
+        }
+      }).addTo(map);
+
+      map.fitBounds(layer.getBounds(), { padding: [48, 48] });
+
+      // Verify Leaflet marker images loaded from unpkg via oppi-cdn://.
+      const waitForMarkers = () => new Promise((resolve) => {
+        const start = performance.now();
+        const check = () => {
+          const imgs = Array.from(document.querySelectorAll(".leaflet-marker-icon"));
+          const loaded = imgs.filter((img) => img.complete && img.naturalWidth > 0).length;
+          if (loaded >= markerCount || performance.now() - start > 10000) {
+            resolve({ loaded, total: imgs.length });
+          } else {
+            setTimeout(check, 100);
+          }
+        };
+        check();
+      });
+
+      const markers = await waitForMarkers();
+      document.getElementById("status").textContent =
+        `Leaflet ${L.version} rendered, polygons=${polygonCount}, markers=${markers.loaded}/${markers.total}`;
+    })();
+  </script>
+</body>
+</html>

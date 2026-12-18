@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>D3.js CDN Proof</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #141a26; color: #f2f4f8; font: 15px -apple-system, sans-serif; }
+    #hud { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 16px; right: 16px; z-index: 2; pointer-events: none; }
+    #status, #probe { font: 12px ui-monospace, monospace; opacity: 0.9; margin-top: 4px; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><b>D3.js ESM (+esm jsDelivr)</b></div>
+    <div id="status">Loading d3@7.9.0…</div>
+    <div id="probe">touches 0</div>
+  </div>
+  <canvas id="chart"></canvas>
+  <script type="module">
+    import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7.9.0/+esm";
+
+    const canvas = document.getElementById("chart");
+    const ctx = canvas.getContext("2d");
+    const data = [18, 42, 31, 65, 54, 79, 62];
+    let selected = -1;
+    let touches = 0;
+
+    function draw() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = innerWidth, h = innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      ctx.fillStyle = "#141a26";
+      ctx.fillRect(0, 0, w, h);
+
+      const x = d3.scaleBand().domain(data.map((_, i) => i)).range([28, w - 28]).padding(0.2);
+      const y = d3.scaleLinear().domain([0, d3.max(data)]).range([h - 110, 160]);
+      const colors = d3.schemeTableau10;
+
+      data.forEach((v, i) => {
+        ctx.fillStyle = i === selected ? "#ffffff" : colors[i % colors.length];
+        ctx.fillRect(x(i), y(v), x.bandwidth(), (h - 110) - y(v));
+      });
+    }
+
+    draw();
+    addEventListener("resize", draw);
+
+    const onTouch = (e) => {
+      touches++;
+      selected = (selected + 1) % data.length;
+      draw();
+      document.getElementById("probe").textContent = `touches ${touches}`;
+    };
+    canvas.addEventListener("pointerdown", onTouch);
+
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let litCount = 0;
+    for (let i = 0; i < img.length; i += 256) {
+      if (Math.abs(img[i] - 0x14) + Math.abs(img[i + 1] - 0x1a) + Math.abs(img[i + 2] - 0x26) > 30) litCount++;
+    }
+    const lit = litCount > 50;
+    document.getElementById("status").textContent =
+      `d3 rendered, sum=${d3.sum(data)}, ${lit ? "canvas lit" : "canvas blank"}`;
+  </script>
+</body>
+</html>

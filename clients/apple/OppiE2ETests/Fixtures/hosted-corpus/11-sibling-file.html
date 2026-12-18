@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>11 · Reads a file beside the page</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#1c2230}canvas{display:block;touch-action:none}
+#t-hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:rgba(10,14,22,.72);color:#f2f4f8;font:13px -apple-system,sans-serif;pointer-events:none;z-index:9}
+#t-hud b{font-size:15px}.t-verdict{font-size:18px;font-weight:700;margin:4px 0}.t-dim{opacity:.65}
+#t-log{font:11px ui-monospace,monospace;white-space:pre-wrap;color:#ffb3a0;margin:0}</style>
+
+
+<script>
+// Plain script: runs even when the module never loads, so the page always says why.
+(() => {
+  const T = (window.T = { checks: [], started: performance.now() });
+  const box = () => document.getElementById("t-results");
+  T.render = () => {
+    const el = box(); if (!el) return;
+    const done = T.checks.filter(c => c.state !== "wait");
+    const failed = T.checks.filter(c => c.state === "fail");
+    const waiting = T.checks.filter(c => c.state === "wait");
+    const verdict = failed.length ? "\u274C FAIL" : !T.checks.length ? "\u23F3 starting" : waiting.length ? "\u23F3 " + (T.checks.length - waiting.length) + "/" + T.checks.length + " so far" : "\u2705 PASS";
+    el.innerHTML = "<div class='t-verdict'>" + verdict + "</div>" + T.checks.map(c =>
+      "<div>" + (c.state === "pass" ? "\u2705" : c.state === "fail" ? "\u274C" : "\u23F3") + " " + c.name + (c.detail ? " <span class='t-dim'>(" + c.detail + ")</span>" : "") + "</div>").join("");
+  };
+  T.expect = (name, hint) => { if (!T.checks.find(c => c.name === name)) T.checks.push({ name, state: "wait", detail: hint || "" }); T.render(); };
+  T.set = (name, ok, detail) => {
+    let c = T.checks.find(c => c.name === name);
+    if (!c) { c = { name }; T.checks.push(c); }
+    if (c.state === "pass" && ok) return;
+    c.state = ok ? "pass" : "fail"; c.detail = detail || ""; T.render();
+  };
+  T.log = (m) => { const l = document.getElementById("t-log"); if (l) l.textContent += m + "\n"; };
+  addEventListener("error", e => { const m = e.message || (e.target && (e.target.src || e.target.href)) || "unknown"; T.log("error: " + m); T.set("no script errors", false, m); }, true);
+  addEventListener("unhandledrejection", e => { const m = String(e.reason && e.reason.message || e.reason); T.log("rejected: " + m); T.set("no script errors", false, m); });
+  addEventListener("DOMContentLoaded", () => {
+    if (!T.moduleRan) T.expect("module script ran", "waiting up to 6 s");
+    setTimeout(() => { if (!T.moduleRan) T.set("module script ran", false, "nothing after 6 s; see log / page notice"); }, 6000);
+  });
+
+  // Standard scene: three shapes, orbit, tap to recolour, touch counters, pixel check.
+  T.demo = (THREE, opts = {}) => {
+    T.moduleRan = true;
+    T.set("module script ran", true);
+    T.set("three.js loaded", !!THREE.REVISION, "r" + THREE.REVISION);
+    if (opts.wantRevision) T.set("revision is r" + opts.wantRevision, THREE.REVISION === String(opts.wantRevision), "got r" + THREE.REVISION);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(devicePixelRatio);
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1c2230);
+    const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 1.6, 6);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 5, 4); scene.add(sun);
+    const shapes = [
+      new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), new THREE.MeshStandardMaterial({ color: 0xe07020 })),
+      new THREE.Mesh(new THREE.SphereGeometry(0.75, 48, 24), new THREE.MeshStandardMaterial({ color: 0x3fa7ff })),
+      new THREE.Mesh(new THREE.TorusKnotGeometry(0.5, 0.18, 120, 16), new THREE.MeshStandardMaterial({ color: 0x6ad28a })),
+    ];
+    shapes.forEach((m, i) => { m.position.x = (i - 1) * 2.2; scene.add(m); });
+    (opts.extra || []).forEach(o => scene.add(o));
+    let controls = null;
+    if (opts.OrbitControls) { controls = new opts.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; T.set("OrbitControls addon loaded", true); }
+
+    const el = renderer.domElement, down = new Map();
+    let drags = 0, tapStart = null;
+    T.expect("drag reached the page", "drag with one finger");
+    T.expect("pinch reached the page", "pinch with two fingers");
+    T.expect("tap hit a shape", "tap a shape; it changes colour");
+    el.addEventListener("pointerdown", e => { down.set(e.pointerId, e); tapStart = down.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; if (down.size >= 2) T.set("pinch reached the page", true); });
+    el.addEventListener("pointermove", e => { if (down.has(e.pointerId) && down.size === 1 && ++drags > 8) T.set("drag reached the page", true, drags + " moves"); });
+    const up = e => {
+      down.delete(e.pointerId);
+      if (tapStart && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 12 && performance.now() - tapStart.t < 400) {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+        const hit = ray.intersectObjects(shapes)[0];
+        if (hit) { hit.object.material.color.setHSL(Math.random(), 0.75, 0.55); T.set("tap hit a shape", true); }
+      }
+      tapStart = null;
+    };
+    el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+
+    addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    let frames = 0;
+    renderer.setAnimationLoop(() => {
+      shapes.forEach((m, i) => { m.rotation.y += 0.01 * (i + 1); m.rotation.x += 0.004; });
+      if (controls) controls.update();
+      if (opts.tick) opts.tick();
+      renderer.render(scene, camera);
+      if (++frames === 10) {
+        const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(4);
+        let lit = 0;
+        for (let i = 0; i < 3; i++) { gl.readPixels(Math.round(w * (0.5 + (i - 1) * 0.2)), Math.round(h / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (Math.abs(px[0] - 0x1c) + Math.abs(px[1] - 0x22) + Math.abs(px[2] - 0x30) > 30) lit++; }
+        T.set("3D shapes drawn on screen", lit > 0, lit + "/3 probes hit a shape");
+      }
+    });
+    return { THREE, scene, camera, renderer };
+  };
+})();
+</script>
+</head>
+<body>
+<div id="t-hud"><b>11 · Reads a file beside the page</b><div class="t-dim">Just read the screen.</div><div class="t-dim">Expected: BEFORE the Studio server restart: red with an 'Outside the page's folder' or similar refusal (expected). AFTER the restart: green with the JSON's message.</div><div id="t-results"></div><pre id="t-log"></pre></div>
+<script type="module">
+T.moduleRan = true; T.set("module script ran", true);
+try {
+  const r = await fetch("./11-data.json");
+  const j = r.ok ? await r.json() : null;
+  T.set("read 11-data.json beside the page", !!(j && j.ok), j ? j.message : "HTTP " + r.status + " " + (await r.text()).slice(0, 80));
+} catch (e) { T.set("read 11-data.json beside the page", false, String(e.message || e)); }
+try { const r = await fetch("./.hidden.json"); T.set("hidden file refused", !r.ok, "HTTP " + r.status); }
+catch (e) { T.set("hidden file refused", true, "blocked: " + (e.message || e)); }
+try { const r = await fetch("https://example.com/", { mode: "no-cors" }); T.set("internet blocked", false, "request went out (" + r.type + ")"); }
+catch (e) { T.set("internet blocked", true, "blocked"); }
+</script>
+</body>
+</html>
