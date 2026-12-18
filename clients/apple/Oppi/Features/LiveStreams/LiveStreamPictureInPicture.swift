@@ -11,6 +11,11 @@ import UIKit
 /// (`LiveStreamPlayer.preparePictureInPicture`). Starting another replaces it; closing it lets go of the
 /// stream, which disconnects unless its view shows it.
 ///
+/// While the device is locked the stream keeps only its sound (`LiveStreamPlayer
+/// .setDeviceLocked`). The lock is the protected-data notifications, the public signal for it:
+/// they come only on a device with a passcode, and some seconds after the screen locks, so a
+/// device with no passcode keeps the picture decoding while locked.
+///
 /// The window shows only the pictures the layer gets, so a state with words in place of a
 /// picture (Paused, Not live, Stopped, Can't play) draws them as a still (`LiveStreamPictureView
 /// .showCard`): the window has no pill, so a frozen picture there says Paused in its place. Restore returns to the view it started from while that still shows the stream,
@@ -61,6 +66,20 @@ final class LiveStreamPictureInPicture: NSObject {
     private var session: Session?
     /// Counts sessions, so a stale session's observation stops following.
     private var generation = 0
+    private var lockObservers: [NSObjectProtocol] = []
+
+    override private init() {
+        super.init()
+        let changes = [
+            (UIApplication.protectedDataWillBecomeUnavailableNotification, true),
+            (UIApplication.protectedDataDidBecomeAvailableNotification, false),
+        ]
+        for (name, locked) in changes {
+            lockObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.session?.player.setDeviceLocked(locked) }
+            })
+        }
+    }
 
     /// Shows `player`'s stream, drawn in `picture`, in Picture in Picture, in place of any
     /// other. `picture` must be on screen: the window grows out of it.
@@ -133,6 +152,7 @@ final class LiveStreamPictureInPicture: NSObject {
         session.possible?.invalidate()
         // The player lets go of what the window kept: a card, or a paused picture no view shows.
         session.player.setPictureInPicture(false)
+        session.player.setDeviceLocked(false)
         session.player.releasePictureInPictureSession()
     }
 

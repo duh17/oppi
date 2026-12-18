@@ -132,6 +132,67 @@ struct MarkdownLiveStreamEmbedTests {
         timeline.removeFromSuperview()
     }
 
+    /// An embed in a scroll view inside another (a tool row's Markdown viewport in the timeline)
+    /// stops when the outer one scrolls it away, and starts again when it scrolls back: it
+    /// watches every scroll view it is in. A clipping view that cuts it off hides it too.
+    @Test func anEmbedStopsWhenAnyScrollViewItIsInScrollsItAway() {
+        let (root, _) = makeRecordingAppRoot()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let timeline = UIScrollView(frame: window.bounds)
+        timeline.contentInsetAdjustmentBehavior = .never
+        timeline.contentSize = CGSize(width: 390, height: 3000)
+        window.addSubview(timeline)
+        let viewport = UIScrollView(frame: CGRect(x: 0, y: 200, width: 390, height: 300))
+        viewport.contentInsetAdjustmentBehavior = .never
+        viewport.contentSize = CGSize(width: 390, height: 600)
+        timeline.addSubview(viewport)
+        let view = NativeMarkdownLiveStreamView()
+        view.frame = CGRect(x: 15, y: 20, width: 360, height: 203)
+        viewport.addSubview(view)
+        view.apply(
+            embed: MarkdownStreamEmbed(name: "sim", label: nil, size: nil, serverID: "server-1"),
+            renderingMode: .live,
+            preferredDisplayWidth: 360
+        )
+        view.layoutIfNeeded()
+        view.updatePropertiesIfNeeded()
+        #expect(view.isShowingOnScreen)
+        #expect(![nil, "idle"].contains(view.accessibilityValue), "\(view.accessibilityValue ?? "nil")")
+
+        // The timeline scrolls the whole viewport above the window: no layout, only the scroll.
+        timeline.contentOffset.y = 1200
+        view.updatePropertiesIfNeeded()
+        #expect(!view.isShowingOnScreen)
+        #expect(view.accessibilityValue == "idle", "the outer scroll did not stop it")
+
+        timeline.contentOffset.y = 0
+        view.updatePropertiesIfNeeded()
+        #expect(![nil, "idle"].contains(view.accessibilityValue), "\(view.accessibilityValue ?? "nil")")
+
+        // The inner viewport scrolls it out of its own visible part.
+        viewport.contentOffset.y = 280
+        view.updatePropertiesIfNeeded()
+        #expect(!view.isShowingOnScreen)
+        viewport.contentOffset.y = 0
+
+        // A clipping view that is not a scroll view cuts it off as well.
+        let clip = UIView(frame: CGRect(x: 0, y: 600, width: 390, height: 40))
+        clip.clipsToBounds = true
+        window.addSubview(clip)
+        view.removeFromSuperview()
+        view.frame = CGRect(x: 15, y: 60, width: 360, height: 203)
+        clip.addSubview(view)
+        #expect(!view.isShowingOnScreen, "it lies wholly below the clipping view's bounds")
+        clip.bounds.size.height = 100
+        #expect(view.isShowingOnScreen)
+        view.removeFromSuperview()
+        clip.removeFromSuperview()
+        timeline.removeFromSuperview()
+    }
+
     /// A paused stream's embed says Stopped, and follows its resume to Not live with no tap: the
     /// server says both on the embed's own socket.
     @Test(.timeLimit(.minutes(1)))

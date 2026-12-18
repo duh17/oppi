@@ -120,13 +120,32 @@ enum AppPhase: Sendable {
 /// UIKit scene's hosting controllers, which would pause everything that waits
 /// for `.active` (the chat timeline, the SSH terminal); the debug harness hands
 /// this one to the SwiftUI trees it hosts.
+///
+/// `phase` is the app's: the window that changed last. A view that shows in one
+/// window of several (iPad, Mac) reads its own window's with `phase(of:)`.
 @MainActor @Observable
 final class AppScenePhase {
     static let shared = AppScenePhase()
 
     private(set) var phase: AppPhase
+    /// Each app window's phase since its last change, by scene.
+    private var scenePhases: [ObjectIdentifier: AppPhase] = [:]
     var isBackground: Bool { phase == .background }
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    /// The phase of one window's scene; observation follows its changes. A scene
+    /// with no change seen yet reads its activation state; a window with no scene
+    /// follows the app's.
+    func phase(of scene: UIScene?) -> AppPhase {
+        let phases = scenePhases
+        guard let scene else { return phase }
+        if let phase = phases[ObjectIdentifier(scene)] { return phase }
+        return switch scene.activationState {
+        case .foregroundActive: .active
+        case .foregroundInactive: .inactive
+        default: .background
+        }
+    }
 
     private init() {
         phase = switch UIApplication.shared.applicationState {
@@ -150,11 +169,23 @@ final class AppScenePhase {
                 // in Picture's keyboard scene), and their deactivation is not the app's.
                 let scene = note.object as? UIScene
                 MainActor.assumeIsolated {
-                    guard let self, scene?.session.role == .windowApplication else { return }
+                    guard let self, let scene, scene.session.role == .windowApplication else { return }
                     self.phase = phase
+                    self.scenePhases[ObjectIdentifier(scene)] = phase
                 }
             })
         }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let scene = note.object as? UIScene
+            MainActor.assumeIsolated {
+                guard let self, let scene else { return }
+                self.scenePhases[ObjectIdentifier(scene)] = nil
+            }
+        })
     }
 }
 

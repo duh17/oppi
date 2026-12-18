@@ -29,7 +29,8 @@ struct LiveStreamControls {
 /// what the stream's socket says, so a stop or resume from anywhere shows the same way. Nothing
 /// spins while they wait: the control that asked is unavailable until the server answers.
 ///
-/// It streams only while it shows in an active, unlocked scene (`LiveStreamPlayer.setActive`),
+/// It streams only while it shows in its own window's active, unlocked scene
+/// (`LiveStreamPlayer.setActive`),
 /// or, with its sound on, while that scene is in the background or locked: then it listens, with
 /// no picture. It never names a producer, only the stream.
 @MainActor
@@ -134,11 +135,12 @@ final class LiveStreamViewController: UIViewController {
         player.setActive(false)
     }
 
-    /// Reads the player, the scene phase, App Lock, and the server's pins: observation runs this
-    /// again when any changes.
+    /// Reads the player, its window's scene phase, App Lock, and the server's pins: observation
+    /// runs this again when any changes.
     override func updateProperties() {
         super.updateProperties()
-        let sceneShows = AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
+        let scene = viewIfLoaded?.window?.windowScene
+        let sceneShows = AppScenePhase.shared.phase(of: scene) == .active && !AppLockService.shared.isLocked
         player.setActive(appeared && sceneShows, inBackground: appeared && !sceneShows)
         let inPictureInPicture = player.isInPictureInPicture
         let status = LiveStreamStatus(player.phase, name: player.name, inPictureInPicture: inPictureInPicture)

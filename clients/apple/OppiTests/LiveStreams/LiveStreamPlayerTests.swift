@@ -729,6 +729,51 @@ struct LiveStreamPlayerTests {
         #expect(AudioPlayerService.externalPlaybackOwner == nil)
     }
 
+    /// Picture in Picture with the device locked keeps the sound and asks for no picture on the
+    /// same socket, dropping video that still arrives; unlocked, it asks for the picture again and
+    /// plays from the keyframe group the relay sends, as a view back from the background does. A
+    /// stream with no sound lets its socket go while locked and opens another once unlocked.
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPictureWhileLockedOnlyListensUntilUnlocked() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets, startsMuted: true)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        try publishWithAudio(on: socket)
+        #expect(await waitForMainActorCondition { player.phase == .live && player.hasAudio })
+        player.setPictureInPicture(true)
+        player.setActive(false)
+        #expect(await subscription(socket, video: true, audio: true))
+
+        player.setDeviceLocked(true)
+        #expect(await subscription(socket, video: false, audio: true))
+        #expect(socket.closeCode == nil && sockets.count == 1)
+        #expect(player.phase == .waiting, "no picture while locked")
+        #expect(AudioPlayerService.externalPlaybackOwner === player, "the sound plays on")
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { player.phase == .waiting })
+
+        player.setDeviceLocked(false)
+        #expect(await subscription(socket, video: true, audio: true))
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        #expect(sockets.count == 1)
+
+        // With no sound to keep, the lock lets the socket go.
+        socket.state(live: true)
+        #expect(await waitForMainActorCondition { !player.hasAudio })
+        player.setDeviceLocked(true)
+        #expect(socket.closeCode == .goingAway)
+        #expect(player.phase == .idle)
+        player.setDeviceLocked(false)
+        _ = try await sockets.socket(1)
+        player.setPictureInPicture(false)
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+    }
+
     /// One sound at a time: the app's other playback starting mutes the stream. The lock screen's
     /// pause pauses it and keeps its name up; a call pauses it and its end resumes it.
     @Test(.timeLimit(.minutes(1)))

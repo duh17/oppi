@@ -18,7 +18,10 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Live
 ///
 /// Picture in Picture holds the stream (`setPictureInPicture`): while it shows there, it streams
 /// whether or not its view is on screen or the app is active, until Picture in Picture closes.
-/// Its pause closes the socket and keeps the last picture; its play opens another.
+/// Its pause closes the socket and keeps the last picture; its play opens another. While the
+/// device is locked (`setDeviceLocked`) the lock screen hides the window, so it keeps only the
+/// sound, as a view in the background does, or closes the socket when there is none to play;
+/// unlocked, the picture starts again at the relay's cached keyframe group.
 ///
 /// Sound (`Sound`): a publish that carries AAC plays it in sync with the picture, both on one
 /// clock a small playout delay behind the newest frame (`LiveStreamPlayout`). The viewer starts
@@ -154,6 +157,8 @@ final class LiveStreamPlayer {
     @ObservationIgnored private var shown = false
     /// The view still holds the stream, but its scene is in the background or locked.
     @ObservationIgnored private var inBackground = false
+    /// The device is locked: Picture in Picture, hidden by the lock screen, wants no picture.
+    @ObservationIgnored private var deviceLocked = false
     /// Streaming: shown, in Picture in Picture, or listening, and not paused there.
     @ObservationIgnored private var active = false
     /// The picture has been cleared for a socket that only listens.
@@ -310,6 +315,15 @@ final class LiveStreamPlayer {
         Self.deactivateSession()
     }
 
+    /// The device locked or unlocked, as Picture in Picture hears it
+    /// (`LiveStreamPictureInPicture`). Only Picture in Picture reads it: a view's scene leaves
+    /// the foreground when the device locks.
+    func setDeviceLocked(_ locked: Bool) {
+        guard locked != deviceLocked else { return }
+        deviceLocked = locked
+        refresh()
+    }
+
     /// Picture in Picture's pause and play; nothing outside it. Its pause pauses the sound too.
     func setPlaybackPaused(_ paused: Bool) {
         guard isInPictureInPicture else { return }
@@ -326,11 +340,14 @@ final class LiveStreamPlayer {
         updateSound()
     }
 
-    /// The picture is wanted: on screen, or in Picture in Picture.
-    private var wantsVideo: Bool { shown || isInPictureInPicture }
+    /// The picture is wanted: on screen, or in Picture in Picture while the device is unlocked.
+    private var wantsVideo: Bool { shown || (isInPictureInPicture && !deviceLocked) }
+
+    /// The view or Picture in Picture still holds the stream, though nothing shows its picture.
+    private var holdsStream: Bool { inBackground || isInPictureInPicture }
 
     private func updateActive() {
-        let listens = inBackground && sound == .on && hasAudio
+        let listens = holdsStream && sound == .on && hasAudio
         let streams = (wantsVideo || listens) && !isPlaybackPaused
         if streams != active {
             active = streams
@@ -365,7 +382,7 @@ final class LiveStreamPlayer {
 
     /// The now-playing slot, the audio renderer, and the audio session follow the sound.
     private func updateSound() {
-        let holds = hasAudio && sound != .off && (wantsVideo || inBackground)
+        let holds = hasAudio && sound != .off && (wantsVideo || holdsStream)
         if holds != holdsSoundSlot {
             if holds {
                 if !claimsOverOtherPlayback, AudioPlayerService.activePlaybackOwner?.isPlaybackActiveForCapture == true {

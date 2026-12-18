@@ -33,9 +33,9 @@ enum LiveStreamEmbedLayout {
 }
 
 /// A live stream in a Markdown document, `![Simulator](stream:sim)`: a compact live view of the
-/// document's server's stream. It connects only while it shows on screen in an active, unlocked
-/// scene; scrolled away or under its scroll view's bars or composer, inside a hidden view,
-/// backgrounded or removed, its socket closes. "Not live" while nothing publishes; when a
+/// document's server's stream. It connects only while it shows on screen in its own window's
+/// active, unlocked scene; scrolled away by any scroll view it is in or under one's bars or
+/// composer, clipped away, inside a hidden view, backgrounded or removed, its socket closes. "Not live" while nothing publishes; when a
 /// publish it showed ends, its last picture stays, marked Paused, until the next one. It starts
 /// muted; while the publish carries audio a speaker in its corner turns the sound on and off,
 /// and with the sound on, the app going to the background keeps the stream playing, audio only.
@@ -65,7 +65,8 @@ final class NativeMarkdownLiveStreamView: UIView {
     /// What the accessibility actions offer now (export, sound, muted), so a scroll that changes
     /// none of it does not make them again.
     private var actionsShown: (still: Bool, sound: Bool, muted: Bool)?
-    private var scrollObservation: NSKeyValueObservation?
+    /// Every scroll view it is in: any of them scrolling can move it on or off screen.
+    private var scrollObservations: [NSKeyValueObservation] = []
     /// The host shows this view only while an agent's turn runs (a tool row's live view): a
     /// paused picture waits for the agent (`LiveStreamStatus`).
     var waitsForAgent = false
@@ -162,16 +163,20 @@ final class NativeMarkdownLiveStreamView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        scrollObservation = nil
+        scrollObservations = []
         guard window != nil else {
             // Off the window no update pass runs: stop here.
             player?.setActive(false)
             return
         }
-        if let scrollView = enclosingScrollView {
-            scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.setNeedsUpdateProperties() }
+        var view = superview
+        while let current = view {
+            if let scrollView = current as? UIScrollView {
+                scrollObservations.append(scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.setNeedsUpdateProperties() }
+                })
             }
+            view = current.superview
         }
         setNeedsUpdateProperties()
     }
@@ -187,12 +192,13 @@ final class NativeMarkdownLiveStreamView: UIView {
         setNeedsUpdateProperties()
     }
 
-    /// Reads the player, the scene phase and App Lock; scrolling and window moves ask again.
+    /// Reads the player, its window's scene phase and App Lock; scrolling and window moves ask
+    /// again.
     override func updateProperties() {
         super.updateProperties()
         guard let embed, renderingMode != .export else { return }
         let onScreen = isShowingOnScreen
-        let sceneShows = AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
+        let sceneShows = AppScenePhase.shared.phase(of: window?.windowScene) == .active && !AppLockService.shared.isLocked
         let showing = onScreen && sceneShows
         if showing, player == nil, let root = AppRootEnvironment.near(self),
            let serverID = embed.serverID ?? root.opener.windowServerId {
@@ -222,9 +228,10 @@ final class NativeMarkdownLiveStreamView: UIView {
     }
 
     /// Some of it shows: in a window, nothing it is in hidden or transparent, and inside the
-    /// window and the visible part of every scroll view it is in. A scroll view's content inset
-    /// is what lies under its bars or composer, so that part does not show.
-    private var isShowingOnScreen: Bool {
+    /// window and the visible part of every scroll view and every clipping view it is in. A
+    /// scroll view's content inset is what lies under its bars or composer, so that part does
+    /// not show.
+    var isShowingOnScreen: Bool {
         guard let window, bounds.width > 0, bounds.height > 0 else { return false }
         var visible = convert(bounds, to: window).intersection(window.bounds)
         var view: UIView? = self
@@ -234,19 +241,12 @@ final class NativeMarkdownLiveStreamView: UIView {
                 let shown = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
                 guard shown.width > 0, shown.height > 0 else { return false }
                 visible = visible.intersection(scrollView.convert(shown, to: window))
+            } else if current.clipsToBounds {
+                visible = visible.intersection(current.convert(current.bounds, to: window))
             }
             view = current.superview
         }
         return !visible.isEmpty
-    }
-
-    private var enclosingScrollView: UIScrollView? {
-        var view = superview
-        while let current = view {
-            if let scrollView = current as? UIScrollView { return scrollView }
-            view = current.superview
-        }
-        return nil
     }
 
     /// Sizes the box for `picture` (nil: 16:9). A change after it was laid out asks the
