@@ -8,7 +8,6 @@
 // Not a package export: `startVm` is the VM driver every pi-codemode transport shares (worker thread, inline,
 // remote); the portable entry only exposes the sandboxes built on it.
 import "./codemode-worker-globals.ts";
-import { QuickJS } from "quickjs-wasi";
 import { startVm } from "../../../../server/node_modules/@earendil-works/pi-codemode/dist/runtime/vm.js";
 
 type CodemodeHost = {
@@ -21,8 +20,6 @@ type CodemodeHost = {
 	sliceEnd(): void;
 	/** quickjs.wasm. */
 	wasm(): Uint8Array;
-	/** Milliseconds on a monotonic clock. */
-	now(): number;
 	/** The host's heap cap: a script never gets more, whatever its start data asks for. */
 	memoryLimitBytes(): number;
 	/** The worker failed outside the VM's protocol (it could not start). */
@@ -39,17 +36,12 @@ delete g.__codemodeHost;
 const MAX_STACK_SIZE = 256 * 1024;
 
 let module: WebAssembly.Module | undefined;
-let compileMs: number | undefined;
 let session: Awaited<ReturnType<typeof startVm>> | undefined;
 let disposed = false;
 
 /** Synchronous: the worker thread may have no run loop to resolve `WebAssembly.compile`. */
 function compiled(): WebAssembly.Module {
-	if (!module) {
-		const started = host.now();
-		module = new WebAssembly.Module(host.wasm());
-		compileMs = host.now() - started;
-	}
+	module ??= new WebAssembly.Module(host.wasm());
 	return module;
 }
 
@@ -101,14 +93,5 @@ g.__codemodeWorker = {
 		disposed = true;
 		session?.dispose();
 		session = undefined;
-	},
-	/** Speed test: compiles quickjs.wasm and creates one VM with `memoryLimit`, then disposes it. */
-	async probe(memoryLimit: number): Promise<string> {
-		const wasm = compiled();
-		const started = host.now();
-		const vm = await QuickJS.create({ wasm, memoryLimit, maxStackSize: MAX_STACK_SIZE });
-		const createMs = host.now() - started;
-		vm.dispose();
-		return JSON.stringify({ compileMs, createMs });
 	},
 };

@@ -540,14 +540,6 @@ struct CodemodeTests {
 
     // MARK: Bundle pin
 
-    @Test func speedTestMeetsTheDesignGatesHere() async throws {
-        await waitForCodemodeIdle()
-        let report = await CodemodeSpeedTest.run(memoryLimitBytes: CodemodeLimits.phoneHeapBytes, deviceName: "swift test host")
-        print(report.text)
-        #expect(report.passed, "\(report.text)")
-        #expect(report.lines.contains { $0.name.contains("out of memory") && $0.passed == true }, "\(report.text)")
-    }
-
     @Test func bundledWasmMatchesTheLock() throws {
         let lockURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

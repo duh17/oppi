@@ -26,6 +26,16 @@ public struct CodemodeLimits: Sendable, Equatable {
     public static let phoneHeapBytes = 32 * 1024 * 1024
     /// iPad and Mac heap per script.
     public static let largeHeapBytes = 64 * 1024 * 1024
+
+    /// False when WebAssembly is disabled in JavaScriptCore (for example, iOS Lockdown Mode), so codemode cannot run.
+    /// Checked once on demand so nothing runs while the on-device host is off.
+    public static var isWebAssemblyAvailable: Bool {
+        webAssemblyAvailable
+    }
+
+    private static let webAssemblyAvailable: Bool = {
+        JSContext()?.evaluateScript("typeof WebAssembly")?.toString() == "object"
+    }()
 }
 
 /// Why a host stopped scripts that were still running.
@@ -207,22 +217,6 @@ final class CodemodeWorker: @unchecked Sendable {
         report(failure: "sandbox", reason.message)
         perform { [self] in
             finish()
-        }
-    }
-
-    /// Speed test: compiles quickjs.wasm and creates one VM, returning `{ compileMs, createMs }` as JSON.
-    func probe(memoryLimitBytes: Int, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
-        perform { [self] in
-            guard let worker = context?.objectForKeyedSubscript("__codemodeWorker") else {
-                return completion(.failure(Failure.missingResource("codemode-worker.js")))
-            }
-            let promise = worker.invokeMethod("probe", withArguments: [memoryLimitBytes])
-            let settle: @convention(block) (JSValue, Bool) -> Void = { value, ok in
-                let text = value.toString() ?? ""
-                completion(ok ? .success(text) : .failure(PiRuntime.Failure.script(text)))
-            }
-            let resolver = context?.evaluateScript("(value, settle) => Promise.resolve(value).then((v) => settle(v, true), (e) => settle(String(e), false))")
-            _ = resolver?.call(withArguments: [promise as Any, JSValue(object: settle, in: context) as Any])
         }
     }
 
@@ -410,11 +404,6 @@ final class CodemodeWorker: @unchecked Sendable {
             let context = JSContext.current()!
             return wasm.withUnsafeBytes { PiRuntime.makeBytes($0, in: context) }
         }
-        let origin = ContinuousClock.now
-        let now: @convention(block) () -> Double = {
-            let elapsed = ContinuousClock.now - origin
-            return Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
-        }
         let crash: @convention(block) (String) -> Void = { [unowned self] message in self.crash(message) }
         let memoryLimit = limits.memoryLimitBytes
         let memoryLimitBytes: @convention(block) () -> Int = { memoryLimit }
@@ -424,7 +413,6 @@ final class CodemodeWorker: @unchecked Sendable {
         host.setObject(sliceBegin, forKeyedSubscript: "sliceBegin" as NSString)
         host.setObject(sliceEnd, forKeyedSubscript: "sliceEnd" as NSString)
         host.setObject(wasmBytes, forKeyedSubscript: "wasm" as NSString)
-        host.setObject(now, forKeyedSubscript: "now" as NSString)
         host.setObject(crash, forKeyedSubscript: "crash" as NSString)
         context.setObject(host, forKeyedSubscript: "__codemodeHost" as NSString)
     }

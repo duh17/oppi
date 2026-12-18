@@ -22,14 +22,11 @@ import UIKit
 ///
 /// This iPhone (This iPad on iPad; `SettingsCatalog.experimentDeviceHost`) runs Pi in
 /// the app with no server. The coordinator starts or stops its host as the switch
-/// flips; the Mac, which has no in-process host, leaves the row out. While it is on,
-/// Code Mode Speed Test measures its script sandbox on this device.
+/// flips; the Mac, which has no in-process host, leaves the row out.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
     enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, deviceHost }
     enum Item: Hashable, Sendable {
         case liveVoice, calendarEvents, liveActivity, deviceHost
-        /// While This iPhone is on: measures its codemode sandbox (`CodemodeSpeedTestViewController`).
-        case codemodeSpeedTest
         /// Which calendars Schedules shows; with access only.
         case calendars
         /// Access was refused: opens Oppi's page in the system Settings.
@@ -157,7 +154,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         guard PlatformCapabilities.deviceHostAvailable else { return [] }
         let deviceHost = Self.deviceHost
         var footer = deviceHost.copy.footer
-        if PlatformCapabilities.onDeviceHost, !CodemodeSpeedTest.isWebAssemblyAvailable {
+        if PlatformCapabilities.onDeviceHost, !CodemodeLimits.isWebAssemblyAvailable {
             let note = String(localized: "Code mode is hidden because WebAssembly is unavailable on this device (for example, in Lockdown Mode).")
             footer = footer.map { "\($0)\n\n\(note)" } ?? note
         }
@@ -165,7 +162,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             .deviceHost,
             footer: footer,
             items: settingRows(deviceHost, .deviceHost) { .failure($0) }
-                + (PlatformCapabilities.onDeviceHost ? [.codemodeSpeedTest] : [])
         )]
     }
 
@@ -202,7 +198,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             settingInputs(SettingsCatalog.calendarEventsHiddenCalendars), AnyHashable(deviceCalendar.calendars().map(\.id)),
         ])
         case .calendarAccess: AnyHashable(0)
-        case .codemodeSpeedTest: AnyHashable(0)
         case .failure(let id): settingFailureInputs(id)
         }
     }
@@ -232,18 +227,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         }
     }
 
-    private lazy var codemodeSpeedTestRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
-        cell.configure(
-            title: String(localized: "Code Mode Speed Test"),
-            image: .symbol("gauge.with.dots.needle.67percent"),
-            value: nil,
-            identifier: "settings.experiments.codemodeSpeedTest"
-        ) { [weak self] in
-            guard let self else { return }
-            Router.push(CodemodeSpeedTestViewController(), from: self)
-        }
-    }
-
     /// "All", or "3 of 5".
     private var calendarsSummary: String {
         let all = deviceCalendar.calendars()
@@ -253,7 +236,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     override func prepareRegistrations() {
-        _ = (calendarsRow, calendarAccessRow, codemodeSpeedTestRow)
+        _ = (calendarsRow, calendarAccessRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -262,7 +245,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             super.dequeue(item, at: indexPath)
         case .calendars: collectionView.dequeueConfiguredReusableCell(using: calendarsRow, for: indexPath, item: item)
         case .calendarAccess: collectionView.dequeueConfiguredReusableCell(using: calendarAccessRow, for: indexPath, item: item)
-        case .codemodeSpeedTest: collectionView.dequeueConfiguredReusableCell(using: codemodeSpeedTestRow, for: indexPath, item: item)
         case .failure(let id): dequeueSettingFailure(id, at: indexPath)
         }
     }
@@ -289,7 +271,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             toggleRow(cell, title: String(localized: "Live Voice"), isOn: isOn(AppPreferences.Experiments.liveVoiceKey), identifier: "settings.experiments.liveVoice") { [weak self] in
                 self?.set(AppPreferences.Experiments.liveVoiceKey, $0)
             }
-        case .calendars, .calendarAccess, .codemodeSpeedTest, .failure:
+        case .calendars, .calendarAccess, .failure:
             break
         }
     }

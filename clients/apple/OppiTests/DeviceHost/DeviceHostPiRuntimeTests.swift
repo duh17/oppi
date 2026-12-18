@@ -1757,41 +1757,6 @@ struct DeviceHostPiRuntimeTests {
         }.count
     }
 
-    @Test("Codemode speed test screen completes and passes OOM check on iOS Simulator")
-    func codemodeSpeedTestPassesOnSimulator() async throws {
-        let controller = CodemodeSpeedTestViewController()
-        let stack = UINavigationController(rootViewController: controller)
-        let window = makeSceneWindow()
-        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
-        window.rootViewController = stack
-        window.makeKeyAndVisible()
-        defer { hideTestWindow(window) }
-
-        window.layoutIfNeeded()
-        controller.run()
-
-        let finished = await Self.waitUntil(timeout: .seconds(30)) {
-            controller.report != nil
-        }
-        #expect(finished, "speed test did not finish")
-        let report = try #require(controller.report)
-        print(report.text)
-        let oomLine = try #require(report.lines.first { $0.name.contains("out of memory") }, "\(report.text)")
-        #expect(oomLine.passed == true, "\(report.text)")
-        #expect(report.lines.contains { $0.name == "Footprint after the VM exits" }, "\(report.text)")
-
-        try await Task.sleep(for: .milliseconds(250))
-        window.layoutIfNeeded()
-        if let wasmIndex = report.lines.firstIndex(where: { $0.name == "WebAssembly" }),
-           let cell = controller.collectionView.cellForItem(at: IndexPath(item: wasmIndex, section: 1)) as? UICollectionViewListCell,
-           let content = cell.contentConfiguration as? UIListContentConfiguration {
-            #expect(content.secondaryText == "available")
-        }
-        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
-            try Self.writeWindowScreenshot(window, toDirectory: shotDir, filename: "codemode-speed-test.png")
-        }
-    }
-
     private static func writeWindowScreenshot(_ window: UIWindow, toDirectory shotDir: String, filename: String) throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3

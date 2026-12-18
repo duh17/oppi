@@ -18,8 +18,8 @@
 	},
 	"codemode": {
 		"worker": {
-			"sha256": "3ba37ed450d561e20de69068914c9bd7ddb4085105dbdcfd2d0b4c859d1456af",
-			"bytes": 71302
+			"sha256": "c41a12edfff1572843e3a299024651fb6585e4960b13ecc2b6bc6f7fcfd25e81",
+			"bytes": 71101
 		},
 		"quickjsWasm": {
 			"sha256": "d4c9375f2b1ca4dc95f72c8aa2982a7a9951ac8011490d79c6582df732b4bbd9",
