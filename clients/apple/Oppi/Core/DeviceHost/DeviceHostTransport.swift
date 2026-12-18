@@ -478,7 +478,10 @@ final class DeviceHostTransport {
 
     #if DEBUG
     /// Reads `-oppi.deviceHostFauxSteps <json>`, or expresses `-oppi.deviceHostFauxReply <text>`
-    /// as repeated text steps so the runtime keeps a single faux seam.
+    /// as repeated text steps so the runtime keeps a single faux seam. The argument domain parses
+    /// a value starting with `[` as a property list and drops JSON, so pass the JSON as a quoted
+    /// property-list string: `-oppi.deviceHostFauxSteps '"[{\"type\":\"text\",…}]"'`, or
+    /// store it with `defaults write … oppi.deviceHostFauxSteps -string '<json>'`.
     static func fauxStepsJSON(from defaults: UserDefaults = .standard) -> String? {
         if let steps = defaults.string(forKey: "oppi.deviceHostFauxSteps") {
             return steps
