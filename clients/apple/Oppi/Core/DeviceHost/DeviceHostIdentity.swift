@@ -38,6 +38,11 @@ enum DeviceHostIdentity {
         return String(localized: "This iPhone")
     }
 
+    /// The device's kind as its system prompt names it, matching `displayName`: "iPad" or "iPhone".
+    static func deviceKind(deviceModel: String) -> String {
+        deviceModel.localizedCaseInsensitiveContains("ipad") ? "iPad" : "iPhone"
+    }
+
     static func badgeIcon(deviceModel: String) -> ServerBadgeIcon {
         if deviceModel.localizedCaseInsensitiveContains("ipad") {
             return .ipad

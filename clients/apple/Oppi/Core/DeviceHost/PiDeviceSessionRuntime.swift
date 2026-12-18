@@ -34,6 +34,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// DEBUG demos only: scripted model steps (PiDeviceKit's `faux` open config, JSON) that every session runs
         /// on the faux provider instead of its model, so a simulator shows real tool calls with no key or network.
         var fauxStepsJSON: String?
+        /// What the system prompt calls this device: "iPhone" or "iPad" (`DeviceHostIdentity.deviceKind`).
+        var deviceKind: String
 
         init(
             credentials: PiCredentialStore = .app,
@@ -43,7 +45,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             partialIntervalMs: Int? = nil,
             beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil,
             codemodeLimits: CodemodeLimits? = nil,
-            fauxStepsJSON: String? = nil
+            fauxStepsJSON: String? = nil,
+            deviceKind: String = "iPhone"
         ) {
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
@@ -53,6 +56,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
             self.codemodeLimits = codemodeLimits
             self.fauxStepsJSON = fauxStepsJSON
+            self.deviceKind = deviceKind
         }
     }
 
@@ -73,6 +77,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let workspacePrompt: String?
         let faux: JSONValue?
         let sessionId: String
+        let device: String
     }
 
     /// The session record's facts, as `PiDevice` reports them with a snapshot and whenever they change (`facts`).
@@ -891,7 +896,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     partialIntervalMs: config.partialIntervalMs,
                     workspacePrompt: workspaces[workspace.config.workspaceId]?.config.systemPrompt,
                     faux: faux,
-                    sessionId: sessionId
+                    sessionId: sessionId,
+                    device: config.deviceKind
                 )
                 let openData = try JSONEncoder().encode(openRequest)
                 await config.beforeRuntimeCallForTesting?(sessionId, "open")

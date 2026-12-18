@@ -150,10 +150,10 @@ import { keepPreviousPiDefaults } from "./pi-defaults.js";
 import { resolveSessionWorkRoot } from "./session-work-root.js";
 import { resolveSandboxGuestCwd } from "./workspace-folder.js";
 import { oppiAppendSystemPrompt } from "./oppi-docs.js";
+import { CONTEXT_FILE_NAMES } from "./project-context-files.js";
 import type { GondolinManager } from "./gondolin-manager.js";
 import {
   readVmTextFileWithin,
-  SANDBOX_CONTEXT_FILE_NAMES,
   SANDBOX_RESOURCE_MAX_BYTES,
   type GondolinVm,
 } from "./gondolin-ops.js";
@@ -606,7 +606,7 @@ async function readSandboxContextFiles(
   hostCwd: string,
   guestCwd: string,
 ): Promise<AgentContextFile[]> {
-  for (const name of SANDBOX_CONTEXT_FILE_NAMES) {
+  for (const name of CONTEXT_FILE_NAMES) {
     const path = posix.join(guestCwd, name);
     const read = await readVmTextFileWithin(vm, path, SANDBOX_RESOURCE_MAX_BYTES).catch(
       () => undefined,

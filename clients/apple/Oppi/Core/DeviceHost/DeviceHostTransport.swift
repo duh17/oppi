@@ -507,19 +507,22 @@ final class DeviceHostTransport {
             DeviceHostTailnetProxy.route(forHost: host)
         }
         let codemodeLimits = DeviceCodemodeLifecycle.limits
+        let deviceKind = DeviceHostIdentity.deviceKind(deviceModel: model)
         let runtime: any DeviceSessionRuntime
         #if DEBUG
         runtime = PiDeviceSessionRuntime(configuration: .init(
             customEndpointsProvider: { endpointStore.list() },
             proxyRouteProvider: proxyProvider,
             codemodeLimits: codemodeLimits,
-            fauxStepsJSON: Self.fauxStepsJSON()
+            fauxStepsJSON: Self.fauxStepsJSON(),
+            deviceKind: deviceKind
         ))
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
             customEndpointsProvider: { endpointStore.list() },
             proxyRouteProvider: proxyProvider,
-            codemodeLimits: codemodeLimits
+            codemodeLimits: codemodeLimits,
+            deviceKind: deviceKind
         ))
         #endif
         let server = DeviceHostServer(

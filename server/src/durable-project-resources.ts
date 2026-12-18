@@ -12,13 +12,12 @@ import {
 import type { FileInfo } from "@earendil-works/pi-durable/env";
 import type { DurableAgentResources } from "./durable-agent-doc.js";
 import type { GondolinExecutionEnv } from "./durable-gondolin-env.js";
-import { SANDBOX_CONTEXT_FILE_NAMES, SANDBOX_RESOURCE_MAX_BYTES } from "./gondolin-ops.js";
+import { SANDBOX_RESOURCE_MAX_BYTES } from "./gondolin-ops.js";
 import { createLogger } from "./logger.js";
 import { selectAgentSkills } from "./agent-capabilities.js";
 import { resolveAgentSkillPaths } from "./agent-plugin-selection.js";
+import { CONTEXT_FILE_NAMES, type ContextFile } from "./project-context-files.js";
 import { redactHostEnvironment } from "./sdk-backend.js";
-
-type ContextFile = { path: string; content: string };
 
 const log = createLogger({ base: { component: "durable_project_resources" } });
 
@@ -228,7 +227,7 @@ async function readGuestContextFile(
   env: GondolinExecutionEnv,
   hostCwd: string,
 ): Promise<ContextFile[]> {
-  for (const name of SANDBOX_CONTEXT_FILE_NAMES) {
+  for (const name of CONTEXT_FILE_NAMES) {
     const path = posix.join(env.workspaceRoot, name);
     const text = await readGuestResource(env, path);
     if (text !== undefined)
@@ -255,18 +254,6 @@ async function readGuestResource(
     return undefined;
   }
   return read.value.text;
-}
-
-/** Pi's `project_context` section body. */
-export function renderProjectContext(contextFiles: readonly ContextFile[]): string | undefined {
-  if (contextFiles.length === 0) return undefined;
-  return [
-    "Project-specific instructions and guidelines:",
-    ...contextFiles.map(
-      ({ path, content }) =>
-        `<project_instructions path="${path}">\n${content}\n</project_instructions>`,
-    ),
-  ].join("\n\n");
 }
 
 /** Pi's `skills` section body: Skills load through `read`, else `bash`, else not at all. */

@@ -359,12 +359,13 @@ struct DeviceHostPiRuntimeTests {
         #expect(composition.piSystemPromptTokens > 0)
         #expect(composition.compactionReserveTokens == 16384)
         #expect(Set(composition.tools.map(\.name)) == ["read", "write", "edit", "ls", "find", "grep"])
-        let workspaceRow = try #require(composition.promptSections.first { $0.key == "workspace" })
-        #expect(workspaceRow.sourceKind == .plugin)
-        #expect(workspaceRow.sourceName == "device-workspace")
+        // The runtime's prompt is the base prompt, as the panel places a server session's.
+        let placement = ContextPromptPlacement(composition.promptSections, toolGroups: [], extensions: [])
+        #expect(placement.basePrompt.map(\.key) == ["preamble", "tools", "rules"])
+        #expect(composition.promptSections.allSatisfy { $0.sourceKind == .pi })
 
-        let section = try await result(#"{"type":"get_prompt_section","key":"workspace","requestId":"section-1"}"#)
-        #expect(section?.objectValue?["text"]?.stringValue?.contains("Your files live in") == true)
+        let section = try await result(#"{"type":"get_prompt_section","key":"preamble","requestId":"section-1"}"#)
+        #expect(section?.objectValue?["text"]?.stringValue?.hasPrefix("You are Pi, a helpful assistant running on the user's iPhone") == true)
 
         // A row the prompt does not have fails with the server's own message, not a stack.
         let missing = await fixture.server.processSessionCommand(

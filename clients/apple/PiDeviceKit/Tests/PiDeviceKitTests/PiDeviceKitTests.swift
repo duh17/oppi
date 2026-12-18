@@ -167,6 +167,15 @@ func formatMetric(_ value: Double) -> String {
     String(format: "%.1f", value)
 }
 
+/// The system prompt an Anthropic Messages request sent: its `system` text blocks, joined.
+func systemText(_ request: AnthropicStubServer.RecordedRequest?) -> String {
+    switch request?.jsonBody?["system"] {
+    case let text as String: text
+    case let blocks as [[String: Any]]: blocks.compactMap { $0["text"] as? String }.joined(separator: "\n\n")
+    default: ""
+    }
+}
+
 func fauxOpen(_ steps: [[String: Any]]) throws -> String {
     try jsonString(["model": ["provider": "faux", "modelId": "faux-1"], "faux": steps])
 }
@@ -1355,14 +1364,91 @@ struct PiDeviceKitTests {
         _ = try await runtime.call("setWorkspacePrompt", "")
         try await turn("Three")
 
-        // The first request carries the instructions in the system prompt; later changes reach the
-        // model as system prompt patches, as on a server durable session.
+        // The first request carries the instructions in the system prompt, as Oppi's append; later changes reach
+        // the model as system prompt patches, as on a server durable session.
         let bodies = stub.requests.map { String(decoding: $0.body, as: UTF8.self) }
         #expect(bodies.count == 3)
-        let firstSystem = String(describing: stub.requests.first?.jsonBody?["system"] ?? "")
-        #expect(firstSystem.contains("Answer like a pirate."), "\(firstSystem)")
-        #expect(bodies[1].contains(#"Updated system prompt section \"workspace-prompt\":\n\nAnswer in French."#), "\(bodies[1])")
-        #expect(bodies[2].contains(#"Removed system prompt section \"workspace-prompt\"."#), "\(bodies[2])")
+        let firstSystem = systemText(stub.requests.first)
+        #expect(firstSystem.contains("<oppi_append>\nAnswer like a pirate.\n</oppi_append>"), "\(firstSystem)")
+        #expect(bodies[1].contains(#"Updated system prompt section \"oppi_append\":"#), "\(bodies[1])")
+        #expect(bodies[1].contains("Answer in French."), "\(bodies[1])")
+        #expect(bodies[2].contains(#"Removed system prompt section \"oppi_append\"."#), "\(bodies[2])")
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+    }
+
+    @Test func runtimePromptListsItsToolsAndFollowsTheAgentsFile() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        // AGENTS.md is a link to a file inside the workspace, which is followed as a server sandbox follows it.
+        let notes = sandbox.workspace.appendingPathComponent("notes")
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let agents = notes.appendingPathComponent("rules.md")
+        try "Reply in haiku.".write(to: agents, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: sandbox.workspace.appendingPathComponent("AGENTS.md").path,
+            withDestinationPath: "notes/rules.md"
+        )
+        let stub = try AnthropicStubServer(responses: try (1...2).map { index in
+            .sse(try AnthropicSSE.text(
+                messageId: "msg_agents_\(index)",
+                model: LiveAnthropicKey.sonnetModelId,
+                chunks: ["Reply \(index)."]
+            ))
+        })
+        defer { stub.stop() }
+        var config = sandbox.configuration
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-agents-key"]) }
+        config.codemode = CodemodeLimits(memoryLimitBytes: CodemodeLimits.largeHeapBytes)
+        let runtime = try await PiRuntime(configuration: config)
+        _ = try await runtime.call("open", try jsonString([
+            "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
+            "baseUrl": stub.baseURL,
+            "device": "iPad",
+            "workspacePrompt": "Answer like a pirate.",
+        ]))
+        func turn(_ text: String) async throws {
+            let submitted = try json(try await runtime.call("submit", text, UUID().uuidString))
+            let settled = try json(try await runtime.call("wait", try #require(submitted["submissionId"] as? String)))
+            #expect(settled["status"] as? String == "done", "\(settled)")
+        }
+        try await turn("One")
+
+        // The runtime's own prompt names the device, lists the offered tools from their definitions, explains code
+        // mode with the host's limits, and is followed by the workspace's AGENTS file, then the workspace's
+        // instructions, then code mode's own section.
+        let system = systemText(stub.requests.first)
+        if let dump = ProcessInfo.processInfo.environment["PIDEVICE_PROMPT_DUMP"] {
+            try system.write(toFile: dump, atomically: true, encoding: .utf8)
+        }
+        #expect(system.hasPrefix("You are Pi, a helpful assistant running on the user's iPad inside the Oppi app."), "\(system)")
+        #expect(system.contains("Your files are one workspace folder in the app's sandbox, which is the working directory; use paths relative to it."), "\(system)")
+        for line in [
+            "- read: Read the contents of a file.",
+            "- write: ", "- edit: ", "- ls: List directory contents.", "- find: ", "- grep: ",
+            "- codemode: Run JavaScript in a sandbox: the input is the raw body of an async function (not JSON, no code fence).",
+            "Each script gets 64 MiB of heap, 30 s of compute (time waiting on tools does not count) and 300 s from start to end",
+        ] {
+            #expect(system.contains(line), "missing \(line)")
+        }
+        let agentsPath = try #require(try json(try await runtime.call("command", #"{"type":"get_session_stats"}"#, "s"))["contextComposition"] as? [String: Any])["agentsFiles"] as? [[String: Any]]
+        let path = try #require(agentsPath?.first?["path"] as? String)
+        #expect(path.hasSuffix("/AGENTS.md") && agentsPath?.count == 1, "\(agentsPath ?? [])")
+        let order = [
+            "<tools>\nAvailable tools:",
+            "<rules>\n- This build has no web access",
+            "<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"\(path)\">\nReply in haiku.\n</project_instructions>\n</project_context>",
+            "<oppi_append>\nAnswer like a pirate.\n</oppi_append>",
+            "<codemode>",
+        ].map { system.range(of: $0)?.lowerBound }
+        #expect(order.allSatisfy { $0 != nil } && order.compactMap { $0 } == order.compactMap { $0 }.sorted(), "\(system)")
+
+        // An edit to the file reaches the next request.
+        try "Reply in limericks.".write(to: agents, atomically: true, encoding: .utf8)
+        try await turn("Two")
+        let second = String(decoding: try #require(stub.requests.last).body, as: UTF8.self)
+        #expect(second.contains(#"Updated system prompt section \"project_context\":"#), "\(second)")
+        #expect(second.contains("Reply in limericks."), "\(second)")
         _ = try await runtime.call("close")
         await runtime.tearDown()
     }
@@ -1419,14 +1505,22 @@ struct PiDeviceKitTests {
         #expect(composition["compactionReserveTokens"] as? Int == 16384)
         let toolNames = Set(((composition["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
         #expect(toolNames == ["read", "write", "edit", "ls", "find", "grep"])
+        // The runtime's sections are the base prompt and the workspace's instructions its Oppi append, as the server
+        // reports a durable session's; without codemode, the tools section says nothing of it.
         let sections = try #require(composition["promptSections"] as? [[String: Any]])
-        let workspacePrompt = try #require(sections.first { $0["key"] as? String == "workspace-prompt" })
-        let source = try #require(workspacePrompt["source"] as? [String: Any])
-        #expect(source["kind"] as? String == "plugin")
-        #expect(source["name"] as? String == "device-workspace")
+        let kinds = Dictionary(uniqueKeysWithValues: sections.compactMap { section -> (String, String)? in
+            guard let key = section["key"] as? String, let source = section["source"] as? [String: Any] else { return nil }
+            return (key, source["kind"] as? String ?? "")
+        })
+        #expect(kinds == ["preamble": "pi", "tools": "pi", "rules": "pi", "oppi_append/workspace": "workspace"])
+        #expect((composition["agentsFiles"] as? [Any])?.isEmpty == true)
 
-        let section = try json(try await runtime.call("command", #"{"type":"get_prompt_section","key":"workspace-prompt"}"#, "device-session-1"))
-        #expect(section["text"] as? String == "Answer like a pirate.")
+        let section = try json(try await runtime.call("command", #"{"type":"get_prompt_section","key":"oppi_append/workspace"}"#, "device-session-1"))
+        #expect(section["text"] as? String == "<oppi_append>\nAnswer like a pirate.\n</oppi_append>")
+        let tools = try json(try await runtime.call("command", #"{"type":"get_prompt_section","key":"tools"}"#, "device-session-1"))
+        let toolsText = try #require(tools["text"] as? String)
+        #expect(toolsText.contains("- grep: "), "\(toolsText)")
+        #expect(!toolsText.contains("codemode"), "\(toolsText)")
 
         await #expect(throws: (any Error).self) {
             _ = try await runtime.call("command", #"{"type":"compact"}"#, "device-session-1")

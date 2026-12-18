@@ -1,5 +1,6 @@
 // The device's Pi session: one Harness on one per-session SQLite store, the confined workspace as its environment,
-// and the read/write/edit/ls/find/grep tools. Swift calls `globalThis.PiDevice` with JSON strings and gets promises
+// the read/write/edit/ls/find/grep tools, and the system prompt in the server's sections: this runtime's own base
+// prompt (prompt.ts), the workspace's AGENTS file, and the workspace's instructions as Oppi's append. Swift calls `globalThis.PiDevice` with JSON strings and gets promises
 // of JSON strings.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
@@ -50,10 +51,17 @@ import { openaiChatGPTOAuth } from "../../../../server/node_modules/@earendil-wo
 import { durableCacheMissHistory, readDurableHistoryEntries } from "../../../../server/src/cache-miss.ts";
 import { buildDurableSessionStats, readDurablePromptRows } from "../../../../server/src/durable-session-stats.ts";
 import { asRecord } from "../../../../server/src/json-shape.ts";
+import type { OppiAppend } from "../../../../server/src/oppi-docs.ts";
 import type { PiMessage } from "../../../../server/src/pi-events.ts";
+import {
+	CONTEXT_FILE_NAMES,
+	type ContextFile,
+	renderProjectContext,
+} from "../../../../server/src/project-context-files.ts";
 import { promptSectionText } from "../../../../server/src/prompt-sections.ts";
 import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
+import { RUNTIME_RULES, runtimePreamble, runtimeTools } from "./prompt.ts";
 import { validateFetchURL } from "./runtime.ts";
 import { DeviceSessionStream } from "./session-stream.ts";
 import { NativeSqliteDatabase } from "./sqlite.ts";
@@ -248,6 +256,8 @@ type OpenConfig = {
 	partialIntervalMs?: number;
 	/** The workspace's instructions, appended to the system prompt as the server appends them. */
 	workspacePrompt?: string;
+	/** What the prompt calls this device ("iPhone", "iPad"); iPhone when unset. */
+	device?: string;
 	/** The host's session id, which the session's frames are translated for. */
 	sessionId?: string;
 };
@@ -269,7 +279,41 @@ let openConfig: OpenConfig | undefined;
 let rootSession: Promise<Session> | undefined;
 // Read on every request, so a change reaches the model on its next one.
 let workspacePrompt: string | undefined;
+// The workspace's AGENTS file, read again when the root opens and before each submit.
+let contextFiles: ContextFile[] = [];
+let codemodeLimits: CodemodeHostConfig | undefined;
 let codemodeState: CodemodeStatus = { available: false, reason: "PiDevice.open has not run" };
+
+/** Largest AGENTS file the prompt takes; a larger one is left out, as a server sandbox leaves it out. */
+const CONTEXT_FILE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * The first of Pi's context-file names at the workspace root that opens as a regular file, as a server sandbox finds
+ * it: a link is followed while its target stays in the workspace. Reading stops past the size limit, so a file that
+ * grows while it is read is still left out.
+ */
+async function readContextFiles(): Promise<ContextFile[]> {
+	const env = new ConfinedEnv();
+	for (const name of CONTEXT_FILE_NAMES) {
+		const opened = await env.openBinaryReader(name, undefined, context);
+		if (!opened.ok) continue;
+		const bytes = await opened.value.read(0, CONTEXT_FILE_MAX_BYTES + 1);
+		await opened.value.close();
+		if (!bytes.ok) continue;
+		if (bytes.value.length > CONTEXT_FILE_MAX_BYTES) {
+			console.warn(`Skipping ${name}: larger than ${CONTEXT_FILE_MAX_BYTES} bytes`);
+			continue;
+		}
+		const path = await env.absolutePath(name, context);
+		if (path.ok) return [{ path: path.value, content: new TextDecoder().decode(bytes.value) }];
+	}
+	return [];
+}
+
+/** Oppi's appends on this device: the workspace's instructions. */
+function oppiAppends(): OppiAppend[] {
+	return workspacePrompt ? [{ part: "workspace", text: workspacePrompt }] : [];
+}
 
 function fauxStep(step: FauxStep): FauxResponseStep {
 	switch (step.type) {
@@ -317,6 +361,8 @@ async function openRoot(): Promise<Session> {
 		agentConfig.thinkingLevel = config.thinkingLevel;
 	}
 	const conversation = await active.root(context, { agent: agentConfig });
+	// A run this open resumes sends the file as it is now.
+	contextFiles = await readContextFiles();
 	const session: Partial<Session> & { conversation: Conversation } = { conversation };
 	session.stream = await DeviceSessionStream.open({
 		harness: active,
@@ -341,13 +387,21 @@ async function openRoot(): Promise<Session> {
 	return session as Session;
 }
 
+/**
+ * The workspace tools and the prompt, in the server's section order (`PROMPT_SECTIONS`) and keys, so the server's
+ * Context panel code reads them as it reads a server session's.
+ */
 const Workspace = defineExtension({
 	name: "device-workspace",
 	sections: [
-		section("workspace", (input) =>
-			input.env ? `Your files live in ${input.env.cwd}. Use paths relative to it; nothing outside it exists.` : undefined,
-		),
-		section("workspace-prompt", () => workspacePrompt, { tag: false }),
+		section("preamble", () => runtimePreamble(openConfig?.device ?? "iPhone"), { tag: false }),
+		section("tools", (input) => runtimeTools(input.agent.tools, codemodeLimits)),
+		section("rules", () => RUNTIME_RULES),
+		section("project_context", () => renderProjectContext(contextFiles)),
+		section("oppi_append", () => {
+			const appends = oppiAppends();
+			return appends.length > 0 ? appends.map((append) => append.text).join("\n\n") : undefined;
+		}),
 	],
 	tools: [
 		createReadTool(),
@@ -567,7 +621,8 @@ async function open(json: string): Promise<string> {
 	const codemodeJson = __native.codemodeConfig();
 	const codemodeConfig = codemodeJson ? (JSON.parse(codemodeJson) as CodemodeHostConfig) : null;
 	codemodeState = codemodeStatus(codemodeConfig);
-	if (codemodeState.available && codemodeConfig) registry.install(deviceCodemodeExtension(codemodeConfig));
+	codemodeLimits = codemodeState.available && codemodeConfig ? codemodeConfig : undefined;
+	if (codemodeLimits) registry.install(deviceCodemodeExtension(codemodeLimits));
 	const openedStorage = await SqliteStorage.open(new NativeSqliteDatabase());
 	const opened = await Harness.open(
 		openedStorage,
@@ -673,6 +728,8 @@ async function submit(text: string, requestId: string, whenBusy?: string): Promi
 			throw new Error(endpointError);
 		}
 	}
+	// An edit to the AGENTS file reaches the model with this prompt.
+	contextFiles = await readContextFiles();
 	session.firstPartialAt = undefined;
 	const at = performance.now();
 	const mode = whenBusy === "steer" || whenBusy === "followUp" || whenBusy === "reject" ? whenBusy : undefined;
@@ -765,20 +822,22 @@ async function close(): Promise<string> {
 	customEndpoints = undefined;
 	openConfig = undefined;
 	workspacePrompt = undefined;
+	contextFiles = [];
+	codemodeLimits = undefined;
 	await active.close(context);
 	return "{}";
 }
 
 // ── Session commands: the server's handlers for the ones this runtime runs ──
 
-/** What the server's Context panel code reads of a durable session; this device has no Agents, AGENTS files, Skills, appends or MCP. */
+/** What the server's Context panel code reads of a durable session; this device has no Agents, Skills or MCP. */
 function promptRowsTarget(session: Session) {
 	return {
 		harness: requireHarness(),
 		conversation: session.conversation,
 		// No extension registers a provider that streams itself here, so none reports its prompt.
 		modelRuntime: { getRegisteredProviderConfig: () => undefined },
-		resources: { appends: [], contextFiles: [], skills: [] },
+		resources: { appends: oppiAppends(), contextFiles, skills: [] },
 		addendumParts: () => [],
 	};
 }

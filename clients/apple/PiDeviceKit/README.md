@@ -19,7 +19,7 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 
 Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string arguments; every method returns a promise of a JSON string. Events reach `PiRuntime.Configuration`'s `onEvent` as `(name, json)`.
 
-- `open(configJson)` — opens the per-session SQLite store and Harness.
+- `open(configJson)` — opens the per-session SQLite store and Harness. The system prompt uses the server's section keys: this runtime's own `preamble`, `tools` (the offered tools, one line each from their definitions, and code mode's limits when it is on) and `rules` (`js/prompt.ts`), the workspace root's AGENTS file as `project_context` (read again before each `submit`), and the workspace's instructions as `oppi_append`.
 - `snapshot()` — ensures the root conversation and its session stream, returning `{ frame, facts }`: the conversation stream `snapshot` a fresh attach gets (the server's `durable-conversation-stream.ts`), and the session record's facts (tokens, cost, `context: { tokens, window? }` by the server's `durableContextTokens`, model, thinking level, message count and previews, whether a run holds it).
 - `entries()` — every entry of the conversation, oldest first, as its stream's `older` pages show them (the history a server's trace pages read), with the session record's facts: `{ entries, facts }`.
 - `queue()` — the queue as a server's `get_queue` answers it: `{ steering, followUp }`.

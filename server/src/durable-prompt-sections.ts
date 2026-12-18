@@ -9,12 +9,9 @@ import {
   type ProjectContextField,
 } from "../plugins/project-context/contract.js";
 import { runtimeInstructions } from "./durable-agent.js";
-import {
-  renderProjectContext,
-  renderSkills,
-  type DurableProjectResources,
-} from "./durable-project-resources.js";
+import { renderSkills, type DurableProjectResources } from "./durable-project-resources.js";
 import type { OppiAppend } from "./oppi-docs.js";
+import { renderProjectContext } from "./project-context-files.js";
 import type { DurableBasePrompt } from "./pi-global-config.js";
 
 /**

@@ -90,7 +90,10 @@ interface PiDeviceNative {
 	fsFdRead(fd: number, offset: number, length: number): Uint8Array;
 	fsFdClose(fd: number): void;
 
-	/** The host's codemode settings as JSON (`{ memoryLimitBytes }`), or null when codemode is off. */
+	/**
+	 * The host's codemode limits as JSON (`{ memoryLimitBytes, computeBudgetMs, wallClockLimitMs, maxConcurrent }`), or
+	 * null when codemode is off.
+	 */
 	codemodeConfig(): string | null;
 	/**
 	 * Starts a codemode VM with pi-codemode's `VmStartData` (JSON) on a worker of its own and returns its id.

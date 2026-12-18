@@ -9,7 +9,16 @@ import type { Extension } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 
 /** What the host allows scripts (`PiRuntime.Configuration.codemode`); null when codemode is off. */
-export type CodemodeHostConfig = { memoryLimitBytes: number };
+export type CodemodeHostConfig = {
+	/** QuickJS heap of one script. */
+	memoryLimitBytes: number;
+	/** Compute time of one script, waiting on tools not counted. */
+	computeBudgetMs: number;
+	/** Time from a script's start to its end. */
+	wallClockLimitMs: number;
+	/** Scripts that run at once across the app. */
+	maxConcurrent: number;
+};
 
 /** Whether codemode runs here, and why not when it does not. */
 export type CodemodeStatus = { available: true } | { available: false; reason: string };

@@ -1070,7 +1070,13 @@ public final class PiRuntime: @unchecked Sendable {
         let limits = configuration.codemode
         define(native, "codemodeConfig", {
             guard let limits else { return nil }
-            return "{\"memoryLimitBytes\":\(limits.memoryLimitBytes)}"
+            func milliseconds(_ duration: Duration) -> Int64 {
+                duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000
+            }
+            return "{\"memoryLimitBytes\":\(limits.memoryLimitBytes),"
+                + "\"computeBudgetMs\":\(milliseconds(limits.computeBudget)),"
+                + "\"wallClockLimitMs\":\(milliseconds(limits.wallClockLimit)),"
+                + "\"maxConcurrent\":\(CodemodeAdmission.maxConcurrent)}"
         } as @convention(block) () -> String?)
 
         define(native, "codemodeStart", { [weak self] (dataJSON: String, onMessage: JSValue, onFailure: JSValue) -> Int in
