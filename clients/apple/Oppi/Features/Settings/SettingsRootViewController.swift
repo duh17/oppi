@@ -46,12 +46,15 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
     }
 
-    /// The pages that work with no server: device settings the local home uses.
-    /// Chat, Session Rows, Panes, Editor and Experiments shape server-backed
+    /// The pages that work with no server: device settings the local home uses,
+    /// and Experiments where this device can run This iPhone, the one experiment
+    /// it lists there. Chat, Session Rows, Panes and Editor shape server-backed
     /// screens, and Text sizes code and messages the local home never shows;
     /// Terminal, Tailscale and WireGuard reach computers, which Connect a
     /// Computer sets up.
-    static let localPages: [Item] = [.general, .appearance, .voice, .privacy, .storage]
+    static let localPages: [Item] = [.general, .appearance, .voice, .privacy, .experiments, .storage].filter {
+        $0 != .experiments || PlatformCapabilities.deviceHostAvailable
+    }
 
     /// The pages section's rows: every page, or the local ones; Panes only
     /// where the window splits.
@@ -385,7 +388,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     }
 
     private var experimentsSummary: String {
-        let count = SettingsExperimentsViewController.enabledCount(root.coordinator)
+        let count = SettingsExperimentsViewController.enabledCount(root.coordinator, isLocal: isLocal)
         return "\(count) on"
     }
 
@@ -448,7 +451,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .privacy:
             Router.push(SettingsPrivacyViewController(root: root), from: self)
         case .experiments:
-            Router.push(SettingsExperimentsViewController(root: root), from: self)
+            Router.push(SettingsExperimentsViewController(root: root, isLocal: isLocal), from: self)
         case .storage:
             Router.push(SettingsStorageViewController(root: root), from: self)
         case .server:

@@ -226,6 +226,27 @@ struct SettingsExperimentsPageTests {
         #expect(Self.shownSections(page).contains(.liveVoice))
     }
 
+    @Test("From the local home the page lists This iPhone alone, and counts only it")
+    func localListsDeviceHostOnly() throws {
+        let key = AppPreferences.Experiments.liveVoiceKey
+        let before = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let before { UserDefaults.standard.set(before, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        // No server's capabilities loaded: with a server, Live Voice would show here.
+        let coordinator = ConnectionCoordinator(serverStore: ServerStore())
+        #expect(
+            SettingsExperimentsViewController.enabledCount(coordinator, isLocal: true)
+                == (PlatformCapabilities.onDeviceHost ? 1 : 0)
+        )
+        let defaults = try #require(UserDefaults(suiteName: "SettingsExperimentsPageTests-\(UUID().uuidString)"))
+        let page = SettingsExperimentsViewController(defaults: defaults, coordinator: coordinator, isLocal: true)
+        let window = try Self.host(page)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(Self.shownSections(page) == [.deviceHost])
+    }
+
     private static func host(_ page: UIViewController) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

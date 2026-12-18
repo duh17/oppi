@@ -23,6 +23,11 @@ import UIKit
 /// This iPhone (This iPad on iPad; `SettingsCatalog.experimentDeviceHost`) runs Pi in
 /// the app with no server. The coordinator starts or stops its host as the switch
 /// flips; the Mac, which has no in-process host, leaves the row out.
+///
+/// From the local home (no server paired) the page lists This iPhone alone: Live Voice
+/// needs a server's voice backend, Calendar Events shows beside runs in Schedules, and
+/// Live Activity is turned on per server, none of which the local home has. They come
+/// back in the shell, This iPhone's included.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
     enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, deviceHost }
     enum Item: Hashable, Sendable {
@@ -42,11 +47,14 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     private let coordinator: ConnectionCoordinator?
     /// Set when this page asked for calendar access, so it asks once.
     private var askedCalendarAccess = false
+    /// Opened from the local home: This iPhone only.
+    private let isLocal: Bool
 
-    init(root: AppRootEnvironment) {
+    init(root: AppRootEnvironment, isLocal: Bool = false) {
         self.defaults = .standard
         deviceCalendar = root.deviceCalendar
         coordinator = root.coordinator
+        self.isLocal = isLocal
         super.init(
             title: String(localized: "Experiments"),
             listIdentifier: "settings.experiments.list",
@@ -61,20 +69,29 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     convenience init(
         defaults: UserDefaults,
         deviceCalendar: DeviceCalendar = DeviceCalendar(),
-        coordinator: ConnectionCoordinator? = nil
+        coordinator: ConnectionCoordinator? = nil,
+        isLocal: Bool = false
     ) {
         self.init(
             settings: SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil }),
             defaults: defaults,
             deviceCalendar: deviceCalendar,
-            coordinator: coordinator
+            coordinator: coordinator,
+            isLocal: isLocal
         )
     }
 
-    private init(settings: SettingsStore, defaults: UserDefaults, deviceCalendar: DeviceCalendar, coordinator: ConnectionCoordinator?) {
+    private init(
+        settings: SettingsStore,
+        defaults: UserDefaults,
+        deviceCalendar: DeviceCalendar,
+        coordinator: ConnectionCoordinator?,
+        isLocal: Bool
+    ) {
         self.defaults = defaults
         self.deviceCalendar = deviceCalendar
         self.coordinator = coordinator
+        self.isLocal = isLocal
         super.init(
             title: String(localized: "Experiments"),
             listIdentifier: "settings.experiments.list",
@@ -97,10 +114,12 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         return offered
     }
 
-    /// How many experiments are currently on and shown, for the root row summary.
+    /// How many experiments are currently on and shown, for the root row summary;
+    /// from the local home, only This iPhone is shown.
     @MainActor
-    static func enabledCount(_ coordinator: ConnectionCoordinator?) -> Int {
-        [
+    static func enabledCount(_ coordinator: ConnectionCoordinator?, isLocal: Bool = false) -> Int {
+        guard !isLocal else { return PlatformCapabilities.onDeviceHost ? 1 : 0 }
+        return [
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
@@ -118,6 +137,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     override func sections() -> [ListSection<Section, Item>] {
+        guard !isLocal else { return deviceHostSection }
         let calendarEvents = SettingsCatalog.experimentCalendarEvents
         return liveVoiceSection + [
             ListSection(

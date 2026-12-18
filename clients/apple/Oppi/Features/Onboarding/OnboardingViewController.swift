@@ -678,14 +678,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         pairingGeneration &+= 1
         pairingTask?.cancel()
         pairingTask = nil
-        guard let server = root.coordinator.serverStore.builtInServer else { return }
-        _ = root.navigation.chooseServer(server.id, coordinator: root.coordinator)
-        root.navigation.app.revealPairedServerShell()
-        let coordinator = root.coordinator
-        Task {
-            await coordinator.prepareSelectedServerShell(for: server)
-            await coordinator.refreshAllServers()
-        }
+        root.navigation.openDeviceHost(coordinator: root.coordinator)
     }
 
     private func openSetupGuide() {

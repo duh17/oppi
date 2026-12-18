@@ -394,6 +394,18 @@ final class SceneNavigation {
         return true
     }
 
+    /// Opens This iPhone's shell with no computer paired, from onboarding or the
+    /// local home; nothing while its experiment is off.
+    func openDeviceHost(coordinator: ConnectionCoordinator) {
+        guard let server = coordinator.serverStore.builtInServer else { return }
+        _ = chooseServer(server.id, coordinator: coordinator)
+        app.revealPairedServerShell()
+        Task {
+            await coordinator.prepareSelectedServerShell(for: server)
+            await coordinator.refreshAllServers()
+        }
+    }
+
     /// Makes `serverId` this window's server once its transport is ready.
     /// A superseded or failed preparation leaves the window where it was.
     func switchServerReady(
