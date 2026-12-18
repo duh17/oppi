@@ -1092,15 +1092,15 @@ struct DeviceHostPiRuntimeTests {
             name: "Close Race",
             engine: .durable
         ).session.id
-        #expect(try await fixture.runtime.attach(sessionId: sessionId) != nil)
+        #expect(try await fixture.runtime.attach(sessionId: sessionId, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) != nil)
         let storeDir = fixture.storage.sessionStoreDirectoryURL(workspaceId: workspaceId, sessionId: sessionId)
         #expect(FileManager.default.fileExists(atPath: storeDir.path))
 
         // Backing out and straight back in: the reopen waits for the idle close to finish.
         let firstClose = gate.hold("close")
-        let detach = Task { await fixture.runtime.detach(sessionId: sessionId) }
+        let detach = Task { await fixture.runtime.detach(sessionId: sessionId, socketId: "test") }
         #expect(await firstClose.entered.wait())
-        let reattach = Task { try await fixture.runtime.attach(sessionId: sessionId) }
+        let reattach = Task { try await fixture.runtime.attach(sessionId: sessionId, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) }
         let reopenedDuringClose = await Self.waitUntil(timeout: .seconds(1)) {
             gate.calls.filter { $0 == "open" }.count > 1
         }
@@ -1115,7 +1115,7 @@ struct DeviceHostPiRuntimeTests {
 
         // Backing out and straight to delete: the store is removed only after the idle close.
         let secondClose = gate.hold("close")
-        let detachAgain = Task { await fixture.runtime.detach(sessionId: sessionId) }
+        let detachAgain = Task { await fixture.runtime.detach(sessionId: sessionId, socketId: "test") }
         #expect(await secondClose.entered.wait())
         let delete = Task { try await fixture.runtime.deleteSession(id: sessionId) }
         let removedDuringClose = await Self.waitUntil(timeout: .seconds(1)) {
@@ -1147,11 +1147,11 @@ struct DeviceHostPiRuntimeTests {
             name: "Configure",
             engine: .durable
         ).session.id
-        #expect(try await fixture.runtime.attach(sessionId: configured) != nil)
+        #expect(try await fixture.runtime.attach(sessionId: configured, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) != nil)
         let configureHeld = gate.hold("configure")
         let setModel = Task { try await fixture.runtime.setModel(sessionId: configured, model: alternateCanonical) }
         #expect(await configureHeld.entered.wait())
-        await fixture.runtime.detach(sessionId: configured)
+        await fixture.runtime.detach(sessionId: configured, socketId: "test")
         configureHeld.release.signal()
         _ = try await setModel.value
         #expect(await fixture.runtime.openSessionIdsForTesting().isEmpty)
@@ -1168,7 +1168,7 @@ struct DeviceHostPiRuntimeTests {
             withIntermediateDirectories: true
         )
         try Data("not-a-valid-sqlite-database".utf8).write(to: unreadableStore)
-        await #expect(throws: (any Error).self) { try await fixture.runtime.attach(sessionId: unreadable) }
+        await #expect(throws: (any Error).self) { try await fixture.runtime.attach(sessionId: unreadable, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) }
         try FileManager.default.removeItem(at: unreadableStore.deletingLastPathComponent())
         #expect(try await fixture.runtime.sessionTranscript(id: unreadable) != nil)
         #expect(await fixture.runtime.openSessionIdsForTesting().isEmpty)
@@ -1180,7 +1180,7 @@ struct DeviceHostPiRuntimeTests {
             engine: .durable
         ).session.id
         let openHeld = gate.hold("open")
-        let attach = Task { try await fixture.runtime.attach(sessionId: fresh) }
+        let attach = Task { try await fixture.runtime.attach(sessionId: fresh, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) }
         #expect(await openHeld.entered.wait())
         let freshSetModel = Task { try await fixture.runtime.setModel(sessionId: fresh, model: alternateCanonical) }
         // Give a set_model that does not wait for the open the chance to finish first.
@@ -1208,7 +1208,7 @@ struct DeviceHostPiRuntimeTests {
             name: "Open",
             engine: .durable
         ).session.id
-        #expect(try await fixture.runtime.attach(sessionId: sessionId) != nil)
+        #expect(try await fixture.runtime.attach(sessionId: sessionId, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) != nil)
         let storeDir = fixture.storage.workspaceStoreDirectoryURL(workspaceId: workspace.id)
         let base = "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)"
 
@@ -1267,7 +1267,7 @@ struct DeviceHostPiRuntimeTests {
         #expect(firstDone)
 
         // A change reaches a session that is already open from its next request.
-        #expect(try await fixture.runtime.attach(sessionId: sessionId) != nil)
+        #expect(try await fixture.runtime.attach(sessionId: sessionId, socketId: "test", generation: 1, frame: #"{"type":"attach"}"#) != nil)
         _ = try await fixture.apiClient.updateWorkspace(
             id: workspaceId,
             UpdateWorkspaceRequest(systemPrompt: .string("Answer in French."), systemPromptMode: .append)
@@ -1353,11 +1353,14 @@ struct DeviceHostPiRuntimeTests {
         let callEntry = try #require(transcript.entries.first { $0.toolCalls?["toolu_codemode"] != nil })
         #expect(callEntry.toolCalls?["toolu_codemode"]?.inputPresentation?.fields["code"]?.language == "javascript")
 
-        // The same calls went out to the attached client.
+        // The same calls went out to the attached client, in the conversation stream's next frame.
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        let sent = frames.frames.map { String(decoding: (try? encoder.encode($0)) ?? Data(), as: UTF8.self) }.joined()
-        #expect(sent.contains("toolu_codemode/c1") && sent.contains("toolu_codemode/c2") && sent.contains("nestedCalls"), "frames: \(frames.frames)")
+        let sentCalls = await Self.waitUntil(timeout: .seconds(5)) {
+            let sent = frames.frames.map { String(decoding: (try? encoder.encode($0)) ?? Data(), as: UTF8.self) }.joined()
+            return sent.contains("toolu_codemode/c1") && sent.contains("toolu_codemode/c2") && sent.contains("nestedCalls")
+        }
+        #expect(sentCalls, "frames: \(frames.frames)")
 
         if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
             let server = DeviceHostIdentity.pairedServer(deviceModel: "iPhone")
@@ -1395,7 +1398,7 @@ struct DeviceHostPiRuntimeTests {
         await fixture.closeRuntime()
     }
 
-    @Test("Suspending a running codemode session for background resumes from its journal on foreground without re-running completed calls")
+    @Test("Suspending a running codemode session for background resumes from its journal on foreground without re-running completed calls, and the open chat follows the resumed run")
     func codemodeBackgroundSuspendResumesFromJournal() async throws {
         let script = """
         await tools.write({ path: "step1.txt", content: "first-life" });
@@ -1442,16 +1445,37 @@ struct DeviceHostPiRuntimeTests {
             engine: .durable
         )
         let sessionId = created.session.id
-        let socketURL = try #require(URL(
-            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
-        ))
-        let socketId = UUID()
-        #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
-        await fixture.server.receiveWebSocketText(id: socketId, text: #"{"type":"attach","requestId":"a-bg"}"#)
-        await fixture.server.receiveWebSocketText(
-            id: socketId,
-            text: #"{"type":"prompt","requestId":"p-bg","message":"Run script"}"#
+
+        // The chat is open on the session over the app's own in-process socket.
+        let deviceServer = DeviceHostIdentity.makePairedServer()
+        let store = ServerStore(loadServers: { .init(records: [], unreadableIds: []) }, saveServer: { _, _ in })
+        store.load()
+        let transport = fixture.transport
+        let coordinator = ConnectionCoordinator(
+            serverStore: store,
+            deviceHost: DeviceHostProvision(server: deviceServer, makeTransport: { transport }, isEnabled: { true })
         )
+        let connection = await coordinator.ensureConnectionReady(for: deviceServer)
+        await connection.refreshWorkspaceAndSessionLists(force: true)
+        connection.sessionStore.upsert(created.session)
+        let reducer = TimelineReducer()
+        let adapter = IOSChatSessionRuntimeAdapter()
+        adapter.bind(connection: connection, sessionStore: connection.sessionStore)
+        let manager = ChatSessionManager(
+            sessionId: sessionId,
+            workspaceIdHint: workspaceId,
+            historyPort: adapter,
+            focusedStreamPort: adapter,
+            effectsStatePort: adapter,
+            reducer: reducer,
+            coalescer: DeltaCoalescer()
+        )
+        manager.ensureConnected()
+        defer { manager.cleanup() }
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            manager.entryState == .streaming && manager.conversationStream?.replica.conversationId != nil
+        })
+        try await connection.sendPrompt("Run script", sessionIdOverride: sessionId)
 
         let step1URL = folder.appendingPathComponent("step1.txt")
         let step1DoneURL = folder.appendingPathComponent("step1.done")
@@ -1476,6 +1500,16 @@ struct DeviceHostPiRuntimeTests {
         let transcript = try #require(try await fixture.runtime.sessionTranscript(id: sessionId))
         let result = try #require(transcript.entries.first { $0.kind == "pi.tool-result" })
         #expect(Self.text(of: result).contains("replayed:second-life"), "\(result)")
+
+        // The suspend closed the chat's socket with its runtime; the chat reconnected, attached again from its
+        // cursor, and its timeline shows what the resumed run answered.
+        let followed = await waitForMainActorCondition(timeout: .seconds(15)) {
+            reducer.items.contains { item in
+                if case .assistantMessage(_, let text, _) = item { return text.contains("Resumed from background.") }
+                return false
+            } && !manager.isBusy
+        }
+        #expect(followed, "the open chat did not follow the resumed run: \(reducer.items)")
         await fixture.closeRuntime()
     }
 
@@ -1579,6 +1613,148 @@ struct DeviceHostPiRuntimeTests {
         let result = try #require(transcript.entries.first { $0.kind == "pi.tool-result" })
         #expect(Self.text(of: result).contains("replayed:second-life"), "\(result)")
         await fixture.closeRuntime()
+    }
+
+    @Test("Two sockets on one session: a re-attach mid-run drops its earlier stream's late frames and starts with its snapshot, and a detach mid-run ends only that socket's stream")
+    func twoSocketsOnOneSessionMidRun() async throws {
+        let words = (0..<120).map { "word\($0) " }
+        let answer = words.joined()
+        // The answer streams to word 39, then waits for `midway`; it streams to word 109, then waits for `ending`.
+        // Chunks 0 and 1 are `message_start` and `content_block_start`.
+        let midway = DispatchSemaphore(value: 0)
+        let ending = DispatchSemaphore(value: 0)
+        let stub = try AnthropicStubServer(responses: [
+            .sse(
+                try AnthropicSSE.text(messageId: "msg_two_sockets", model: Self.defaultModelId, chunks: words),
+                chunkDelayMs: 20,
+                holds: [2 + 40: midway, 2 + 110: ending]
+            ),
+        ])
+        defer { stub.stop() }
+        let gate = RuntimeCallGate()
+        let fixture = try await Fixture(baseURL: stub.baseURL, gate: gate)
+        defer { fixture.clearKeychainAndFiles() }
+        try fixture.credentialStore.save(.apiKey(Self.stubKey), for: "anthropic")
+
+        let workspaceId = DeviceHostIdentity.defaultWorkspaceId
+        let created = try await fixture.apiClient.createWorkspaceSession(
+            workspaceId: workspaceId,
+            name: "Two Sockets",
+            engine: .durable
+        )
+        let sessionId = created.session.id
+        let url = try #require(URL(
+            string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
+        ))
+        let socketA = UUID()
+        let socketB = UUID()
+        let framesA = DeviceHostFrameLog()
+        let framesB = DeviceHostFrameLog()
+        #expect(await fixture.server.connectWebSocket(id: socketA, url: url) { framesA.append($0) })
+        #expect(await fixture.server.connectWebSocket(id: socketB, url: url) { framesB.append($0) })
+        await fixture.server.receiveWebSocketText(id: socketA, text: #"{"type":"attach","requestId":"a-1"}"#)
+        await fixture.server.receiveWebSocketText(id: socketB, text: #"{"type":"attach","requestId":"b-1"}"#)
+        await fixture.server.receiveWebSocketText(
+            id: socketA,
+            text: #"{"type":"prompt","requestId":"p-1","message":"Stream a while"}"#
+        )
+
+        // Both streams follow the answer as it streams.
+        #expect(await Self.waitUntil(timeout: .seconds(20)) {
+            Self.liveUpdates(framesA.frames) >= 1 && Self.liveUpdates(framesB.frames) >= 1
+        }, "A: \(framesA.frames.count) frames, B: \(framesB.frames.count) frames")
+
+        // B attaches again; the runtime holds that attach while the answer streams on, to A and to B's earlier stream.
+        let held = gate.hold("attach")
+        let reattachedFrom = framesB.frames.count
+        let reattach = Task { await fixture.server.receiveWebSocketText(id: socketB, text: #"{"type":"attach","requestId":"b-2"}"#) }
+        #expect(await held.entered.wait())
+        let streamedToA = Self.liveUpdates(framesA.frames)
+        midway.signal()
+        #expect(await Self.waitUntil(timeout: .seconds(10)) { Self.liveUpdates(framesA.frames) >= streamedToA + 2 })
+        held.release.signal()
+        await reattach.value
+
+        // The answer reaches its second hold, and A has followed it there.
+        #expect(await Self.waitUntil(timeout: .seconds(10)) {
+            (try? Self.liveText(Self.replica(Self.conversationFrames(framesA.frames))))?.contains("word109") == true
+        })
+
+        // B's new stream starts with its snapshot, and a client applying every frame after it follows the same
+        // answer: each step of its running answer is a prefix of the full one, with no word repeated.
+        let streamB = {
+            let frames = Self.conversationFrames(Array(framesB.frames[reattachedFrom...]))
+            let start = frames.firstIndex { if case .snapshot = $0 { true } else { false } }
+            return start.map { Array(frames[$0...]) } ?? []
+        }
+        #expect(await Self.waitUntil(timeout: .seconds(10)) {
+            (try? Self.liveText(Self.replica(streamB())))?.contains("word109") == true
+        }, "\(streamB())")
+        var replicaB = ConversationReplica()
+        for frame in streamB() {
+            try replicaB.apply(frame)
+            let live = Self.liveText(replicaB)
+            #expect(live.map(answer.hasPrefix) ?? true, "B's answer after its snapshot: \(live ?? "")")
+        }
+        #expect(replicaB.entries.contains { Self.text(of: $0) == "Stream a while" })
+
+        // B detaches while the answer still streams: its stream ends, A's goes on, and both hear the run settle.
+        await fixture.server.receiveWebSocketText(id: socketB, text: #"{"type":"detach","requestId":"b-3"}"#)
+        let detachedFrom = framesB.frames.count
+        #expect(try await fixture.runtime.sessionSummary(id: sessionId)?.status.isRunning == true)
+        ending.signal()
+        let finished = await Self.waitUntil(timeout: .seconds(30)) {
+            framesA.frames.contains { $0.objectValue?["type"]?.stringValue == "agent_settled" }
+                && framesB.frames.contains { $0.objectValue?["type"]?.stringValue == "agent_settled" }
+        }
+        #expect(finished)
+        let late = Array(framesB.frames[detachedFrom...])
+        #expect(Self.conversationFrames(late).isEmpty, "B got conversation frames after its detach: \(late)")
+
+        // The committed answer follows the settle within the stream's pacing.
+        #expect(await Self.waitUntil(timeout: .seconds(5)) {
+            Self.conversationFrames(framesA.frames).contains { frame in
+                guard case .update(let update) = frame else { return false }
+                return update.entries?.contains { Self.text(of: $0).contains("word119") } == true
+            }
+        })
+        var replicaA = ConversationReplica()
+        for frame in Self.conversationFrames(framesA.frames) { try replicaA.apply(frame) }
+        #expect(replicaA.entries.contains { Self.text(of: $0).contains("word0 word1") && Self.text(of: $0).contains("word119") })
+        await fixture.closeRuntime()
+    }
+
+    /// The conversation stream frames among a socket's frames, in order.
+    private static func conversationFrames(_ frames: [JSONValue]) -> [ConversationStreamServerMessage] {
+        frames.compactMap { frame in
+            guard let type = frame.objectValue?["type"]?.stringValue, type == "snapshot" || type == "update",
+                  let data = try? JSONEncoder().encode(frame) else { return nil }
+            return try? JSONDecoder().decode(ConversationStreamServerMessage.self, from: data)
+        }
+    }
+
+    /// A client's copy after applying `frames` in order.
+    private static func replica(_ frames: [ConversationStreamServerMessage]) throws -> ConversationReplica {
+        var replica = ConversationReplica()
+        for frame in frames { try replica.apply(frame) }
+        return replica
+    }
+
+    /// The running answer's text (`pi.live`), when one is streaming.
+    private static func liveText(_ replica: ConversationReplica) -> String? {
+        guard let content = replica.docs["pi.live"]?.objectValue?["generation"]?.objectValue?["message"]?
+            .objectValue?["content"]?.arrayValue else { return nil }
+        return content.compactMap { block -> String? in
+            guard let object = block.objectValue, object["type"]?.stringValue == "text" else { return nil }
+            return object["text"]?.stringValue
+        }.joined()
+    }
+
+    /// Updates that changed the running answer (`pi.live`).
+    private static func liveUpdates(_ frames: [JSONValue]) -> Int {
+        frames.filter { frame in
+            frame.objectValue?["type"]?.stringValue == "update" && frame.objectValue?["docs"]?.objectValue?["pi.live"] != nil
+        }.count
     }
 
     @Test("Codemode speed test screen completes and passes OOM check on iOS Simulator")

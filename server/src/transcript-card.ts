@@ -1,4 +1,5 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
+import { utf8Bytes } from "./utf8.js";
 
 /** Entry kind for Oppi's own failure cards; the only kind allowed to carry card `actions`. */
 export const DURABLE_FAILURE_ENTRY_KIND = "oppi.failure";
@@ -57,7 +58,7 @@ export function sanitizeTranscriptCard(
     if (typeof data[key] === "string") card[key] = fieldText(data[key]);
   if (typeof data.body === "string") {
     // Keep the full reason in entry.data; bound only its display projection.
-    const bytes = Buffer.from(data.body, "utf8");
+    const bytes = utf8Bytes(data.body);
     card.body =
       bytes.length <= 4096
         ? data.body

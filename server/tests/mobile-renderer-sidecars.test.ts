@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { discoverMobileRenderers } from "../src/mobile-renderer-files.js";
 
 let tempDir: string;
 
@@ -19,12 +20,12 @@ afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
 });
 
-describe("discoverRenderers", () => {
+describe("discoverMobileRenderers", () => {
   it("finds .ts files", () => {
     writeFileSync(join(tempDir, "memory.ts"), "export default {}");
     writeFileSync(join(tempDir, "weather.ts"), "export default {}");
 
-    const files = MobileRendererRegistry.discoverRenderers(tempDir);
+    const files = discoverMobileRenderers(tempDir);
     expect(files).toHaveLength(2);
     expect(files[0]).toContain("memory.ts");
     expect(files[1]).toContain("weather.ts");
@@ -33,24 +34,24 @@ describe("discoverRenderers", () => {
   it("finds .js files", () => {
     writeFileSync(join(tempDir, "custom.js"), "module.exports = {}");
 
-    const files = MobileRendererRegistry.discoverRenderers(tempDir);
+    const files = discoverMobileRenderers(tempDir);
     expect(files).toHaveLength(1);
     expect(files[0]).toContain("custom.js");
   });
 
   it("returns empty for non-existent directory", () => {
-    expect(MobileRendererRegistry.discoverRenderers("/non/existent")).toEqual([]);
+    expect(discoverMobileRenderers("/non/existent")).toEqual([]);
   });
 
   it("ignores dotfiles", () => {
     writeFileSync(join(tempDir, ".hidden.ts"), "export default {}");
-    expect(MobileRendererRegistry.discoverRenderers(tempDir)).toEqual([]);
+    expect(discoverMobileRenderers(tempDir)).toEqual([]);
   });
 
   it("ignores non-ts/js files", () => {
     writeFileSync(join(tempDir, "README.md"), "# Docs");
     writeFileSync(join(tempDir, "config.json"), "{}");
-    expect(MobileRendererRegistry.discoverRenderers(tempDir)).toEqual([]);
+    expect(discoverMobileRenderers(tempDir)).toEqual([]);
   });
 
   it("finds multiple renderer files", () => {
@@ -58,7 +59,7 @@ describe("discoverRenderers", () => {
     writeFileSync(join(tempDir, "weather.js"), "module.exports = {}");
     writeFileSync(join(tempDir, "todos.ts"), "export default {}");
 
-    const files = MobileRendererRegistry.discoverRenderers(tempDir);
+    const files = discoverMobileRenderers(tempDir);
     expect(files).toHaveLength(3);
   });
 });
@@ -244,7 +245,7 @@ describe("loadAllRenderers", () => {
     );
 
     const reg = new MobileRendererRegistry();
-    const { loaded, errors } = await reg.loadAllRenderers(tempDir);
+    const { loaded, errors } = await reg.loadAllRenderers(discoverMobileRenderers(tempDir));
 
     expect(errors).toEqual([]);
     expect(loaded.sort()).toEqual(["tool_a", "tool_b"]);
@@ -268,7 +269,7 @@ describe("loadAllRenderers", () => {
     const reg = new MobileRendererRegistry();
     expect(reg.has("bash")).toBe(true); // built-in
 
-    await reg.loadAllRenderers(tempDir);
+    await reg.loadAllRenderers(discoverMobileRenderers(tempDir));
 
     const segs = reg.renderCall("bash", { command: "test" });
     expect(segs!.map((s) => s.text).join("")).toBe("custom bash"); // overridden
@@ -276,7 +277,7 @@ describe("loadAllRenderers", () => {
 
   it("handles empty directory", async () => {
     const reg = new MobileRendererRegistry();
-    const { loaded, errors } = await reg.loadAllRenderers(tempDir);
+    const { loaded, errors } = await reg.loadAllRenderers(discoverMobileRenderers(tempDir));
 
     expect(loaded).toEqual([]);
     expect(errors).toEqual([]);

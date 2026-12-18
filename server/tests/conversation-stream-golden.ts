@@ -36,6 +36,7 @@ import {
   type ConversationStreamClock,
 } from "../src/durable-conversation-stream.js";
 import { readDurableTrace } from "../src/durable-history.js";
+import { messageMediaStore } from "../src/durable-message-media.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { withMobileRenderSegments } from "../src/session-trace-service.js";
 import type { ConversationStreamServerMessage } from "../src/types.js";
@@ -383,6 +384,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
   // User-message and tool-result images are stored under the session, like the server does at
   // projection time.
   const media = { dataDir: dir, sessionId: "golden-session" };
+  const mediaStore = messageMediaStore(media);
   const frames: ConversationStreamServerMessage[] = [];
   const record = (frame: ConversationStreamServerMessage) =>
     frames.push(JSON.parse(JSON.stringify(frame)) as ConversationStreamServerMessage);
@@ -412,7 +414,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
         harness,
         conversationId: id,
         renderers,
-        media,
+        media: mediaStore,
         clock,
         ...(afterEntryId !== undefined ? { afterEntryId } : {}),
         send: (frame) => {
@@ -581,7 +583,7 @@ export async function buildConversationStreamGolden(): Promise<string> {
         harness,
         conversationId: id,
         renderers,
-        media,
+        media: mediaStore,
         beforeEntryId: Math.min(...held),
       });
       record(frame);

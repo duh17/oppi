@@ -2,6 +2,7 @@
 // transcript shows them. Safe to import without loading the Durable runtime.
 import type { JsonValue } from "@earendil-works/chord/json";
 import { asRecord } from "./json-shape.js";
+import { utf8ByteLength } from "./utf8.js";
 import type { PromptContextItem, PromptContextSource } from "./types/protocol.js";
 
 /** Most items one message carries. */
@@ -186,7 +187,7 @@ export type PromptContextRecord = {
 export function readPromptContext(value: unknown): PromptContextItem[] | undefined {
   const items = readItems(value);
   if (!items) return undefined;
-  const bytes = Buffer.byteLength(renderPromptContext(items), "utf8");
+  const bytes = utf8ByteLength(renderPromptContext(items));
   if (bytes > PROMPT_CONTEXT_MAX_BLOCK_BYTES)
     throw new PromptContextError(
       `Context is ${count(bytes)} bytes; the limit is ${count(PROMPT_CONTEXT_MAX_BLOCK_BYTES)}`,

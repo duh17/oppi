@@ -1,7 +1,11 @@
 import Foundation
 
-/// A raw `(name, json)` event emitted by a pi-durable runtime (matching `PiRuntime.EventHandler`
-/// in `PiDeviceKit`).
+/// A `(name, json)` event of a session's runtime (`PiRuntime.EventHandler` in `PiDeviceKit`): `frames`
+/// (`{ frames }`, classic frames every socket of the session gets), `conversation` (`{ socket, generation,
+/// frame }`, a frame of one socket's conversation stream for its attach `generation`), and `run`
+/// (`{ state: "started" }` or `{ state: "settled", answered }`). The runtime's own `facts` update the session
+/// record and stay inside it. `lost` (`{ sockets }`) comes from `PiDeviceSessionRuntime` itself: it stopped a
+/// session's runtime under attached sockets, whose streams are gone; they are attached no longer.
 struct DeviceRuntimeEvent: Sendable, Equatable {
     let sessionId: String
     let name: String
@@ -73,13 +77,10 @@ struct DeviceRuntimeSessionSummary: Sendable, Equatable {
     }
 }
 
-/// Full projected transcript and live documents for one attached/inspected session.
+/// A session's record and every entry of its conversation, oldest first, as the conversation stream shows them.
 struct DeviceRuntimeSessionTranscript: Sendable, Equatable {
     var summary: DeviceRuntimeSessionSummary
-    var head: Int
     var entries: [ConversationEntryView]
-    var liveDoc: JSONValue
-    var inboxDoc: JSONValue
 }
 
 /// Thread-safe multi-consumer fan-out for `DeviceRuntimeEvent` streams.
@@ -136,9 +137,8 @@ final class DeviceRuntimeEventHub: @unchecked Sendable {
 /// Narrow runtime boundary behind `DeviceHostServer`.
 ///
 /// `PiDeviceSessionRuntime` backs each session with its own `PiDeviceKit.PiRuntime` + SQLite
-/// store (lazily opened on attach/prompt/resume and closed when idle & detached), while
-/// `ScriptedDeviceSessionRuntime` provides deterministic execution for unit tests and
-/// DEBUG simulator demos.
+/// store (lazily opened on attach/prompt/resume and closed when idle & detached); tests and
+/// DEBUG demos run it on the faux provider.
 protocol DeviceSessionRuntime: Sendable {
     /// Open (or verify open) the workspace metadata index and folder.
     func openWorkspace(_ config: DeviceRuntimeWorkspaceConfig) async throws
@@ -152,9 +152,10 @@ protocol DeviceSessionRuntime: Sendable {
     func listSessions(workspaceId: String?) async throws -> [DeviceRuntimeSessionSummary]
     /// Return lightweight metadata for a single session, or nil if unknown.
     func sessionSummary(id: String) async throws -> DeviceRuntimeSessionSummary?
-    /// Load projected transcript and live documents for a single session (lazily opening its
-    /// store if needed). Returns nil if unknown.
+    /// The session's record and all its entries (lazily opening its store if needed). Returns nil if unknown.
     func sessionTranscript(id: String) async throws -> DeviceRuntimeSessionTranscript?
+    /// The session's queue as `get_queue` answers it: `{ steering, followUp }`; nil if unknown.
+    func queue(sessionId: String) async throws -> JSONValue?
     /// Create a new durable session in `workspaceId`.
     func createSession(workspaceId: String, name: String?, model: String?) async throws -> DeviceRuntimeSessionSummary
     /// Rename an existing session.
@@ -172,17 +173,25 @@ protocol DeviceSessionRuntime: Sendable {
     func prompt(sessionId: String, text: String, requestId: String, whenBusy: String?) async throws
     /// Abort an in-flight turn on `sessionId`.
     func abort(sessionId: String) async throws
-    /// Mark `sessionId` as attached (keeps its runtime open while attached) and return its transcript.
-    func attach(sessionId: String) async throws -> DeviceRuntimeSessionTranscript?
-    /// Mark `sessionId` as detached; closes its runtime when idle.
-    func detach(sessionId: String) async
+    /// Attaches socket `socketId` to the session's conversation stream with a client `attach` frame
+    /// (JSON), keeping its runtime open while any socket is attached; returns the first frame, nil
+    /// when the session is unknown. Later frames arrive as `conversation` events for the socket,
+    /// tagged with `generation`.
+    func attach(sessionId: String, socketId: String, generation: Int, frame: String) async throws -> JSONValue?
+    /// Ends socket `socketId`'s conversation stream; closes the runtime when idle and no socket is attached.
+    func detach(sessionId: String, socketId: String) async
+    /// The `older` page of socket `socketId` for a client `older` frame (JSON).
+    func older(sessionId: String, socketId: String, frame: String) async throws -> JSONValue
+    /// Shows composer suggestions for the turn that ended with entry `after`; false when that turn
+    /// is no longer the newest.
+    func suggest(sessionId: String, items: [String], after: Int) async throws -> Bool
     /// Reopen and resume any sessions in `workspaceId` that were interrupted mid-turn before relaunch.
     func resumeInterruptedSessions(workspaceId: String) async throws
     /// Session command types the runtime runs itself (`runCommand`): the server's handlers in the device bundle.
     var runtimeCommands: Set<String> { get }
     /// Runs one client command frame (JSON) of `sessionId` in its runtime; returns the `command_result` data.
     func runCommand(sessionId: String, frame: String) async throws -> JSONValue
-    /// Raw `(name, json)` event stream emitted by pi-durable across sessions.
+    /// The runtimes' `frames`, `conversation`, `run` and `lost` events across sessions.
     func events() -> AsyncStream<DeviceRuntimeEvent>
     /// Cleanly close open runtimes and finish event streams.
     func close() async

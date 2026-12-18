@@ -5,7 +5,7 @@ import UIKit
 @testable import Oppi
 
 /// A usage-limit error of the plan paying for the session's model offers the plan's usage page, whichever way the
-/// host reports it: a device host sends the provider's error body, a server the code it read from it.
+/// error carries it: the provider's error body in its text, or the code a host read from that body beside it.
 @MainActor
 @Suite("Usage-limit error rows")
 struct UsageLimitErrorRowTests {
@@ -22,13 +22,13 @@ struct UsageLimitErrorRowTests {
     func usageLimitErrorsOfferManageUsage() throws {
         let harness = makeTimelineHarness(sessionId: "s-usage")
         let reducer = harness.reducer
-        // This iPhone: the provider's own error body, with the host's generic code.
+        // The provider's own error body in the text, with a generic code.
         reducer.process(.error(
             sessionId: "s-usage",
             message: #"API error (429): {"error":{"message":"You have reached your usage limit.","code":"plan_usage_limit_exceeded"}}"#,
             code: "model_error"
         ))
-        // A server: the readable message, and the provider's code beside it.
+        // A host (a server or This iPhone): the readable message, and the provider's code beside it.
         reducer.process(.error(sessionId: "s-usage", message: "You have reached your usage limit.", code: "plan_usage_limit_exceeded"))
         reducer.process(.error(sessionId: "s-usage", message: "API error (500): upstream failed", code: "model_error"))
         let ids = reducer.items.map(\.id)

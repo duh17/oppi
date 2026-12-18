@@ -1,4 +1,4 @@
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 /**
  * Loads protocol/pi-events.json and runs the AgentSessionEvent examples
  * through translatePiEvent. This is the consumer that keeps the catalog honest.

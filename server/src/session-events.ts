@@ -1,4 +1,4 @@
-import type { ToolOutputSnapshots } from "./tool-output-sidecar.js";
+import type { ToolOutputSnapshots } from "./tool-output-snapshots.js";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 import type { BackendRunState } from "./agent-backend.js";

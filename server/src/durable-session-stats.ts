@@ -142,13 +142,32 @@ function contextTools(
   }));
 }
 
+/** A conversation's tokens and cost so far (`pi.usage`): its models' and its tool summaries'. */
+export function durableUsageTotals(usage: UsageState | undefined): {
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+  cost: number;
+} {
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  let cost = 0;
+  for (const value of [
+    ...Object.values(usage?.models ?? {}),
+    ...Object.values(usage?.tools ?? {}),
+  ]) {
+    tokens.input += value.input;
+    tokens.output += value.output;
+    tokens.cacheRead += value.cacheRead;
+    tokens.cacheWrite += value.cacheWrite;
+    tokens.total += value.totalTokens;
+    cost += value.cost.total;
+  }
+  return { tokens, cost };
+}
+
 /** Build the Context panel and usage breakdown for a durable conversation. */
 export async function buildDurableSessionStats(
   target: DurableSessionStatsTarget,
 ): Promise<Awaited<ReturnType<AgentBackend["getSessionStats"]>>> {
   const { entries, messages, usage } = target;
-  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-  let cost = 0;
   const byModel = new Map<string, SessionModelUsageSnapshot>();
   for (const [key, value] of Object.entries(usage?.models ?? {})) {
     // `pi.usage` keys models as `provider/modelId`.
@@ -163,17 +182,7 @@ export async function buildDurableSessionStats(
       undefined,
       value,
     );
-  for (const value of [
-    ...Object.values(usage?.models ?? {}),
-    ...Object.values(usage?.tools ?? {}),
-  ]) {
-    tokens.input += value.input;
-    tokens.output += value.output;
-    tokens.cacheRead += value.cacheRead;
-    tokens.cacheWrite += value.cacheWrite;
-    tokens.total += value.totalTokens;
-    cost += value.cost.total;
-  }
+  const { tokens, cost } = durableUsageTotals(usage);
   // The effective prompt is the replay of the active context's `pi.system` entries, unless a
   // provider extension reports the prompt it sends: that is what the model got.
   const agent = await target.conversation.agent(BACKGROUND_CONTEXT);

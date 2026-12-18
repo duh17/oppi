@@ -13,6 +13,7 @@ import { Subagents } from "../plugins/subagents/contract.js";
 import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
 import type { DurableHarness } from "./durable-harness.js";
+import { messageMediaStore } from "./durable-message-media.js";
 import type { PiSessionHistory } from "./durable-pi-import.js";
 import { CONTEXT_NOTE_ENTRY_KIND } from "./durable-ui.js";
 import { createDurableSearchSource } from "./durable-search-source.js";
@@ -205,7 +206,8 @@ export class DurableSessionAccess {
     send: (frame: ConversationStreamServerMessage) => void,
   ): Promise<() => void> {
     const host = await (await this.deps.harness()).openHost(requireDurableStoreId(session));
-    const media = this.messageMediaScope(session, conversationId);
+    const scope = this.messageMediaScope(session, conversationId);
+    const media = scope ? messageMediaStore(scope) : undefined;
     return host.transcript(conversationId as ConversationId, {
       renderers: this.deps.renderers,
       ...(media ? { media } : {}),
@@ -248,7 +250,8 @@ export class DurableSessionAccess {
     if (conversationId === undefined)
       throw new Error("The conversation stream requires a durable session");
     const host = await (await this.deps.harness()).openHost(requireDurableStoreId(session));
-    const media = this.messageMediaScope(session, conversationId);
+    const scope = this.messageMediaScope(session, conversationId);
+    const media = scope ? messageMediaStore(scope) : undefined;
     return host.olderEntries(conversationId, {
       renderers: this.deps.renderers,
       ...(media ? { media } : {}),

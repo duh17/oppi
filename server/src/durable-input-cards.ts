@@ -1,10 +1,12 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type {
-  ConversationId,
-  EntryId,
-  Harness,
-  SubmissionId,
-  Tx,
+import {
+  type ConversationId,
+  type EntryId,
+  type Harness,
+  InboxDoc,
+  type InboxState,
+  type SubmissionId,
+  type Tx,
 } from "@earendil-works/pi-durable";
 import { DurableInputCards, sanitizeTranscriptCard, type TranscriptCard } from "./durable-ui.js";
 
@@ -32,6 +34,18 @@ export async function resolveDurableInputCards(tx: Tx, id: ConversationId): Prom
     if (receipt.entry !== undefined) entries.set(receipt.entry, card);
   }
   return { entries, submissions };
+}
+
+/** The inbox's items (a copy) and the generated inputs among them. Cards and inbox membership share one
+ * mutation line: a generated report admitted after the card read must not flash as user input.
+ */
+export async function resolveQueuedInputs(
+  tx: Tx,
+  id: ConversationId,
+): Promise<{ items: InboxState["items"]; generated: Set<SubmissionId> }> {
+  const { submissions: generated } = await resolveDurableInputCards(tx, id);
+  const inbox = await tx.doc(InboxDoc, id);
+  return { items: JSON.parse(JSON.stringify(inbox.items)) as InboxState["items"], generated };
 }
 
 /** Resolve presentation by receipt identity, never input text or extension name.

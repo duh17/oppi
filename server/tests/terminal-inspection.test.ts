@@ -1,4 +1,4 @@
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

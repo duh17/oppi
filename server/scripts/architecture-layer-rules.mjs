@@ -266,7 +266,6 @@ const IOS_SESSION_STATUS_WRITER_ALLOWED_FILES = new Set([
   // The in-process device host is the server side of the wire protocol: its runtimes
   // update their own session summary structs, never client Session state.
   "clients/apple/Oppi/Core/DeviceHost/PiDeviceSessionRuntime.swift",
-  "clients/apple/Oppi/Core/DeviceHost/ScriptedDeviceSessionRuntime.swift",
 ]);
 
 // View-layer files receive explicit values and actions from composition. They must not hold the

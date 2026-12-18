@@ -111,7 +111,13 @@ actor DeviceHostServer {
         let sessionId: String
         let workspaceId: String
         let send: FrameSink
+        /// Ends the socket from the host's side; its client reconnects.
+        let close: @Sendable () -> Void
         var attached = false
+        /// The socket's latest `attach`: the runtime tags each conversation frame with the attach it belongs to.
+        var generation = 0
+        /// Conversation frames the runtime sent while its `attach` was answering; they follow its first frame.
+        var attaching: [JSONValue]?
     }
 
     struct AppEventSocket: Sendable {
@@ -132,7 +138,6 @@ actor DeviceHostServer {
 
     var workspaces: [String: LocalWorkspace] = [:]
     private var workspaceOrder: [String] = []
-    var mapper = DeviceHostEventMapper()
     var localAssist: DeviceHostLocalAssist
     var sessionSockets: [UUID: SessionSocket] = [:]
     var appEventSockets: [UUID: AppEventSocket] = [:]
@@ -303,18 +308,6 @@ actor DeviceHostServer {
 
         if needsRegistryWrite {
             try persistWorkspaces()
-        }
-
-        // Seed mapper for every loaded session BEFORE resuming interrupted turns so resumed
-        // completion frames always see `wasRunning == true`.
-        let existingSessions = try await runtime.listSessions(workspaceId: nil)
-        guard !isStopped else { return }
-        for summary in existingSessions {
-            mapper.seedSession(
-                sessionId: summary.id,
-                conversationId: summary.conversationId,
-                isRunning: summary.status.isRunning
-            )
         }
 
         for workspaceId in loadedOrder {
@@ -854,11 +847,7 @@ actor DeviceHostServer {
                 restore()
                 return .error(500, message: error.localizedDescription)
             }
-            mapper.removeSession(summary.id)
-            localAssist.forget(sessionId: summary.id)
-            for socketId in Array(sessionSockets.keys) where sessionSockets[socketId]?.sessionId == summary.id {
-                sessionSockets.removeValue(forKey: socketId)
-            }
+            forgetSession(summary.id)
             broadcastAppEvent(.object([
                 "type": .string("session_deleted"),
                 "sessionId": .string(summary.id),
@@ -1050,12 +1039,6 @@ actor DeviceHostServer {
                 name: decoded?.name,
                 model: effectiveModel
             )
-            mapper.seedSession(
-                sessionId: summary.id,
-                conversationId: summary.conversationId,
-                isRunning: summary.status.isRunning
-            )
-
             var prompted: Bool?
             if let prompt = decoded?.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
                 try await submitPrompt(sessionId: summary.id, text: prompt, requestId: "create-\(UUID().uuidString)")
@@ -1066,7 +1049,7 @@ actor DeviceHostServer {
             }
 
             let session = summary.makeSession(workspaceName: local.workspace.name)
-            broadcastAppEvent(DeviceHostEventMapper.appSessionSummaryFrame(
+            broadcastAppEvent(Self.appSessionSummaryFrame(
                 type: "session_created",
                 session: session,
                 emittedAt: Date.nowMs()
@@ -1101,8 +1084,8 @@ actor DeviceHostServer {
         let session = transcript.summary.makeSession(workspaceName: local.workspace.name)
         let trace = ConversationTraceProjector.traceEvents(from: transcript.entries)
         let body: [String: JSONValue] = [
-            "session": DeviceHostEventMapper.encodeToJSONValue(session) ?? .object([:]),
-            "trace": DeviceHostEventMapper.encodeToJSONValue(trace) ?? .array([]),
+            "session": Self.jsonValue(session) ?? .object([:]),
+            "trace": Self.jsonValue(trace) ?? .array([]),
             "page": .object([
                 "hasOlder": .bool(false),
                 "traceVersion": .string("device-host-v1"),
@@ -1138,7 +1121,7 @@ actor DeviceHostServer {
             "runtimeEpoch": .string(runtimeEpoch),
             "catchUpComplete": .bool(true),
             "live": .bool(true),
-            "session": DeviceHostEventMapper.encodeToJSONValue(session) ?? .object([:]),
+            "session": Self.jsonValue(session) ?? .object([:]),
         ]
         return .json(200, value: JSONValue.object(body))
     }
@@ -1171,11 +1154,7 @@ actor DeviceHostServer {
         } catch {
             return .error(500, message: error.localizedDescription)
         }
-        mapper.removeSession(sessionId)
-        localAssist.forget(sessionId: sessionId)
-        for socketId in Array(sessionSockets.keys) where sessionSockets[socketId]?.sessionId == sessionId {
-            sessionSockets.removeValue(forKey: socketId)
-        }
+        forgetSession(sessionId)
         broadcastAppEvent(.object([
             "type": .string("session_deleted"),
             "sessionId": .string(sessionId),

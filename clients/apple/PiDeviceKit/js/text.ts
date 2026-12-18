@@ -2,35 +2,48 @@
 // runtime (runtime.ts installs them on globalThis) and the codemode worker (codemode-worker.ts), whose context
 // gets nothing else from runtime.ts.
 
-export function encodeUtf8(text: string): Uint8Array {
-	const out = new Uint8Array(text.length * 3);
-	let length = 0;
-	for (let index = 0; index < text.length; index++) {
+/**
+ * Encodes `text` into `target` up to the last whole character that fits, as `TextEncoder.encodeInto` does: `read`
+ * UTF-16 units became `written` bytes. A lone surrogate encodes as U+FFFD.
+ */
+export function encodeUtf8Into(text: string, target: Uint8Array): { read: number; written: number } {
+	let written = 0;
+	let index = 0;
+	while (index < text.length) {
 		let code = text.charCodeAt(index);
+		let units = 1;
 		if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
 			const next = text.charCodeAt(index + 1);
 			if (next >= 0xdc00 && next <= 0xdfff) {
 				code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
-				index++;
+				units = 2;
 			}
 		}
 		if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-		if (code < 0x80) out[length++] = code;
-		else if (code < 0x800) {
-			out[length++] = 0xc0 | (code >> 6);
-			out[length++] = 0x80 | (code & 0x3f);
-		} else if (code < 0x10000) {
-			out[length++] = 0xe0 | (code >> 12);
-			out[length++] = 0x80 | ((code >> 6) & 0x3f);
-			out[length++] = 0x80 | (code & 0x3f);
+		const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+		if (written + size > target.length) break;
+		if (size === 1) target[written++] = code;
+		else if (size === 2) {
+			target[written++] = 0xc0 | (code >> 6);
+			target[written++] = 0x80 | (code & 0x3f);
+		} else if (size === 3) {
+			target[written++] = 0xe0 | (code >> 12);
+			target[written++] = 0x80 | ((code >> 6) & 0x3f);
+			target[written++] = 0x80 | (code & 0x3f);
 		} else {
-			out[length++] = 0xf0 | (code >> 18);
-			out[length++] = 0x80 | ((code >> 12) & 0x3f);
-			out[length++] = 0x80 | ((code >> 6) & 0x3f);
-			out[length++] = 0x80 | (code & 0x3f);
+			target[written++] = 0xf0 | (code >> 18);
+			target[written++] = 0x80 | ((code >> 12) & 0x3f);
+			target[written++] = 0x80 | ((code >> 6) & 0x3f);
+			target[written++] = 0x80 | (code & 0x3f);
 		}
+		index += units;
 	}
-	return out.slice(0, length);
+	return { read: index, written };
+}
+
+export function encodeUtf8(text: string): Uint8Array {
+	const out = new Uint8Array(text.length * 3);
+	return out.slice(0, encodeUtf8Into(text, out).written);
 }
 
 export class TextEncoderShim {
@@ -39,13 +52,7 @@ export class TextEncoderShim {
 		return encodeUtf8(String(text));
 	}
 	encodeInto(text: string, target: Uint8Array) {
-		const bytes = encodeUtf8(text);
-		// Never split a character: back off to the last lead byte that fits whole.
-		let written = Math.min(bytes.length, target.length);
-		while (written < bytes.length && written > 0 && ((bytes[written] ?? 0) & 0xc0) === 0x80) written--;
-		target.set(bytes.subarray(0, written));
-		const read = new TextDecoderShim().decode(bytes.subarray(0, written)).length;
-		return { read, written };
+		return encodeUtf8Into(String(text), target);
 	}
 }
 

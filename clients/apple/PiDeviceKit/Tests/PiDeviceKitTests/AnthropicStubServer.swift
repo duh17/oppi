@@ -24,10 +24,13 @@ final class AnthropicStubServer: @unchecked Sendable {
         let stallAfterChunks: Bool
         let onStalled: (@Sendable () -> Void)?
         let onDisconnect: (@Sendable () -> Void)?
+        /// Chunk index → a gate the response waits on before sending that chunk; `stop()` opens every gate.
+        var holds: [Int: DispatchSemaphore] = [:]
 
         static func sse(
             _ chunks: [String],
             chunkDelayMs: Int = 2,
+            holds: [Int: DispatchSemaphore] = [:],
             stallAfterChunks: Bool = false,
             onStalled: (@Sendable () -> Void)? = nil,
             onDisconnect: (@Sendable () -> Void)? = nil
@@ -43,7 +46,8 @@ final class AnthropicStubServer: @unchecked Sendable {
                 chunkDelayMs: chunkDelayMs,
                 stallAfterChunks: stallAfterChunks,
                 onStalled: onStalled,
-                onDisconnect: onDisconnect
+                onDisconnect: onDisconnect,
+                holds: holds
             )
         }
 
@@ -234,7 +238,15 @@ final class AnthropicStubServer: @unchecked Sendable {
         headerLines.append("")
         guard sendAll(fd, Data(headerLines.joined(separator: "\r\n").utf8)) else { return }
 
-        for chunk in response.chunks {
+        for (index, chunk) in response.chunks.enumerated() {
+            if let hold = response.holds[index] {
+                let alreadyStopped = lock.withLock { () -> Bool in
+                    if stopped { return true }
+                    stallSemaphores.append(hold)
+                    return false
+                }
+                if !alreadyStopped { hold.wait() }
+            }
             let bytes = Data(chunk.utf8)
             guard sendChunk(fd, bytes) else { return }
             if response.chunkDelayMs > 0 {

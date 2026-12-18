@@ -77,7 +77,7 @@ import {
   type ConversationStreamSubscription,
 } from "./durable-conversation-stream.js";
 import type { NoticeSource } from "./notices.js";
-import type { MessageMediaStoreScope } from "./durable-conversation-view.js";
+import type { MessageMediaStore } from "./durable-conversation-view.js";
 import { DurableModels } from "./durable-models.js";
 import { createLogger } from "./logger.js";
 import { installVaultGateway } from "./vault/gateway.js";
@@ -551,7 +551,7 @@ export class SessionHost {
     options: {
       renderers: MobileRendererRegistry;
       /** Where the conversation's user-message and tool-result media is stored. */
-      media?: MessageMediaStoreScope;
+      media?: MessageMediaStore;
       /** Present while the session shows cache-miss notices, which entries then carry. */
       notices?: NoticeSource;
       beforeEntryId: number;

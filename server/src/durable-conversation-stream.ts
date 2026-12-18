@@ -37,7 +37,7 @@ import {
   type JsonObject,
 } from "@earendil-works/pi-durable";
 import { DurableInputCards } from "./durable-ui.js";
-import { readQueuedInput, type QueuedInput } from "./durable-agent-controller.js";
+import { readQueuedInput, type QueuedInput } from "./durable-request-content.js";
 import {
   CONVERSATION_CLIENT_DOCS,
   type ClientDocSpec,
@@ -47,7 +47,7 @@ import {
   toolCallsOf,
   type DocPresenter,
   type ToolPresenter,
-  type MessageMediaStoreScope,
+  type MessageMediaStore,
 } from "./durable-conversation-view.js";
 import {
   isAbortedAttempt,
@@ -55,7 +55,7 @@ import {
   readCacheMissSeed,
   readRetryEvidence,
   trackDurableCacheMisses,
-} from "./durable-history.js";
+} from "./durable-history-rules.js";
 import type { CacheMissNotice, CacheMissTrackerState } from "./cache-miss.js";
 import type { NoticeSource } from "./notices.js";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
@@ -205,7 +205,7 @@ class ConversationRoom implements DocPresenter {
     readonly conversationId: ConversationId,
     private readonly renderers: MobileRendererRegistry,
     /** Where this conversation's user-message and tool-result media is stored. */
-    private readonly media?: MessageMediaStoreScope,
+    private readonly media?: MessageMediaStore,
     /** Present while the session shows cache-miss notices; read when notices are derived. */
     private readonly notices?: () => NoticeSource | undefined,
   ) {
@@ -941,7 +941,7 @@ async function roomFor(
   harness: Harness,
   conversationId: ConversationId,
   renderers: MobileRendererRegistry,
-  scope?: MessageMediaStoreScope,
+  scope?: MessageMediaStore,
   notices?: () => NoticeSource | undefined,
 ): Promise<ConversationRoom> {
   let rooms = ROOMS.get(harness);
@@ -968,7 +968,7 @@ export async function attachConversationStream(options: {
   conversationId: ConversationId;
   renderers: MobileRendererRegistry;
   /** Where the conversation's user-message and tool-result media is stored. */
-  media?: MessageMediaStoreScope;
+  media?: MessageMediaStore;
   /** Present while the session shows cache-miss notices, which entries then carry. */
   notices?: () => NoticeSource | undefined;
   /** Default `full`. */
@@ -1028,7 +1028,7 @@ export async function readOlderConversationEntries(options: {
   conversationId: ConversationId;
   renderers: MobileRendererRegistry;
   /** Where the conversation's user-message and tool-result media is stored. */
-  media?: MessageMediaStoreScope;
+  media?: MessageMediaStore;
   /** Present while the session shows cache-miss notices, which entries then carry. */
   notices?: NoticeSource;
   beforeEntryId: number;

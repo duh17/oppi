@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { InboxDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { readQueuedInput } from "../../src/durable-agent-controller.js";
+import { readQueuedInput } from "../../src/durable-request-content.js";
 import {
   CONVERSATION_CLIENT_DOCS,
   projectEntry,
@@ -8,7 +8,7 @@ import {
   toolCallsOf,
   type DocPresenter,
 } from "../../src/durable-conversation-view.js";
-import { isRecoveredPartial } from "../../src/durable-history.js";
+import { isRecoveredPartial } from "../../src/durable-history-rules.js";
 import { readDurableInputCards } from "../../src/durable-input-cards.js";
 import type { MobileRendererRegistry } from "../../src/mobile-renderer.js";
 import type { ConversationEntryView, MessageQueueItem } from "../../src/types.js";

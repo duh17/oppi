@@ -14,7 +14,7 @@ import {
 import { SessionEventProcessor } from "../src/session-events.js";
 import { SessionTraceService } from "../src/session-trace-service.js";
 import type { Storage } from "../src/storage.js";
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
 import type { ServerMessage, Session } from "../src/types.js";
 

@@ -6,11 +6,13 @@ extension DeviceHostServer {
     // MARK: - WebSocket Routing
 
     /// Connect an in-process WebSocket. Returns false when the path is unknown/refused or
-    /// the host is stopped.
+    /// the host is stopped. `close` ends the socket from the host's side, as a server going away
+    /// does, so its client reconnects.
     func connectWebSocket(
         id: UUID,
         url: URL,
-        send: @escaping FrameSink
+        send: @escaping FrameSink,
+        close: @escaping @Sendable () -> Void = {}
     ) async -> Bool {
         await prepareIfNeeded()
         guard !isStopped else { return false }
@@ -43,12 +45,8 @@ extension DeviceHostServer {
                 id: id,
                 sessionId: sessionId,
                 workspaceId: workspaceId,
-                send: send
-            )
-            mapper.seedSession(
-                sessionId: record.id,
-                conversationId: record.conversationId,
-                isRunning: record.status.isRunning
+                send: send,
+                close: close
             )
 
             // Match the server's exact focused-stream handshake: `stream_connected` then `connected`.
@@ -61,7 +59,7 @@ extension DeviceHostServer {
             let session = record.makeSession(workspaceName: local.workspace.name)
             sendJSON(addingSessionId(.object([
                 "type": .string("connected"),
-                "session": DeviceHostEventMapper.encodeToJSONValue(session) ?? .object([:]),
+                "session": Self.jsonValue(session) ?? .object([:]),
                 "currentSeq": .number(0),
                 "runtimeEpoch": .string(runtimeEpoch),
             ]), sessionId: sessionId), to: send)
@@ -75,12 +73,7 @@ extension DeviceHostServer {
         let removed = sessionSockets.removeValue(forKey: id)
         appEventSockets.removeValue(forKey: id)
         if let removed, removed.attached {
-            let stillAttached = sessionSockets.values.contains {
-                $0.sessionId == removed.sessionId && $0.attached
-            }
-            if !stillAttached {
-                await runtime.detach(sessionId: removed.sessionId)
-            }
+            await runtime.detach(sessionId: removed.sessionId, socketId: id.uuidString)
         }
     }
 
@@ -113,61 +106,56 @@ extension DeviceHostServer {
         let requestId = object["requestId"]?.stringValue
 
         switch type {
-        case "attach":
-            guard let transcript = try? await runtime.attach(sessionId: sessionId) else {
-                return [Self.commandResultFrame(command: "attach", requestId: requestId, success: false, error: "Session not found")]
+        // The conversation stream is the runtime's, per socket (the server's `durable-conversation-stream.ts`);
+        // like a server's, it is socket-only and answers with a result only for a request id.
+        case "attach", "detach", "older":
+            guard let socketId else {
+                return Self.streamReply(command: type, requestId: requestId, error: "The conversation stream is socket-only")
             }
-            if let socketId { sessionSockets[socketId]?.attached = true }
-            mapper.seedSession(
-                sessionId: transcript.summary.id,
-                conversationId: transcript.summary.conversationId,
-                entries: transcript.entries,
-                isRunning: transcript.summary.status.isRunning,
-                liveDoc: transcript.liveDoc
-            )
-            let snapshot = DeviceHostEventMapper.snapshotFrame(
-                conversationId: transcript.summary.conversationId,
-                head: transcript.head,
-                entries: transcript.entries,
-                liveDoc: transcript.liveDoc,
-                inboxDoc: transcript.inboxDoc,
-                extensionUIDoc: mapper.extensionUIDoc(sessionId: transcript.summary.id),
-                hasOlder: false
-            )
-            var frames = [snapshot]
-            if let requestId {
-                frames.append(Self.commandResultFrame(command: "attach", requestId: requestId, success: true))
+            let socket = socketId.uuidString
+            switch type {
+            case "attach":
+                // Frames the stream sends before its first one is answered wait behind it; frames of the
+                // socket's earlier attach still on their way carry its generation and are dropped.
+                guard var current = sessionSockets[socketId] else { return [] }
+                current.generation += 1
+                current.attaching = []
+                sessionSockets[socketId] = current
+                let first: JSONValue?
+                do {
+                    first = try await runtime.attach(
+                        sessionId: sessionId,
+                        socketId: socket,
+                        generation: current.generation,
+                        frame: text
+                    )
+                } catch {
+                    // A failed attach keeps the socket's earlier stream, so its frames still count.
+                    sessionSockets[socketId]?.attaching = nil
+                    if sessionSockets[socketId]?.generation == current.generation {
+                        sessionSockets[socketId]?.generation = current.generation - 1
+                    }
+                    return Self.streamReply(command: type, requestId: requestId, error: error.localizedDescription)
+                }
+                let waiting = sessionSockets[socketId]?.attaching ?? []
+                sessionSockets[socketId]?.attaching = nil
+                guard let first else {
+                    return Self.streamReply(command: type, requestId: requestId, error: "Session not found")
+                }
+                sessionSockets[socketId]?.attached = true
+                return [first] + waiting + Self.streamReply(command: type, requestId: requestId)
+            case "detach":
+                sessionSockets[socketId]?.attached = false
+                await runtime.detach(sessionId: sessionId, socketId: socket)
+                return Self.streamReply(command: type, requestId: requestId)
+            default:
+                do {
+                    let page = try await runtime.older(sessionId: sessionId, socketId: socket, frame: text)
+                    return [page] + Self.streamReply(command: type, requestId: requestId)
+                } catch {
+                    return Self.streamReply(command: type, requestId: requestId, error: error.localizedDescription)
+                }
             }
-            return frames
-
-        case "detach":
-            if let socketId { sessionSockets[socketId]?.attached = false }
-            let stillAttached = sessionSockets.values.contains {
-                $0.sessionId == sessionId && $0.attached
-            }
-            if !stillAttached {
-                await runtime.detach(sessionId: sessionId)
-            }
-            if let requestId {
-                return [Self.commandResultFrame(command: "detach", requestId: requestId, success: true)]
-            }
-            return []
-
-        case "older":
-            guard let summary = try? await runtime.sessionSummary(id: sessionId) else {
-                return [Self.commandResultFrame(command: "older", requestId: requestId, success: false, error: "Session not found")]
-            }
-            let older = JSONValue.object([
-                "type": .string("older"),
-                "conversationId": .number(Double(summary.conversationId)),
-                "entries": .array([]),
-                "hasOlder": .bool(false),
-            ])
-            var frames = [older]
-            if let requestId {
-                frames.append(Self.commandResultFrame(command: "older", requestId: requestId, success: true))
-            }
-            return frames
 
         case "prompt":
             guard let message = object["message"]?.stringValue else {
@@ -227,15 +215,14 @@ extension DeviceHostServer {
             }
             let session = record.makeSession(workspaceName: workspaceName(for: workspaceId))
             return [
-                DeviceHostEventMapper.stateFrame(session: session),
+                Self.stateFrame(session: session),
                 Self.commandResultFrame(command: "get_state", requestId: requestId, success: true),
             ]
 
         case "get_queue":
-            let inbox = (try? await runtime.sessionTranscript(id: sessionId))?.inboxDoc
-                ?? .object(["steering": .array([]), "followUp": .array([])])
-            let steering = inbox.objectValue?["steering"] ?? .array([])
-            let followUp = inbox.objectValue?["followUp"] ?? .array([])
+            let queue = (try? await runtime.queue(sessionId: sessionId))?.objectValue
+            let steering = queue?["steering"] ?? .array([])
+            let followUp = queue?["followUp"] ?? .array([])
             return [
                 .object([
                     "type": .string("queue_state"),
@@ -264,7 +251,7 @@ extension DeviceHostServer {
                 return [Self.commandResultFrame(command: "set_session_name", requestId: requestId, success: false, error: "Session not found")]
             }
             return [
-                DeviceHostEventMapper.stateFrame(session: session),
+                Self.stateFrame(session: session),
                 Self.commandResultFrame(command: "set_session_name", requestId: requestId, success: true),
             ]
 
@@ -285,12 +272,12 @@ extension DeviceHostServer {
                     return [Self.commandResultFrame(command: "set_model", requestId: requestId, success: false, error: "Session not found")]
                 }
                 let session = updated.makeSession(workspaceName: workspaceName(for: workspaceId))
-                broadcastAppEvent(DeviceHostEventMapper.appSessionSummaryFrame(
+                broadcastAppEvent(Self.appSessionSummaryFrame(
                     session: session,
                     emittedAt: Date.nowMs()
                 ))
                 return [
-                    DeviceHostEventMapper.stateFrame(session: session),
+                    Self.stateFrame(session: session),
                     Self.commandResultFrame(command: "set_model", requestId: requestId, success: true),
                 ]
             } catch {
@@ -306,12 +293,12 @@ extension DeviceHostServer {
                     return [Self.commandResultFrame(command: "set_thinking_level", requestId: requestId, success: false, error: "Session not found")]
                 }
                 let session = updated.makeSession(workspaceName: workspaceName(for: workspaceId))
-                broadcastAppEvent(DeviceHostEventMapper.appSessionSummaryFrame(
+                broadcastAppEvent(Self.appSessionSummaryFrame(
                     session: session,
                     emittedAt: Date.nowMs()
                 ))
                 return [
-                    DeviceHostEventMapper.stateFrame(session: session),
+                    Self.stateFrame(session: session),
                     Self.commandResultFrame(command: "set_thinking_level", requestId: requestId, success: true),
                 ]
             } catch {
@@ -346,34 +333,82 @@ extension DeviceHostServer {
 
     // MARK: - Runtime event pump
 
+    /// One runtime event: classic frames for every socket of the session, a conversation frame for
+    /// one socket's current attach, a run start or settlement, which the session record (`state`,
+    /// `session_summary`) follows, or sockets whose streams the runtime lost, which the host closes
+    /// so each client reconnects and attaches again from its cursor.
     func handleRuntimeEvent(_ event: DeviceRuntimeEvent) async {
-        guard let record = try? await runtime.sessionSummary(id: event.sessionId) else { return }
-        let wsName = workspaceName(for: record.workspaceId)
-        let session = record.makeSession(workspaceName: wsName)
-        let mapped = mapper.map(
-            event,
-            session: session,
-            conversationId: record.conversationId,
-            nowMs: Date.nowMs()
-        )
+        let data = Data(event.json.utf8)
+        switch event.name {
+        case "frames":
+            struct Frames: Decodable { let frames: [JSONValue] }
+            guard let payload = try? JSONDecoder().decode(Frames.self, from: data) else { return }
+            for frame in payload.frames {
+                broadcastSessionFrame(frame, sessionId: event.sessionId)
+            }
 
-        for frame in mapped.sessionFrames {
-            broadcastSessionFrame(frame, sessionId: event.sessionId)
-        }
-        for appEvent in mapped.appEvents {
-            broadcastAppEvent(appEvent)
-        }
-        if mapped.answeredRunEnded {
-            suggestAfterRun(session: session)
+        case "conversation":
+            struct Conversation: Decodable {
+                let socket: String
+                let generation: Int
+                let frame: JSONValue
+            }
+            guard let payload = try? JSONDecoder().decode(Conversation.self, from: data),
+                  let id = UUID(uuidString: payload.socket),
+                  let socket = sessionSockets[id], socket.sessionId == event.sessionId,
+                  payload.generation == socket.generation else { return }
+            if socket.attaching != nil {
+                sessionSockets[id]?.attaching?.append(payload.frame)
+                return
+            }
+            guard socket.attached,
+                  let encoded = encodeJSON(addingSessionId(payload.frame, sessionId: event.sessionId)) else { return }
+            socket.send(encoded)
+
+        case "lost":
+            struct Lost: Decodable { let sockets: [String] }
+            guard let payload = try? JSONDecoder().decode(Lost.self, from: data) else { return }
+            for socketId in payload.sockets {
+                guard let id = UUID(uuidString: socketId),
+                      sessionSockets[id]?.sessionId == event.sessionId,
+                      let socket = sessionSockets.removeValue(forKey: id) else { continue }
+                socket.close()
+                // Drops whatever the runtime still holds for it, so an idle session can close.
+                await runtime.detach(sessionId: event.sessionId, socketId: socketId)
+            }
+
+        case "run":
+            struct Run: Decodable {
+                let state: String
+                let answered: Bool?
+            }
+            guard let run = try? JSONDecoder().decode(Run.self, from: data),
+                  let record = try? await runtime.sessionSummary(id: event.sessionId) else { return }
+            let session = record.makeSession(workspaceName: workspaceName(for: record.workspaceId))
+            broadcastSessionFrame(Self.stateFrame(session: session), sessionId: event.sessionId)
+            broadcastAppEvent(Self.appSessionSummaryFrame(session: session, emittedAt: Date.nowMs()))
+            if run.state == "settled", run.answered == true {
+                suggestAfterRun(session: session)
+            }
+
+        default:
+            return
         }
     }
 
+    /// Classic frames go to every socket of the session, attached or not, as a server's do.
     func broadcastSessionFrame(_ frame: JSONValue, sessionId: String) {
-        let isConversationUpdate = frame.objectValue?["type"]?.stringValue == "update"
         guard let encoded = encodeJSON(addingSessionId(frame, sessionId: sessionId)) else { return }
         for socket in sessionSockets.values where socket.sessionId == sessionId {
-            if isConversationUpdate, !socket.attached { continue }
             socket.send(encoded)
+        }
+    }
+
+    /// Forgets a deleted session's sockets and side calls.
+    func forgetSession(_ sessionId: String) {
+        localAssist.forget(sessionId: sessionId)
+        for socketId in Array(sessionSockets.keys) where sessionSockets[socketId]?.sessionId == sessionId {
+            sessionSockets.removeValue(forKey: socketId)
         }
     }
 
@@ -397,9 +432,47 @@ extension DeviceHostServer {
         sink(encoded)
     }
 
-    private func encodeJSON(_ value: JSONValue) -> String? {
+    func encodeJSON(_ value: JSONValue) -> String? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    // MARK: - Frames
+
+    static func stateFrame(session: Session) -> JSONValue {
+        .object(["type": .string("state"), "session": jsonValue(session) ?? .object([:])])
+    }
+
+    /// An app event stream's `session_summary` (or `session_created`) of `session`.
+    static func appSessionSummaryFrame(
+        type: String = "session_summary",
+        session: Session,
+        emittedAt: Int64
+    ) -> JSONValue {
+        var frame: [String: JSONValue] = [
+            "type": .string(type),
+            "sessionId": .string(session.id),
+            "emittedAt": .number(Double(emittedAt)),
+            "summary": jsonValue(SessionSummary(from: session)) ?? .object([:]),
+        ]
+        if let workspaceId = session.workspaceId {
+            frame["workspaceId"] = .string(workspaceId)
+        }
+        return .object(frame)
+    }
+
+    static func jsonValue<T: Encodable>(_ value: T) -> JSONValue? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    /// A conversation stream command's reply as a server sends it: a result only for a request id,
+    /// and an `error` frame for a failure without one.
+    private static func streamReply(command: String, requestId: String?, error: String? = nil) -> [JSONValue] {
+        if let requestId {
+            return [commandResultFrame(command: command, requestId: requestId, success: error == nil, error: error)]
+        }
+        return error.map { [.object(["type": .string("error"), "error": .string($0)])] } ?? []
     }
 
     private static func turnAckFrame(

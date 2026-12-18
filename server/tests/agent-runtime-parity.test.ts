@@ -1,4 +1,4 @@
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { EventEmitter } from "node:events";
 
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";

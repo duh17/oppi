@@ -56,7 +56,7 @@ final class DeviceChatGPTScreenshotPreviewController: PreviewRootController {
         let host = DeviceHostServer(
             displayName: "This iPhone",
             storage: storage,
-            runtime: ScriptedDeviceSessionRuntime(),
+            runtime: PiDeviceSessionRuntime(configuration: .init(credentials: PiCredentialStore(backing: credentials))),
             providerCredentialStore: credentials,
             credentials: PiCredentialStore(backing: credentials),
             installationId: { "6f1c2a9e-0b7d-4e55-9a3c-2d8e4f6b1a70" }
@@ -120,7 +120,7 @@ final class DeviceChatGPTScreenshotPreviewController: PreviewRootController {
     }
 
     /// A ChatGPT session on the host, its first prompt, and the error frame the host sends when OpenAI answers with
-    /// its usage-limit error (pi-ai's message, the provider's body inside).
+    /// its usage-limit error (the readable message, and the provider's code beside it, as a server sends it).
     private func showUsageLimitChat() async {
         do {
             let created = try await client.createWorkspaceSession(
@@ -146,9 +146,8 @@ final class DeviceChatGPTScreenshotPreviewController: PreviewRootController {
             _ = chat.reducer.appendUserMessage("Draft the release notes for 2.4 from the merged pull requests.")
             chat.reducer.process(.error(
                 sessionId: sessionId,
-                message: #"OpenAI API error (429): {"error":{"message":"You've reached the usage limit for your ChatGPT plan in this app.","type":"usage_limit","code":"subscription_sharing_usage_limit_exceeded"}}"#
-                    + "\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage",
-                code: "model_error"
+                message: "You've reached the usage limit for your ChatGPT plan in this app.",
+                code: "subscription_sharing_usage_limit_exceeded"
             ))
         } catch {
             NSLog("device-chatgpt preview: \(error)")

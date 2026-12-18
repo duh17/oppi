@@ -12,7 +12,7 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 - `Sources/PiDeviceKit/PiDeviceCatalog.swift` — loads the bundled built-in model catalogs (`Resources/<provider>-models.json`)
 - `Sources/PiDeviceKit/Resources/pi-device.js` — checked-in esbuild bundle (`bundle.lock` pins versions and SHA-256)
 - `Sources/PiDeviceKit/Resources/anthropic-models.json`, `openai-models.json`, `openrouter-models.json` — pinned built-in model catalogs emitted from `@earendil-works/pi-ai`
-- `js/` — TypeScript runtime shims (`runtime.ts`, and `node-http.ts`/`node-crypto.ts` for pi-ai's ChatGPT sign-in), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), Pi session entrypoint (`pi.ts`), and the host's provider sign-in (`host.ts`: the server's `server/src/provider-auth` routes and manager over pi-ai)
+- `js/` — TypeScript runtime shims (`runtime.ts`, and `node-http.ts`/`node-crypto.ts` for pi-ai's ChatGPT sign-in and the server's request fingerprints), `ConfinedEnv` (`env.ts`), `NativeSqliteDatabase` (`sqlite.ts`), workspace tools (`tools.ts`: `ls`, `find`, `grep`), Pi session entrypoint (`pi.ts`), the session's socket frames (`session-stream.ts`: the server's own conversation stream, classic events and session protocol), and the host's provider sign-in (`host.ts`: the server's `server/src/provider-auth` routes and manager over pi-ai)
 - `scripts/build-bundle.ts` — rebuilds `Resources/pi-device.js`, `<provider>-models.json`, and `bundle.lock` from `server/node_modules`
 
 ## Host API
@@ -20,7 +20,11 @@ Standalone Swift package for Stage 1 of on-device Pi: runs `@earendil-works/pi-d
 Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string arguments; every method returns a promise of a JSON string. Events reach `PiRuntime.Configuration`'s `onEvent` as `(name, json)`.
 
 - `open(configJson)` — opens the per-session SQLite store and Harness.
-- `snapshot()` — ensures the root conversation and watch, returning `{ id, head, entries, docs, context }` with projected entries, `pi.live`/`pi.inbox`/`pi.agent`/`pi.usage` documents, and `context: { window?, tokens }` (the model's context window and the context's size, by the server's `durableContextTokens`).
+- `snapshot()` — ensures the root conversation and its session stream, returning `{ frame, facts }`: the conversation stream `snapshot` a fresh attach gets (the server's `durable-conversation-stream.ts`), and the session record's facts (tokens, cost, `context: { tokens, window? }` by the server's `durableContextTokens`, model, thinking level, message count and previews, whether a run holds it).
+- `entries()` — every entry of the conversation, oldest first, as its stream's `older` pages show them (the history a server's trace pages read), with the session record's facts: `{ entries, facts }`.
+- `queue()` — the queue as a server's `get_queue` answers it: `{ steering, followUp }`.
+- `attach(socket, generation, attachJson)` / `detach(socket)` / `older(socket, olderJson)` — one socket's conversation stream, as a server runs it per socket: `attach` answers the first frame (`snapshot`, or a resume `update`), later frames arrive as `conversation` events tagged with the host's `generation` for that attach; `older` answers the page.
+- `suggest(itemsJson, after)` — shows composer suggestions for the turn that ended with entry `after`, as the server's `composer-suggestions` plugin does (`{ shown }`).
 - `command(frameJson, sessionId)` — runs one client session command frame with the server's own handler (`server/src/durable-session-stats.ts`, `prompt-sections.ts`, bundled from the repo) and answers its `command_result` data: `get_session_stats`, `get_prompt_section`. Anything else throws `Command not supported on this device`. `commands()` lists them; `PiDeviceSessionCommands.forwarded` is the Swift copy a test pins to it.
 - `submit(text, requestId, whenBusy?)` / `wait(submissionId)` — prompt and wait on the session.
 - `abort()` — aborts the session's active turn (including background tasks).
@@ -28,7 +32,7 @@ Swift calls `PiRuntime.call(_:_:)` with a `PiDevice` method name and JSON/string
 - `resume()` — attaches the root watch and resumes unfinished durable tasks after a kill/reopen.
 - `close()` — stops the watch and cleanly closes the Harness.
 - `hostOpen(configJson)` / `hostRequest(requestJson)` / `hostSetCustomEndpoints(endpointsJson)` — a host runtime (no session) answering `/provider-auth/*` as `{ status, body }` with the server's provider-auth code; `credential-changed` events name a provider whose credential was saved, renewed or deleted.
-- Events: `view` carries incremental `{ conversationId, entries?, docs?, context? }` updates on every pi-durable conversation watch revision (only newly added/changed entries and changed docs); `first-partial` marks the first streamed partial.
+- Events: `frames` carries `{ frames }`, the classic frames every socket of the session gets (run boundaries and errors, from the server's `durable-classic-events.ts` and `session-protocol.ts`, less what the conversation stream restates); `conversation` carries `{ socket, generation, frame }` for one socket's conversation stream; `run` carries `{ state: "started" }` or `{ state: "settled", answered }`; `facts` carries the session record's facts whenever they change; `first-partial` marks the first streamed partial. The host adds only what it owns: `state` and `session_summary` from its session record.
 
 ## Commands
 
@@ -41,7 +45,7 @@ bun clients/apple/PiDeviceKit/scripts/build-bundle.ts
 bun clients/apple/PiDeviceKit/scripts/build-bundle.ts --check
 ```
 
-The pre-push gate runs `--check` on every push with a server or Apple change, so an edit to a bundled `server/src` module or to `js/` fails until the rebuilt bundle is committed.
+The pre-push gate runs `--check` on every push with a server or Apple change, so an edit to a bundled `server/src` module or to `js/` fails until the rebuilt bundle is committed. Both modes also fail when a bundled `server/src` or `server/plugins` module imports a Node built-in, which JavaScriptCore does not have.
 
 ### Build and test on macOS
 

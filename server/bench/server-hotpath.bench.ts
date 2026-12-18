@@ -17,7 +17,7 @@
  */
 
 import { translatePiEvent, type TranslationContext } from "../src/session-protocol.js";
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { sanitizeToolResultDetails } from "../src/visual-schema.js";
 import { EventRing, type SequencedMessage } from "../src/event-ring.js";

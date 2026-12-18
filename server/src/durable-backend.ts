@@ -57,12 +57,18 @@ import type {
   CardActionResult,
   SessionCommandList,
 } from "./agent-backend.js";
-import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
+import type { DurableAgentController } from "./durable-agent-controller.js";
+import { readRequestDisplay } from "./durable-request-content.js";
 import { DurableRuntime, type SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
-import { DurableClassicEvents, type ClassicFrame } from "./durable-classic-events.js";
+import {
+  DurableClassicEvents,
+  ShownRunErrors,
+  isContinuedStop,
+  tellClassicFrame,
+} from "./durable-classic-events.js";
 import {
   navigateDurableBranch,
   readDurableBranches,
@@ -72,11 +78,8 @@ import type { SessionTreeManager } from "./session-tree.js";
 import { durableSessionConversations } from "./session-runtime-capabilities.js";
 import { exportDurableToHtml } from "./durable-export.js";
 import { durableCacheMissHistory, readDurableHistoryEntries } from "./cache-miss.js";
-import {
-  isRecoveredPartial,
-  readCacheMissSeed,
-  readDurableSessionEntries,
-} from "./durable-history.js";
+import { isRecoveredPartial, readCacheMissSeed } from "./durable-history-rules.js";
+import { readDurableSessionEntries } from "./durable-history.js";
 import { seedModel } from "./durable-seed-model.js";
 import { modelProviderRequired } from "./model-resolution.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";
@@ -85,6 +88,7 @@ import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
   SdkBackend,
   resolveSdkSessionCwdAsync,
+  resolveSessionSeedModel,
   toCommandLocation,
   type QueuedModelTurnBatch,
 } from "./sdk-backend.js";
@@ -306,73 +310,6 @@ function forkMessageText(content: string | ReadonlyArray<object>): string {
   return text || media || "";
 }
 
-/** The error text of an assistant message that ended with `stopReason: "error"`. */
-function asErrorText(message: unknown): string | undefined {
-  const record = message as { stopReason?: unknown; errorMessage?: unknown } | undefined;
-  return record?.stopReason === "error" &&
-    typeof record.errorMessage === "string" &&
-    record.errorMessage
-    ? record.errorMessage
-    : undefined;
-}
-
-/** A host stop Oppi continues: no failure the user sees. */
-function isContinuedStop(frame: ClassicFrame): boolean {
-  return frame.runFailure?.reason === "interrupted" && frame.continuation !== undefined;
-}
-
-/**
- * Tells one classic frame's run state and Pi events in order. Program status: the run's newest
- * answer decides its outcome; a compaction shows while it runs and decides an idle session's
- * outcome when it ends. What ended before a new run (`newRun`) goes first, as its events precede
- * that run's agent_start; a run folded into the value starts before its own answer. `settled`
- * goes after the ended run's events, so a stop confirms at its end first; a run Oppi continues
- * settles later, if at all. A run that ended without an answer for a reason the session did not
- * choose (no model, a fault, a turn or restart limit) ends on that error, unless an errored answer
- * or compaction said why first, so the Session holds it until a Dismiss; a host stop Oppi
- * continues is no failure the user sees. Returns false when `stopped` cut the events short.
- */
-export function tellClassicFrame(
-  frame: ClassicFrame,
-  isCompacting: () => boolean,
-  onRunState: (state: BackendRunState) => void,
-  onEvent: (event: ClassicFrame["events"][number]) => void,
-  stopped: () => boolean = () => false,
-): boolean {
-  const answer = frame.answer;
-  const progress =
-    answer || frame.compacting !== undefined
-      ? {
-          ...(answer
-            ? { answer: { stopReason: answer.stopReason, errorMessage: answer.errorMessage } }
-            : {}),
-          compactionsEnded: frame.compactionsEnded,
-          compacting: frame.compacting ?? isCompacting(),
-        }
-      : undefined;
-  const failure = frame.runFailure;
-  const failedWith =
-    failure && !isContinuedStop(frame) && !frame.fallbackSwitch && failure.reason !== "reset"
-      ? runFailureText(failure)
-      : undefined;
-  // A frame that also starts the next run ends the old one first, so its result and failure
-  // stay the old run's and the new run decides its own outcome.
-  const tellEnded = (): void => {
-    if (progress) onRunState(progress);
-    if (failedWith !== undefined)
-      onRunState({ failure: failedWith, compactionsEnded: [], compacting: isCompacting() });
-  };
-  if (frame.newRun) tellEnded();
-  if (frame.runStarted) onRunState("started");
-  for (const pi of frame.events) {
-    if (stopped()) return false;
-    onEvent(pi);
-  }
-  if (!frame.newRun) tellEnded();
-  if (frame.settled) onRunState("settled");
-  return true;
-}
-
 /**
  * The classic-event facade of a conversation for the session socket: classic events, lifecycle
  * permits, Skill expansion, and the queue version over the host's `AgentController` and `Models`,
@@ -396,7 +333,7 @@ export class DurableBackend implements AgentBackend {
   private queueVersion = 0;
   private queueFingerprint = "";
   /** Error texts the current run already showed live; cleared when it ends. */
-  private readonly shownRunErrors = new Set<string>();
+  private readonly shownRunErrors = new ShownRunErrors();
   /** Unregisters this attachment from Live Voice call-state changes. */
   private detachLiveVoice?: () => void;
   /** Selects in the conversation the extensions switched on now, as an attach does. */
@@ -947,7 +884,7 @@ export class DurableBackend implements AgentBackend {
       );
       if (options.fallbackModels)
         backend.modelFallback = agentModelFallback(
-          backend.registry,
+          (id) => resolveSessionSeedModel(backend.registry, id),
           options.fallbackModels,
           (id) => {
             session.model = id;
@@ -1012,19 +949,13 @@ export class DurableBackend implements AgentBackend {
       if (this.disposed) return;
       // A new run starts with nothing shown, also after an idle task's failure. A frame
       // that also ends a run keeps that run's texts until its settlement is handled below.
-      if (frame.runStarted && !frame.runEnded) this.shownRunErrors.clear();
+      this.shownRunErrors.begin(frame);
       const told = tellClassicFrame(
         frame,
         () => this.events.isCompacting,
         (state) => this.onRunState(state),
         (pi) => {
-          // The protocol already shows an assistant error as the live error row.
-          const ended = pi.type === "message_end" ? asErrorText(pi.message) : undefined;
-          if (ended) this.shownRunErrors.add(ended);
-          // A failed blocking compaction fails its run with pi-durable's
-          // `Compaction failed: <error>`; the compaction row already shows it.
-          if (pi.type === "compaction_end" && pi.errorMessage)
-            this.shownRunErrors.add(`Compaction failed: ${pi.errorMessage}`);
+          this.shownRunErrors.told(pi);
           this.onEvent(pi);
         },
         () => this.disposed,
@@ -1154,7 +1085,7 @@ export class DurableBackend implements AgentBackend {
       }
       // A run's settlement commits with its end, so its errors are in this frame or earlier.
       // A later run starts with nothing shown.
-      if (frame.runEnded) this.shownRunErrors.clear();
+      this.shownRunErrors.end(frame);
     });
     // After the listener is attached. A commit, not Conversation.submit, so a
     // held startup scheduler stays held. A crash between settlement and the
@@ -1197,9 +1128,7 @@ export class DurableBackend implements AgentBackend {
    * input of the same run).
    */
   private showRunError(error: string | undefined): void {
-    if (!error || this.shownRunErrors.has(error)) return;
-    this.shownRunErrors.add(error);
-    this.onEvent({ type: "prompt_error", error });
+    if (this.shownRunErrors.claim(error)) this.onEvent({ type: "prompt_error", error });
   }
 
   private get agent(): AgentState {
@@ -1687,7 +1616,11 @@ export class DurableBackend implements AgentBackend {
   ): Promise<CardActionResult> {
     this.assertOpen();
     return runSwitchModelAction(
-      { harness: this.harness, conversation: this.conversation, registry: this.registry },
+      {
+        harness: this.harness,
+        conversation: this.conversation,
+        resolve: (id) => resolveSessionSeedModel(this.registry, id),
+      },
       { entryId: entryId as EntryId, actionId, model },
       async () => (await (await this.models()).current()).thinkingLevel,
     );

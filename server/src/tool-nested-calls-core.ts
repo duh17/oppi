@@ -6,14 +6,9 @@
  */
 import type { NestedToolSlot } from "@earendil-works/pi-durable";
 import type { NestedToolCallRecord, NestedToolCalls, ToolDisplay } from "./types.js";
+import { utf8ByteLength } from "./utf8.js";
 
 export type NestedCallDisplay = (name: string) => ToolDisplay | undefined;
-
-const utf8 = new TextEncoder();
-
-function utf8Bytes(text: string): number {
-  return utf8.encode(text).byteLength;
-}
 
 // Mirror Pi's recorder limits. The boundary also handles imported, untrusted JSONL.
 export function validatedNestedCallsWith(
@@ -46,7 +41,7 @@ export function validatedNestedCallsWith(
     if (c.arguments && typeof c.arguments === "object" && !Array.isArray(c.arguments)) {
       try {
         const json = JSON.stringify(c.arguments);
-        const bytes = utf8Bytes(json);
+        const bytes = utf8ByteLength(json);
         if (bytes <= 8 * 1024 && totalBytes + bytes <= 32 * 1024) {
           call.arguments = JSON.parse(json) as NonNullable<NestedToolCallRecord["arguments"]>;
           totalBytes += bytes;
@@ -163,5 +158,5 @@ function durableArguments(args: string): { arguments?: unknown; argumentsBytes?:
   } catch {
     // Cut for display.
   }
-  return { argumentsBytes: utf8Bytes(args) };
+  return { argumentsBytes: utf8ByteLength(args) };
 }

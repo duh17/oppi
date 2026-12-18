@@ -1,11 +1,8 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  ConversationBusy,
   InboxDoc,
   LiveDoc,
-  defineDocFamily,
   type Conversation,
   type ConversationId,
   type EntryId,
@@ -17,104 +14,22 @@ import {
   type Submission,
   type UserInput,
 } from "@earendil-works/pi-durable";
-import { resolveDurableInputCards } from "./durable-input-cards.js";
-import { continuesAfter } from "./durable-failure-cards.js";
+import { resolveDurableInputCards, resolveQueuedInputs } from "./durable-input-cards.js";
+import { continueAfterFailedRun } from "./durable-failure-cards.js";
 import { settleRunFailure } from "./durable-model-switch.js";
-import { DURABLE_CONTINUE_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
+import {
+  RequestContent,
+  readQueuedInput,
+  requestContentHash,
+  type QueuedInput,
+  type RequestDisplay,
+} from "./durable-request-content.js";
 import type { SessionHost } from "./durable-harness.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import { canonicalJson } from "./turn-cache.js";
 import type { ChatAttachmentRef, MessageQueueItem, PromptContextItem } from "./types.js";
 
 const log = createLogger({ base: { component: "durable-agent-controller" } });
-
-/** SHA-256 of an input's content as key-sorted JSON: an identical replay, images included, matches. */
-function contentHash(content: unknown): string {
-  return createHash("sha256").update(canonicalJson(content)).digest("hex");
-}
-
-// Submission records omit content after queued input withdrawal. Keep a fingerprint of it
-// durable, so a later replay cannot silently change that input. The content itself lives in
-// the inbox item while queued and the `pi.user` entry once placed; nothing reads a withdrawn
-// input's content, so only its hash stays here (`hash` is empty when none was recorded).
-const RequestContent = defineDocFamily<{ hash: string; display?: string }, null>({
-  kind: "oppi.request-content",
-  version: 2,
-  family: true,
-  scope: "conversation",
-  history: "latest",
-  fork: "initial",
-  initial: () => ({ hash: "" }),
-  // Version 1 kept the content JSON itself. Reads hash it; members are written once, so one
-  // a version 1 wrote keeps its stored bytes.
-  migrate: (value) => {
-    const { content, display } = value as { content: string; display?: string };
-    return {
-      hash: content ? contentHash(JSON.parse(content)) : "",
-      ...(display !== undefined ? { display } : {}),
-    };
-  },
-  // One member per request, written once.
-  checkpointWhen: () => false,
-});
-
-/** What the queue shows for an input instead of its model content. */
-export interface RequestDisplay {
-  message: string;
-  attachments: ChatAttachmentRef[];
-  /** Places from panes the input carries, as sent: the queue shows them as chips, and Stop
-   *  stages them again when it brings the input back to the composer. */
-  context?: PromptContextItem[];
-  createdAt: number;
-  kind?: string;
-}
-
-/** The display a prompt stored for `requestId`, if it gave one. */
-export async function readRequestDisplay(
-  harness: Harness,
-  conversationId: ConversationId,
-  requestId: string,
-): Promise<RequestDisplay | undefined> {
-  const metadata = await harness.snapshot(
-    RequestContent,
-    conversationId,
-    requestId,
-    BACKGROUND_CONTEXT,
-  );
-  return metadata?.display ? (JSON.parse(metadata.display) as RequestDisplay) : undefined;
-}
-
-/** A queued user input: an inbox item other than a write. */
-export type QueuedInput = Exclude<InboxState["items"][number], { mode: "write" }>;
-
-/**
- * How the queue shows a queued input: the display its prompt stored (an expanded Skill,
- * attachments), else the text of its content. `get_queue` and the conversation stream's
- * `pi.inbox` view both read it here.
- */
-export async function readQueuedInput(
-  harness: Harness,
-  conversationId: ConversationId,
-  item: QueuedInput,
-): Promise<MessageQueueItem> {
-  const receipt = await harness.submission(item.id, BACKGROUND_CONTEXT);
-  const record = await receipt?.status(BACKGROUND_CONTEXT);
-  const display = record?.requestId
-    ? await readRequestDisplay(harness, conversationId, record.requestId)
-    : undefined;
-  const text =
-    typeof item.content === "string"
-      ? item.content
-      : item.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-  return {
-    id: String(item.id),
-    message: display?.message ?? text,
-    ...(display?.attachments?.length ? { attachments: display.attachments } : {}),
-    ...(display?.context?.length ? { context: display.context } : {}),
-    createdAt: display?.createdAt ?? 0,
-  };
-}
 
 export interface PromptOptions {
   /** Durable identity of this input: the same id with the same content is the same input. */
@@ -195,7 +110,7 @@ export class DurableAgentController {
               : undefined;
         const fingerprint = await tx.doc(RequestContent, this.conversation.id, requestId, null);
         if (!record) {
-          fingerprint.hash = contentHash(content);
+          fingerprint.hash = requestContentHash(content);
           if (options.display)
             fingerprint.display = JSON.stringify({
               ...options.display,
@@ -207,7 +122,7 @@ export class DurableAgentController {
         if (
           stored !== undefined
             ? !isDeepStrictEqual(content, stored)
-            : fingerprint.hash !== contentHash(content)
+            : fingerprint.hash !== requestContentHash(content)
         )
           throw new Error(
             "clientTurnId conflict: the stored durable submission has different content",
@@ -272,11 +187,7 @@ export class DurableAgentController {
   ): Promise<QueuedInputs & { version: number }> {
     await this.admissions;
     const { internal, items, version } = await this.conversation.commit(async (tx) => {
-      // Cards and inbox membership must share a mutation line: a generated
-      // report admitted after the card read must not flash as user input.
-      const { submissions: internal } = await resolveDurableInputCards(tx, this.conversation.id);
-      const inbox = await tx.doc(InboxDoc, this.conversation.id);
-      const items = JSON.parse(JSON.stringify(inbox.items)) as InboxState["items"];
+      const { items, generated: internal } = await resolveQueuedInputs(tx, this.conversation.id);
       // Stamp while this snapshot is the newest inbox: a placement that commits during the
       // display reads below gets a later version, so clients drop this snapshot, not its update.
       return { internal, items, version: stamp(items) };
@@ -327,36 +238,9 @@ export class DurableAgentController {
     return readQueuedInput(this.harness, this.conversation.id, item);
   }
 
-  /**
-   * Continue after a run that ended without an answer, when `continuesAfter` says so:
-   * - A failed run (`model_error`, `no_model`) with inputs queued behind it starts them, as
-   *   classic goes on with its queued messages after a failed run. Call it once the run's
-   *   failure card is written. pi-durable's `afterFailedRun: "continue"` would place them in
-   *   the commit that fails the run, ahead of that card, which Oppi can only write in a later
-   *   commit, so the Harness keeps its default (`keep`).
-   * - A run a host stop cut off mid-request with no retry left (`interrupted`) picks up where it
-   *   was, as pi-durable 1.4.0 resent such a request on open.
-   * A continue places the queued inputs, which join a run on the context as it is. It must come
-   * before any table write of its commit and places those inputs in it, so it cannot share the
-   * card's commit. The request id makes a repeat a no-op. Resolves `running` when a run follows
-   * (this one, or one a prompt started meanwhile, which a continue never joins) and `idle`
-   * otherwise.
-   */
-  async continueAfterFailedRun(failed: RunFailure): Promise<"running" | "idle"> {
-    const id = this.conversation.id;
-    const inbox = await this.harness.snapshot(InboxDoc, id, BACKGROUND_CONTEXT);
-    if (await continuesAfter(this.harness, failed, inbox?.items ?? []))
-      try {
-        await this.conversation.submit(
-          { type: "continue", requestId: `${DURABLE_CONTINUE_REQUEST_ID_PREFIX}${failed.taskId}` },
-          BACKGROUND_CONTEXT,
-        );
-      } catch (error) {
-        if (!(error instanceof ConversationBusy)) throw error;
-      }
-    return (await this.harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.run !== undefined
-      ? "running"
-      : "idle";
+  /** Continue after a run that ended without an answer (`continueAfterFailedRun`). */
+  continueAfterFailedRun(failed: RunFailure): Promise<"running" | "idle"> {
+    return continueAfterFailedRun(this.harness, this.conversation, failed);
   }
 
   /**

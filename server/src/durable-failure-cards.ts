@@ -1,7 +1,9 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
+  ConversationBusy,
   defineDoc,
+  InboxDoc,
   LiveDoc,
   type Conversation,
   type ConversationId,
@@ -83,6 +85,41 @@ export async function continuesAfter(
 ): Promise<boolean> {
   if (failure.reason === "interrupted") return !(await continuedAlready(harness, failure));
   return FAILED_RUN_REASONS.has(failure.reason) && inbox.some((item) => item.mode !== "write");
+}
+
+/**
+ * Continue after a run that ended without an answer, when `continuesAfter` says so:
+ * - A failed run (`model_error`, `no_model`) with inputs queued behind it starts them, as
+ *   classic goes on with its queued messages after a failed run. Call it once the run's
+ *   failure card is written. pi-durable's `afterFailedRun: "continue"` would place them in
+ *   the commit that fails the run, ahead of that card, which Oppi can only write in a later
+ *   commit, so the Harness keeps its default (`keep`).
+ * - A run a host stop cut off mid-request with no retry left (`interrupted`) picks up where it
+ *   was, as pi-durable 1.4.0 resent such a request on open.
+ * A continue places the queued inputs, which join a run on the context as it is. It must come
+ * before any table write of its commit and places those inputs in it, so it cannot share the
+ * card's commit. The request id makes a repeat a no-op. Resolves `running` when a run follows
+ * (this one, or one a prompt started meanwhile, which a continue never joins) and `idle`
+ * otherwise.
+ */
+export async function continueAfterFailedRun(
+  harness: Harness,
+  conversation: Conversation,
+  failed: RunFailure,
+): Promise<"running" | "idle"> {
+  const inbox = await harness.snapshot(InboxDoc, conversation.id, context);
+  if (await continuesAfter(harness, failed, inbox?.items ?? []))
+    try {
+      await conversation.submit(
+        { type: "continue", requestId: `${DURABLE_CONTINUE_REQUEST_ID_PREFIX}${failed.taskId}` },
+        context,
+      );
+    } catch (error) {
+      if (!(error instanceof ConversationBusy)) throw error;
+    }
+  return (await harness.snapshot(LiveDoc, conversation.id, context))?.run !== undefined
+    ? "running"
+    : "idle";
 }
 
 /**

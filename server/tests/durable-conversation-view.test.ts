@@ -15,6 +15,7 @@ import {
 } from "../src/durable-conversation-view.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { getSessionAttachment } from "../src/session-attachments.js";
+import { messageMediaStore } from "../src/durable-message-media.js";
 
 const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -40,10 +41,10 @@ function projectedBlocks(entry: EntryRecord, dataDir: string) {
     new MobileRendererRegistry(),
     tools,
     {},
-    {
+    messageMediaStore({
       dataDir,
       sessionId: "s-view",
-    },
+    }),
   );
   const content = view.model?.[0]?.content;
   if (!Array.isArray(content)) throw new Error("expected content blocks");
@@ -180,7 +181,7 @@ describe("conversation entry view: tool result images", () => {
       new MobileRendererRegistry(),
       tools,
       {},
-      { dataDir, sessionId: "s-view" },
+      messageMediaStore({ dataDir, sessionId: "s-view" }),
     );
 
     expect(JSON.stringify(view)).not.toContain(PNG_1X1);
@@ -209,7 +210,7 @@ describe("conversation entry view: tool result images", () => {
       new MobileRendererRegistry(),
       tools,
       {},
-      { dataDir, sessionId: "s-view" },
+      messageMediaStore({ dataDir, sessionId: "s-view" }),
     );
     const details = (view.model?.[0] as { details?: Record<string, unknown> }).details;
     expect(details?.expandedText).toBe("one pixel");
@@ -275,11 +276,11 @@ describe("conversation entry view: tool result audio", () => {
       new MobileRendererRegistry(),
       tools,
       {},
-      {
+      messageMediaStore({
         dataDir,
         sessionId: "s-voice",
         ...(trustedSourceRoots ? { trustedSourceRoots } : {}),
-      },
+      }),
     );
     const message = view.model?.[0] as { details?: AudioDetails };
     return { details: message.details ?? {}, wire: JSON.stringify(view) };

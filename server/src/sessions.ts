@@ -37,6 +37,7 @@ import { recordOwnerStop } from "./durable-ui.js";
 import { WorkspaceRuntime, resolveRuntimeLimits } from "./workspace-runtime.js";
 import { type SessionBackendEvent } from "./pi-events.js";
 import { MobileRendererRegistry } from "./mobile-renderer.js";
+import { discoverMobileRenderers } from "./mobile-renderer-files.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
   createSessionCoordinatorBundle,
@@ -383,8 +384,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     if (this.mobileRenderersLoadStarted) return;
     this.mobileRenderersLoadStarted = true;
 
-    this.mobileRenderers
-      .loadAllRenderers()
+    // Found inside the promise, so a directory that cannot be read reports like a failed load.
+    Promise.resolve()
+      .then(() => this.mobileRenderers.loadAllRenderers(discoverMobileRenderers()))
       .then(({ loaded, errors }) => {
         if (loaded.length > 0) {
           log.info("sessions.mobile_renderer.loaded", {

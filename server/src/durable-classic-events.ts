@@ -46,10 +46,10 @@ import {
   agentMessageOrigin,
 } from "../plugins/subagents/agent-message.js";
 import { USER_INPUT_ENTRY_KIND, userInputData } from "./prompt-context.js";
-import type { BackendCompactionEnd } from "./agent-backend.js";
-import { continuesAfter } from "./durable-failure-cards.js";
+import type { BackendCompactionEnd, BackendRunState } from "./agent-backend.js";
+import { continuesAfter, runFailureText } from "./durable-failure-cards.js";
 import { willFallbackSwitch, type ModelFallback } from "./durable-model-switch.js";
-import { compactionSummary, isRecoveredPartial } from "./durable-history.js";
+import { compactionSummary, isRecoveredPartial } from "./durable-history-rules.js";
 import { durableContextTokens } from "./durable-session-stats.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
@@ -1045,4 +1045,106 @@ function callArguments(entries: readonly EntryRecord[], callId: string): JsonObj
       if (block.type === "toolCall" && block.id === callId) return block.arguments as JsonObject;
   }
   return undefined;
+}
+
+/** The error text of an assistant message that ended with `stopReason: "error"`. */
+function asErrorText(message: unknown): string | undefined {
+  const record = message as { stopReason?: unknown; errorMessage?: unknown } | undefined;
+  return record?.stopReason === "error" &&
+    typeof record.errorMessage === "string" &&
+    record.errorMessage
+    ? record.errorMessage
+    : undefined;
+}
+
+/** A host stop Oppi continues: no failure the user sees. */
+export function isContinuedStop(frame: ClassicFrame): boolean {
+  return frame.runFailure?.reason === "interrupted" && frame.continuation !== undefined;
+}
+
+/**
+ * Tells one classic frame's run state and Pi events in order. Program status: the run's newest
+ * answer decides its outcome; a compaction shows while it runs and decides an idle session's
+ * outcome when it ends. What ended before a new run (`newRun`) goes first, as its events precede
+ * that run's agent_start; a run folded into the value starts before its own answer. `settled`
+ * goes after the ended run's events, so a stop confirms at its end first; a run Oppi continues
+ * settles later, if at all. A run that ended without an answer for a reason the session did not
+ * choose (no model, a fault, a turn or restart limit) ends on that error, unless an errored answer
+ * or compaction said why first, so the Session holds it until a Dismiss; a host stop Oppi
+ * continues is no failure the user sees. Returns false when `stopped` cut the events short.
+ */
+export function tellClassicFrame(
+  frame: ClassicFrame,
+  isCompacting: () => boolean,
+  onRunState: (state: BackendRunState) => void,
+  onEvent: (event: ClassicFrame["events"][number]) => void,
+  stopped: () => boolean = () => false,
+): boolean {
+  const answer = frame.answer;
+  const progress =
+    answer || frame.compacting !== undefined
+      ? {
+          ...(answer
+            ? { answer: { stopReason: answer.stopReason, errorMessage: answer.errorMessage } }
+            : {}),
+          compactionsEnded: frame.compactionsEnded,
+          compacting: frame.compacting ?? isCompacting(),
+        }
+      : undefined;
+  const failure = frame.runFailure;
+  const failedWith =
+    failure && !isContinuedStop(frame) && !frame.fallbackSwitch && failure.reason !== "reset"
+      ? runFailureText(failure)
+      : undefined;
+  // A frame that also starts the next run ends the old one first, so its result and failure
+  // stay the old run's and the new run decides its own outcome.
+  const tellEnded = (): void => {
+    if (progress) onRunState(progress);
+    if (failedWith !== undefined)
+      onRunState({ failure: failedWith, compactionsEnded: [], compacting: isCompacting() });
+  };
+  if (frame.newRun) tellEnded();
+  if (frame.runStarted) onRunState("started");
+  for (const pi of frame.events) {
+    if (stopped()) return false;
+    onEvent(pi);
+  }
+  if (!frame.newRun) tellEnded();
+  if (frame.settled) onRunState("settled");
+  return true;
+}
+
+/**
+ * The error texts the current run already showed live, so each failure shows once: an errored
+ * answer is its own error row, and a failed blocking compaction fails its run with pi-durable's
+ * `Compaction failed: <error>`, which its compaction row shows. A new run starts with nothing
+ * shown; a run's settlement commits with its end, so its errors are in that frame or earlier.
+ */
+export class ShownRunErrors {
+  private readonly shown = new Set<string>();
+
+  /** Before a frame is told: a frame that starts a run and ends none starts with nothing shown. */
+  begin(frame: ClassicFrame): void {
+    if (frame.runStarted && !frame.runEnded) this.shown.clear();
+  }
+
+  /** An event told: what it shows already. */
+  told(event: ClassicFrame["events"][number]): void {
+    const ended = event.type === "message_end" ? asErrorText(event.message) : undefined;
+    if (ended) this.shown.add(ended);
+    if (event.type === "compaction_end" && event.errorMessage)
+      this.shown.add(`Compaction failed: ${event.errorMessage}`);
+  }
+
+  /** True, and recorded as shown, when `error` is a text this run has not shown. */
+  claim(error: string | undefined): error is string {
+    if (!error || this.shown.has(error)) return false;
+    this.shown.add(error);
+    return true;
+  }
+
+  /** After a frame's settlement: a frame that ended a run ends its errors. */
+  end(frame: ClassicFrame): void {
+    if (frame.runEnded) this.shown.clear();
+  }
 }

@@ -46,12 +46,13 @@ import {
 } from "../src/durable-conversation-stream.js";
 import { readDurableToolOutput, readDurableTrace } from "../src/durable-history.js";
 import { getSessionAttachment } from "../src/session-attachments.js";
+import { messageMediaStore } from "../src/durable-message-media.js";
 import {
   previewToolOutput,
   type MessageMediaStoreScope,
 } from "../src/durable-conversation-view.js";
 import { parseConversationStreamAttach } from "../src/session-command-parse.js";
-import { utf8Prefix } from "../src/trace-paging.js";
+import { utf8Prefix } from "../src/utf8.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import type { ConversationEntryView, ConversationStreamServerMessage } from "../src/types.js";
 import {
@@ -185,7 +186,7 @@ async function attach(
     conversationId: f.conversation.id,
     renderers: new MobileRendererRegistry(),
     ...(notices ? { notices } : {}),
-    ...(media ? { media } : {}),
+    ...(media ? { media: messageMediaStore(media) } : {}),
     ...(mode ? { mode } : {}),
     ...(afterEntryId !== undefined ? { afterEntryId } : {}),
     ...(previewBytes !== undefined ? { previewBytes } : {}),

@@ -12,6 +12,7 @@ import {
 } from "./trace.js";
 import type { NoticeSource } from "./notices.js";
 import { asRecord } from "./json-shape.js";
+import { utf8Prefix } from "./utf8.js";
 
 export interface TracePageOptions {
   cursor?: string;
@@ -1363,19 +1364,6 @@ function applyToolOutputPreviews(
       outputTotalBytes: outputBytes,
     };
   });
-}
-
-/** The longest prefix of `text` that fits in `maxBytes` UTF-8 bytes, cut on a character. */
-export function utf8Prefix(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  // Every UTF-16 unit takes at least one byte, so the cut lies in the first `maxBytes` units.
-  const head = text.length > maxBytes ? text.slice(0, maxBytes) : text;
-  const buffer = Buffer.from(head, "utf8");
-  if (buffer.byteLength <= maxBytes) return head;
-  return buffer
-    .subarray(0, maxBytes)
-    .toString("utf8")
-    .replace(/\uFFFD$/, "");
 }
 
 function encodeCursor(

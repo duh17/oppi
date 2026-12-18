@@ -24,10 +24,10 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// (tests point this at a local stub server).
         var baseURL: String?
         var partialIntervalMs: Int?
-        /// Tests only: awaited before a session runtime's `open`, `configure`, `close` and `tearDown`
-        /// calls so a test can hold a session mid-open, mid-configure, mid-close or mid-tearDown and
-        /// race other calls against it; also before `openWorkspace` (with the workspace id), to hold
-        /// the host's prepare there.
+        /// Tests only: awaited before a session runtime's `open`, `configure`, `attach`, `close` and
+        /// `tearDown` calls so a test can hold a session mid-open, mid-configure, mid-attach, mid-close or
+        /// mid-tearDown and race other calls against it; also before `openWorkspace` (with the workspace
+        /// id), to hold the host's prepare there.
         var beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)?
         /// Codemode limits for every session's runtime; nil leaves the `codemode` tool out.
         var codemodeLimits: CodemodeLimits?
@@ -72,12 +72,39 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let partialIntervalMs: Int?
         let workspacePrompt: String?
         let faux: JSONValue?
+        let sessionId: String
     }
 
-    /// The context's size and the model's window, as `PiDevice` reports them with a snapshot or a view.
-    private struct ContextPayload: Decodable {
-        let window: Int?
-        let tokens: Int?
+    /// The session record's facts, as `PiDevice` reports them with a snapshot and whenever they change (`facts`).
+    private struct Facts: Decodable {
+        struct Tokens: Decodable {
+            let input: Int
+            let output: Int
+            let cacheRead: Int
+            let cacheWrite: Int
+        }
+
+        /// The context's size, and the model's window when known.
+        struct Context: Decodable {
+            let tokens: Int
+            let window: Int?
+        }
+
+        let tokens: Tokens
+        let cost: Double
+        let context: Context
+        let model: String?
+        let thinkingLevel: String?
+        let messageCount: Int
+        let firstMessage: String?
+        let lastMessage: String?
+        let running: Bool
+    }
+
+    /// A run started, or settled (`answered`: it ended without a failure or a stop).
+    private struct RunEvent: Decodable {
+        let state: String
+        let answered: Bool?
     }
 
     private struct ConfigureRequest: Codable {
@@ -85,19 +112,16 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let thinkingLevel: String?
     }
 
+    /// The `snapshot` frame a fresh attach gets, and the record's facts.
     private struct SnapshotPayload: Decodable {
-        let id: Int
-        let head: Int?
-        let entries: [ConversationEntryView]
-        let docs: [String: JSONValue]
-        let context: ContextPayload?
+        let frame: ConversationStreamSnapshot
+        let facts: Facts
     }
 
-    private struct ViewEventPayload: Decodable {
-        let conversationId: Int?
-        let entries: [ConversationEntryView]?
-        let docs: [String: JSONValue]?
-        let context: ContextPayload?
+    /// Every entry of the conversation, oldest first, and the record's facts.
+    private struct EntriesPayload: Decodable {
+        let entries: [ConversationEntryView]
+        let facts: Facts
     }
 
     private struct PersistedSessionMetadata: Codable, Sendable {
@@ -138,11 +162,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let runtime: PiRuntime
         let internalContinuation: AsyncStream<RawEvent>.Continuation
         let eventConsumer: Task<Void, Never>
-        var conversationId: Int
-        var head: Int
-        var entries: [ConversationEntryView]
-        var liveDoc: JSONValue
-        var inboxDoc: JSONValue
     }
 
     static let defaultModelCanonical = "anthropic/\(PiDeviceCatalog.defaultAnthropicModelId)"
@@ -162,7 +181,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     /// Idle closes still checkpointing and closing their store; an open or delete of the same
     /// session waits for them so two connections never share one `session.sqlite`.
     private var closingSessionTasks: [String: Task<Void, Never>] = [:]
-    private var attachedSessions: Set<String> = []
+    /// Sockets attached to each session's conversation stream; a session with any stays open.
+    private var attachedSockets: [String: Set<String>] = [:]
     private var deletedSessions: Set<String> = []
     private var activeOperations: [String: Int] = [:]
     /// Sessions stopped in the background while a codemode script ran; reopened and resumed on return.
@@ -320,9 +340,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 let handle = try await ensureOpenSession(sessionId: sessionId)
                 _ = try await handle.runtime.call("resume")
                 // If the turn had already finished before kill, sync idle state and close if detached.
-                let rawSnap = try await handle.runtime.call("snapshot")
-                let snap = try JSONDecoder().decode(SnapshotPayload.self, from: Data(rawSnap.utf8))
-                applySnapshotMetadata(snap, sessionId: sessionId)
+                let snap = try await snapshot(of: handle)
+                applyMetadata(snap.facts, entries: snap.frame.entries, sessionId: sessionId)
                 if summaries[sessionId]?.status.isRunning == false {
                     sessionWasRunning[sessionId] = false
                     try? persistWorkspaceIndex(workspaceId: workspaceId)
@@ -363,24 +382,32 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         pinOperation(sessionId: id)
         do {
             let handle = try await ensureOpenSession(sessionId: id)
-            guard let summary = summaries[id] else {
-                unpinOperation(sessionId: id)
-                await closeSessionIfIdleAndDetached(sessionId: id)
-                return nil
-            }
-            let transcript = DeviceRuntimeSessionTranscript(
-                summary: summary,
-                head: handle.head,
-                entries: handle.entries,
-                liveDoc: handle.liveDoc,
-                inboxDoc: handle.inboxDoc
-            )
+            let raw = try await handle.runtime.call("entries")
+            let payload = try JSONDecoder().decode(EntriesPayload.self, from: Data(raw.utf8))
+            applyMetadata(payload.facts, entries: payload.entries, sessionId: id)
+            let transcript = summaries[id].map { DeviceRuntimeSessionTranscript(summary: $0, entries: payload.entries) }
             unpinOperation(sessionId: id)
             await closeSessionIfIdleAndDetached(sessionId: id)
             return transcript
         } catch {
             unpinOperation(sessionId: id)
             await closeSessionIfIdleAndDetached(sessionId: id)
+            throw error
+        }
+    }
+
+    func queue(sessionId: String) async throws -> JSONValue? {
+        guard summaries[sessionId] != nil else { return nil }
+        pinOperation(sessionId: sessionId)
+        do {
+            let handle = try await ensureOpenSession(sessionId: sessionId)
+            let raw = try await handle.runtime.call("queue")
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
+            return try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        } catch {
+            unpinOperation(sessionId: sessionId)
+            await closeSessionIfIdleAndDetached(sessionId: sessionId)
             throw error
         }
     }
@@ -529,7 +556,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
         // Mark deleted first so any in-flight open or event immediately discards itself.
         deletedSessions.insert(id)
-        attachedSessions.remove(id)
+        attachedSockets.removeValue(forKey: id)
 
         // Wait for any in-flight open or idle close to finish before closing cleanly.
         await awaitClosing(sessionId: id)
@@ -588,7 +615,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             unpinOperation(sessionId: sessionId)
             await closeSessionIfIdleAndDetached(sessionId: sessionId)
         } catch {
-            sessionWasRunning[sessionId] = openSessions[sessionId].map { Self.status(for: $0.liveDoc).isRunning } ?? false
+            sessionWasRunning[sessionId] = summaries[sessionId]?.status.isRunning ?? false
             try? persistWorkspaceIndex(workspaceId: existing.workspaceId)
             unpinOperation(sessionId: sessionId)
             await closeSessionIfIdleAndDetached(sessionId: sessionId)
@@ -610,12 +637,16 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         } catch {
             unpinOperation(sessionId: sessionId)
             await closeSessionIfIdleAndDetached(sessionId: sessionId)
-            // A handler's own message, without the script's stack.
-            if case let PiRuntime.Failure.script(message) = error {
-                throw DeviceRuntimeError.command(message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? message)
-            }
-            throw error
+            throw Self.commandError(error)
         }
+    }
+
+    /// A handler's own message, without the script's stack.
+    private static func commandError(_ error: any Error) -> any Error {
+        if case let PiRuntime.Failure.script(message) = error {
+            return DeviceRuntimeError.command(message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? message)
+        }
+        return error
     }
 
     func abort(sessionId: String) async throws {
@@ -626,36 +657,63 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         _ = try await handle.runtime.call("abort")
     }
 
-    func attach(sessionId: String) async throws -> DeviceRuntimeSessionTranscript? {
+    func attach(sessionId: String, socketId: String, generation: Int, frame: String) async throws -> JSONValue? {
         guard summaries[sessionId] != nil, !deletedSessions.contains(sessionId) else { return nil }
-        // Attached only once open: a failed attach is never detached by its socket.
+        // Attached only once its stream started: a failed attach is never detached by its socket.
         pinOperation(sessionId: sessionId)
-        let handle: OpenSessionHandle
+        let first: String
         do {
-            handle = try await ensureOpenSession(sessionId: sessionId)
+            let handle = try await ensureOpenSession(sessionId: sessionId)
+            await configuration.beforeRuntimeCallForTesting?(sessionId, "attach")
+            first = try await handle.runtime.call("attach", socketId, String(generation), frame)
+            // A suspend that stopped this runtime during the call took its streams: the socket must reconnect.
+            guard openSessions[sessionId]?.runtime === handle.runtime else {
+                yieldLost(sessionId: sessionId, sockets: [socketId])
+                throw DeviceRuntimeError.command("The session stopped while attaching")
+            }
         } catch {
             unpinOperation(sessionId: sessionId)
             await closeSessionIfIdleAndDetached(sessionId: sessionId)
-            throw error
+            throw Self.commandError(error)
         }
         unpinOperation(sessionId: sessionId)
-        guard let summary = summaries[sessionId], !deletedSessions.contains(sessionId) else {
+        guard summaries[sessionId] != nil, !deletedSessions.contains(sessionId) else {
             await closeSessionIfIdleAndDetached(sessionId: sessionId)
             return nil
         }
-        attachedSessions.insert(sessionId)
-        return DeviceRuntimeSessionTranscript(
-            summary: summary,
-            head: handle.head,
-            entries: handle.entries,
-            liveDoc: handle.liveDoc,
-            inboxDoc: handle.inboxDoc
-        )
+        attachedSockets[sessionId, default: []].insert(socketId)
+        return try JSONDecoder().decode(JSONValue.self, from: Data(first.utf8))
     }
 
-    func detach(sessionId: String) async {
-        attachedSessions.remove(sessionId)
+    func detach(sessionId: String, socketId: String) async {
+        attachedSockets[sessionId]?.remove(socketId)
+        if attachedSockets[sessionId]?.isEmpty == true { attachedSockets.removeValue(forKey: sessionId) }
+        if let handle = openSessions[sessionId] {
+            _ = try? await handle.runtime.call("detach", socketId)
+        }
         await closeSessionIfIdleAndDetached(sessionId: sessionId)
+    }
+
+    func older(sessionId: String, socketId: String, frame: String) async throws -> JSONValue {
+        // Only an attached socket asks for pages, and it keeps the runtime open.
+        guard attachedSockets[sessionId]?.contains(socketId) == true, let handle = openSessions[sessionId] else {
+            throw DeviceRuntimeError.command("Send attach before older")
+        }
+        do {
+            let raw = try await handle.runtime.call("older", socketId, frame)
+            return try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        } catch {
+            throw Self.commandError(error)
+        }
+    }
+
+    func suggest(sessionId: String, items: [String], after: Int) async throws -> Bool {
+        // Only a chat that is still attached shows them; a closed session is not reopened for them.
+        guard let handle = openSessions[sessionId] else { return false }
+        let body = try JSONEncoder().encode(items.map { ["text": $0] })
+        let raw = try await handle.runtime.call("suggest", String(decoding: body, as: UTF8.self), String(after))
+        struct Shown: Decodable { let shown: Bool }
+        return try JSONDecoder().decode(Shown.self, from: Data(raw.utf8)).shown
     }
 
     /// Cleanly closes every open session runtime and finishes all event streams.
@@ -667,7 +725,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         }
         let active = openSessions
         openSessions.removeAll()
-        attachedSessions.removeAll()
+        attachedSockets.removeAll()
         for (sessionId, handle) in active {
             await tearDownSessionHandle(handle, sessionId: sessionId, abortFirst: false)
         }
@@ -691,7 +749,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
     /// The app is about to be suspended while codemode scripts run: stops every open session that runs one, as a
     /// kill would. Its store keeps the turn and the script's journal (pi-durable's codemode journal), so
-    /// `resumeSuspendedSessions` replays finished nested calls without running them again. Returns how many stopped.
+    /// `resumeSuspendedSessions` replays finished nested calls without running them again. The sockets attached to a
+    /// stopped session lose their streams with its runtime: a `lost` event names them, and the host closes them so
+    /// each client reconnects and attaches again from its cursor. Returns how many stopped.
     @discardableResult
     func suspendCodemodeSessions() async -> Int {
         var stoppedIds: [String] = []
@@ -700,6 +760,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             guard openSessions[sessionId]?.runtime === handle.runtime else { continue }
             openSessions.removeValue(forKey: sessionId)
             suspendedSessions.insert(sessionId)
+            if let sockets = attachedSockets.removeValue(forKey: sessionId) {
+                yieldLost(sessionId: sessionId, sockets: sockets.sorted())
+            }
             handle.eventConsumer.cancel()
             handle.internalContinuation.finish()
             closingSessionTasks[sessionId] = Task {
@@ -712,6 +775,12 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             await awaitClosing(sessionId: sessionId)
         }
         return stoppedIds.count
+    }
+
+    /// Tells the host that `sockets` lost their streams with a stopped runtime, so it closes them.
+    private func yieldLost(sessionId: String, sockets: [String]) {
+        guard let lost = try? JSONEncoder().encode(["sockets": sockets]) else { return }
+        eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: "lost", json: String(decoding: lost, as: UTF8.self)))
     }
 
     /// Back from the background: reopens the sessions `suspendCodemodeSessions` stopped and resumes their turns.
@@ -743,7 +812,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         }
         let active = openSessions
         openSessions.removeAll()
-        attachedSessions.removeAll()
+        attachedSockets.removeAll()
         for handle in active.values {
             handle.eventConsumer.cancel()
             handle.internalContinuation.finish()
@@ -821,7 +890,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     baseUrl: config.baseURL,
                     partialIntervalMs: config.partialIntervalMs,
                     workspacePrompt: workspaces[workspace.config.workspaceId]?.config.systemPrompt,
-                    faux: faux
+                    faux: faux,
+                    sessionId: sessionId
                 )
                 let openData = try JSONEncoder().encode(openRequest)
                 await config.beforeRuntimeCallForTesting?(sessionId, "open")
@@ -829,11 +899,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
                 let rawSnap = try await runtime.call("snapshot")
                 let snap = try JSONDecoder().decode(SnapshotPayload.self, from: Data(rawSnap.utf8))
-                let projectedEntries = DeviceHostEventMapper.projectEntries(snap.entries).sorted { $0.id < $1.id }
-                // Keep raw `pi.live` so `DeviceHostEventMapper.snapshotFrame` projects `toolCalls`
-                // with committed tool call arguments from `entries`.
-                let liveDoc = snap.docs["pi.live"] ?? .object([:])
-                let inboxDoc = DeviceHostEventMapper.projectInboxDoc(snap.docs["pi.inbox"] ?? .object([:]))
 
                 // A `close()` that cancelled this open has already torn down every handle.
                 guard !Task.isCancelled, !deletedSessions.contains(sessionId), summaries[sessionId] != nil else {
@@ -852,15 +917,10 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 let handle = OpenSessionHandle(
                     runtime: runtime,
                     internalContinuation: internalContinuation,
-                    eventConsumer: consumer,
-                    conversationId: snap.id,
-                    head: snap.head ?? 0,
-                    entries: projectedEntries,
-                    liveDoc: liveDoc,
-                    inboxDoc: inboxDoc
+                    eventConsumer: consumer
                 )
                 openSessions[sessionId] = handle
-                applySnapshotMetadata(snap, sessionId: sessionId)
+                applyMetadata(snap.facts, entries: snap.frame.entries, sessionId: sessionId)
                 return openSessions[sessionId] ?? handle
             } catch {
                 internalContinuation.finish()
@@ -882,7 +942,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     }
 
     private func closeSessionIfIdleAndDetached(sessionId: String) async {
-        guard !attachedSessions.contains(sessionId) else { return }
+        guard attachedSockets[sessionId] == nil else { return }
         guard (activeOperations[sessionId] ?? 0) == 0 else { return }
         guard sessionWasRunning[sessionId] != true else { return }
         guard let summary = summaries[sessionId], !summary.status.isRunning else { return }
@@ -917,118 +977,70 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
     // MARK: - Event handling
 
     private func consumeRuntimeEvent(sessionId: String, name: String, json: String) {
-        guard !deletedSessions.contains(sessionId),
-              var summary = summaries[sessionId] else { return }
-
-        if name == "view", let payload = Self.decodeViewPayload(json) {
-            var transitionedToIdle = false
-            let wasRunning = summary.status.isRunning
-            var hasEntryChanges = false
-
-            if var handle = openSessions[sessionId] {
-                if let incoming = payload.entries, !incoming.isEmpty {
-                    let projected = DeviceHostEventMapper.projectEntries(incoming)
-                    var byId = Dictionary(uniqueKeysWithValues: handle.entries.map { ($0.id, $0) })
-                    for entry in projected {
-                        if byId[entry.id] != entry {
-                            hasEntryChanges = true
-                        }
-                        byId[entry.id] = entry
-                    }
-                    handle.entries = byId.values.sorted { $0.id < $1.id }
-                }
-                if let rawLive = payload.docs?["pi.live"] {
-                    handle.liveDoc = rawLive
-                }
-                if let rawInbox = payload.docs?["pi.inbox"] {
-                    handle.inboxDoc = DeviceHostEventMapper.projectInboxDoc(rawInbox)
-                }
-                openSessions[sessionId] = handle
-
-                summary.status = Self.status(for: handle.liveDoc)
-                summary.messageCount = Self.countConversationMessages(handle.entries)
-                Self.updateMessagePreviews(entries: handle.entries, into: &summary)
-            } else if let rawLive = payload.docs?["pi.live"] {
-                summary.status = Self.status(for: rawLive)
-            }
-
-            if let usage = DeviceHostEventMapper.extractUsage(from: payload.docs) {
-                summary.tokens = usage.tokens
-                summary.cost = usage.cost
-            }
-            if let context = payload.context {
-                summary.contextTokens = context.tokens
-                summary.contextWindow = context.window
-            }
-            if let agentModel = Self.extractAgentModel(from: payload.docs) {
-                summary.model = agentModel
-            }
-
-            let nowRunning = summary.status.isRunning
-            if hasEntryChanges || nowRunning != wasRunning {
-                summary.lastActivity = Date()
-            }
+        guard !deletedSessions.contains(sessionId), var summary = summaries[sessionId] else { return }
+        switch name {
+        case "facts":
+            guard let facts = try? JSONDecoder().decode(Facts.self, from: Data(json.utf8)) else { return }
+            if facts.messageCount != summary.messageCount { summary.lastActivity = Date() }
+            Self.apply(facts, to: &summary)
             summaries[sessionId] = summary
+            // The record's status follows run starts and settlements (`run`), not the facts.
+            return
 
-            if nowRunning != (sessionWasRunning[sessionId] == true) {
-                sessionWasRunning[sessionId] = nowRunning
-                try? persistWorkspaceIndex(workspaceId: summary.workspaceId)
-            } else if wasRunning && !nowRunning {
+        case "run":
+            guard let run = try? JSONDecoder().decode(RunEvent.self, from: Data(json.utf8)) else { return }
+            let running = run.state == "started"
+            summary.status = running ? .busy : .ready
+            summary.lastActivity = Date()
+            summaries[sessionId] = summary
+            // Persist `wasRunning` so a kill mid-turn resumes on the next launch.
+            if running != (sessionWasRunning[sessionId] == true) || !running {
+                sessionWasRunning[sessionId] = running
                 try? persistWorkspaceIndex(workspaceId: summary.workspaceId)
             }
-            if !nowRunning, !attachedSessions.contains(sessionId) {
-                transitionedToIdle = true
-            }
-
             eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: name, json: json))
-
-            if transitionedToIdle {
+            if !running, attachedSockets[sessionId] == nil {
                 Task { [weak self] in
                     await self?.closeSessionIfIdleAndDetached(sessionId: sessionId)
                 }
             }
-            return
-        }
 
-        eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: name, json: json))
+        default:
+            eventHub.yield(DeviceRuntimeEvent(sessionId: sessionId, name: name, json: json))
+        }
     }
 
-    private func applySnapshotMetadata(_ snap: SnapshotPayload, sessionId: String) {
+    private func snapshot(of handle: OpenSessionHandle) async throws -> SnapshotPayload {
+        let raw = try await handle.runtime.call("snapshot")
+        return try JSONDecoder().decode(SnapshotPayload.self, from: Data(raw.utf8))
+    }
+
+    private func applyMetadata(_ facts: Facts, entries: [ConversationEntryView], sessionId: String) {
         guard var summary = summaries[sessionId] else { return }
-        let entries = DeviceHostEventMapper.projectEntries(snap.entries).sorted { $0.id < $1.id }
-        let liveDoc = snap.docs["pi.live"] ?? .object([:])
-        if var handle = openSessions[sessionId] {
-            handle.conversationId = snap.id
-            handle.head = snap.head ?? 0
-            handle.entries = entries
-            handle.liveDoc = liveDoc
-            if let rawInbox = snap.docs["pi.inbox"] {
-                handle.inboxDoc = DeviceHostEventMapper.projectInboxDoc(rawInbox)
-            }
-            openSessions[sessionId] = handle
-        }
-        // Prefer durable `pi.agent` model from SQLite over `sessions.json`.
-        if let agentModel = Self.extractAgentModel(from: snap.docs) {
-            summary.model = agentModel
-        }
-        if let thinking = snap.docs["pi.agent"]?.objectValue?["thinkingLevel"]?.stringValue {
-            summary.thinkingLevel = thinking
-        }
-        if let usage = DeviceHostEventMapper.extractUsage(from: snap.docs) {
-            summary.tokens = usage.tokens
-            summary.cost = usage.cost
-        }
-        if let context = snap.context {
-            summary.contextTokens = context.tokens
-            summary.contextWindow = context.window
-        }
-        summary.status = Self.status(for: liveDoc)
-        summary.messageCount = Self.countConversationMessages(entries)
+        Self.apply(facts, to: &summary)
+        summary.status = facts.running ? .busy : .ready
         if let latest = Self.lastActivity(entries: entries) {
             summary.lastActivity = max(summary.lastActivity, latest)
         }
-        Self.updateMessagePreviews(entries: entries, into: &summary)
         summaries[sessionId] = summary
+    }
+
+    /// The facts the runtime reports into the session record. `pi.agent`'s model in SQLite wins over `sessions.json`.
+    private static func apply(_ facts: Facts, to summary: inout DeviceRuntimeSessionSummary) {
+        summary.tokens = TokenUsage(
+            input: facts.tokens.input,
+            output: facts.tokens.output,
+            cacheRead: facts.tokens.cacheRead > 0 ? facts.tokens.cacheRead : nil,
+            cacheWrite: facts.tokens.cacheWrite > 0 ? facts.tokens.cacheWrite : nil
+        )
+        summary.cost = facts.cost
+        summary.contextTokens = facts.context.tokens
+        summary.contextWindow = facts.context.window
+        if let model = facts.model { summary.model = model }
+        if let thinkingLevel = facts.thinkingLevel { summary.thinkingLevel = thinkingLevel }
+        summary.messageCount = facts.messageCount
+        if let first = facts.firstMessage { summary.firstMessage = first }
+        if let last = facts.lastMessage { summary.lastMessage = last }
     }
 
     // MARK: - Workspace session index persistence (atomic, errors propagated)
@@ -1110,70 +1122,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let modelId = String(raw[raw.index(after: slash)...])
         guard !provider.isEmpty, !modelId.isEmpty else { return fallback }
         return ModelRef(provider: provider, modelId: modelId)
-    }
-
-    private static func extractAgentModel(from docs: [String: JSONValue]?) -> String? {
-        guard let model = docs?["pi.agent"]?.objectValue?["model"]?.objectValue,
-              let provider = model["provider"]?.stringValue, !provider.isEmpty,
-              let modelId = model["modelId"]?.stringValue, !modelId.isEmpty else {
-            return nil
-        }
-        return "\(provider)/\(modelId)"
-    }
-
-    private static func decodeViewPayload(_ json: String) -> ViewEventPayload? {
-        guard let data = json.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(ViewEventPayload.self, from: data)
-    }
-
-    private static func status(for liveDoc: JSONValue) -> SessionStatus {
-        guard let run = liveDoc.objectValue?["run"], run != .null else { return .ready }
-        return .busy
-    }
-
-    private static func countConversationMessages(_ entries: [ConversationEntryView]) -> Int {
-        var count = 0
-        for entry in entries {
-            guard let role = entry.model?.first?.objectValue?["role"]?.stringValue else { continue }
-            if role == "user" || role == "assistant" {
-                count += 1
-            }
-        }
-        return count
-    }
-
-    private static func updateMessagePreviews(
-        entries: [ConversationEntryView],
-        into summary: inout DeviceRuntimeSessionSummary
-    ) {
-        var first: String?
-        var last: String?
-        for entry in entries {
-            guard let message = entry.model?.first?.objectValue,
-                  let role = message["role"]?.stringValue,
-                  role == "user" || role == "assistant",
-                  let text = Self.text(from: message["content"]), !text.isEmpty else { continue }
-            if role == "user", first == nil { first = text }
-            if role == "assistant" { last = text }
-        }
-        if let first { summary.firstMessage = first }
-        if let last { summary.lastMessage = last }
-    }
-
-    private static func text(from content: JSONValue?) -> String? {
-        switch content {
-        case .string(let text):
-            return text
-        case .array(let blocks):
-            let parts = blocks.compactMap { block -> String? in
-                guard let object = block.objectValue,
-                      object["type"]?.stringValue == "text" else { return nil }
-                return object["text"]?.stringValue
-            }
-            return parts.isEmpty ? nil : parts.joined()
-        default:
-            return nil
-        }
     }
 
     private static func lastActivity(entries: [ConversationEntryView]) -> Date? {

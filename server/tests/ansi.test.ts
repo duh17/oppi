@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   green,
-  stripAllAnsiEscapes,
-  stripAnsiEscapes,
   terminalLineToTextSpans,
   terminalLineVisibleText,
   withAnsiCapture,
 } from "../src/ansi.js";
+import { stripAllAnsiEscapes, stripAnsiEscapes } from "../src/ansi-strip.js";
 
 describe("ANSI capture", () => {
   it("enables ANSI styling inside non-TTY capture scopes", () => {

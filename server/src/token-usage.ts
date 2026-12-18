@@ -45,7 +45,8 @@ interface CacheWriteUnsupportedRule {
   matches: (modelId: string) => boolean;
 }
 
-const costModels = builtinModels();
+/** Built on the first cost lookup: the on-device bundle imports this module without pricing. */
+let costModels: ReturnType<typeof builtinModels> | undefined;
 
 const COST_PROVIDER_FALLBACKS: Partial<Record<KnownProvider, KnownProvider[]>> = {
   "openai-codex": ["openai", "azure"],
@@ -169,7 +170,7 @@ export function estimateUsageCostFromModel(
   const candidateProviders = [provider, ...(COST_PROVIDER_FALLBACKS[provider] ?? [])];
 
   for (const candidateProvider of candidateProviders) {
-    const candidate = costModels.getModel(candidateProvider, rawModelId);
+    const candidate = (costModels ??= builtinModels()).getModel(candidateProvider, rawModelId);
     if (!candidate) {
       continue;
     }

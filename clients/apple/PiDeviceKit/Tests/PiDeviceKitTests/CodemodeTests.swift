@@ -75,8 +75,8 @@ final class CodemodeSession {
 
     /// Projected snapshot entries, as the host receives them.
     func entries() async throws -> [[String: Any]] {
-        let snapshot = try json(try await runtime.call("snapshot"))
-        return (snapshot["entries"] as? [[String: Any]]) ?? []
+        let frame = try json(try await runtime.call("snapshot"))["frame"] as? [String: Any]
+        return (frame?["entries"] as? [[String: Any]]) ?? []
     }
 
     func close() async {

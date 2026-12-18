@@ -39,8 +39,7 @@ import { WebSocket } from "ws";
 
 import { AppEventStreamMux } from "../src/app-event-stream.js";
 import { DevicePairing } from "../src/device-pairing.js";
-import { tellClassicFrame } from "../src/durable-backend.js";
-import { DurableClassicEvents } from "../src/durable-classic-events.js";
+import { DurableClassicEvents, tellClassicFrame } from "../src/durable-classic-events.js";
 import {
   CONVERSATION_FRAME_INTERVAL_MS,
   CONVERSATION_OLDER_LIMIT,
@@ -73,7 +72,7 @@ import { SessionManager } from "../src/sessions.js";
 import { SkillRegistry } from "../src/skills.js";
 import { Storage } from "../src/storage.js";
 import { BoundSessionStreamMux, type StreamContext } from "../src/stream.js";
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
 import type {
   ConversationStreamServerMessage,

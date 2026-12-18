@@ -795,6 +795,10 @@ struct PiDeviceKitTests {
         async let firstPartialEvent = recorder.next("first-partial")
         let settled = try json(try await runtime.call("wait", submissionId))
         let turnMs = durationMs(ContinuousClock.now - turnBegin)
+        // The run's settlement follows its submission's.
+        for _ in 0..<50 where !emittedEvents.get().contains(where: { $0.0 == "run" && $0.1.contains("settled") }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         recorder.finish()
         let firstTokenMs: Double
         if let partial = await firstPartialEvent, let at = try json(partial)["at"] as? Double {
@@ -832,25 +836,15 @@ struct PiDeviceKitTests {
         #expect(secondBodyString.contains("toolu_write_index"))
         #expect(secondBodyString.contains("Successfully wrote to index.html"))
 
-        // The pi-durable conversation watch emits `view` events with entries and docs as state changes.
+        // The session's run starts and settles with an answer (`run`), as its classic frames tell it (`frames`).
         let emitted = emittedEvents.get()
-        let viewEvents = emitted.filter { $0.0 == "view" }
-        #expect(!viewEvents.isEmpty)
-        let viewPayloads = try viewEvents.map { try json($0.1) }
-        #expect(viewPayloads.allSatisfy { $0["conversationId"] != nil })
-        #expect(viewPayloads.contains { payload in
-            let entries = (payload["entries"] as? [[String: Any]]) ?? []
-            return entries.contains { $0["kind"] as? String == "pi.tool-result" }
-        })
-        #expect(viewPayloads.contains { payload in
-            let entries = (payload["entries"] as? [[String: Any]]) ?? []
-            let hasAssistantText = entries.contains { entry in
-                entryTexts([entry]).contains("Wrote index.html.")
-            }
-            let docs = payload["docs"] as? [String: Any]
-            let live = docs?["pi.live"] as? [String: Any]
-            return hasAssistantText && live?["run"] == nil
-        })
+        let runs = try emitted.filter { $0.0 == "run" }.map { try json($0.1) }
+        #expect(runs.first?["state"] as? String == "started", "\(runs)")
+        #expect(runs.last?["state"] as? String == "settled" && runs.last?["answered"] as? Bool == true, "\(runs)")
+        let frameTypes = try emitted.filter { $0.0 == "frames" }
+            .flatMap { (try json($0.1)["frames"] as? [[String: Any]]) ?? [] }
+            .compactMap { $0["type"] as? String }
+        #expect(frameTypes == ["agent_start", "agent_end", "agent_settled"], "\(frameTypes)")
 
         _ = try await runtime.call("close")
         await runtime.tearDown()
@@ -1060,9 +1054,9 @@ struct PiDeviceKitTests {
         #expect(integrity == "ok")
     }
 
-    // MARK: 4b. Projected snapshot, incremental views, configure, and catalog
+    // MARK: 4b. Projected snapshot, a socket's conversation stream, configure, and catalog
 
-    @Test func snapshotProjectsEntriesStripsDiagnosticsAndEmitsIncrementalViews() async throws {
+    @Test func snapshotProjectsEntriesStripsDiagnosticsAndStreamsUpdates() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
         let events = MutableValue<[String]>([])
@@ -1076,13 +1070,20 @@ struct PiDeviceKitTests {
             toolCall("write", ["path": "hello.txt", "content": "hi"], id: "call-1"),
             ["type": "text", "text": "Done writing."],
         ]))
+        let first = try json(try await runtime.call("attach", "socket-1", "7", #"{"type":"attach"}"#))
+        #expect(first["type"] as? String == "snapshot")
 
         let submitted = try json(try await runtime.call("submit", "Write hello.txt", "proj-1"))
         let submissionId = try #require(submitted["submissionId"] as? String)
         let settled = try json(try await runtime.call("wait", submissionId))
         #expect(settled["status"] as? String == "done")
+        // Frames go out at most every 100 ms: wait for the one with the answer.
+        for _ in 0..<50 where !events.get().contains(where: { $0.hasPrefix("conversation:") && $0.contains("Done writing.") }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
 
-        let snap = try json(try await runtime.call("snapshot"))
+        let snap = try #require(try json(try await runtime.call("snapshot"))["frame"] as? [String: Any])
+        #expect(snap["type"] as? String == "snapshot")
         let entries = try #require(snap["entries"] as? [[String: Any]])
         let docs = try #require(snap["docs"] as? [String: Any])
         #expect(docs["pi.agent"] != nil)
@@ -1090,6 +1091,12 @@ struct PiDeviceKitTests {
         let inbox = try #require(docs["pi.inbox"] as? [String: Any])
         #expect((inbox["steering"] as? [Any])?.isEmpty == true)
         #expect((inbox["followUp"] as? [Any])?.isEmpty == true)
+        let queue = try json(try await runtime.call("queue"))
+        #expect((queue["steering"] as? [Any])?.isEmpty == true)
+        #expect((queue["followUp"] as? [Any])?.isEmpty == true)
+        // A conversation this short fits the snapshot: `entries` holds the same ones.
+        let all = try #require(try json(try await runtime.call("entries"))["entries"] as? [[String: Any]])
+        #expect(all.compactMap { $0["id"] as? Int } == entries.compactMap { $0["id"] as? Int })
 
         // System entries are trimmed to role/timestamp only (no tool schemas or prompt sections).
         for entry in entries where (entry["kind"] as? String) == "pi.system" {
@@ -1113,18 +1120,21 @@ struct PiDeviceKitTests {
         #expect(toolResults.count == 1)
         #expect(!entryTexts(toolResults).contains("<harness>"))
 
-        // Incremental view events never re-emit the same entry ID unchanged.
-        let viewPayloads = try events.get()
-            .filter { $0.hasPrefix("view:") }
-            .map { try json(String($0.dropFirst("view:".count))) }
-        #expect(!viewPayloads.isEmpty)
+        // The attached socket's conversation stream sent each entry once, in updates after its snapshot.
+        let updates = try events.get()
+            .filter { $0.hasPrefix("conversation:") }
+            .map { try json(String($0.dropFirst("conversation:".count))) }
+        #expect(updates.allSatisfy { $0["socket"] as? String == "socket-1" && $0["generation"] as? Int == 7 })
+        let frames = updates.compactMap { $0["frame"] as? [String: Any] }
+        #expect(!frames.isEmpty && frames.allSatisfy { $0["type"] as? String == "update" })
         var emittedEntryIds: [Int] = []
-        for payload in viewPayloads {
-            for entry in (payload["entries"] as? [[String: Any]]) ?? [] {
+        for frame in frames {
+            for entry in (frame["entries"] as? [[String: Any]]) ?? [] {
                 if let id = entry["id"] as? Int { emittedEntryIds.append(id) }
             }
         }
         #expect(emittedEntryIds.count == Set(emittedEntryIds).count, "duplicate entries emitted: \(emittedEntryIds)")
+        #expect(Set(emittedEntryIds) == Set(entries.compactMap { $0["id"] as? Int }))
 
         // Configure updates durable `pi.agent` model and survives reopen.
         _ = try await runtime.call("configure", try jsonString([
@@ -1141,13 +1151,14 @@ struct PiDeviceKitTests {
             }
         )
         _ = try await reopened.call("open", fauxOpen([]))
-        let reopenedSnap = try json(try await reopened.call("snapshot"))
+        let reopenedSnap = try #require(try json(try await reopened.call("snapshot"))["frame"] as? [String: Any])
         let reopenedDocs = try #require(reopenedSnap["docs"] as? [String: Any])
         let agent = try #require(reopenedDocs["pi.agent"] as? [String: Any])
         let model = try #require(agent["model"] as? [String: Any])
         #expect(model["modelId"] as? String == PiDeviceCatalog.defaultAnthropicModelId)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(reopenedEvents.get().isEmpty, "snapshot() on reopen must not emit synthetic view events")
+        // Only the session record's facts: no frames or run boundaries for a run that already ended.
+        #expect(reopenedEvents.get().allSatisfy { $0.hasPrefix("facts:") }, "\(reopenedEvents.get())")
         _ = try await reopened.call("close")
         await reopened.tearDown(retainDatabase: false)
     }
@@ -1303,7 +1314,7 @@ struct PiDeviceKitTests {
         #expect(await stalledSignal.wait(timeoutSeconds: 10), "stub never stalled")
         try await Task.sleep(for: .milliseconds(50))
         _ = try await runtime.call("abort")
-        let snap = try json(try await runtime.call("snapshot"))
+        let snap = try #require(try json(try await runtime.call("snapshot"))["frame"] as? [String: Any])
         let docs = try #require(snap["docs"] as? [String: Any])
         let live = docs["pi.live"] as? [String: Any]
         #expect(live?["run"] == nil)
@@ -1387,7 +1398,8 @@ struct PiDeviceKitTests {
 
         // The snapshot names the model's window from the catalog and the context's size from the answer's usage.
         let window = try #require(try PiDeviceCatalog.anthropicModels().first { $0.id == LiveAnthropicKey.sonnetModelId }?.contextWindow)
-        let context = try #require(try json(try await runtime.call("snapshot"))["context"] as? [String: Any])
+        let facts = try #require(try json(try await runtime.call("snapshot"))["facts"] as? [String: Any])
+        let context = try #require(facts["context"] as? [String: Any])
         #expect(context["window"] as? Int == window)
         #expect(context["tokens"] as? Int == 140 + 18)
 

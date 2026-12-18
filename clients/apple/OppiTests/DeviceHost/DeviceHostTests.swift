@@ -19,7 +19,7 @@ struct DeviceHostTests {
         let rootDir: URL
         let storage: DeviceHostStorage
         let providerCredentialStore: KeychainDeviceProviderCredentialStore
-        let runtime: ScriptedDeviceSessionRuntime
+        let runtime: PiDeviceSessionRuntime
         let server: DeviceHostServer
         let transport: DeviceHostTransport
         let apiClient: APIClient
@@ -27,7 +27,8 @@ struct DeviceHostTests {
         init(
             rootDir: URL? = nil,
             displayName: String = "This iPhone",
-            turnBuilder: (@Sendable (String) -> ScriptedDeviceSessionRuntime.ScriptedTurn)? = nil,
+            /// Model steps for the faux provider (PiDeviceKit's `faux` open config), one per model request.
+            fauxSteps: String = #"[{"type":"text","text":"Done."}]"#,
             modelCatalogPersonalizer: (any DeviceModelCatalogPersonalizing)? = nil
         ) throws {
             let rootDir = rootDir ?? FileManager.default.temporaryDirectory
@@ -38,10 +39,13 @@ struct DeviceHostTests {
             try FileManager.default.createDirectory(at: stores, withIntermediateDirectories: true)
 
             let storage = DeviceHostStorage(workspacesRootURL: docs, storesRootURL: stores)
-            let runtime = ScriptedDeviceSessionRuntime(turnBuilder: turnBuilder)
             let providerCredentialStore = KeychainDeviceProviderCredentialStore(
                 service: "dev.chenda.Oppi.tests.device-host.\(rootDir.lastPathComponent)"
             )
+            let runtime = PiDeviceSessionRuntime(configuration: .init(
+                credentials: PiCredentialStore(backing: providerCredentialStore),
+                fauxStepsJSON: fauxSteps
+            ))
             let server = DeviceHostServer(
                 displayName: displayName,
                 storage: storage,
@@ -557,7 +561,7 @@ struct DeviceHostTests {
             let recordingStore = RecordingCredentialStore()
             let recordingServer = DeviceHostServer(
                 storage: fixture.storage,
-                runtime: ScriptedDeviceSessionRuntime(),
+                runtime: PiDeviceSessionRuntime(configuration: .init(credentials: PiCredentialStore(backing: recordingStore))),
                 providerCredentialStore: recordingStore,
                 credentials: PiCredentialStore(backing: recordingStore)
             )
@@ -845,278 +849,6 @@ struct DeviceHostTests {
         }
     }
 
-    // MARK: - Pi-Durable View Event Mapping
-
-    @Test("Maps pi-durable view run start, empty pi.live completion, folded fast failures, and streaming tool calls")
-    func mapsPiDurableViewLifecycleAndProjections() throws {
-        var mapper = DeviceHostEventMapper()
-        let session = Session(
-            id: "local-1",
-            workspaceId: DeviceHostIdentity.defaultWorkspaceId,
-            workspaceName: "Workspace",
-            status: .ready,
-            createdAt: Date(),
-            lastActivity: Date(),
-            model: "anthropic/\(PiDeviceCatalog.defaultAnthropicModelId)",
-            messageCount: 0,
-            tokens: TokenUsage(input: 0, output: 0),
-            cost: 0,
-            runtime: .oppi,
-            engine: .durable
-        )
-        mapper.seedSession(sessionId: session.id, conversationId: 1)
-
-        var replica = ConversationReplica()
-        try replica.apply(.snapshot(ConversationStreamSnapshot(
-            conversationId: 1,
-            head: 0,
-            hasOlder: false,
-            entries: [],
-            docs: ["pi.live": .object([:])]
-        )))
-        var liveProjector = ConversationLiveProjector()
-
-        func decodeServerMessage(_ value: JSONValue) throws -> ServerMessage {
-            let data = try JSONEncoder().encode(value)
-            return try JSONDecoder().decode(ServerMessage.self, from: data)
-        }
-
-        func decodeAppEvent(_ value: JSONValue) throws -> AppEventMessage {
-            let data = try JSONEncoder().encode(value)
-            return try JSONDecoder().decode(AppEventMessage.self, from: data)
-        }
-
-        // 1. Diagnostic events are ignored.
-        let diagOut = mapper.map(
-            DeviceRuntimeEvent(sessionId: session.id, name: "first-partial", json: #"{"at":42.5}"#),
-            session: session,
-            conversationId: 1
-        )
-        #expect(diagOut.sessionFrames.isEmpty)
-
-        // 2. View starting a run with a streaming partialJson toolCall (`grep` + `ls` + `find`)
-        let startViewJSON = #"{"docs":{"pi.live":{"run":{"taskId":9,"inputs":[1]},"generation":{"attempt":1,"message":{"role":"assistant","api":"anthropic-messages","provider":"anthropic","content":[{"type":"thinking","thinking":"Searching...","thinkingSignature":"sig-secret"},{"type":"toolCall","id":"c-grep","name":"grep","partialJson":"{\"pattern\":\"TODO\",\"path\":\"src\",\"glob\":\"*.swift\"}"},{"type":"toolCall","id":"c-ls","name":"ls","arguments":{"path":"src"}},{"type":"toolCall","id":"c-find","name":"find","arguments":{"pattern":"*.html","path":"."}}],"timestamp":1700000000100,"stopReason":"pending"}}},"pi.inbox":{"items":[{"id":2,"mode":"steer","content":"hurry"}]}}}"#
-        let startOut = mapper.map(
-            DeviceRuntimeEvent(sessionId: session.id, name: "view", json: startViewJSON),
-            session: session,
-            conversationId: 1,
-            nowMs: 1_700_000_000_100
-        )
-        let startMessages = try startOut.sessionFrames.map(decodeServerMessage)
-        #expect(startMessages.contains { if case .agentStart = $0 { return true }; return false })
-        #expect(startMessages.contains { if case .state(let s) = $0 { return s.status == .busy }; return false })
-        for case .conversationStream(let conv) in startMessages {
-            try replica.apply(conv)
-        }
-        let liveDoc = try #require(replica.docs["pi.live"]?.objectValue)
-        let genMsg = try #require(liveDoc["generation"]?.objectValue?["message"]?.objectValue)
-        // Replay metadata and raw partialJson are stripped; arguments resolved.
-        #expect(genMsg["api"] == nil)
-        #expect(genMsg["provider"] == nil)
-        let genBlocks = try #require(genMsg["content"]?.arrayValue)
-        #expect(genBlocks[0].objectValue?["thinkingSignature"] == nil)
-        #expect(genBlocks[1].objectValue?["partialJson"] == nil)
-        #expect(genBlocks[1].objectValue?["arguments"]?.objectValue?["pattern"]?.stringValue == "TODO")
-
-        let liveToolCalls = try #require(liveDoc["toolCalls"]?.objectValue)
-        #expect(Self.segmentsText(liveToolCalls["c-grep"]) == "grep /TODO/ in src (*.swift)")
-        #expect(Self.segmentsText(liveToolCalls["c-ls"]) == "ls src")
-        #expect(Self.segmentsText(liveToolCalls["c-find"]) == "find *.html in .")
-
-        // Live projector sees running tail and inbox queue projection.
-        #expect(liveProjector.tail(from: replica.docs["pi.live"]).isRunning)
-        let inbox = try #require(replica.docs["pi.inbox"]?.objectValue)
-        #expect(inbox["steering"]?.arrayValue?.first?.objectValue?["message"]?.stringValue == "hurry")
-
-        // 3. View with empty `pi.live: {}` ends the run (Host Blocker #2)!
-        let endOut = mapper.map(
-            DeviceRuntimeEvent(sessionId: session.id, name: "view", json: #"{"docs":{"pi.live":{}}}"#),
-            session: session,
-            conversationId: 1,
-            nowMs: 1_700_000_000_500
-        )
-        let endMessages = try endOut.sessionFrames.map(decodeServerMessage)
-        #expect(endMessages.contains { if case .agentEnd = $0 { return true }; return false })
-        #expect(endMessages.contains { if case .agentSettled = $0 { return true }; return false })
-        #expect(endMessages.contains { if case .state(let s) = $0 { return s.status == .ready }; return false })
-        let endAppEvents = try endOut.appEvents.map(decodeAppEvent)
-        #expect(endAppEvents.contains {
-            if case .sessionSummary(_, _, _, let summary) = $0 { return summary.status == .ready }
-            return false
-        })
-        for case .conversationStream(let conv) in endMessages {
-            try replica.apply(conv)
-        }
-        #expect(!liveProjector.tail(from: replica.docs["pi.live"]).isRunning)
-
-        // 4. Folded fast failure (`wasRunning == false && nowRunning == false` with `runFailure`) surfaces error + settlement!
-        let foldedFailureJSON = #"{"docs":{"pi.live":{"runFailure":{"taskId":42,"reason":"no_api_key","detail":"No API key configured for anthropic"}}}}"#
-        let failOut = mapper.map(
-            DeviceRuntimeEvent(sessionId: session.id, name: "view", json: foldedFailureJSON),
-            session: session,
-            conversationId: 1,
-            nowMs: 1_700_000_000_900
-        )
-        let failMessages = try failOut.sessionFrames.map(decodeServerMessage)
-        #expect(failMessages.contains {
-            if case .error(let msg, let code, _) = $0 {
-                return msg.contains("No API key") && code == "no_api_key"
-            }
-            return false
-        })
-        #expect(failMessages.contains { if case .agentEnd = $0 { return true }; return false })
-        #expect(failMessages.contains { if case .agentSettled = $0 { return true }; return false })
-        #expect(failMessages.contains { if case .state(let s) = $0 { return s.status == .ready }; return false })
-    }
-
-    @Test("Maps a recorded PiDeviceKit stub-turn view sequence onto trimmed entries, live tools, usage, and trace")
-    func mapsRecordedPiDeviceKitStubTurnEvents() throws {
-        var mapper = DeviceHostEventMapper()
-        let session = Session(
-            id: "local-workspace-1",
-            workspaceId: DeviceHostIdentity.defaultWorkspaceId,
-            workspaceName: "Workspace",
-            status: .ready,
-            createdAt: Date(),
-            lastActivity: Date(),
-            model: "anthropic/\(PiDeviceCatalog.defaultAnthropicModelId)",
-            messageCount: 0,
-            tokens: TokenUsage(input: 0, output: 0),
-            cost: 0,
-            runtime: .oppi,
-            engine: .durable
-        )
-        mapper.seedSession(sessionId: session.id, conversationId: 1)
-
-        var replica = ConversationReplica()
-        try replica.apply(.snapshot(ConversationStreamSnapshot(
-            conversationId: 1,
-            head: 0,
-            hasOlder: false,
-            entries: [],
-            docs: ["pi.live": .object([:])]
-        )))
-        var liveProjector = ConversationLiveProjector()
-
-        func decodeServerMessage(_ value: JSONValue) throws -> ServerMessage {
-            let data = try JSONEncoder().encode(value)
-            return try JSONDecoder().decode(ServerMessage.self, from: data)
-        }
-
-        var statuses: [SessionStatus] = []
-        var errors: [String] = []
-        var sawAgentStart = false
-        var sawAgentSettled = false
-        var sawRunningWriteToolTitle = false
-
-        for event in RecordedPiStubTurnEvents.events {
-            let output = mapper.map(
-                DeviceRuntimeEvent(sessionId: session.id, name: event.name, json: event.json),
-                session: session,
-                conversationId: 1,
-                nowMs: 1_700_000_000_000
-            )
-            for frame in output.sessionFrames {
-                switch try decodeServerMessage(frame) {
-                case .conversationStream(let message):
-                    try replica.apply(message)
-                    let live = replica.docs["pi.live"]?.objectValue
-                    if let toolCalls = live?["toolCalls"]?.objectValue,
-                       Self.segmentsText(toolCalls["toolu_write_index"]) == "write index.html" {
-                        sawRunningWriteToolTitle = true
-                    }
-                case .state(let updated):
-                    statuses.append(updated.status)
-                case .agentStart:
-                    sawAgentStart = true
-                case .agentSettled:
-                    sawAgentSettled = true
-                case .error(let message, _, _):
-                    errors.append(message)
-                default:
-                    break
-                }
-            }
-        }
-
-        #expect(statuses.first == .busy)
-        #expect(statuses.last == .ready)
-        #expect(sawAgentStart)
-        #expect(sawAgentSettled)
-        #expect(sawRunningWriteToolTitle)
-        #expect(errors.isEmpty)
-        #expect(replica.entries.map(\.kind) == ["pi.user", "pi.system", "pi.assistant", "pi.tool-result", "pi.assistant"])
-        #expect(liveProjector.tail(from: replica.docs["pi.live"]).isRunning == false)
-
-        // System entry drops raw `sections` and `toolsAdded` schemas.
-        let systemEntry = try #require(replica.entries.first { $0.kind == "pi.system" })
-        let systemMsg = try #require(systemEntry.model?.first?.objectValue)
-        #expect(systemMsg["sections"] == nil)
-        #expect(systemMsg["toolsAdded"] == nil)
-
-        // Assistant entries drop raw provider/replay fields.
-        let toolCallEntry = try #require(replica.entries.first { $0.kind == "pi.assistant" && $0.toolCalls != nil })
-        let assistantMsg = try #require(toolCallEntry.model?.first?.objectValue)
-        #expect(assistantMsg["api"] == nil)
-        #expect(assistantMsg["provider"] == nil)
-        #expect(assistantMsg["usage"] == nil)
-        #expect(assistantMsg["providerThinkingLevel"] == nil)
-        #expect(assistantMsg["rawStopReason"] == nil)
-        let writeView = try #require(toolCallEntry.toolCalls?["toolu_write_index"])
-        #expect(writeView.callSegments?.map(\.text).joined() == "write index.html")
-
-        let toolResult = try #require(replica.entries.first { $0.kind == "pi.tool-result" })
-        #expect(toolResult.toolResult?.outputAvailability?.complete == true)
-        #expect(toolResult.toolResult?.resultSegments?.first?.text == "✓")
-
-        // Trace projector produces user, toolCall, toolResult, and final assistant trace events.
-        let trace = ConversationTraceProjector.traceEvents(from: replica.entries)
-        #expect(trace.contains { $0.type == .user })
-        #expect(trace.contains { $0.type == .toolCall && $0.tool == "write" })
-        #expect(trace.contains { $0.type == .toolResult })
-        #expect(trace.contains { $0.type == .assistant && ($0.text ?? "").contains("Wrote index.html.") })
-
-        // Usage extraction reads `pi.usage` tokens and cost accurately.
-        let lastEventJSON = try #require(RecordedPiStubTurnEvents.events.last?.json)
-        let lastEventObj = try JSONDecoder().decode(JSONValue.self, from: Data(lastEventJSON.utf8)).objectValue
-        let usage = try #require(DeviceHostEventMapper.extractUsage(from: lastEventObj?["docs"]?.objectValue))
-        #expect(usage.tokens.input == 260)
-        #expect(usage.tokens.output == 50)
-        #expect(abs(usage.cost - 0.00102) < 0.00001)
-
-        // `<harness>` info diagnostics are stripped from tool results while warn/error stay.
-        let diagEntry = DeviceHostEventMapper.projectEntry(ConversationEntryView(
-            id: 99,
-            kind: "pi.tool-result",
-            model: [
-                .object([
-                    "role": .string("toolResult"),
-                    "toolCallId": .string("c-1"),
-                    "toolName": .string("read"),
-                    "content": .array([
-                        .object(["type": .string("text"), "text": .string("line 1")]),
-                        .object(["type": .string("text"), "text": .string("<harness>\n[info] 10 lines left\n[warn] truncated\n</harness>")]),
-                    ]),
-                    "isError": .bool(false),
-                    "timestamp": .number(1_700_000_000_000),
-                ]),
-            ]
-        ))
-        let diagBlocks = try #require(diagEntry.model?.first?.objectValue?["content"]?.arrayValue)
-        let diagText = diagBlocks.compactMap { $0.objectValue?["text"]?.stringValue }.joined()
-        #expect(!diagText.contains("<harness>"))
-        #expect(!diagText.contains("10 lines left"))
-        #expect(diagText.contains("line 1"))
-        #expect(diagText.contains("truncated"))
-    }
-
-    private static func segmentsText(_ toolCallViewValue: JSONValue?) -> String? {
-        guard let segs = toolCallViewValue?.objectValue?["callSegments"],
-              let data = try? JSONEncoder().encode(segs),
-              let decoded = try? JSONDecoder().decode([StyledSegment].self, from: data) else { return nil }
-        return decoded.map(\.text).joined()
-    }
-
     // MARK: - Capabilities & Built-In Server Isolation
 
     @Test("Session commands: the host answers every command it lists, refuses others before the runtime, and matches protocol/session-commands.json")
@@ -1132,9 +864,9 @@ struct DeviceHostTests {
             #expect(shared.version == 1)
             #expect(DeviceHostServer.hostSessionCommands.union(PiDeviceSessionCommands.forwarded).sorted() == shared.commands)
 
-            // This host's info lists its own and its runtime's (the scripted runtime runs none).
+            // This host's info lists its own and its runtime's.
             let listed = try #require(try await fixture.apiClient.serverInfo().capabilities?.sessionCommands)
-            #expect(listed.commands == DeviceHostServer.hostSessionCommands.sorted())
+            #expect(listed.commands == shared.commands)
 
             let workspaceId = DeviceHostIdentity.defaultWorkspaceId
             let sessionId = try await fixture.apiClient.createWorkspaceSession(workspaceId: workspaceId, engine: .durable).session.id
@@ -1151,8 +883,8 @@ struct DeviceHostTests {
             for type in DeviceHostServer.hostSessionCommands {
                 #expect(!(await errors(type)).contains("Command not supported on this device"), "\(type)")
             }
-            // An unlisted command, or a runtime command this runtime does not run, is refused.
-            for type in ["compact", "reload", "get_session_stats"] {
+            // An unlisted command is refused.
+            for type in ["compact", "reload"] {
                 #expect(await errors(type) == ["Command not supported on this device"], "\(type)")
             }
             await fixture.cleanup()
@@ -1282,19 +1014,10 @@ struct DeviceHostTests {
 
     @Test("Streams a prompted session end-to-end over in-process WebSocket and writes workspace file")
     func streamsSessionOverInProcessWebSocket() async throws {
-        let fixture = try Fixture { _ in
-            ScriptedDeviceSessionRuntime.ScriptedTurn(
-                thinkingChunks: ["Thinking locally..."],
-                toolCall: .init(
-                    name: "write",
-                    arguments: ["path": .string("game.html")],
-                    output: "Wrote game.html",
-                    writeFile: (relativePath: "game.html", contents: "<h1>Pong</h1>")
-                ),
-                textChunks: ["Built ", "your ", "game!"],
-                chunkDelay: .milliseconds(5)
-            )
-        }
+        let fixture = try Fixture(fauxSteps: #"""
+            [{"type":"toolCall","name":"write","id":"call_game","arguments":{"path":"game.html","content":"<h1>Pong</h1>"}},
+             {"type":"text","text":"Built your game!"}]
+            """#)
         do {
             let deviceServer = DeviceHostIdentity.makePairedServer()
             let store = ServerStore(
@@ -1346,10 +1069,12 @@ struct DeviceHostTests {
                 }
                 return hasAssistant && !manager.isBusy
             }
-            #expect(finished, "Expected scripted response to stream into TimelineReducer and settle")
+            #expect(finished, "Expected the faux turn to stream into TimelineReducer and settle")
             let transcript = try #require(try await fixture.runtime.sessionTranscript(id: session.id))
             #expect(transcript.summary.status == .ready)
-            #expect(transcript.entries.count == 4)
+            #expect(transcript.entries.filter { $0.kind != "pi.system" }.map(\.kind) == [
+                "pi.user", "pi.assistant", "pi.tool-result", "pi.assistant",
+            ])
             #expect(transcript.summary.lastMessage == "Built your game!")
             // Committed assistant tool call preserves rendered `write game.html` segments on re-attach.
             let toolEntry = try #require(transcript.entries.first { $0.toolCalls != nil })
@@ -1369,12 +1094,7 @@ struct DeviceHostTests {
 
     @Test("Aborts an in-flight turn over the in-process WebSocket and stops further chunk emission")
     func abortsInFlightTurnOverWebSocket() async throws {
-        let fixture = try Fixture { _ in
-            ScriptedDeviceSessionRuntime.ScriptedTurn(
-                textChunks: ["Chunk 1 ", "Chunk 2 ", "Chunk 3 ", "Chunk 4 "],
-                chunkDelay: .milliseconds(250)
-            )
-        }
+        let fixture = try Fixture(fauxSteps: #"[{"type":"hang"}]"#)
         do {
             let deviceServer = DeviceHostIdentity.makePairedServer()
             let store = ServerStore(
@@ -1419,14 +1139,10 @@ struct DeviceHostTests {
             let settled = await waitForMainActorCondition(timeout: .seconds(5)) { !manager.isBusy }
             #expect(settled)
 
-            // Wait past the next chunk delay and confirm chunk emission stopped and session is ready.
-            try await Task.sleep(for: .milliseconds(350))
+            // The stopped run answered nothing, and the session is ready.
             let transcript = try #require(try await fixture.runtime.sessionTranscript(id: created.session.id))
             #expect(transcript.summary.status == .ready)
-            let assistantTexts = transcript.entries
-                .filter { $0.kind == "pi.assistant" }
-                .compactMap { $0.model?.first?.objectValue?["content"]?.arrayValue?.compactMap { $0.objectValue?["text"]?.stringValue }.joined() }
-            #expect(!assistantTexts.joined().contains("Chunk 4"))
+            #expect(!transcript.entries.contains { $0.kind == "pi.assistant" && $0.model?.first?.objectValue?["stopReason"]?.stringValue != "aborted" })
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()
@@ -1434,9 +1150,9 @@ struct DeviceHostTests {
         }
     }
 
-    @Test("Forwards streamingBehavior on prompt and renders committed tool call args in live snapshot")
-    func forwardsStreamingBehaviorAndProjectsCommittedToolCallArgs() async throws {
-        let fixture = try Fixture()
+    @Test("Forwards streamingBehavior on prompt: a steer sent while a run works waits in the queue as a steer")
+    func forwardsStreamingBehavior() async throws {
+        let fixture = try Fixture(fauxSteps: #"[{"type":"hang"}]"#)
         do {
             let workspaceId = DeviceHostIdentity.defaultWorkspaceId
             let created = try await fixture.apiClient.createWorkspaceSession(
@@ -1445,57 +1161,22 @@ struct DeviceHostTests {
                 engine: .durable
             )
             let sessionId = created.session.id
-            let socketURL = try #require(URL(
-                string: "wss://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
-            ))
-            let socketId = UUID()
-            #expect(await fixture.server.connectWebSocket(id: socketId, url: socketURL) { _ in })
-            await fixture.server.receiveWebSocketText(
-                id: socketId,
-                text: #"{"type":"prompt","requestId":"steer-1","message":"Change course","streamingBehavior":"steer"}"#
-            )
-            #expect(await fixture.runtime.lastPromptWhenBusy == "steer")
+            func command(_ text: String) async -> [JSONValue] {
+                await fixture.server.processSessionCommand(text: text, workspaceId: workspaceId, sessionId: sessionId, socketId: nil)
+            }
+            _ = await command(#"{"type":"prompt","requestId":"first","message":"Work on it"}"#)
+            let runtime = fixture.runtime
+            #expect(await waitForTestCondition(timeout: .seconds(10)) {
+                await (try? runtime.sessionSummary(id: sessionId))??.status == .busy
+            })
+            let steered = await command(#"{"type":"prompt","requestId":"steer-1","message":"Change course","streamingBehavior":"steer"}"#)
+            #expect(steered.last?.objectValue?["success"] == .bool(true))
 
-            // snapshotFrame must render "write index.html" from committed tool call arguments even
-            // when liveDoc was previously projected with empty args ("write …").
-            let assistantEntry = ConversationEntryView(
-                id: 2,
-                kind: "pi.assistant",
-                model: [
-                    .object([
-                        "role": .string("assistant"),
-                        "content": .array([
-                            .object([
-                                "type": .string("toolCall"),
-                                "id": .string("call_write_1"),
-                                "name": .string("write"),
-                                "arguments": .object([
-                                    "path": .string("index.html"),
-                                    "content": .string("<h1>Hi</h1>"),
-                                ]),
-                            ]),
-                        ]),
-                    ]),
-                ]
-            )
-            let rawLive: JSONValue = .object([
-                "run": .object(["taskId": .number(1), "inputs": .array([.number(1)])]),
-                "tools": .array([
-                    .object(["callId": .string("call_write_1"), "name": .string("write")]),
-                ]),
-            ])
-            let preProjectedLive = DeviceHostEventMapper.projectLiveDoc(rawLive)
-            let snapshot = DeviceHostEventMapper.snapshotFrame(
-                conversationId: 1,
-                head: 2,
-                entries: [assistantEntry],
-                liveDoc: preProjectedLive
-            )
-            let toolCallView = snapshot.objectValue?["docs"]?.objectValue?["pi.live"]?
-                .objectValue?["toolCalls"]?.objectValue?["call_write_1"]?.objectValue
-            let callSegments = toolCallView?["callSegments"]?.arrayValue ?? []
-            let renderedTitle = callSegments.compactMap { $0.objectValue?["text"]?.stringValue }.joined()
-            #expect(renderedTitle == "write index.html", "Expected committed path in live toolCall title, got: \(renderedTitle)")
+            let queue = await command(#"{"type":"get_queue","requestId":"q"}"#).first?.objectValue?["queue"]?.objectValue
+            let steering = queue?["steering"]?.arrayValue?.compactMap { $0.objectValue?["message"]?.stringValue }
+            #expect(steering == ["Change course"])
+            #expect(queue?["followUp"]?.arrayValue == [])
+            _ = await command(#"{"type":"stop"}"#)
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()

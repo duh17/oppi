@@ -7,7 +7,7 @@ vi.hoisted(() => {
 });
 
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "../src/lifecycle-journal-extension.js";
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import { noticesOff } from "../src/notices.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

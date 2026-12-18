@@ -19,10 +19,8 @@ import {
   recordRunFailureCard,
   switchRequestId,
 } from "./durable-failure-cards.js";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { CardActionResult } from "./agent-backend.js";
 import { DURABLE_CONTINUE_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
-import { resolveSessionSeedModel } from "./sdk-backend.js";
 
 /** Display-only transcript row: "Switched to <new>", with previous model and reason in body. */
 export const MODEL_SWITCH_ENTRY_KIND = "oppi.model-switch";
@@ -41,21 +39,27 @@ export interface ModelFallback {
   switched(model: ModelChoice): void;
 }
 
-type Registry = Pick<ModelRegistry, "getAvailable" | "getAll">;
+/**
+ * A model id as the session's registry resolves it (`resolveSessionSeedModel`), passed in so this
+ * module needs no SDK backend.
+ */
+export type ResolveModel = (
+  modelId: string,
+) => { provider: string; id: string; name: string } | undefined;
 
 /**
  * A session's `ModelFallback` from its Agent's list as it stands now (`models`), each entry
- * resolved against `registry`; `switched` gets the new model's `provider/id`.
+ * resolved by `resolve`; `switched` gets the new model's `provider/id`.
  */
 export function agentModelFallback(
-  registry: Registry,
+  resolve: ResolveModel,
   models: () => readonly string[] | undefined,
   switched: (model: string) => void,
 ): ModelFallback {
   return {
     models: () =>
       (models() ?? []).flatMap((id) => {
-        const model = resolveSessionSeedModel(registry, id);
+        const model = resolve(id);
         return model ? [{ provider: model.provider, modelId: model.id }] : [];
       }),
     switched: (model) => switched(modelKey(model)),
@@ -287,12 +291,12 @@ type SwitchResult = { switched: boolean; continued: boolean };
  * row follows it.
  */
 export async function runSwitchModelAction(
-  target: { harness: Harness; conversation: Conversation; registry: Registry },
+  target: { harness: Harness; conversation: Conversation; resolve: ResolveModel },
   action: { entryId: EntryId; actionId: string; model: string | undefined },
   thinkingLevel: () => Promise<string | undefined>,
 ): Promise<CardActionResult> {
   if (!action.model) throw new Error("A model is required");
-  const resolved = resolveSessionSeedModel(target.registry, action.model);
+  const resolved = target.resolve(action.model);
   if (!resolved) throw new Error(`Model unavailable: ${action.model}`);
   const result = await switchModelFromCard(
     target.harness,

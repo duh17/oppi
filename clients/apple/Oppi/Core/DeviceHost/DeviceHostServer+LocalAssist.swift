@@ -97,7 +97,7 @@ extension DeviceHostServer {
         guard !Task.isCancelled, localAssist.enabled.contains(.autoName),
               let updated = try? await runtime.nameSessionIfUnnamed(id: sessionId, name: title) else { return }
         let session = announceSessionName(updated)
-        broadcastSessionFrame(DeviceHostEventMapper.stateFrame(session: session), sessionId: sessionId)
+        broadcastSessionFrame(Self.stateFrame(session: session), sessionId: sessionId)
     }
 
     /// Renames the session and tells every app event stream (`session_summary`). Nil when the
@@ -109,17 +109,17 @@ extension DeviceHostServer {
 
     private func announceSessionName(_ updated: DeviceRuntimeSessionSummary) -> Session {
         let session = updated.makeSession(workspaceName: workspaceName(for: updated.workspaceId))
-        broadcastAppEvent(DeviceHostEventMapper.appSessionSummaryFrame(session: session, emittedAt: Date.nowMs()))
+        broadcastAppEvent(Self.appSessionSummaryFrame(session: session, emittedAt: Date.nowMs()))
         return session
     }
 
     // MARK: - Composer suggestions
 
     /// After a run that ended without failure, on a session a chat is attached to: one side call on
-    /// the turn it ended with, shown in the conversation's `oppi.extension-ui` `suggestions` while
-    /// that turn is still the newest. A detached session gets none: reading its turn would reopen
-    /// the runtime the run just closed, and no chat would show them. A newer run's call replaces
-    /// this one's.
+    /// the turn it ended with, which the runtime shows in the conversation's `oppi.extension-ui`
+    /// `suggestions` while that turn is still the newest, as the server's `composer-suggestions`
+    /// plugin does. A detached session gets none: reading its turn would reopen the runtime the run
+    /// just closed, and no chat would show them. A newer run's call replaces this one's.
     func suggestAfterRun(session: Session) {
         let sessionId = session.id
         guard localAssist.runs(.composerSuggestions),
@@ -159,9 +159,12 @@ extension DeviceHostServer {
         }, sessionId: sessionId)
     }
 
-    private func showSuggestions(_ items: [String], after: Int, sessionId: String) {
-        guard !Task.isCancelled, localAssist.enabled.contains(.composerSuggestions),
-              let frame = mapper.setSuggestions(items, after: after, sessionId: sessionId) else { return }
-        broadcastSessionFrame(frame, sessionId: sessionId)
+    private func showSuggestions(_ items: [String], after: Int, sessionId: String) async {
+        guard !Task.isCancelled, localAssist.enabled.contains(.composerSuggestions) else { return }
+        do {
+            _ = try await runtime.suggest(sessionId: sessionId, items: items, after: after)
+        } catch {
+            assistLogger.notice("No composer suggestions: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

@@ -1,4 +1,4 @@
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 /**
  * Session lifecycle tests — state queries, RPC line handling, broadcast,
  * cleanup, prompt/steer/follow_up commands, extension UI protocol, and

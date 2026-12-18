@@ -1,4 +1,4 @@
-import type { ToolOutputSnapshots } from "./tool-output-sidecar.js";
+import type { ToolOutputSnapshots } from "./tool-output-snapshots.js";
 /**
  * Pi event translation and session state helpers.
  *
@@ -25,7 +25,8 @@ import { resolveToolDisplay, type MobileRendererRegistry } from "./mobile-render
 import { validatedNestedCalls } from "./tool-nested-calls.js";
 import type { PiMessage } from "./pi-events.js";
 import { sanitizeToolResultDetails } from "./visual-schema.js";
-import { stripAnsiEscapes } from "./ansi.js";
+import { stripAnsiEscapes } from "./ansi-strip.js";
+import { utf8ByteLength } from "./utf8.js";
 import { normalizePiUsage, type NormalizedUsage } from "./token-usage.js";
 import { createLogger } from "./logger.js";
 import { stripImageMediaFromDetails } from "./session-media-sanitization.js";
@@ -43,19 +44,15 @@ const SHELL_PREVIEW_MAX_BYTES = 16 * 1024;
 /** Minimum interval between tail replaces for the same call. */
 const SHELL_PREVIEW_MIN_INTERVAL_MS = 150;
 
-function utf8ByteCount(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
 function tailByUtf8Bytes(text: string, maxBytes: number): string {
-  if (utf8ByteCount(text) <= maxBytes) return text;
+  if (utf8ByteLength(text) <= maxBytes) return text;
   const chars = Array.from(text);
   const kept: string[] = [];
   let bytes = 0;
   for (let index = chars.length - 1; index >= 0; index -= 1) {
     const char = chars[index];
     if (char === undefined) continue;
-    const charBytes = utf8ByteCount(char);
+    const charBytes = utf8ByteLength(char);
     if (bytes + charBytes > maxBytes) break;
     kept.push(char);
     bytes += charBytes;
@@ -77,10 +74,10 @@ function extractTailPreview(
   maxLines = SHELL_PREVIEW_MAX_LINES,
   maxBytes = SHELL_PREVIEW_MAX_BYTES,
 ): string {
-  if (utf8ByteCount(text) <= maxBytes && countNewlines(text) + 1 <= maxLines) return text;
+  if (utf8ByteLength(text) <= maxBytes && countNewlines(text) + 1 <= maxLines) return text;
   const lines = text.split("\n");
   let preview = (lines.length <= maxLines ? lines : lines.slice(-maxLines)).join("\n");
-  if (utf8ByteCount(preview) > maxBytes) {
+  if (utf8ByteLength(preview) > maxBytes) {
     preview = tailByUtf8Bytes(preview, maxBytes);
     const firstNewline = preview.indexOf("\n");
     if (firstNewline > 0 && firstNewline < preview.length - 1) {
@@ -858,6 +855,43 @@ function contentIndexFrom(value: unknown): number | undefined {
 }
 
 /**
+ * Classic session events a durable session's socket never gets, because its conversation
+ * stream's entries and documents restate them: streamed text and thinking, tool calls and
+ * output, committed messages, cards, compaction and retry status (`pi.live`), the queue
+ * (`pi.inbox`), a notice restating a committed card (`entry:<id>`), and a cache miss (the
+ * answer's entry carries it as `cacheMiss`, same id). Every client that shows durable sessions
+ * attaches that stream, so these go neither live nor in the bootstrap replay; the event ring
+ * keeps them for `/events` readers. Run boundaries, session state, stop feedback, errors, other
+ * notices, extension UI, command results, and audio still go: no entry or document carries
+ * those effects to clients yet. Here rather than in `durable-conversation-stream.ts`, which
+ * loads lazily; the on-device runtime (clients/apple/PiDeviceKit) filters its frames with it too.
+ */
+export function restatedByConversationStream(message: ServerMessage): boolean {
+  switch (message.type) {
+    case "text_delta":
+    case "thinking_delta":
+    case "message_end":
+    case "tool_start":
+    case "tool_update":
+    case "tool_output":
+    case "tool_end":
+    case "custom_card":
+    case "compaction_start":
+    case "compaction_end":
+    case "retry_start":
+    case "retry_end":
+    case "queue_state":
+    case "queue_item_started":
+    case "cache_miss":
+      return true;
+    case "notice":
+      return message.id.startsWith("entry:");
+    default:
+      return false;
+  }
+}
+
+/**
  * Translate a single pi agent event into zero or more ServerMessages.
  *
  * Mutates `ctx.toolOutputSnapshots` and the other streaming state of the current turn as a
@@ -1098,7 +1132,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
           const lastText = ctx.toolOutputSnapshots.previous(key);
           ctx.toolOutputSnapshots.update(key, fullText, producerAvailability.complete);
 
-          const fullTextBytes = utf8ByteCount(fullText);
+          const fullTextBytes = utf8ByteLength(fullText);
           if (shellTool && toolCallId && fullTextBytes > SHELL_PREVIEW_THRESHOLD) {
             // Large terminal output: bounded tail replace, throttled. The Pi file
             // remains the full log for an explicit open.
@@ -1214,7 +1248,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
           })
           .join("");
 
-        const finalTextBytes = utf8ByteCount(finalText);
+        const finalTextBytes = utf8ByteLength(finalText);
         if (
           shellTool &&
           toolCallId &&

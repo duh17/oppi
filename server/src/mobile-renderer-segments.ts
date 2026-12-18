@@ -18,7 +18,9 @@ function recordField(
 
 /** Shorten long paths for display: /Users/alice/workspace/foo → ~/workspace/foo */
 function shortenPath(p: string): string {
-  const home = process.env.HOME || process.env.USERPROFILE || "";
+  // The on-device runtime has no `process`, and no home to shorten.
+  const env = globalThis.process?.env;
+  const home = env?.HOME || env?.USERPROFILE || "";
   if (home && p.startsWith(home)) {
     return "~" + p.slice(home.length);
   }

@@ -120,23 +120,6 @@ struct DeviceHostLocalAssistTests {
         #expect(ComposerSuggestionTurn.read(asked) == nil)
     }
 
-    @Test("The suggestions doc has the server's oppi.extension-ui client shape")
-    func extensionUIWireShape() throws {
-        let data = try ProtocolFixtures.data("conversation-stream.json")
-        let fixture = try JSONDecoder().decode(JSONValue.self, from: data)
-        let serverDoc = try #require(
-            fixture.objectValue?["messages"]?.objectValue?["server.snapshot"]?.objectValue?["docs"]?.objectValue?["oppi.extension-ui"]?.objectValue
-        )
-        let serverSuggestions = try #require(serverDoc["suggestions"]?.arrayValue)
-        let texts = serverSuggestions.compactMap { $0.objectValue?["text"]?.stringValue }
-
-        let view = try #require(DeviceHostEventMapper.extensionUIView(suggestions: texts).objectValue)
-        #expect(view["suggestions"]?.arrayValue == serverSuggestions)
-        #expect(Set(view.keys) == Set(serverDoc.keys))
-        // No suggestions: the key is absent, as the server's view leaves it out.
-        #expect(DeviceHostEventMapper.extensionUIView(suggestions: []).objectValue?["suggestions"] == nil)
-    }
-
     // MARK: - Through the device host
 
     private final class FakeBackend: LocalAssistBackend, @unchecked Sendable {
@@ -231,24 +214,29 @@ struct DeviceHostLocalAssistTests {
     private struct Host {
         let rootDir: URL
         let storage: DeviceHostStorage
-        let runtime: ScriptedDeviceSessionRuntime
+        let runtime: PiDeviceSessionRuntime
         let server: DeviceHostServer
         let backend: FakeBackend
         let sessionLog = FrameLog()
         let appLog = FrameLog()
 
-        init(backend: FakeBackend, rootDir: URL? = nil) {
+        /// Every session answers each prompt with `reply`; `fauxSteps` replaces those model steps.
+        static let reply = "Here is the fix."
+
+        init(backend: FakeBackend, rootDir: URL? = nil, fauxSteps: String? = nil) {
             let rootDir = rootDir ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("oppi-local-assist-test-\(UUID().uuidString)", isDirectory: true)
             let storage = DeviceHostStorage(
                 workspacesRootURL: rootDir.appendingPathComponent("Documents", isDirectory: true),
                 storesRootURL: rootDir.appendingPathComponent("AppSupport/stores", isDirectory: true)
             )
-            runtime = ScriptedDeviceSessionRuntime { prompt in
-                .init(textChunks: ["Reply to: ", prompt], chunkDelay: .milliseconds(prompt.hasPrefix("slow") ? 400 : 2))
-            }
             self.storage = storage
             let credentialStore = KeychainDeviceProviderCredentialStore(service: "dev.chenda.Oppi.tests.local-assist.\(rootDir.lastPathComponent)")
+            let replies = Array(repeating: #"{"type":"text","text":"\#(Self.reply)"}"#, count: 6).joined(separator: ",")
+            runtime = PiDeviceSessionRuntime(configuration: .init(
+                credentials: PiCredentialStore(backing: credentialStore),
+                fauxStepsJSON: fauxSteps ?? "[\(replies)]"
+            ))
             server = DeviceHostServer(
                 storage: storage,
                 runtime: runtime,
@@ -328,7 +316,7 @@ struct DeviceHostLocalAssistTests {
         #expect(titleRequest.prompt == SessionTitleContract.prompt(firstMessage: Self.firstMessage))
         let suggestionRequest = try #require(backend.requests.first { $0.instructions == ComposerSuggestionContract.bundled.instructions })
         #expect(suggestionRequest.prompt == ComposerSuggestionContract.bundled.prompt(
-            for: ComposerSuggestionTurn(user: Self.firstMessage, reply: "Reply to: \(Self.firstMessage)")
+            for: ComposerSuggestionTurn(user: Self.firstMessage, reply: Host.reply)
         ))
 
         // The next message takes them down; only its own reply brings new ones. No second title.
@@ -390,11 +378,11 @@ struct DeviceHostLocalAssistTests {
         await unavailableHost.send(Self.firstMessage, socket: unavailableSocket)
 
         let aborted = FakeBackend { _ in "Run the tests" }
-        let abortedHost = Host(backend: aborted)
+        let abortedHost = Host(backend: aborted, fauxSteps: #"[{"type":"hang"}]"#)
         defer { Task { await abortedHost.cleanup() } }
         try await abortedHost.setEnabled(.composerSuggestions, true)
         let (_, abortedSocket) = try await abortedHost.openSession()
-        await abortedHost.server.receiveWebSocketText(id: abortedSocket, text: #"{"type":"prompt","message":"slow answer please"}"#)
+        await abortedHost.server.receiveWebSocketText(id: abortedSocket, text: #"{"type":"prompt","message":"Answer slowly please"}"#)
         let abortedLog = abortedHost.sessionLog
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { abortedLog.count(type: "agent_start") == 1 })
         await abortedHost.server.receiveWebSocketText(id: abortedSocket, text: #"{"type":"stop"}"#)

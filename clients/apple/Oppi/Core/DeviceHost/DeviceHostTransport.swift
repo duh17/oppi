@@ -267,10 +267,16 @@ final class DeviceHostWebSocketBridge {
         let url = url
         let server = server
         let mailbox = mailbox
+        let close: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in self?.closedByHost() }
+        }
         connectTask = Task { @MainActor [weak self] in
-            let accepted = await server.connectWebSocket(id: id, url: url) { text in
-                mailbox.enqueue(.string(text))
-            }
+            let accepted = await server.connectWebSocket(
+                id: id,
+                url: url,
+                send: { text in mailbox.enqueue(.string(text)) },
+                close: close
+            )
             guard let self else {
                 if accepted {
                     await server.disconnectWebSocket(id: id)
@@ -334,6 +340,15 @@ final class DeviceHostWebSocketBridge {
         }
         sendTail = Task { _ = try? await operation.value }
         try await operation.value
+    }
+
+    /// The host ended the socket, as a server going away closes it (1001): the client's receive fails
+    /// and it reconnects.
+    private func closedByHost() {
+        guard !cancelled, stateValue == .running else { return }
+        stateValue = .completed
+        closeCodeValue = .goingAway
+        mailbox.finish(throwing: URLError(.networkConnectionLost))
     }
 
     private func cancel(code: URLSessionWebSocketTask.CloseCode) {
@@ -477,10 +492,9 @@ final class DeviceHostTransport {
     }
     #endif
 
-    /// Default in-process host for the app. The DEBUG scripted runtime is kept for the
-    /// simulator demo behind an explicit launch argument (`-oppi.deviceHostScriptedRuntime YES`);
-    /// `-oppi.deviceHostFauxSteps <json>` runs real Pi on the faux provider with those model steps,
-    /// and `-oppi.deviceHostFauxReply <text>` encodes that text as repeated faux steps.
+    /// Default in-process host for the app. In DEBUG builds, `-oppi.deviceHostFauxSteps <json>`
+    /// runs real Pi on the faux provider with those model steps for simulator demos, and
+    /// `-oppi.deviceHostFauxReply <text>` encodes that text as repeated faux steps.
     static func makeAppDefault() -> DeviceHostTransport {
         let model = DeviceHostIdentity.currentDeviceModel()
         let name = DeviceHostIdentity.displayName(deviceModel: model)
@@ -492,16 +506,12 @@ final class DeviceHostTransport {
         let codemodeLimits = DeviceCodemodeLifecycle.limits
         let runtime: any DeviceSessionRuntime
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "oppi.deviceHostScriptedRuntime") {
-            runtime = ScriptedDeviceSessionRuntime()
-        } else {
-            runtime = PiDeviceSessionRuntime(configuration: .init(
-                customEndpointsProvider: { endpointStore.list() },
-                proxyRouteProvider: proxyProvider,
-                codemodeLimits: codemodeLimits,
-                fauxStepsJSON: Self.fauxStepsJSON()
-            ))
-        }
+        runtime = PiDeviceSessionRuntime(configuration: .init(
+            customEndpointsProvider: { endpointStore.list() },
+            proxyRouteProvider: proxyProvider,
+            codemodeLimits: codemodeLimits,
+            fauxStepsJSON: Self.fauxStepsJSON()
+        ))
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
             customEndpointsProvider: { endpointStore.list() },

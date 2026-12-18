@@ -31,6 +31,7 @@ import { compareDirEntryNames } from "../src/dir-order.js";
 import { listDirectoryEntries } from "../src/directory-listing.js";
 import { discoverLocalSessions, invalidateLocalSessionsCache } from "../src/local-sessions.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { discoverMobileRenderers } from "../src/mobile-renderer-files.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createThemeRoutes } from "../src/routes/themes.js";
 import type { RouteContext } from "../src/routes/types.js";
@@ -112,7 +113,7 @@ describe("listings do not depend on the runtime's readdir order", () => {
       );
     }
     const registry = new MobileRendererRegistry();
-    await registry.loadAllRenderers(dir);
+    await registry.loadAllRenderers(discoverMobileRenderers(dir));
 
     expect(registry.renderCall("bash", {})?.map((s) => s.text)).toEqual(["c.ts"]);
   });

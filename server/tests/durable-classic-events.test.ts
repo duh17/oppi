@@ -23,7 +23,7 @@ import { DurableClassicEvents, type ClassicFrame } from "../src/durable-classic-
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { translatePiEvent, type TranslationContext } from "../src/session-protocol.js";
 import { SessionEventProcessor } from "../src/session-events.js";
-import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
 import type { ServerMessage } from "../src/types.js";
 
 type Sample = { metric: string; tags?: Record<string, string> };

@@ -1,4 +1,4 @@
-import { ToolOutputSnapshots } from "./tool-output-sidecar.js";
+import { ToolOutputSnapshots } from "./tool-output-snapshots.js";
 import { randomUUID } from "node:crypto";
 
 import { EventRing } from "./event-ring.js";

@@ -28,11 +28,6 @@ import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
 import { formatCacheMissNotice, type CacheMissNotice } from "./cache-miss.js";
 import { resolveToolDisplay, type MobileRendererRegistry } from "./mobile-renderer.js";
-import {
-  sessionAttachmentMediaDetailsForToolResult,
-  storeMessageImages,
-  storeToolResultAudio,
-} from "./session-attachments.js";
 import { resolveToolArguments } from "./tool-call-arguments.js";
 import { durableNestedCalls, liveNestedCalls } from "./tool-nested-calls.js";
 import type {
@@ -47,7 +42,7 @@ import type {
 } from "./types.js";
 import { sanitizeToolResultDetails } from "./visual-schema.js";
 import { asRecord } from "./json-shape.js";
-import { utf8Prefix } from "./trace-paging.js";
+import { utf8ByteLength, utf8Prefix } from "./utf8.js";
 
 /**
  * Visibility metadata: a conversation document clients replicate. Every other
@@ -234,6 +229,26 @@ export interface MessageMediaStoreScope {
   trustedSourceRoots?: string[];
 }
 
+/**
+ * A scope's attachment store as projection uses it (`messageMediaStore` in
+ * `durable-message-media.ts`), passed in so this module needs no file system.
+ */
+export interface MessageMediaStore {
+  /** Stores the images of a user message's or tool result's content; the stored ones by block. */
+  storeImages(
+    content: unknown,
+    toolCallId?: string,
+  ): Array<{ blockIndex: number; details: Record<string, unknown> }>;
+  /** A tool result's `details` with an audio clip it hands over stored (`storeToolResultAudio`). */
+  storeToolResultAudio(toolCallId: string, details: unknown): unknown;
+  /** The stored media a tool result references, as `details.media` lists it. */
+  toolResultMedia(
+    toolCallId: string,
+    content: unknown,
+    details: unknown,
+  ): Record<string, unknown>[];
+}
+
 function pick(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
   const picked: Record<string, unknown> = {};
   for (const field of fields) if (source[field] !== undefined) picked[field] = source[field];
@@ -267,7 +282,7 @@ type BlockProjector = (block: unknown, attachment?: Record<string, unknown>) => 
 /** `message` with only the fields clients read (`CLIENT_MESSAGE_FIELDS`). */
 function projectMessage(
   message: Message,
-  media?: MessageMediaStoreScope,
+  media?: MessageMediaStore,
   project: BlockProjector = projectBlock,
 ): ConversationMessageView {
   const record = message as unknown as ConversationMessageView;
@@ -286,12 +301,9 @@ function projectMessage(
   const storedByIndex =
     media && (record.role === "user" || toolCallId)
       ? new Map(
-          storeMessageImages({
-            dataDir: media.dataDir,
-            sessionId: media.sessionId,
-            content: view.content,
-            ...(toolCallId ? { toolCallId } : {}),
-          }).map((stored) => [stored.blockIndex, stored.details]),
+          media
+            .storeImages(view.content, toolCallId)
+            .map((stored) => [stored.blockIndex, stored.details]),
         )
       : undefined;
   view.content = view.content.map((block, index) => project(block, storedByIndex?.get(index)));
@@ -369,7 +381,7 @@ export function projectEntry(
   renderers: MobileRendererRegistry,
   tools: ToolPresenter,
   presentation: EntryPresentation = {},
-  scope?: MessageMediaStoreScope,
+  scope?: MessageMediaStore,
 ): ConversationEntryView {
   const view: ConversationEntryView = { id: entry.id, kind: entry.kind };
   const note = entryDisplay(entry);
@@ -397,27 +409,13 @@ export function projectEntry(
           ? undefined
           : normalizeAudioPresentationDetails(message.details);
       const materialized =
-        raw !== undefined && scope
-          ? storeToolResultAudio({
-              dataDir: scope.dataDir,
-              sessionId: scope.sessionId,
-              toolCallId: message.toolCallId,
-              details: raw,
-              ...(scope.trustedSourceRoots ? { trustedSourceRoots: scope.trustedSourceRoots } : {}),
-            })
-          : raw;
+        raw !== undefined && scope ? scope.storeToolResultAudio(message.toolCallId, raw) : raw;
       const sanitized =
         materialized === undefined ? undefined : sanitizeToolResultDetails(materialized).details;
       // Stored media is listed in `details.media`, as trace history lists it, which is where
       // a tool row looks for the images it paints.
       const media = scope
-        ? sessionAttachmentMediaDetailsForToolResult(
-            scope.dataDir,
-            scope.sessionId,
-            message.toolCallId,
-            message.content,
-            materialized,
-          )
+        ? scope.toolResultMedia(message.toolCallId, message.content, materialized)
         : [];
       const details = media.length ? { ...(asRecord(sanitized) ?? {}), media } : sanitized;
       if (details !== undefined) projected.details = details;
@@ -487,7 +485,7 @@ export function previewToolOutput(
     if (record.text) texts.push(record.text);
   }
   const text = texts.join("\n");
-  const totalBytes = Buffer.byteLength(text, "utf8");
+  const totalBytes = utf8ByteLength(text);
   if (totalBytes <= previewBytes) return view;
   const model = [...view.model];
   model[index] = { ...message, content: [{ type: "text", text: utf8Prefix(text, previewBytes) }] };

@@ -39,6 +39,7 @@ import {
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { admitSessionRoute } from "./session-route-scope.js";
+import { restatedByConversationStream } from "./session-protocol.js";
 import {
   parseClientCommand,
   parseConversationStreamAttach,
@@ -100,43 +101,6 @@ function isLiveVoiceFrame(msg: { type: string; command?: string }): boolean {
     msg.type === "error" ||
     (msg.type === "command_result" && (msg.command?.startsWith("voice_") ?? false))
   );
-}
-
-/**
- * Classic session events a durable session's socket never gets, because its conversation
- * stream's entries and documents restate them: streamed text and thinking, tool calls and
- * output, committed messages, cards, compaction and retry status (`pi.live`), the queue
- * (`pi.inbox`), a notice restating a committed card (`entry:<id>`), and a cache miss (the
- * answer's entry carries it as `cacheMiss`, same id). Every client that shows durable sessions
- * attaches that stream, so these go neither live nor in the bootstrap replay; the event ring
- * keeps them for `/events` readers. Run boundaries, session state, stop feedback, errors, other
- * notices, extension UI, command results, and audio still go: no entry or document carries
- * those effects to clients yet. Here rather than in `durable-conversation-stream.ts`, which
- * loads lazily.
- */
-function restatedByConversationStream(message: ServerMessage): boolean {
-  switch (message.type) {
-    case "text_delta":
-    case "thinking_delta":
-    case "message_end":
-    case "tool_start":
-    case "tool_update":
-    case "tool_output":
-    case "tool_end":
-    case "custom_card":
-    case "compaction_start":
-    case "compaction_end":
-    case "retry_start":
-    case "retry_end":
-    case "queue_state":
-    case "queue_item_started":
-    case "cache_miss":
-      return true;
-    case "notice":
-      return message.id.startsWith("entry:");
-    default:
-      return false;
-  }
 }
 
 // ─── Keepalive ───

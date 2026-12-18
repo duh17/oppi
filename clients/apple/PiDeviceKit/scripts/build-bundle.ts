@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
 // (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers) and pi-schema at the versions
-// server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth and the
-// Context panel's stats code), and the device runtime in ../js, as one classic script for JavaScriptCore. Also
+// server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth, the Context
+// panel's stats code, and the session socket's conversation stream, classic events and session protocol), and the
+// device runtime in ../js, as one classic script for JavaScriptCore. Also
 // builds the codemode worker (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and
 // copies quickjs-wasi's quickjs.wasm, pinned by SHA-256 in bundle.lock.
 //
@@ -90,20 +91,64 @@ const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> 
 	{ id: "openrouter", factory: piAiOpenRouter.openrouterProvider },
 ];
 
-// pi-ai's ChatGPT sign-in imports `node:http` (its callback server) and `node:crypto` (`randomBytes`); the device
-// supplies both from the host (js/node-http.ts, js/node-crypto.ts). Only that flow's imports are mapped.
+// pi-ai's ChatGPT sign-in imports `node:http` (its callback server) and `node:crypto` (`randomBytes`), and the
+// server's durable-request-content.ts imports `node:crypto` (`createHash`); the device supplies both from the host
+// (js/node-http.ts, js/node-crypto.ts). Only those modules' imports are mapped.
 const deviceNodeModules: Record<string, string> = {
 	"node:http": join(packageDir, "js", "node-http.ts"),
 	"node:crypto": join(packageDir, "js", "node-crypto.ts"),
 };
-const oauthNodeShims: import("esbuild").Plugin = {
-	name: "oauth-node-shims",
+const deviceNodeImporters = [
+	join("auth", "oauth", "openai-chatgpt.js"),
+	join("server", "src", "durable-request-content.ts"),
+];
+const deviceNodeShims: import("esbuild").Plugin = {
+	name: "device-node-shims",
 	setup(builder) {
 		builder.onResolve({ filter: /^node:(http|crypto)$/ }, (args) =>
-			args.importer.endsWith(join("auth", "oauth", "openai-chatgpt.js")) ? { path: deviceNodeModules[args.path] } : undefined,
+			deviceNodeImporters.some((importer) => args.importer.endsWith(importer))
+				? { path: deviceNodeModules[args.path] }
+				: undefined,
 		);
 	},
 };
+
+// Node globals a bundled server module may not use bare. `process` and `Buffer` may appear only behind a check that
+// they exist: `typeof X` (with the one use it guards, `typeof X !== "undefined" && X.`), `globalThis.X?.`, and
+// `if (globalThis.X) X.`. Only that guard text is removed before a line is read, so any other use on it still counts.
+const nodeGuards =
+	/\btypeof (process|Buffer) !== "undefined" (?:&&|\?) \1\.|\bif \(globalThis\.(process|Buffer)\) \2\.|\bglobalThis\.(?:process|Buffer)\?\.|\btypeof (?:process|Buffer)\b/g;
+const nodeGlobals: ReadonlyArray<{ name: string; use: RegExp }> = [
+	{ name: "Buffer", use: /(?<![\w$."'`<])Buffer\b/ },
+	{ name: "process", use: /(?<![\w$."'`])process\b/ },
+	{ name: "globalThis.Buffer", use: /\bglobalThis\.Buffer\./ },
+	{ name: "globalThis.process", use: /\bglobalThis\.process\./ },
+	{ name: "__dirname", use: /(?<![\w$.])__dirname\b/ },
+	{ name: "require", use: /(?<![\w$.])require\s*\(/ },
+];
+
+// The server's own modules run here as they run on the server, so none may import a Node built-in or use a Node
+// global: JavaScriptCore has none, and a top-level import fails the whole bundle at load while a global fails only
+// when its line runs, partway through a turn. Third-party packages keep theirs behind lazy imports.
+async function refuseServerNodeUse(metafile: import("esbuild").Metafile): Promise<void> {
+	const offenders: string[] = [];
+	for (const [path, input] of Object.entries(metafile.inputs)) {
+		if (!path.startsWith("server/src/") && !path.startsWith("server/plugins/")) continue;
+		for (const imported of input.imports)
+			if (imported.external && imported.path.startsWith("node:")) offenders.push(`${path} imports ${imported.path}`);
+		// esbuild drops the comments and types, so only code is left to read.
+		const { code } = await esbuild.transform(readFileSync(join(repoRoot, path), "utf8"), {
+			loader: path.endsWith(".ts") ? "ts" : "js",
+			legalComments: "none",
+		});
+		for (const line of code.split("\n")) {
+			const unguarded = line.replace(nodeGuards, "");
+			for (const global of nodeGlobals)
+				if (global.use.test(unguarded)) offenders.push(`${path} uses ${global.name}: ${line.trim()}`);
+		}
+	}
+	if (offenders.length) fail(`bundled server modules use Node:\n  ${offenders.join("\n  ")}`);
+}
 
 async function build(entry: string, minify: boolean): Promise<string> {
 	const result = await esbuild.build({
@@ -117,7 +162,8 @@ async function build(entry: string, minify: boolean): Promise<string> {
 		mainFields: ["module", "main"],
 		conditions: ["import", "default"],
 		nodePaths: [serverModules],
-		plugins: [oauthNodeShims],
+		plugins: [deviceNodeShims],
+		metafile: true,
 		// Node-only modules sit behind lazy imports the device never takes (OAuth login servers, Bedrock).
 		external: ["node:*"],
 		// pi-ai resolves OAuth flow files against import.meta.url; the device registers its own flows instead.
@@ -127,6 +173,7 @@ async function build(entry: string, minify: boolean): Promise<string> {
 		logLevel: "warning",
 		charset: "utf8",
 	});
+	await refuseServerNodeUse(result.metafile);
 	return result.outputFiles[0]?.text ?? fail("esbuild produced no output");
 }
 

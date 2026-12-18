@@ -10,14 +10,11 @@
  * 2. User renderers (~/.pi/agent/mobile-renderers/*.ts)
  *
  * User renderers live in a dedicated directory separate from pi extensions
- * so the pi CLI doesn't try to load them as extensions.
+ * so the pi CLI doesn't try to load them as extensions. Finding them on disk is
+ * `mobile-renderer-files.ts`, so the registry runs where there is no file system (the
+ * on-device runtime, clients/apple/PiDeviceKit).
  */
 
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-import { readdirSyncSorted } from "./dir-order.js";
 import { createLogger } from "./logger.js";
 import type {
   StyledSegment,
@@ -175,29 +172,6 @@ export class MobileRendererRegistry {
     return this.renderers.has(toolName);
   }
 
-  /** Default directory for user-provided mobile renderers. */
-  static readonly RENDERERS_DIR = join(homedir(), ".pi", "agent", "mobile-renderers");
-
-  /**
-   * Discover renderer files in the mobile-renderers directory.
-   *
-   * Every .ts/.js file in the directory is treated as a renderer module.
-   * Returns absolute paths to discovered files, in filename byte order: renderers load in this
-   * order and a later file replaces an earlier one's renderer for the same tool.
-   */
-  static discoverRenderers(renderersDir: string = MobileRendererRegistry.RENDERERS_DIR): string[] {
-    if (!existsSync(renderersDir)) return [];
-
-    const files: string[] = [];
-    for (const entry of readdirSyncSorted(renderersDir)) {
-      if (entry.startsWith(".")) continue;
-      if (entry.endsWith(".ts") || entry.endsWith(".js")) {
-        files.push(join(renderersDir, entry));
-      }
-    }
-    return files;
-  }
-
   /**
    * Load a single renderer module and register its tools.
    *
@@ -255,11 +229,12 @@ export class MobileRendererRegistry {
   }
 
   /**
-   * Discover and load all renderer files from the mobile-renderers directory.
-   * Returns summary of what was loaded and any errors.
+   * Load renderer files in order (`discoverMobileRenderers`): a later file replaces an earlier
+   * one's renderer for the same tool. Returns summary of what was loaded and any errors.
    */
-  async loadAllRenderers(renderersDir?: string): Promise<{ loaded: string[]; errors: string[] }> {
-    const files = MobileRendererRegistry.discoverRenderers(renderersDir);
+  async loadAllRenderers(
+    files: readonly string[],
+  ): Promise<{ loaded: string[]; errors: string[] }> {
     const allLoaded: string[] = [];
     const allErrors: string[] = [];
 

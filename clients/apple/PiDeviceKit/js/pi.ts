@@ -31,15 +31,10 @@ import {
 	type AgentChange,
 	DEFAULT_COMPACTION_POLICY,
 	type Conversation,
-	type ConversationView,
 	createRegistry,
 	defineExtension,
 	type EntryRecord,
 	Harness,
-	InboxDoc,
-	type InboxState,
-	LiveDoc,
-	type LiveState,
 	section,
 	type SubmissionId,
 	UsageDoc,
@@ -51,25 +46,16 @@ import { createEditTool, createReadTool, createWriteTool } from "@earendil-works
 // host's (node-http.ts, node-crypto.ts; build-bundle.ts maps them).
 import { registerBundledOAuthFlowLoaders } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/load.js";
 import { openaiChatGPTOAuth } from "../../../../server/node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-chatgpt.js";
-// The server's own nested-call and tool-fact projections, so codemode and other built-in tools reach the timeline in the same shape.
-import {
-	BUILTIN_INPUT_PRESENTATIONS,
-	BUILTIN_OUTPUT_PRESENTATIONS,
-	resolveOutputPresentation,
-} from "../../../../server/src/mobile-renderer-facts.ts";
-import { durableNestedCallsWith, liveNestedCallsWith } from "../../../../server/src/tool-nested-calls-core.ts";
 // The server's Context panel code, run here as the server runs it for a durable session.
 import { durableCacheMissHistory, readDurableHistoryEntries } from "../../../../server/src/cache-miss.ts";
-import {
-	buildDurableSessionStats,
-	durableContextTokens,
-	readDurablePromptRows,
-} from "../../../../server/src/durable-session-stats.ts";
+import { buildDurableSessionStats, readDurablePromptRows } from "../../../../server/src/durable-session-stats.ts";
+import { asRecord } from "../../../../server/src/json-shape.ts";
 import type { PiMessage } from "../../../../server/src/pi-events.ts";
 import { promptSectionText } from "../../../../server/src/prompt-sections.ts";
 import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
 import { validateFetchURL } from "./runtime.ts";
+import { DeviceSessionStream } from "./session-stream.ts";
 import { NativeSqliteDatabase } from "./sqlite.ts";
 import { createFindTool, createGrepTool, createLsTool } from "./tools.ts";
 
@@ -222,254 +208,9 @@ export class HostCredentialStore implements CredentialStore {
 	}
 }
 
-// ── Client projection (mirrors server/src/durable-conversation-view.ts & durable-tool-result-content.ts) ──
-
-type ToolDiagnostic = { readonly severity: "info" | "warn" | "error"; readonly message: string };
-
-const CLIENT_MESSAGE_FIELDS = new Map<string, readonly string[]>([
-	["user", ["role", "content", "timestamp"]],
-	["assistant", ["role", "content", "timestamp", "stopReason", "errorMessage"]],
-	["toolResult", ["role", "content", "timestamp", "toolCallId", "toolName", "isError", "details"]],
-	["system", ["role", "timestamp"]],
-]);
-
-const CLIENT_BLOCK_FIELDS = new Map<string, readonly string[]>([
-	["text", ["type", "text"]],
-	["thinking", ["type", "thinking"]],
-	["toolCall", ["type", "id", "name", "arguments"]],
-	["image", ["type", "data", "mimeType", "attachment"]],
-]);
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
-}
-
-function pick(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
-	const picked: Record<string, unknown> = {};
-	for (const field of fields) if (source[field] !== undefined) picked[field] = source[field];
-	return picked;
-}
-
-function resolveToolArguments(block: Record<string, unknown>): Record<string, unknown> | undefined {
-	if (block.arguments) return asRecord(block.arguments);
-	if (typeof block.partialJson !== "string") return undefined;
-	try {
-		return asRecord(JSON.parse(block.partialJson));
-	} catch {
-		return undefined;
-	}
-}
-
-function storedDiagnostics(data: unknown): ToolDiagnostic[] | undefined {
-	const listed = (data as { diagnostics?: unknown } | null | undefined)?.diagnostics;
-	if (!Array.isArray(listed) || listed.length === 0) return undefined;
-	const diagnostics: ToolDiagnostic[] = [];
-	for (const raw of listed) {
-		const { severity, message } = (raw ?? {}) as { severity?: unknown; message?: unknown };
-		if (severity !== "info" && severity !== "warn" && severity !== "error") return undefined;
-		if (typeof message !== "string") return undefined;
-		diagnostics.push({ severity, message });
-	}
-	return diagnostics;
-}
-
-function renderedDiagnostics(diagnostics: readonly ToolDiagnostic[]): string {
-	const lines = diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n");
-	return `<harness>\n${lines}\n</harness>`;
-}
-
-function joinText(text: string, note: string): string {
-	if (text === "") return note;
-	return text.endsWith("\n") ? `${text}${note}` : `${text}\n${note}`;
-}
-
-function clientToolResult(message: Message, data: unknown): Message {
-	if (message.role !== "toolResult") return message;
-	const diagnostics = storedDiagnostics(data);
-	if (!diagnostics) return message;
-	const content = message.content;
-	if (!Array.isArray(content) || content.length === 0) return message;
-	const appended = content[content.length - 1];
-	if (appended?.type !== "text" || appended.text !== renderedDiagnostics(diagnostics)) return message;
-	const kept = content.slice(0, -1);
-	const note = diagnostics
-		.filter((diagnostic) => diagnostic.severity !== "info")
-		.map((diagnostic) => diagnostic.message)
-		.join("\n");
-	if (note === "") return { ...message, content: kept };
-	const tail = kept[kept.length - 1];
-	if (tail?.type !== "text") return { ...message, content: [...kept, { type: "text", text: note }] };
-	return { ...message, content: [...kept.slice(0, -1), { ...tail, text: joinText(tail.text, note) }] };
-}
-
-function projectBlock(block: unknown): unknown {
-	const record = asRecord(block);
-	const fields = typeof record?.type === "string" ? CLIENT_BLOCK_FIELDS.get(record.type) : undefined;
-	if (!record || !fields) return block;
-	const view = pick(record, fields);
-	if (record.type !== "toolCall") return view;
-	const args = resolveToolArguments(record);
-	if (args === undefined) delete view.arguments;
-	else view.arguments = args;
-	return view;
-}
-
-function projectMessage(message: Message): Record<string, unknown> {
-	const record = message as unknown as Record<string, unknown>;
-	const fields = typeof record.role === "string" ? CLIENT_MESSAGE_FIELDS.get(record.role) : undefined;
-	if (!fields) return record;
-	const view = pick(record, fields);
-	if (Array.isArray(view.content)) {
-		view.content = view.content.map(projectBlock);
-	}
-	return view;
-}
-
-type ProjectedToolCallView = {
-	inputPresentation?: unknown;
-	outputPresentation?: unknown;
-};
-
-type ProjectedToolResultView = {
-	nestedCalls?: unknown;
-	outputPresentation?: unknown;
-};
-
-type ProjectedEntry = {
-	id: number;
-	kind: string;
-	model?: Record<string, unknown>[];
-	/** As the server's `ConversationEntryView.toolCalls`; the host merges its renderers' segments. */
-	toolCalls?: Record<string, ProjectedToolCallView>;
-	/** As the server's `ConversationEntryView.toolResult`; the host adds its renderers' presentation. */
-	toolResult?: ProjectedToolResultView;
-};
-
-/** Nested calls carry no display metadata here: the device has no mobile renderer registry. */
-const noNestedDisplay = () => undefined;
-
-function toolCallFacts(name: string): ProjectedToolCallView | undefined {
-	const inputPresentation = BUILTIN_INPUT_PRESENTATIONS[name];
-	const outputPresentation = BUILTIN_OUTPUT_PRESENTATIONS[name];
-	if (!inputPresentation && !outputPresentation) return undefined;
-	return {
-		...(inputPresentation ? { inputPresentation } : {}),
-		...(outputPresentation ? { outputPresentation } : {}),
-	};
-}
-
-function projectEntry(entry: EntryRecord): ProjectedEntry {
-	const view: ProjectedEntry = { id: entry.id, kind: entry.kind };
-	if (entry.model?.length) {
-		view.model = entry.model.map((message) => projectMessage(clientToolResult(message, entry.data)));
-		const toolCalls: Record<string, ProjectedToolCallView> = {};
-		for (const message of entry.model) {
-			if (message.role === "toolResult") {
-				const nestedCalls = durableNestedCallsWith(message.toolCallId, message.details, noNestedDisplay);
-				const outputPresentation = resolveOutputPresentation(
-					BUILTIN_OUTPUT_PRESENTATIONS[message.toolName],
-					message.details,
-				);
-				if (nestedCalls || outputPresentation) {
-					view.toolResult = {
-						...(nestedCalls ? { nestedCalls } : {}),
-						...(outputPresentation ? { outputPresentation } : {}),
-					};
-				}
-			} else if (message.role === "assistant" && Array.isArray(message.content)) {
-				for (const block of message.content) {
-					if (block.type !== "toolCall") continue;
-					const facts = toolCallFacts(block.name);
-					if (facts) toolCalls[block.id] = facts;
-				}
-			}
-		}
-		if (Object.keys(toolCalls).length > 0) view.toolCalls = toolCalls;
-	}
-	return view;
-}
-
-function projectLiveDoc(raw: unknown): Record<string, unknown> {
-	const source = asRecord(raw) as (LiveState & Record<string, unknown>) | undefined;
-	if (!source) return {};
-	let live: Record<string, unknown> = source;
-	if (source.nestedTools) {
-		const { nestedTools, ...rest } = source;
-		const nestedCalls = liveNestedCallsWith(nestedTools, noNestedDisplay);
-		live = Object.keys(nestedCalls).length ? { ...rest, nestedCalls } : rest;
-	}
-	const toolCalls: Record<string, ProjectedToolCallView> = {};
-	const generation = asRecord(live.generation);
-	const message = generation ? asRecord(generation.message) : undefined;
-	if (message && Array.isArray(message.content)) {
-		for (const block of message.content) {
-			const record = asRecord(block);
-			if (record?.type !== "toolCall" || typeof record.id !== "string" || typeof record.name !== "string") continue;
-			const facts = toolCallFacts(record.name);
-			if (facts) toolCalls[record.id] = facts;
-		}
-	}
-	if (Array.isArray(source.tools)) {
-		for (const slot of source.tools) {
-			const facts = toolCallFacts(slot.name);
-			if (facts) toolCalls[slot.callId] = facts;
-		}
-	}
-	if (generation && message) {
-		live = {
-			...live,
-			generation: {
-				...generation,
-				message: projectMessage(message as unknown as Message),
-			},
-		};
-	}
-	if (Object.keys(toolCalls).length > 0) {
-		live = { ...live, toolCalls };
-	}
-	return live;
-}
-
-function projectInboxDoc(raw: unknown): {
-	steering: Array<{ id: string; message: string; createdAt: number }>;
-	followUp: Array<{ id: string; message: string; createdAt: number }>;
-} {
-	const queue: {
-		steering: Array<{ id: string; message: string; createdAt: number }>;
-		followUp: Array<{ id: string; message: string; createdAt: number }>;
-	} = { steering: [], followUp: [] };
-	const items = (asRecord(raw) as InboxState | undefined)?.items ?? [];
-	for (const item of items) {
-		if (item.mode === "write") continue;
-		const content = item.content;
-		const text =
-			typeof content === "string"
-				? content
-				: Array.isArray(content)
-					? content.map((block) => (block.type === "text" ? block.text : "")).join("")
-					: "";
-		const entry = { id: String(item.id), message: text, createdAt: 0 };
-		if (item.mode === "steer") queue.steering.push(entry);
-		else queue.followUp.push(entry);
-	}
-	return queue;
-}
-
-function projectDocs(rawDocs: Record<string, unknown> | undefined): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	if (!rawDocs) return out;
-	if ("pi.live" in rawDocs) out["pi.live"] = projectLiveDoc(rawDocs["pi.live"]);
-	if ("pi.inbox" in rawDocs) out["pi.inbox"] = projectInboxDoc(rawDocs["pi.inbox"]);
-	if ("pi.agent" in rawDocs && rawDocs["pi.agent"] !== undefined) out["pi.agent"] = rawDocs["pi.agent"];
-	if ("pi.usage" in rawDocs && rawDocs["pi.usage"] !== undefined) out["pi.usage"] = rawDocs["pi.usage"];
-	return out;
-}
-
 // ── Runtime state (one Harness + one root conversation per store) ──
 
-/** A scripted model step for offline runs; `hang` reports `faux-hang` to the host and never answers. */
+/** A scripted model step for offline runs; `hang` reports `faux-hang` to the host and answers only a stop. */
 type FauxStep =
 	| { type: "text"; text: string }
 	| { type: "toolCall"; name: string; arguments: Record<string, unknown>; id?: string }
@@ -507,23 +248,25 @@ type OpenConfig = {
 	partialIntervalMs?: number;
 	/** The workspace's instructions, appended to the system prompt as the server appends them. */
 	workspacePrompt?: string;
+	/** The host's session id, which the session's frames are translated for. */
+	sessionId?: string;
 };
+
+/** The Harness's model-request retries, which the classic `auto_retry_start` reports too. */
+const RETRY = { enabled: true, maxRetries: 3, baseDelayMs: 10 };
 
 type Session = {
 	conversation: Conversation;
-	watch: Awaited<ReturnType<Conversation["watch"]>>;
+	stream: DeviceSessionStream;
+	/** Set by the run's first streamed answer since the last submit (`first-partial`). */
 	firstPartialAt?: number;
-	emittedEntries: Map<number, { raw: EntryRecord; json: string }>;
-	lastDocsJson: Map<string, string>;
-	/** The last `context` sent, so a view carries it only when it changed. */
-	lastContextJson?: string;
 };
 
 let harness: Harness | undefined;
 let activeModels: MutableModels | undefined;
 let customEndpoints: CustomEndpointRegistry | undefined;
 let openConfig: OpenConfig | undefined;
-let rootSession: Session | undefined;
+let rootSession: Promise<Session> | undefined;
 // Read on every request, so a change reaches the model on its next one.
 let workspacePrompt: string | undefined;
 let codemodeState: CodemodeStatus = { available: false, reason: "PiDevice.open has not run" };
@@ -535,9 +278,16 @@ function fauxStep(step: FauxStep): FauxResponseStep {
 		case "toolCall":
 			return fauxAssistantMessage(fauxToolCall(step.name, step.arguments, { id: step.id }), { stopReason: "toolUse" });
 		case "hang":
-			return () => {
+			// Answers only a stop, as a provider's request ends when the run is aborted.
+			return (_context, options) => {
 				__native.emit("faux-hang", "{}");
-				return new Promise(() => {});
+				return new Promise((resolve) =>
+					options?.signal?.addEventListener(
+						"abort",
+						() => resolve(fauxAssistantMessage("", { stopReason: "aborted" })),
+						{ once: true },
+					),
+				);
 			};
 	}
 }
@@ -547,117 +297,48 @@ function requireHarness(): Harness {
 	return harness;
 }
 
-function emitIncrementalView(session: Session, value: ConversationView): void {
-	const changedEntries: ProjectedEntry[] = [];
-	for (const entry of value.entries) {
-		const prev = session.emittedEntries.get(entry.id);
-		if (prev && prev.raw === entry) continue;
-		const projected = projectEntry(entry);
-		const json = JSON.stringify(projected);
-		if (prev && prev.json === json) {
-			session.emittedEntries.set(entry.id, { raw: entry, json });
-			continue;
-		}
-		session.emittedEntries.set(entry.id, { raw: entry, json });
-		changedEntries.push(projected);
-	}
-
-	const projectedDocs = projectDocs(value.docs as Record<string, unknown>);
-	const changedDocs: Record<string, unknown> = {};
-	let hasDocChanges = false;
-	for (const [kind, docValue] of Object.entries(projectedDocs)) {
-		const json = JSON.stringify(docValue);
-		if (session.lastDocsJson.get(kind) === json) continue;
-		session.lastDocsJson.set(kind, json);
-		changedDocs[kind] = docValue;
-		hasDocChanges = true;
-	}
-
-	// The context's size moves with entries; its window with the model in `pi.agent`.
-	let changedContext: ContextUsage | undefined;
-	if (changedEntries.length > 0 || "pi.agent" in changedDocs) {
-		const usage = contextUsage(value.entries, value.docs["pi.agent"]);
-		const json = JSON.stringify(usage);
-		if (session.lastContextJson !== json) {
-			session.lastContextJson = json;
-			changedContext = usage;
-		}
-	}
-
-	if (changedEntries.length === 0 && !hasDocChanges && !changedContext) return;
-
-	const payload: Record<string, unknown> = {
-		conversationId: session.conversation.id,
-		before: value.before,
-	};
-	if (changedEntries.length > 0) payload.entries = changedEntries;
-	if (hasDocChanges) payload.docs = changedDocs;
-	if (changedContext) payload.context = changedContext;
-	__native.emit("view", JSON.stringify(payload));
+/**
+ * The root conversation and its session stream, which sends the host the session's frames (`frames`, and
+ * `conversation` for one socket), its run starts and settlements (`run`) and its record's facts (`facts`).
+ */
+function ensureRoot(): Promise<Session> {
+	rootSession ??= openRoot();
+	return rootSession;
 }
 
-function seedViewState(session: Session, value: ConversationView): void {
-	for (const entry of value.entries) {
-		const projected = projectEntry(entry);
-		session.emittedEntries.set(entry.id, { raw: entry, json: JSON.stringify(projected) });
-	}
-	const projectedDocs = projectDocs(value.docs as Record<string, unknown>);
-	for (const [kind, docValue] of Object.entries(projectedDocs)) {
-		session.lastDocsJson.set(kind, JSON.stringify(docValue));
-	}
-	session.lastContextJson = JSON.stringify(contextUsage(value.entries, value.docs["pi.agent"]));
-}
-
-/** The session row's context usage: the model's window, and the context's size as the server estimates it. */
-type ContextUsage = { window?: number; tokens: number };
-
-function contextUsage(entries: readonly EntryRecord[], agentDoc: unknown): ContextUsage {
-	const model = asRecord(asRecord(agentDoc)?.model);
-	const provider = typeof model?.provider === "string" ? model.provider : openConfig?.model.provider;
-	const modelId = typeof model?.modelId === "string" ? model.modelId : openConfig?.model.modelId;
-	const window = provider && modelId ? activeModels?.getModel(provider, modelId)?.contextWindow : undefined;
-	return { ...(window ? { window } : {}), tokens: durableContextTokens(entries) };
-}
-
-function watchValue(session: Session, value: ConversationView): void {
-	if (session.firstPartialAt === undefined) {
-		const partial = (value.docs as { "pi.live"?: { generation?: { message?: { content?: unknown[] } } } })["pi.live"]
-			?.generation?.message;
-		if (partial?.content?.length) {
-			session.firstPartialAt = performance.now();
-			__native.emit("first-partial", JSON.stringify({ conversationId: session.conversation.id, at: session.firstPartialAt }));
-		}
-	}
-	emitIncrementalView(session, value);
-}
-
-async function ensureRoot(): Promise<Session> {
-	if (rootSession) return rootSession;
+async function openRoot(): Promise<Session> {
 	const active = requireHarness();
+	const config = openConfig!;
 	const agentConfig: { model: OpenConfig["model"]; cwd: string; thinkingLevel?: NonNullable<OpenConfig["thinkingLevel"]> } = {
-		model: openConfig!.model,
+		model: config.model,
 		cwd: __native.fsRoot(),
 	};
-	if (openConfig!.thinkingLevel) {
-		agentConfig.thinkingLevel = openConfig!.thinkingLevel;
+	if (config.thinkingLevel) {
+		agentConfig.thinkingLevel = config.thinkingLevel;
 	}
 	const conversation = await active.root(context, { agent: agentConfig });
-	const watch = await conversation.watch(context, { min: 100, max: 200 });
-	const session: Session = {
+	const session: Partial<Session> & { conversation: Conversation } = { conversation };
+	session.stream = await DeviceSessionStream.open({
+		harness: active,
 		conversation,
-		watch,
-		emittedEntries: new Map(),
-		lastDocsJson: new Map(),
-	};
-	rootSession = session;
-	// Seed dedupe state from the initial watch snapshot without emitting a synthetic "view" event;
-	// callers read initial state via `snapshot()`, and only subsequent watch deltas emit "view".
-	seedViewState(session, watch.value);
-	watch.start(async (call) => {
-		if (call.kind !== "value") return;
-		watchValue(session, call.value);
+		sessionId: config.sessionId ?? "device",
+		context,
+		maxRetries: RETRY.maxRetries,
+		contextWindow: (provider, modelId) => activeModels?.getModel(provider, modelId)?.contextWindow,
+		host: {
+			frames: (frames) => __native.emit("frames", JSON.stringify({ frames })),
+			conversation: (socket, generation, frame) =>
+				__native.emit("conversation", JSON.stringify({ socket, generation, frame })),
+			run: (state) => __native.emit("run", JSON.stringify(state)),
+			facts: (facts) => __native.emit("facts", JSON.stringify(facts)),
+			streamed: () => {
+				if (session.firstPartialAt !== undefined) return;
+				session.firstPartialAt = performance.now();
+				__native.emit("first-partial", JSON.stringify({ conversationId: conversation.id, at: session.firstPartialAt }));
+			},
+		},
 	});
-	return session;
+	return session as Session;
 }
 
 const Workspace = defineExtension({
@@ -895,7 +576,7 @@ async function open(json: string): Promise<string> {
 			registry,
 			env: () => new ConfinedEnv(),
 			settings: {
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 10 },
+				retry: RETRY,
 				progress: { partialIntervalMs: config.partialIntervalMs ?? 100 },
 			},
 			onReport: (report) => console.warn(`pi-durable report ${report.kind}: ${String(report.error)}`),
@@ -928,39 +609,57 @@ async function setWorkspacePrompt(text: string): Promise<string> {
 	return "{}";
 }
 
+/** The `snapshot` frame a fresh attach gets now, and the session record's facts: `{ frame, facts }`. */
 async function snapshot(): Promise<string> {
 	const session = await ensureRoot();
-	const active = requireHarness();
-	const ctx = await session.conversation.context(context);
-	const [live, inbox, agent, usage] = await Promise.all([
-		active.snapshot(LiveDoc, session.conversation.id, context),
-		active.snapshot(InboxDoc, session.conversation.id, context),
-		active.snapshot(AgentDoc, session.conversation.id, context),
-		active.snapshot(UsageDoc, session.conversation.id, context),
-	]);
-	const entries = ctx.entries.map((entry) => {
-		const projected = projectEntry(entry);
-		session.emittedEntries.set(entry.id, { raw: entry, json: JSON.stringify(projected) });
-		return projected;
-	});
-	const docs = {
-		"pi.live": projectLiveDoc(live ?? {}),
-		"pi.inbox": projectInboxDoc(inbox ?? { items: [] }),
-		...(agent !== undefined ? { "pi.agent": agent } : {}),
-		...(usage !== undefined ? { "pi.usage": usage } : {}),
-	};
-	for (const [kind, docValue] of Object.entries(docs)) {
-		session.lastDocsJson.set(kind, JSON.stringify(docValue));
-	}
-	const usageNow = contextUsage(ctx.entries, agent);
-	session.lastContextJson = JSON.stringify(usageNow);
-	return JSON.stringify({
-		id: session.conversation.id,
-		head: ctx.head?.id ?? 0,
-		entries,
-		docs,
-		context: usageNow,
-	});
+	return JSON.stringify({ frame: await session.stream.snapshot(), facts: session.stream.facts() });
+}
+
+/**
+ * Every entry of the conversation, oldest first, as its conversation stream shows them, and the session record's
+ * facts: `{ entries, facts }`.
+ */
+async function entries(): Promise<string> {
+	const session = await ensureRoot();
+	return JSON.stringify({ entries: await session.stream.entries(), facts: session.stream.facts() });
+}
+
+/** The queue as `get_queue` answers it: `{ steering, followUp }`. */
+async function queue(): Promise<string> {
+	const session = await ensureRoot();
+	return JSON.stringify(await session.stream.queue());
+}
+
+/**
+ * Attaches socket `socket` with a client `attach` frame (JSON); answers its first frame. Its later frames carry
+ * `generation`, the host's number for this attach.
+ */
+async function attach(socket: string, generation: string, json: string): Promise<string> {
+	const session = await ensureRoot();
+	return JSON.stringify(
+		await session.stream.attach(socket, Number(generation), JSON.parse(json) as Record<string, unknown>),
+	);
+}
+
+/** Ends socket `socket`'s conversation stream. */
+async function detach(socket: string): Promise<string> {
+	if (rootSession) (await rootSession).stream.detach(socket);
+	return "{}";
+}
+
+/** Socket `socket`'s `older` page for a client `older` frame (JSON). */
+async function older(socket: string, json: string): Promise<string> {
+	const session = await ensureRoot();
+	return JSON.stringify(await session.stream.older(socket, JSON.parse(json) as Record<string, unknown>));
+}
+
+/**
+ * Shows composer suggestions (`[{ text }]`, JSON) for the turn that ended with entry `after`, as the server's
+ * `composer-suggestions` plugin does; `{ shown: false }` when that turn is no longer the newest.
+ */
+async function suggest(json: string, after: string): Promise<string> {
+	const session = await ensureRoot();
+	return JSON.stringify({ shown: await session.stream.setSuggestions(JSON.parse(json), Number(after)) });
 }
 
 async function submit(text: string, requestId: string, whenBusy?: string): Promise<string> {
@@ -1058,10 +757,9 @@ async function resume(): Promise<string> {
 
 async function close(): Promise<string> {
 	const active = requireHarness();
-	if (rootSession) {
-		rootSession.watch.stop();
-		rootSession = undefined;
-	}
+	const root = rootSession;
+	rootSession = undefined;
+	if (root) await root.then((session) => session.stream.close(), () => {});
 	harness = undefined;
 	activeModels = undefined;
 	customEndpoints = undefined;
@@ -1158,6 +856,12 @@ async function codemode(): Promise<string> {
 globalThis.PiDevice = {
 	open,
 	snapshot,
+	entries,
+	queue,
+	attach,
+	detach,
+	older,
+	suggest,
 	submit,
 	abort,
 	configure,
