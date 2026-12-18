@@ -296,6 +296,7 @@ extension ServerConnection {
             self.serverResourceStore.switchServer(to: serverId)
         }
         self.endpointSelection = endpointSelection
+        self.connectedServerName = nil
         self.connectedServerVersion = nil
         self.serverCapabilities = nil
         self.voiceBackends = nil
@@ -543,6 +544,8 @@ extension ServerConnection {
     }
 
     private func applyStreamCapabilities(_ info: ServerInfo) {
+        let serverName = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        connectedServerName = serverName.isEmpty ? nil : serverName
         connectedServerVersion = info.version
         let capabilities = info.appCapabilities
         let previousRelay = pushRelay

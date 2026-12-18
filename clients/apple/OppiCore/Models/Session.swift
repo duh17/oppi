@@ -802,7 +802,7 @@ struct ModelDestination: Codable, Sendable, Equatable, Hashable {
 
     /// Composed one-line label for provider rows and model picker section headers:
     /// - `.cloud`: `"Cloud service"` when `name` matches `providerTitle`, else `"Cloud service: <name>"`
-    /// - `.host`: `hostLabel` from the active host (`"This iPhone"` / `"This server"`), falling back to `name`
+    /// - `.host`: `hostLabel` from the active host's `/server/info` name (falling back to `"This server"` / `name`)
     /// - `.network`: `"Your network: <name>"`
     /// - `.unknown`: `"<name>"`
     /// Appends `" · forwards to the model's provider"` when `forwardsTo == .modelHost`.

@@ -124,6 +124,7 @@ extension ChatViewController {
         let agentId = session?.launch?.agentId
         let chatState = chatState
         let apiClient = apiClient
+        let hostDisplayName = connection.connectedServerName
         let onSetDefault: ((ModelInfo) async throws -> Void)? = canPersistSessionDefaults ? { [weak self] model in
             guard let self else { return }
             guard let api = self.connection.apiClient else { throw QuickSessionError.noConnection }
@@ -138,6 +139,7 @@ extension ChatViewController {
                 currentModel: current,
                 chatState: chatState,
                 apiClient: apiClient,
+                hostDisplayName: hostDisplayName,
                 defaultAgentId: agentId,
                 onSelect: { self?.handleModelSelection($0) },
                 onSetDefault: onSetDefault

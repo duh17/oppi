@@ -2011,4 +2011,55 @@ struct DeviceHostTests {
             throw error
         }
     }
+
+    @Test("DeviceHostTransport supplies localWorkspaceRoot to FileViewerViewController.Services without registry lookups")
+    func transportSuppliesLocalWorkspaceRootToFileViewerServices() async throws {
+        let fixture = try Fixture()
+        do {
+            let connection = ServerConnection()
+            let deviceCredentials = DeviceHostIdentity.makePairedServer().credentials
+            _ = fixture.transport.configure(connection, for: deviceCredentials)
+
+            let services = FileViewerViewController.Services(connection: connection)
+            let expected = try #require(await fixture.server.workspaceFolderURL(for: DeviceHostIdentity.defaultWorkspaceId))
+            let resolved = await services.localWorkspaceRoot(DeviceHostIdentity.defaultWorkspaceId)
+            #expect(resolved == expected)
+            #expect(await services.localWorkspaceRoot("missing-workspace") == nil)
+
+            let remoteCredentials = ServerCredentials(
+                host: "remote.example.test",
+                port: 7749,
+                token: "tok",
+                name: "Remote",
+                scheme: .https,
+                serverFingerprint: "sha256:remote"
+            )
+            _ = fixture.transport.configure(connection, for: remoteCredentials)
+            #expect(await services.localWorkspaceRoot(DeviceHostIdentity.defaultWorkspaceId) == nil)
+
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("DeviceHostTransport folds deviceHostFauxReply launch argument into fauxStepsJSON")
+    func transportFoldsFauxReplyIntoFauxStepsJSON() throws {
+        let suiteName = "oppi.tests.faux-steps.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(DeviceHostTransport.fauxStepsJSON(from: defaults) == nil)
+
+        defaults.set("hello from faux", forKey: "oppi.deviceHostFauxReply")
+        let encoded = try #require(DeviceHostTransport.fauxStepsJSON(from: defaults))
+        let decoded = try JSONDecoder().decode([[String: String]].self, from: Data(encoded.utf8))
+        #expect(decoded.count == 64)
+        #expect(decoded.first == ["type": "text", "text": "hello from faux"])
+
+        let explicitSteps = #"[{"type":"text","text":"explicit"}]"#
+        defaults.set(explicitSteps, forKey: "oppi.deviceHostFauxSteps")
+        #expect(DeviceHostTransport.fauxStepsJSON(from: defaults) == explicitSteps)
+    }
 }

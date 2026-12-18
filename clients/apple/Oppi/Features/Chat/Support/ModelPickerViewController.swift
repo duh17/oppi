@@ -37,6 +37,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
 
     private let chatState: ChatSessionState
     private let apiClient: APIClient?
+    private let hostDisplayName: String?
     private let defaultAgentId: String?
     private let onSelect: (ModelInfo) -> Void
     private let onSetDefault: ((ModelInfo) async throws -> Void)?
@@ -79,6 +80,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         currentModel: String?,
         chatState: ChatSessionState,
         apiClient: APIClient?,
+        hostDisplayName: String? = nil,
         defaultAgentId: String? = nil,
         onSelect: @escaping (ModelInfo) -> Void,
         onSetDefault: ((ModelInfo) async throws -> Void)? = nil
@@ -86,6 +88,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         self.currentModel = currentModel
         self.chatState = chatState
         self.apiClient = apiClient
+        self.hostDisplayName = hostDisplayName
         self.defaultAgentId = defaultAgentId
         self.onSelect = onSelect
         self.onSetDefault = onSetDefault
@@ -345,11 +348,10 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             guard let group = groups.first(where: { $0.provider == provider }) else { return }
             let badges = providerQuotas?.providerBadges(for: provider, relativeTo: quotaReferenceDate) ?? []
             let collapsed = isCollapsed(provider)
-            let hostLabel = if let apiClient, DeviceHostIdentity.isDeviceHost(apiClient.baseURL) {
-                DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
-            } else {
-                String(localized: "This server")
-            }
+            let hostLabel = hostDisplayName.flatMap {
+                let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            } ?? String(localized: "This server")
             header.configure(
                 provider: provider,
                 displayName: providerDisplayNames[provider],

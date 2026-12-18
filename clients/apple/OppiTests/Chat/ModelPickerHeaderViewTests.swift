@@ -762,6 +762,38 @@ struct ModelPickerHeaderViewTests {
         #expect(label(withText: "Mac Studio Omlx", in: picker.view) == nil)
     }
 
+    @Test func providerHeaderUsesHostDisplayNameFromServerInfoForHostDestination() throws {
+        let hostDest = ModelDestination(kind: .host, name: "Fallback")
+        let chatState = ChatSessionState()
+        chatState.cachedModels = [
+            ModelInfo(
+                id: "local/model-a",
+                name: "Model A",
+                provider: "local",
+                contextWindow: 128_000,
+                destination: hostDest
+            ),
+        ]
+        chatState.modelsCacheReady = true
+
+        let picker = ModelPickerViewController(
+            currentModel: nil,
+            chatState: chatState,
+            apiClient: nil,
+            hostDisplayName: "My Studio",
+            onSelect: { _ in }
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 600))
+        window.rootViewController = RouterNavigationController(rootViewController: picker)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        window.layoutIfNeeded()
+        picker.view.layoutIfNeeded()
+        let collectionView = try #require(allSubviews(of: UICollectionView.self, in: picker.view).first)
+        collectionView.layoutIfNeeded()
+        #expect(label(withText: "My Studio", in: collectionView) != nil)
+    }
+
     // MARK: - Helpers
 
     @discardableResult

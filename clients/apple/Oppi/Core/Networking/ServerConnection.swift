@@ -25,6 +25,8 @@ enum ServerListRefreshOrigin: Equatable {
 final class ServerConnection {
     // Public state
     var credentials: ServerCredentials?
+    /// `GET /server/info` display name from the last successful bootstrap or capability refresh.
+    var connectedServerName: String?
     /// `GET /server/info` version from the last successful bootstrap or capability refresh.
     var connectedServerVersion: String?
     /// Pending pairing approvals for this server (`GET /auth/pairing-approvals` + app events).
@@ -44,6 +46,8 @@ final class ServerConnection {
     var wsClient: WebSocketClient?
     /// In-process WebSocket factory used for the on-device host (`DeviceHostTransport`).
     @ObservationIgnored var deviceHostWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)?
+    /// Local filesystem root resolver for workspaces hosted in-process (`DeviceHostTransport`).
+    @ObservationIgnored var localWorkspaceRootResolver: (@MainActor (String) async -> URL?)?
     var httpAuthSession: DeviceAuthSession?
     /// Where this connection's device key comes from; a test hands in its own.
     let loadDeviceKey: () throws -> any DeviceKey

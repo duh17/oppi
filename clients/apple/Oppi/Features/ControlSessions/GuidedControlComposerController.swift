@@ -243,6 +243,7 @@ final class GuidedControlComposerController: UIViewController {
                         currentModel: current,
                         chatState: connection.chatState,
                         apiClient: connection.apiClient,
+                        hostDisplayName: connection.connectedServerName,
                         onSelect: { model?.selectModel($0) }
                     )
                 }, update: { $0.currentModel = current })

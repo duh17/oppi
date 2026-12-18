@@ -612,6 +612,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(provider.credentialType?.rawValue), AnyHashable(provider.expiresAt),
                 AnyHashable(provider.maskedKey), AnyHashable(provider.supportsApiKey), AnyHashable(provider.oauth != nil),
                 AnyHashable(provider.destination),
+                AnyHashable(hostLabel),
                 AnyHashable(usage(for: provider)),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
@@ -620,6 +621,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             guard let endpoint = customEndpoints.first(where: { $0.id == id }) else { return AnyHashable(0) }
             return AnyHashable([
                 AnyHashable(endpoint),
+                AnyHashable(hostLabel),
                 AnyHashable(actionInFlightId == id),
                 AnyHashable(actionInFlightId != nil),
             ])
@@ -715,10 +717,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case .provider(let id):
             ListScreen.staticRow(cell)
             guard let provider = statuses.first(where: { $0.id == id }) else { return }
-            let activeServerId = server?.id ?? target.serverId
-            let hostLabel = DeviceHostIdentity.isDeviceHost(activeServerId)
-                ? DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
-                : String(localized: "This server")
             cell.contentConfiguration = ProviderRowConfiguration(
                 provider: provider,
                 usage: usage(for: provider),
@@ -986,6 +984,10 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         Router.present(editor, presentation: .sheet.inNavigation(), from: self)
     }
 
+    private var hostLabel: String {
+        loadConnection()?.connectedServerName ?? String(localized: "This server")
+    }
+
     // MARK: - Custom endpoints
 
     private func configureCustomEndpointRow(_ cell: SidebarListCell, id: String, palette: ThemePalette) {
@@ -993,10 +995,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             ListScreen.staticRow(cell)
             return
         }
-        let activeServerId = server?.id ?? target.serverId
-        let hostLabel = DeviceHostIdentity.isDeviceHost(activeServerId)
-            ? DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
-            : String(localized: "This server")
         let destinationText = endpoint.destination?.displayLabel(
             providerTitle: endpoint.name,
             hostLabel: hostLabel

@@ -311,7 +311,7 @@ struct ModelProvidersPageTests {
             destinationLabelText("anthropic") == "Cloud service"
                 && destinationLabelText("openrouter") == "Cloud service · forwards to the model's provider"
                 && destinationLabelText("gateway") == "Cloud service: Acme AI"
-                && destinationLabelText("omlx") == "This server"
+                && destinationLabelText("omlx") == "Test"
         }, "connected and available provider rows should display structured destination labels")
         #expect(destinationLabelText("legacy") == nil, "a provider without destination hides its subtitle")
 

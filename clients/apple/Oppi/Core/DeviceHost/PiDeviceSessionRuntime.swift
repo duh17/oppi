@@ -34,8 +34,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// DEBUG demos only: scripted model steps (PiDeviceKit's `faux` open config, JSON) that every session runs
         /// on the faux provider instead of its model, so a simulator shows real tool calls with no key or network.
         var fauxStepsJSON: String?
-        /// Simulator demos only: sessions answer with these texts on the faux provider instead of a real one.
-        var fauxReplies: [String]?
 
         init(
             credentials: PiCredentialStore = .app,
@@ -45,8 +43,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             partialIntervalMs: Int? = nil,
             beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil,
             codemodeLimits: CodemodeLimits? = nil,
-            fauxStepsJSON: String? = nil,
-            fauxReplies: [String]? = nil
+            fauxStepsJSON: String? = nil
         ) {
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
@@ -56,7 +53,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             self.beforeRuntimeCallForTesting = beforeRuntimeCallForTesting
             self.codemodeLimits = codemodeLimits
             self.fauxStepsJSON = fauxStepsJSON
-            self.fauxReplies = fauxReplies
         }
     }
 
@@ -816,8 +812,6 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                 let customEndpoints = config.customEndpointsProvider?() ?? []
                 let faux: JSONValue? = config.fauxStepsJSON.flatMap {
                     try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
-                } ?? config.fauxReplies.map { replies in
-                    .array(replies.map { .object(["type": .string("text"), "text": .string($0)]) })
                 }
                 let openRequest = OpenRequest(
                     model: faux == nil ? modelRef : ModelRef(provider: "faux", modelId: modelRef.modelId),

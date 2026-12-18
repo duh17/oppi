@@ -430,6 +430,17 @@ final class DeviceHostTransport {
         }
     }
 
+    func makeLocalWorkspaceRootResolver(connection: ServerConnection) -> @MainActor (String) async -> URL? {
+        let server = server
+        return { [weak connection] workspaceId in
+            if let mount = connection?.workspaceStore.workspaces.first(where: { $0.id == workspaceId })?.hostMount,
+               !mount.isEmpty {
+                return URL(fileURLWithPath: mount, isDirectory: true)
+            }
+            return await server.workspaceFolderURL(for: workspaceId)
+        }
+    }
+
     /// Configures `connection` for the in-process device host when `credentials` target it,
     /// returning the in-process `APIClient` factory; otherwise resets network transport state.
     func configure(
@@ -439,19 +450,37 @@ final class DeviceHostTransport {
         guard DeviceHostIdentity.isDeviceHost(credentials.normalizedServerFingerprint ?? "") else {
             connection.transportKind = .network
             connection.deviceHostWebSocketFactory = nil
+            connection.localWorkspaceRootResolver = nil
             return nil
         }
         connection.transportKind = .inProcess
         connection.deviceHostWebSocketFactory = makeWebSocketFactory()
+        connection.localWorkspaceRootResolver = makeLocalWorkspaceRootResolver(connection: connection)
         return { [self] environment, observer in
             makeAPIClient(environment: environment, availabilityObserver: observer)
         }
     }
 
+    #if DEBUG
+    /// Reads `-oppi.deviceHostFauxSteps <json>`, or expresses `-oppi.deviceHostFauxReply <text>`
+    /// as repeated text steps so the runtime keeps a single faux seam.
+    static func fauxStepsJSON(from defaults: UserDefaults = .standard) -> String? {
+        if let steps = defaults.string(forKey: "oppi.deviceHostFauxSteps") {
+            return steps
+        }
+        guard let reply = defaults.string(forKey: "oppi.deviceHostFauxReply") else {
+            return nil
+        }
+        let steps = Array(repeating: ["type": "text", "text": reply], count: 64)
+        guard let data = try? JSONEncoder().encode(steps) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    #endif
+
     /// Default in-process host for the app. The DEBUG scripted runtime is kept for the
     /// simulator demo behind an explicit launch argument (`-oppi.deviceHostScriptedRuntime YES`);
     /// `-oppi.deviceHostFauxSteps <json>` runs real Pi on the faux provider with those model steps,
-    /// and `-oppi.deviceHostFauxReply <text>` runs real Pi on the faux provider answering with that text.
+    /// and `-oppi.deviceHostFauxReply <text>` encodes that text as repeated faux steps.
     static func makeAppDefault() -> DeviceHostTransport {
         let model = DeviceHostIdentity.currentDeviceModel()
         let name = DeviceHostIdentity.displayName(deviceModel: model)
@@ -470,9 +499,7 @@ final class DeviceHostTransport {
                 customEndpointsProvider: { endpointStore.list() },
                 proxyRouteProvider: proxyProvider,
                 codemodeLimits: codemodeLimits,
-                fauxStepsJSON: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxSteps"),
-                fauxReplies: UserDefaults.standard.string(forKey: "oppi.deviceHostFauxReply")
-                    .map { Array(repeating: $0, count: 64) }
+                fauxStepsJSON: Self.fauxStepsJSON()
             ))
         }
         #else

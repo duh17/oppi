@@ -76,15 +76,17 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let sessionStore: SessionStore?
         /// The server's pins, where it keeps them, for the … menu's Pin.
         let pins: @MainActor () -> PinStore?
-        /// The local `Documents/<workspace>` folder for on-device ("This iPhone") workspaces.
-        let localWorkspaceRoot: @MainActor (String) -> URL?
+        /// Local filesystem root for workspaces hosted in-process, when the host provides one.
+        let localWorkspaceRoot: @MainActor (String) async -> URL?
 
         init(connection: ServerConnection) {
             apiClient = { connection.apiClient }
             audioPlayer = connection.audioPlayer
             sessionStore = connection.sessionStore
             pins = { connection.pinsAvailable ? connection.pins : nil }
-            localWorkspaceRoot = Self.makeLocalWorkspaceRootResolver(connection: connection)
+            localWorkspaceRoot = { [weak connection] workspaceId in
+                await connection?.localWorkspaceRootResolver?(workspaceId)
+            }
         }
 
         init(
@@ -92,7 +94,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             audioPlayer: AudioPlayerService? = nil,
             sessionStore: SessionStore? = nil,
             pins: PinStore? = nil,
-            localWorkspaceRoot: @escaping @MainActor (String) -> URL? = { _ in nil }
+            localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil }
         ) {
             self.apiClient = { apiClient }
             self.audioPlayer = audioPlayer
@@ -103,24 +105,13 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
         init(
             apiClientProvider: @escaping @MainActor () -> APIClient?,
-            localWorkspaceRoot: @escaping @MainActor (String) -> URL? = { _ in nil }
+            localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil }
         ) {
             self.apiClient = apiClientProvider
             self.audioPlayer = nil
             self.sessionStore = nil
             self.pins = { nil }
             self.localWorkspaceRoot = localWorkspaceRoot
-        }
-
-        static func makeLocalWorkspaceRootResolver(connection: ServerConnection) -> @MainActor (String) -> URL? {
-            { [weak connection] workspaceId in
-                guard let connection, connection.transportKind == .inProcess else { return nil }
-                if let mount = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceId })?.hostMount,
-                   !mount.isEmpty {
-                    return URL(fileURLWithPath: mount, isDirectory: true)
-                }
-                return nil
-            }
         }
     }
 
@@ -200,7 +191,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
     /// The API client of the last load, for reader resources and the editor.
     var loadedApiClient: APIClient?
-    /// Resolved on-device workspace root (`Documents/<workspace>`) for This iPhone HTML pages.
+    /// Resolved local workspace root for in-process HTML pages, when the host provides one.
     private var loadedLocalWorkspaceRootURL: URL?
     /// The tagged read of the displayed bytes, the open editor, and the edit
     /// entry's bar items. One owner decides all three.
@@ -1084,7 +1075,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         }
 
         loadedApiClient = api
-        loadedLocalWorkspaceRootURL = await resolveLocalWorkspaceRootURL(api: api)
+        loadedLocalWorkspaceRootURL = await services.localWorkspaceRoot(configuration.workspaceId)
         // The read that follows adopts whatever this file's edit entry resolves:
         // a tagged read and a live or kept draft, or nothing to edit at all.
         editOwner.begin(subject: editSubject(for: requestedPath))
@@ -1295,28 +1286,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             api: loadedApiClient ?? services.apiClient(),
             audioPlayer: services.audioPlayer,
             localWorkspaceRootURL: loadedLocalWorkspaceRootURL
-                ?? services.localWorkspaceRoot(configuration.workspaceId)
         )
-    }
-
-    private func resolveLocalWorkspaceRootURL(api: APIClient) async -> URL? {
-        if let root = services.localWorkspaceRoot(configuration.workspaceId) {
-            return root
-        }
-        let isDeviceHost = DeviceHostIdentity.isDeviceHost(configuration.serverId ?? "")
-            || DeviceHostIdentity.isDeviceHost(api.baseURL)
-        guard isDeviceHost else { return nil }
-        if let key = api.sessionConfiguration.httpAdditionalHeaders?[DeviceHostURLProtocolRegistry.headerKey] as? String,
-           let server = DeviceHostURLProtocolRegistry.shared.server(for: key),
-           let folderURL = await server.workspaceFolderURL(for: configuration.workspaceId) {
-            return folderURL
-        }
-        if configuration.workspaceId == DeviceHostIdentity.defaultWorkspaceId {
-            return DeviceHostStorage.appDefault().workspaceURL(
-                folderName: DeviceHostIdentity.defaultWorkspaceName
-            )
-        }
-        return nil
     }
 
     func isCurrentFile(_ requestedPath: String) -> Bool {
@@ -1486,9 +1456,9 @@ enum FileBrowserViewerFactory {
                 audioPlayer: services.connection.audioPlayer,
                 sessionStore: services.connection.sessionStore,
                 pins: services.connection.pinsAvailable ? services.connection.pins : nil,
-                localWorkspaceRoot: FileViewerViewController.Services.makeLocalWorkspaceRootResolver(
-                    connection: services.connection
-                )
+                localWorkspaceRoot: { [weak connection = services.connection] workspaceId in
+                    await connection?.localWorkspaceRootResolver?(workspaceId)
+                }
             )
         )
         viewer.markdownViewportRestore = request.viewportRestore

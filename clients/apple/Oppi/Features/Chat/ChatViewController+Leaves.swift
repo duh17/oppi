@@ -564,7 +564,10 @@ enum SessionFilePages {
             services: .init(
                 apiClient: apiClient,
                 audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
+                sessionStore: connection.sessionStore,
+                localWorkspaceRoot: { [weak connection] workspaceId in
+                    await connection?.localWorkspaceRootResolver?(workspaceId)
+                }
             )
         )
     }

@@ -588,7 +588,10 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             services: .init(
                 apiClient: apiClient,
                 audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
+                sessionStore: connection.sessionStore,
+                localWorkspaceRoot: { [weak connection] workspaceId in
+                    await connection?.localWorkspaceRootResolver?(workspaceId)
+                }
             )
         )
         viewer.onBackNavigation = { [weak self] in self?.navigateBack() }
@@ -621,7 +624,10 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             services: .init(
                 apiClient: apiClient,
                 audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
+                sessionStore: connection.sessionStore,
+                localWorkspaceRoot: { [weak connection] workspaceId in
+                    await connection?.localWorkspaceRootResolver?(workspaceId)
+                }
             )
         )
         preview.onViewerChange = { [weak self] in self?.setNeedsUpdateProperties() }

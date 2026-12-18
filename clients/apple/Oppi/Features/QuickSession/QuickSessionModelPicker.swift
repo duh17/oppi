@@ -8,13 +8,16 @@ extension QuickSessionModel {
     func modelPickerScreen() -> RouterScreen {
         let current = displayedModelId
         let chatState = selectedChatState
-        let apiClient = selectedServerConnection()?.apiClient
+        let connection = selectedServerConnection()
+        let apiClient = connection?.apiClient
+        let hostDisplayName = connection?.connectedServerName
         let agentId = selectedAgentId
         return .liveController({ [weak self] in
             ModelPickerViewController(
                 currentModel: current,
                 chatState: chatState,
                 apiClient: apiClient,
+                hostDisplayName: hostDisplayName,
                 defaultAgentId: agentId,
                 onSelect: { self?.selectModel($0) },
                 onSetDefault: { model in try await self?.saveModelAsDefault(model) }

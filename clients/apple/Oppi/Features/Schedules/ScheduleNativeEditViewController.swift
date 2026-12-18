@@ -545,6 +545,7 @@ final class ScheduleNativeEditViewController: ListScreenController<
             currentModel: draft.model.managementNilIfBlank,
             chatState: draft.connection.chatState,
             apiClient: apiClient,
+            hostDisplayName: draft.connection.connectedServerName,
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)
                 AppPreferences.RecentModels.record(draft.model)
