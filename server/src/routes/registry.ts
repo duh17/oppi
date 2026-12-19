@@ -1337,6 +1337,8 @@ const rawApiRouteSpecs = [
     operationId: "listProviderAuthStatus",
     surface: "admin",
     auth: "owner",
+    description:
+      "Every provider's sign-in or key status. With ?endpoints=1, also the status of each configured provider's own OpenAI-compatible endpoint.",
   },
   {
     method: "GET",

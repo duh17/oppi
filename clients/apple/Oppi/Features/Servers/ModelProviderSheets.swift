@@ -661,7 +661,7 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
         self.footerText = footerText
         self.onSave = onSave
         super.init(
-            title: provider.credentialType == .apiKey ? "Replace API Key" : "Set API Key",
+            title: provider.apiKeyActionTitle,
             listIdentifier: "server.modelProviders.apiKey",
             headers: true, footers: true, dismissesKeyboardOnDrag: true
         )

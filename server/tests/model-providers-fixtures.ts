@@ -118,20 +118,58 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         },
       },
       {
+        // A models.json provider whose key is in models.json, its endpoint answering.
         id: "omlx",
         name: "oMLX",
         supportsApiKey: true,
         authenticated: true,
-        credentialType: "api_key",
+        configuredAuth: { source: "models_json" },
+        endpointStatus: {
+          state: "running",
+          modelCount: 4,
+          unlistedModelIds: ["gemma-4-12b"],
+          checkedAt: 1_765_000_000_000,
+        },
         destination: { kind: "host", name: "This server" },
       },
       {
+        // A models.json provider keyed by an environment variable, its endpoint down.
         id: "studio-lan",
         name: "Mac Studio",
         supportsApiKey: true,
         authenticated: true,
-        credentialType: "api_key",
+        configuredAuth: { source: "environment", label: "STUDIO_LAN_API_KEY" },
+        endpointStatus: { state: "unreachable", checkedAt: 1_765_000_000_000 },
         destination: { kind: "network", name: "mac-studio.local" },
+      },
+      {
+        // A key run by a models.json command: never probed, since Pi runs the command synchronously.
+        id: "lan-proxy",
+        name: "Lan Proxy",
+        supportsApiKey: true,
+        authenticated: true,
+        configuredAuth: { source: "models_json_command" },
+        destination: { kind: "network", name: "proxy.lan" },
+      },
+      {
+        // A models.json provider whose endpoint's first probe is still running.
+        id: "lab-box",
+        name: "Lab Box",
+        supportsApiKey: true,
+        authenticated: true,
+        configuredAuth: { source: "models_json" },
+        endpointStatus: { state: "checking" },
+        destination: { kind: "network", name: "lab.lan" },
+      },
+      {
+        // An endpoint that answered without a model list (the key was refused).
+        id: "gateway",
+        name: "Gateway",
+        supportsApiKey: true,
+        authenticated: true,
+        credentialType: "api_key",
+        endpointStatus: { state: "error", httpStatus: 401, checkedAt: 1_765_000_000_000 },
+        destination: { kind: "cloud", name: "gateway.example.com" },
       },
     ],
     customEndpointsCapability: {

@@ -70,6 +70,29 @@ struct ProviderSignInPresentation: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// Where the host's Pi finds a provider's key when no stored credential holds it (`configuredAuth`).
+/// `source` is `models_json`, `models_json_command`, `environment`, or `extension`; a newer host may
+/// send another, which the app shows generically.
+struct ProviderConfiguredAuth: Codable, Sendable, Equatable, Hashable {
+    let source: String
+    /// What the source is named by, such as an environment variable; never a key.
+    let label: String?
+}
+
+/// How a configured provider's own OpenAI-compatible endpoint answered `GET <baseUrl>/models`
+/// (`endpointStatus`). `state` is `checking`, `running`, `error`, or `unreachable`; `checking`
+/// means the host's first probe has not answered yet, so the app asks again shortly.
+struct ProviderEndpointStatus: Codable, Sendable, Equatable, Hashable {
+    let state: String
+    let modelCount: Int?
+    /// Model ids the endpoint lists that the provider's configuration lacks.
+    let unlistedModelIds: [String]?
+    let httpStatus: Int?
+    let checkedAt: Double?
+
+    var isChecking: Bool { state == "checking" }
+}
+
 /// Provider-level auth status exposed by `/provider-auth/status`.
 struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let id: String
@@ -82,6 +105,10 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let maskedKey: String?
     /// Where text sent through this provider goes, supplied by the host for Providers row subtitles.
     let destination: ModelDestination?
+    /// Present when the provider's key comes from the host's configuration, not a stored credential.
+    let configuredAuth: ProviderConfiguredAuth?
+    /// Present for a configured provider with its own OpenAI-compatible endpoint.
+    let endpointStatus: ProviderEndpointStatus?
 
     init(
         id: String,
@@ -92,7 +119,9 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         credentialType: CredentialType?,
         expiresAt: Double?,
         maskedKey: String?,
-        destination: ModelDestination? = nil
+        destination: ModelDestination? = nil,
+        configuredAuth: ProviderConfiguredAuth? = nil,
+        endpointStatus: ProviderEndpointStatus? = nil
     ) {
         self.id = id
         self.name = name
@@ -103,6 +132,8 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         self.expiresAt = expiresAt
         self.maskedKey = maskedKey
         self.destination = destination
+        self.configuredAuth = configuredAuth
+        self.endpointStatus = endpointStatus
     }
 
     enum CredentialType: String, Codable, Sendable {

@@ -9,10 +9,12 @@ extension APIClient {
         return try await get("/models", as: Response.self).models
     }
 
-    /// List provider auth status (OAuth/API key) from the server.
-    func listProviderAuthStatus() async throws -> [ProviderAuthProviderStatus] {
+    /// List provider auth status (OAuth/API key) from the server. `includingEndpoints` also has the
+    /// server probe configured providers' own endpoints (`endpointStatus`); only Model Providers asks.
+    func listProviderAuthStatus(includingEndpoints: Bool = false) async throws -> [ProviderAuthProviderStatus] {
         struct Response: Decodable { let providers: [ProviderAuthProviderStatus] }
-        return try await get("/provider-auth/status", as: Response.self).providers
+        let path = includingEndpoints ? "/provider-auth/status?endpoints=1" : "/provider-auth/status"
+        return try await get(path, as: Response.self).providers
     }
 
     /// The response of every provider-flow route.

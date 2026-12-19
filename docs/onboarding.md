@@ -151,6 +151,7 @@ Sessions need at least one Pi model provider on the server.
   ```
 
   A foreground `oppi serve` reads the variable straight from your shell.
+- **Custom providers in Pi's `~/.pi/agent/models.json`:** a provider whose `apiKey` is set there (a literal key, an environment variable, or a `!command`) shows as connected, with where its key comes from. For one with its own OpenAI-compatible `baseUrl`, **Model Providers** asks `<baseUrl>/models` with that key and shows **Running · N models** or **Not reachable**; the key goes only to that address. A provider whose key or headers come from a `!command` is not checked, since running the command would hold up the server. **Override API Key** saves a key in `auth.json`, which Pi uses before the one in `models.json`.
 
 `oppi doctor` warns when no provider has credentials.
 

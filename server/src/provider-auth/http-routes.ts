@@ -28,15 +28,20 @@ function stringField(body: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
-/** Answers one `/provider-auth/*` request, or returns undefined for a route it does not serve. */
+/**
+ * Answers one `/provider-auth/*` request, or returns undefined for a route it does not serve.
+ * `GET /provider-auth/status?endpoints=1` also probes configured providers' own endpoints.
+ */
 export async function handleProviderAuthRoute(
   manager: ProviderAuthManager,
   method: string,
   path: string,
   readBody: () => Promise<Record<string, unknown>>,
+  query?: URLSearchParams,
 ): Promise<ProviderAuthRouteAnswer | undefined> {
   if (path === "/provider-auth/status" && method === "GET") {
-    return { status: 200, body: { providers: await manager.getStatus() } };
+    const endpoints = query?.get("endpoints") === "1";
+    return { status: 200, body: { providers: await manager.getStatus({ endpoints }) } };
   }
 
   if (path === "/provider-auth/flows" && method === "POST") {

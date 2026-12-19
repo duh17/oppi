@@ -90,11 +90,62 @@ export interface ProviderAuthProviderInfo {
   destination?: ModelDestination;
 }
 
+/**
+ * Where Pi finds a provider's key when no stored credential (`auth.json`) holds it, as Pi's
+ * `ModelRuntime.getProviderAuthStatus` reports it: a literal `apiKey` in `models.json`, a
+ * `!command` there, an environment variable (named by `models.json` or the provider's own), or
+ * the extension that registered the provider. A stored credential overrides every one of these.
+ */
+export type ProviderConfiguredAuthSource =
+  "models_json" | "models_json_command" | "environment" | "extension";
+
+export interface ProviderConfiguredAuth {
+  source: ProviderConfiguredAuthSource;
+  /**
+   * What Pi names the source by, never a value: the environment variable (`OMLX_API_KEY`), or for
+   * a built-in provider's own credential chain Pi's description of it (`ECS task role`).
+   */
+  label?: string;
+}
+
+/** Probes configured providers' own endpoints for `GET /provider-auth/status?endpoints=1`. */
+export interface ProviderEndpointProbing {
+  /** The provider's endpoint status, or undefined for a provider that is not probed. */
+  status(providerId: string): Promise<ProviderEndpointStatus | undefined>;
+  /** Forgets every result, and drops probes still running, after a credential change. */
+  invalidate(): void;
+}
+
+/**
+ * The answer of a provider's own OpenAI-compatible endpoint to `GET <baseUrl>/models` with its
+ * configured key, for a provider whose `baseUrl` is not its built-in one, when the status read asks
+ * for it (`?endpoints=1`). `checking` while the first probe has not answered yet; ask again for its
+ * result.
+ */
+export interface ProviderEndpointStatus {
+  state: "checking" | "running" | "error" | "unreachable";
+  /** Models the endpoint lists (`running`). */
+  modelCount?: number;
+  /** Ids the endpoint lists that the provider's configured models lack (`running`), at most 20. */
+  unlistedModelIds?: string[];
+  /** HTTP status of an answer that was not a model list (`error`). */
+  httpStatus?: number;
+  /** Epoch ms of the probe this reports; absent while `checking`. */
+  checkedAt?: number;
+}
+
 export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {
   authenticated: boolean;
   credentialType?: "oauth" | "api_key";
   expiresAt?: number;
   maskedKey?: string;
+  /** Present when the key Pi uses comes from configuration, not a stored credential. */
+  configuredAuth?: ProviderConfiguredAuth;
+  /**
+   * Present for a configured provider with a custom OpenAI-compatible `baseUrl`, when the read asked
+   * for endpoints and resolving the provider's key and headers runs no `!command`.
+   */
+  endpointStatus?: ProviderEndpointStatus;
 }
 
 export function isTerminalProviderAuthStatus(status: ProviderAuthFlowStatus): boolean {

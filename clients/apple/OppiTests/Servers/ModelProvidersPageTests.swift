@@ -351,6 +351,53 @@ struct ModelProvidersPageTests {
         }
     }
 
+    @Test("Model Providers asks for endpoint status, and reloads with it while one is checking")
+    func pageAsksForEndpointStatus() async throws {
+        let answers = ProviderHostAnswers(
+            providers: [ProviderAuthProviderStatus(
+                id: "lab", name: "Lab", supportsApiKey: true, oauth: nil, authenticated: true,
+                credentialType: nil, expiresAt: nil, maskedKey: nil,
+                configuredAuth: ProviderConfiguredAuth(source: "models_json", label: nil),
+                endpointStatus: ProviderEndpointStatus(
+                    state: "checking", modelCount: nil, unlistedModelIds: nil, httpStatus: nil, checkedAt: nil
+                )
+            )]
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return (Self.view(withIdentifier: "server.modelProviders.lab.endpoint", in: page.view) as? UILabel)?
+                .text == "Checking endpoint…"
+        })
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { answers.statusRequests >= 2 },
+                "a checking endpoint brings one reload for its result")
+        #expect(answers.statusQueries.allSatisfy { $0 == "endpoints=1" }, "\(answers.statusQueries)")
+    }
+
+    @Test("a configured key names its source, and only an environment variable reads as Key from")
+    func configuredKeySummary() {
+        func summary(_ source: String, _ label: String? = nil) -> String {
+            ProviderConfiguredAuth(source: source, label: label).summary
+        }
+        #expect(summary("models_json") == "Configured in models.json")
+        #expect(summary("models_json_command") == "Key command in models.json")
+        #expect(summary("environment", "OMLX_API_KEY") == "Key from OMLX_API_KEY")
+        #expect(summary("environment", "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY")
+            == "Key from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY")
+        #expect(summary("environment", "ECS task role") == "Configured · ECS task role")
+        #expect(summary("environment", "gcloud application default credentials")
+            == "Configured · gcloud application default credentials")
+        #expect(summary("environment") == "Key from the server environment")
+        #expect(summary("extension") == "Configured by its extension")
+        #expect(summary("future", "Something") == "Configured · Something")
+    }
+
     @Test("a usage line tells a failure from guidance and loading")
     func usageLineKinds() {
         func quota(error: String? = nil, note: String? = nil, loading: Bool? = nil) -> ProviderQuota {
@@ -2702,6 +2749,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     private let vaultApprovals: [VaultPendingApproval]
     private let lock = NSLock()
     private var statusCount = 0
+    private var statusQueryLog: [String?] = []
     private var vaultStatusCount = 0
     private var endpointsCount = 0
     private var putEndpointsCount = 0
@@ -2731,6 +2779,8 @@ private final class ProviderHostAnswers: @unchecked Sendable {
     }
 
     var statusRequests: Int { lock.withLock { statusCount } }
+    /// The query of every `/provider-auth/status` read, in order.
+    var statusQueries: [String?] { lock.withLock { statusQueryLog } }
     var vaultStatusRequests: Int { lock.withLock { vaultStatusCount } }
     var endpointListRequests: Int { lock.withLock { endpointsCount } }
     var putEndpointRequests: Int { lock.withLock { putEndpointsCount } }
@@ -2810,6 +2860,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
         case let path? where path.hasSuffix("/provider-auth/status"):
             let (cancels, snapshot) = lock.withLock {
                 statusCount += 1
+                statusQueryLog.append(request.url?.query)
                 defer { cancelsNextStatus = false }
                 return (cancelsNextStatus, providers)
             }

@@ -104,6 +104,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
     /// The usage read that outlives the load: cancelled by the next load and by a server switch.
     private var quotaTask: Task<Void, Never>?
+    /// One reload shortly after a load that found an endpoint still being checked, for its result.
+    private var endpointRecheckTask: Task<Void, Never>?
     var actionInFlightId: String? {
         didSet { setNeedsUpdateProperties() }
     }
@@ -192,6 +194,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     override func viewDidDisappear(_ animated: Bool) {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         foregroundObserver = nil
+        endpointRecheckTask?.cancel()
         flowAttempt?.stopPolling()
         super.viewDidDisappear(animated)
     }
@@ -250,6 +253,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         vaultApproverHealth = .notEnrolled
         quotaReadFailed = false
         quotaTask?.cancel()
+        endpointRecheckTask?.cancel()
         errorMessage = nil
         lastOffersCustomEndpoints = offersCustomEndpoints
         lastOffersCredentialVault = offersCredentialVault
@@ -324,7 +328,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         let loaded: [ProviderAuthProviderStatus]
         let loadedEndpoints: [ModelEndpoint]
         do {
-            loaded = try await client.listProviderAuthStatus()
+            loaded = try await client.listProviderAuthStatus(includingEndpoints: true)
             loadedEndpoints = if let endpointsTask {
                 (try? await endpointsTask.value) ?? []
             } else {
@@ -357,6 +361,16 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         statuses = loaded
         customEndpoints = loadedEndpoints
         setupState = ProviderSetupState(providerStatuses: loaded)
+        // The host answers `checking` rather than hold the list for a slow endpoint; its probe
+        // ends within seconds, so one reload then shows the result.
+        endpointRecheckTask?.cancel()
+        if loaded.contains(where: { $0.endpointStatus?.isChecking == true }) {
+            endpointRecheckTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self, self.server?.id == serverId else { return }
+                self.setNeedsLoad()
+            }
+        }
         if case .loaded(let fetchedVault) = vaultRead {
             vaultStatus = fetchedVault
             vaultApproverHealth = keyStore.keyHealth(forServerId: serverId)
@@ -612,6 +626,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(provider.credentialType?.rawValue), AnyHashable(provider.expiresAt),
                 AnyHashable(provider.maskedKey), AnyHashable(provider.supportsApiKey), AnyHashable(provider.oauth != nil),
                 AnyHashable(provider.destination),
+                AnyHashable(provider.configuredAuth), AnyHashable(provider.endpointStatus),
                 AnyHashable(hostLabel),
                 AnyHashable(usage(for: provider)),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
@@ -891,7 +906,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             title: signInTitle,
             attributes: hasLiveSignIn ? .disabled : []
         ) { [weak self] _ in self?.askWhereToSignIn(provider) }
-        let apiKey = UIAction(title: provider.credentialType == .apiKey ? "Replace API Key" : "Set API Key") { [weak self] _ in
+        let apiKey = UIAction(title: provider.apiKeyActionTitle) { [weak self] _ in
             self?.presentAPIKeyEditor(for: provider)
         }
         if provider.authenticated {
@@ -903,10 +918,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                     self?.root.opener.follow(.webLink(usageURL))
                 })
             }
-            items.append(UIAction(title: "Sign Out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { [weak self] _ in
-                self?.confirmSignOut(provider)
-            })
-            return .menu(UIMenu(children: items))
+            // Only a stored credential can be removed; a key from the host's configuration stays there.
+            if provider.credentialType != nil {
+                items.append(UIAction(title: "Sign Out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { [weak self] _ in
+                    self?.confirmSignOut(provider)
+                })
+            }
+            return items.isEmpty ? .noAction : .menu(UIMenu(children: items))
         }
         let idle = actionInFlightId == nil
         // The button opens a choice, so it says Connect; a sign-in program's own title is for the action that
@@ -968,11 +986,14 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     private func presentAPIKeyEditor(for provider: ProviderAuthProviderStatus) {
-        let footer = shouldSealAPIKeys
+        let delivery = shouldSealAPIKeys
             ? String(
                 localized: "The key is sealed on this device to the vault broker's public key. Your server sees only ciphertext, then Face ID approves storing it."
             )
             : "The key is sent directly to your server over the existing Oppi connection and saved there."
+        let footer = provider.configuredAuth != nil && provider.credentialType == nil
+            ? delivery + " A saved key takes precedence over the one the server is configured with."
+            : delivery
         let editor = ProviderAPIKeyViewController(
             provider: provider,
             root: root,

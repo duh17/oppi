@@ -3,7 +3,7 @@
     "description": "Canonical GET /models, GET /provider-auth/status, capabilities.customEndpoints, capabilities.credentialVault, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
     "source": "server/src/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
-    "providerCount": 5,
+    "providerCount": 8,
     "endpointCount": 2
   },
   "models": [
@@ -126,7 +126,17 @@
       "name": "oMLX",
       "supportsApiKey": true,
       "authenticated": true,
-      "credentialType": "api_key",
+      "configuredAuth": {
+        "source": "models_json"
+      },
+      "endpointStatus": {
+        "state": "running",
+        "modelCount": 4,
+        "unlistedModelIds": [
+          "gemma-4-12b"
+        ],
+        "checkedAt": 1765000000000
+      },
       "destination": {
         "kind": "host",
         "name": "This server"
@@ -137,10 +147,62 @@
       "name": "Mac Studio",
       "supportsApiKey": true,
       "authenticated": true,
-      "credentialType": "api_key",
+      "configuredAuth": {
+        "source": "environment",
+        "label": "STUDIO_LAN_API_KEY"
+      },
+      "endpointStatus": {
+        "state": "unreachable",
+        "checkedAt": 1765000000000
+      },
       "destination": {
         "kind": "network",
         "name": "mac-studio.local"
+      }
+    },
+    {
+      "id": "lan-proxy",
+      "name": "Lan Proxy",
+      "supportsApiKey": true,
+      "authenticated": true,
+      "configuredAuth": {
+        "source": "models_json_command"
+      },
+      "destination": {
+        "kind": "network",
+        "name": "proxy.lan"
+      }
+    },
+    {
+      "id": "lab-box",
+      "name": "Lab Box",
+      "supportsApiKey": true,
+      "authenticated": true,
+      "configuredAuth": {
+        "source": "models_json"
+      },
+      "endpointStatus": {
+        "state": "checking"
+      },
+      "destination": {
+        "kind": "network",
+        "name": "lab.lan"
+      }
+    },
+    {
+      "id": "gateway",
+      "name": "Gateway",
+      "supportsApiKey": true,
+      "authenticated": true,
+      "credentialType": "api_key",
+      "endpointStatus": {
+        "state": "error",
+        "httpStatus": 401,
+        "checkedAt": 1765000000000
+      },
+      "destination": {
+        "kind": "cloud",
+        "name": "gateway.example.com"
       }
     }
   ],

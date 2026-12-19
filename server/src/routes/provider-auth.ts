@@ -7,7 +7,7 @@ export function createProviderAuthRoutes(
   ctx: RouteContext,
   helpers: RouteHelpers,
 ): RouteDispatcher {
-  return async ({ method, path, req, res }) => {
+  return async ({ method, path, url, req, res }) => {
     if (!path.startsWith("/provider-auth")) {
       return false;
     }
@@ -30,8 +30,12 @@ export function createProviderAuthRoutes(
       if (path === "/provider-auth/status" && method === "GET") {
         await ctx.refreshModelCatalog?.();
       }
-      const answer = await handleProviderAuthRoute(ctx.providerAuth, method, path, () =>
-        helpers.parseBody<Record<string, unknown>>(req),
+      const answer = await handleProviderAuthRoute(
+        ctx.providerAuth,
+        method,
+        path,
+        () => helpers.parseBody<Record<string, unknown>>(req),
+        url.searchParams,
       );
       if (!answer) return false;
       helpers.json(res, answer.body, answer.status);

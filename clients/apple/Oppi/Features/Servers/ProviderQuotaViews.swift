@@ -247,6 +247,39 @@ enum ProviderUsageLine: Equatable {
     }
 }
 
+extension ProviderAuthProviderStatus {
+    /// The API key action: a key Oppi saves replaces a stored one, and overrides one the host's
+    /// configuration supplies (a stored key takes precedence there).
+    var apiKeyActionTitle: String {
+        if credentialType == .apiKey { return "Replace API Key" }
+        return configuredAuth == nil ? "Set API Key" : "Override API Key"
+    }
+}
+
+extension ProviderConfiguredAuth {
+    /// Where the host's Pi finds the key, in the owner's terms. Pi names an environment key by its
+    /// variables (`OMLX_API_KEY`), and a built-in provider's own credential chain in prose
+    /// (`ECS task role`); only variables read as "Key from".
+    var summary: String {
+        switch source {
+        case "models_json": return "Configured in models.json"
+        case "models_json_command": return "Key command in models.json"
+        case "environment":
+            guard let label else { return "Key from the server environment" }
+            return Self.namesEnvironmentVariables(label) ? "Key from \(label)" : "Configured · \(label)"
+        case "extension": return "Configured by its extension"
+        default: return label.map { "Configured · \($0)" } ?? "Configured"
+        }
+    }
+
+    /// `NAME` or `NAME, OTHER`: the form Pi uses for environment variables.
+    private static func namesEnvironmentVariables(_ label: String) -> Bool {
+        label.split(separator: ", ", omittingEmptySubsequences: false).allSatisfy { name in
+            name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil
+        }
+    }
+}
+
 /// What a provider row's trailing control does.
 enum ProviderRowAction {
     /// A sign-in, key save, or sign-out is running for this provider.
@@ -299,6 +332,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
     private let icon = UIImageView()
     private let nameLabel = UILabel()
     private let credentialLabel = UILabel()
+    private let endpointLabel = UILabel()
     private let destinationLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let actionButton = UIButton(type: .system)
@@ -344,6 +378,10 @@ private final class ProviderRowContentView: UIView, UIContentView {
         credentialLabel.font = .preferredFont(forTextStyle: .caption1)
         credentialLabel.adjustsFontForContentSizeCategory = true
         credentialLabel.numberOfLines = 0
+        endpointLabel.font = .preferredFont(forTextStyle: .caption1)
+        endpointLabel.adjustsFontForContentSizeCategory = true
+        endpointLabel.numberOfLines = 0
+        endpointLabel.isHidden = true
         destinationLabel.font = .preferredFont(forTextStyle: .caption1)
         destinationLabel.adjustsFontForContentSizeCategory = true
         destinationLabel.numberOfLines = 0
@@ -357,7 +395,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameRow.axis = .horizontal
         nameRow.alignment = .center
         nameRow.spacing = 6
-        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel, destinationLabel])
+        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel, endpointLabel, destinationLabel])
         text.axis = .vertical
         text.spacing = 2
 
@@ -460,6 +498,15 @@ private final class ProviderRowContentView: UIView, UIContentView {
             hostLabel: configuration.hostLabel
         )
         UIView.performWithoutAnimation {
+            if let endpoint = provider.endpointStatus {
+                endpointLabel.attributedText = Self.endpointText(endpoint, palette: palette)
+                Self.setHidden(endpointLabel, false)
+                endpointLabel.accessibilityIdentifier = "server.modelProviders.\(provider.id).endpoint"
+            } else {
+                endpointLabel.attributedText = nil
+                Self.setHidden(endpointLabel, true)
+                endpointLabel.accessibilityIdentifier = nil
+            }
             if let destinationText, !destinationText.isEmpty {
                 destinationLabel.text = destinationText
                 destinationLabel.textColor = palette.ui.comment
@@ -640,8 +687,29 @@ private final class ProviderRowContentView: UIView, UIContentView {
             }
             return "OAuth connected"
         case .none:
-            return "Connected"
+            return provider.configuredAuth?.summary ?? "Connected"
         }
+    }
+
+    /// The endpoint's answer: green while it lists models, orange when it does not answer or
+    /// refuses, grey while the first check runs; then any models it serves beyond the configured ones.
+    static func endpointText(_ endpoint: ProviderEndpointStatus, palette: ThemePalette) -> NSAttributedString {
+        let (line, color): (String, UIColor) = switch endpoint.state {
+        case "running":
+            (endpoint.modelCount.map { "Running · \($0) \($0 == 1 ? "model" : "models")" } ?? "Running", palette.green)
+        case "unreachable": ("Not reachable", palette.ui.orange)
+        case "error": (endpoint.httpStatus.map { "Endpoint answered HTTP \($0)" } ?? "Endpoint error", palette.ui.orange)
+        case "checking": ("Checking endpoint…", palette.comment)
+        default: (endpoint.state, palette.comment)
+        }
+        let text = NSMutableAttributedString(string: line, attributes: [.foregroundColor: color])
+        if let unlisted = endpoint.unlistedModelIds, !unlisted.isEmpty {
+            text.append(NSAttributedString(
+                string: "\nAlso serves \(unlisted.joined(separator: ", "))",
+                attributes: [.foregroundColor: palette.comment]
+            ))
+        }
+        return text
     }
 
     /// A usage refresh redraws the row, and replacing an open menu would close

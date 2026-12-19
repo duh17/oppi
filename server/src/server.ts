@@ -172,7 +172,11 @@ import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtim
 import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 import { openBrowser } from "./provider-auth/browser-launcher.js";
-import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
+import { endpointProbeOption } from "./provider-auth/endpoint-probe.js";
+import {
+  knownApiKeyProviderIds,
+  ProviderAuthManager,
+} from "./provider-auth/provider-auth-manager.js";
 import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/runtime.js";
 import { credentialVaultServerEnabled } from "./vault/feature.js";
 import { installVaultGateway } from "./vault/gateway.js";
@@ -1113,36 +1117,14 @@ export class Server {
       modelRuntime: this.modelRuntime,
       ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
       openBrowser,
+      ...endpointProbeOption(
+        this.modelRuntime,
+        this.vaultRuntime !== undefined,
+        join(agentDir, "models.json"),
+      ),
       // Same global-settings id the Pi CLI uses, so both share one ChatGPT agent host.
       getDeviceId: () => SettingsManager.create(process.cwd(), agentDir).getOrCreateDeviceId(),
-      getKnownApiKeyProviderIds: () => {
-        const knownApiKeyProviders = new Set<string>([
-          "anthropic",
-          "openai",
-          "google",
-          "deepseek",
-          "mistral",
-          "groq",
-          "xai",
-          "openrouter",
-          "zai",
-        ]);
-        const oauthOnlyProviders = new Set<string>([
-          "openai-codex",
-          "github-copilot",
-          "google-gemini-cli",
-          "google-antigravity",
-          "google-ai-ultra",
-        ]);
-
-        for (const model of this.modelRegistry.getAll()) {
-          if (!oauthOnlyProviders.has(model.provider)) {
-            knownApiKeyProviders.add(model.provider);
-          }
-        }
-
-        return [...knownApiKeyProviders];
-      },
+      getKnownApiKeyProviderIds: () => knownApiKeyProviderIds(this.modelRegistry.getAll()),
       onCredentialsChanged: () => {
         this.providerQuotas.invalidate();
         return this.models.refresh();

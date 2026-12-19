@@ -18,6 +18,9 @@ import {
   type ProviderAuthProviderInfo,
   type ProviderAuthProviderStatus,
   type ProviderAuthPrompt,
+  type ProviderConfiguredAuth,
+  type ProviderConfiguredAuthSource,
+  type ProviderEndpointProbing,
   isTerminalProviderAuthStatus,
 } from "./types.js";
 
@@ -28,6 +31,16 @@ type ProviderAuthRuntime = Pick<
   "getProviders" | "getProvider" | "login" | "logout" | "listCredentials"
 > & {
   refresh?: ModelRuntime["refresh"];
+  /** Pi's view of a provider's key beyond stored credentials; servers only. */
+  getProviderAuthStatus?: ModelRuntime["getProviderAuthStatus"];
+};
+
+/** Pi's configured-key sources, as the status reports them. Stored and runtime keys are not listed. */
+const CONFIGURED_AUTH_SOURCES: Partial<Record<string, ProviderConfiguredAuthSource>> = {
+  models_json_key: "models_json",
+  models_json_command: "models_json_command",
+  environment: "environment",
+  fallback: "extension",
 };
 
 export interface ProviderAuthVault {
@@ -45,6 +58,8 @@ export interface ProviderAuthManagerOptions {
   openBrowser?: (url: string) => Promise<void> | void;
   /** Stable installation id for login flows that need one (Sign in with ChatGPT). */
   getDeviceId?: () => string;
+  /** Reachability of configured providers' own endpoints, for status reads that ask for it. */
+  endpointProbe?: ProviderEndpointProbing;
   /**
    * Where OAuth sign-in pages can open. A server opens them on its own desktop or on the phone;
    * a host running on the phone has no desktop and answers loopback redirects itself.
@@ -52,6 +67,34 @@ export interface ProviderAuthManagerOptions {
   oauthLaunch?: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   flowTtlMs?: number;
   terminalFlowRetentionMs?: number;
+}
+
+const KNOWN_API_KEY_PROVIDERS = [
+  "anthropic",
+  "openai",
+  "google",
+  "deepseek",
+  "mistral",
+  "groq",
+  "xai",
+  "openrouter",
+  "zai",
+];
+const OAUTH_ONLY_PROVIDERS = new Set([
+  "openai-codex",
+  "github-copilot",
+  "google-gemini-cli",
+  "google-antigravity",
+  "google-ai-ultra",
+]);
+
+/** API-key providers a server lists: the common ones, and every provider of its models that takes a key. */
+export function knownApiKeyProviderIds(models: readonly { provider: string }[]): string[] {
+  const ids = new Set(KNOWN_API_KEY_PROVIDERS);
+  for (const model of models) {
+    if (!OAUTH_ONLY_PROVIDERS.has(model.provider)) ids.add(model.provider);
+  }
+  return [...ids];
 }
 
 function providerBaseUrl(provider: Provider): string | undefined {
@@ -104,6 +147,7 @@ export class ProviderAuthManager {
   private readonly getKnownApiKeyProviderIds: () => string[];
   private readonly openBrowser: ((url: string) => Promise<void> | void) | undefined;
   private readonly getDeviceId: (() => string) | undefined;
+  private readonly endpointProbe: ProviderEndpointProbing | undefined;
   private readonly oauthLaunch: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   private readonly flowStore: ProviderAuthFlowStore;
   /** Tracks in-flight vault logins per provider so supersede waits for clean broker teardown. */
@@ -116,6 +160,7 @@ export class ProviderAuthManager {
     this.getKnownApiKeyProviderIds = options.getKnownApiKeyProviderIds ?? (() => []);
     this.openBrowser = options.openBrowser;
     this.getDeviceId = options.getDeviceId;
+    this.endpointProbe = options.endpointProbe;
     this.oauthLaunch = options.oauthLaunch ?? { serverBrowser: true, phoneLoopbackCallback: false };
     this.flowStore = new ProviderAuthFlowStore({
       ttlMs: options.flowTtlMs,
@@ -166,7 +211,11 @@ export class ProviderAuthManager {
     return [...providers.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  async getStatus(): Promise<ProviderAuthProviderStatus[]> {
+  /**
+   * Every provider's auth status. With `endpoints`, a configured provider's own endpoint is probed
+   * too (Model Providers asks for it); other reads send nothing to any endpoint.
+   */
+  async getStatus(options: { endpoints?: boolean } = {}): Promise<ProviderAuthProviderStatus[]> {
     this.flowStore.prune();
 
     const providers = this.listProviders();
@@ -181,10 +230,11 @@ export class ProviderAuthManager {
       ...credentials.keys(),
     ]);
 
-    return [...providerIds]
-      .map((providerId) => {
+    const statuses = [...providerIds]
+      .map((providerId): ProviderAuthProviderStatus => {
         const info = providers.find((provider) => provider.id === providerId);
         const credential = credentials.get(providerId);
+        const configuredAuth = credential ? undefined : this.configuredAuth(providerId);
         const name = prettifyProviderName(providerId);
         return {
           ...(info ?? {
@@ -193,11 +243,34 @@ export class ProviderAuthManager {
             supportsApiKey: true,
             destination: destinationForProvider(providerId, { providerName: name }),
           }),
-          authenticated: credential !== undefined,
+          authenticated: credential !== undefined || configuredAuth !== undefined,
           ...(credential ? { credentialType: credential.type } : {}),
-        } satisfies ProviderAuthProviderStatus;
+          ...(configuredAuth ? { configuredAuth } : {}),
+        };
       })
       .sort((a, b) => a.id.localeCompare(b.id));
+
+    const probe = this.endpointProbe;
+    if (probe && options.endpoints) {
+      // OAuth sign-ins are the provider's own service; only key-configured providers are probed.
+      await Promise.all(
+        statuses
+          .filter((status) => status.authenticated && status.credentialType !== "oauth")
+          .map(async (status) => {
+            const endpointStatus = await probe.status(status.id);
+            if (endpointStatus) status.endpointStatus = endpointStatus;
+          }),
+      );
+    }
+    return statuses;
+  }
+
+  /** Where Pi finds the provider's key when no stored credential holds it, if anywhere. */
+  private configuredAuth(providerId: string): ProviderConfiguredAuth | undefined {
+    const status = this.modelRuntime.getProviderAuthStatus?.(providerId);
+    const source = status?.configured && status.source && CONFIGURED_AUTH_SOURCES[status.source];
+    if (!source) return undefined;
+    return { source, ...(status.label ? { label: status.label } : {}) };
   }
 
   startFlow(providerId: string, launchMode: ProviderAuthLaunchMode): ProviderAuthFlowSnapshot {
@@ -673,6 +746,8 @@ export class ProviderAuthManager {
   }
 
   private async refreshAfterCredentialChange(): Promise<void> {
+    // An endpoint's answer to the old key (a 401, say) no longer says anything.
+    this.endpointProbe?.invalidate();
     try {
       await this.onCredentialsChanged();
     } catch (error) {
