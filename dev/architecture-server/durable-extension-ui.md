@@ -33,7 +33,7 @@ Entries without `model` carrying `data.card` (`TranscriptCard`, `sanitizeTranscr
 
 ## Background jobs
 
-- Replaces CodingTools `bash` and adds `background_job start/cancel`. Each run is a conversation task claimed by a memo before execution so crashes report `interrupted` without rerunning; `SessionHost` tracks clean store closes to warn when processes may still run.
+- Replaces CodingTools `bash` and adds `background_job__start/__cancel`. Each run is a conversation task claimed by a memo before execution so crashes report `interrupted` without rerunning; `SessionHost` tracks clean store closes to warn when processes may still run.
 - Completion commits under `background-job:<id>` (`onAbort: "keep"`, ignored by `hasPendingWork`; wakes stopped sessions via `oppiHost().wakeSession`) and records a card in `oppi.input-cards` (excluded from editable queue and `get_messages`). Clients cannot use the reporter prefix.
 - Last 64,000 chars go to task-scoped `oppi.background-job-output` (retired with the runner). Stop preserves background jobs. `background-jobs/view.ts` and `processes.ts` (`oppiHost().execPids`) own the Jobs chat view.
 

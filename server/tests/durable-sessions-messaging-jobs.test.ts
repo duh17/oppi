@@ -303,8 +303,8 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         if (text.includes("Ask and wait"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", { action: "send", name: "Quick", message: "SECOND_Q" }),
-              fauxToolCall("subagent", { action: "wait", names: ["Quick"] }),
+              fauxToolCall("subagent__send", { name: "Quick", message: "SECOND_Q" }),
+              fauxToolCall("subagent__wait", { names: ["Quick"] }),
             ],
             { stopReason: "toolUse" },
           );
@@ -324,7 +324,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
     await f.manager.sendPrompt(f.parent.id, "Ask and wait");
     await until(async () => (await toolResults(harness, parentConversation)).length === 3, "wait");
     expect((await toolResults(harness, parentConversation))[2]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "Quick: ANSWER SECOND_Q",
     });
     // Once everything settled, the parent read the answer once, as the wait result: the send's
@@ -349,6 +349,41 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         (text) => text === "SECOND_Q",
       ),
     ).toEqual(["SECOND_Q"]);
+  });
+
+  it("returns the answer to a send from a wait started beside it in one script", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Spawn"))
+          return toolCall("codemode", {
+            code: 'return await tools.subagent__spawn({ name: "Quick", task: "FIRST_TASK" });',
+          });
+        if (text.includes("Ask and wait"))
+          return toolCall("codemode", {
+            code:
+              "const [, waited] = await Promise.all([" +
+              'tools.subagent__send({ name: "Quick", message: "SECOND_Q" }), ' +
+              'tools.subagent__wait({ names: ["Quick"] })]);\nreturn waited;',
+          });
+        return fauxAssistantMessage(`ANSWER ${text}`);
+      }),
+      { settings: { defaultTools: ["read", "bash", "edit", "write", "codemode"] } },
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    await f.manager.sendPrompt(f.parent.id, "Spawn it");
+    await until(async () => (await reports(harness, parentConversation)).length === 1, "report");
+    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+
+    await f.manager.sendPrompt(f.parent.id, "Ask and wait");
+    await until(async () => (await toolResults(harness, parentConversation)).length === 2, "wait");
+    const [, script] = await toolResults(harness, parentConversation);
+    expect(script).toMatchObject({ toolName: "codemode", isError: false });
+    expect(script!.text).toContain("Quick: ANSWER SECOND_Q");
+    expect(script!.text).not.toContain("ANSWER FIRST_TASK");
   });
 
   it("does not send again what a foreground spawn of a server before returned", async () => {
@@ -423,9 +458,9 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         if (text.includes("Ask both"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", { action: "send", name: "A", message: "QA" }),
-              fauxToolCall("subagent", { action: "send", name: "B", message: "QB" }),
-              fauxToolCall("subagent", { action: "wait", names: ["A", "B"] }),
+              fauxToolCall("subagent__send", { name: "A", message: "QA" }),
+              fauxToolCall("subagent__send", { name: "B", message: "QB" }),
+              fauxToolCall("subagent__wait", { names: ["A", "B"] }),
             ],
             { stopReason: "toolUse" },
           );
@@ -538,8 +573,8 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
 
     await f.manager.sendPrompt(f.parent.id, "Wait for Lead");
     const slot = async () =>
-      (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find(
-        (candidate) => candidate.name === "subagent",
+      (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find((candidate) =>
+        candidate.name.startsWith("subagent__"),
       );
     // Parked until Lead changes, with no process.
     await until(async () => (await slot())?.status === "sleeping", "the wait call parked");
@@ -593,7 +628,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
           return subagentCall("send", { name: "Builder", message: "FAIL_ME" });
         if (last.role === "user" && text.includes("FAIL_ME"))
           return fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" });
-        if (last.role === "toolResult" && last.toolName === "background_job") {
+        if (last.role === "toolResult" && last.toolName?.startsWith("background_job__")) {
           await turn;
           return fauxAssistantMessage("WAITING_ON_JOB");
         }
@@ -607,7 +642,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         }
         if (text.includes("List them")) return subagentCall("list");
         if (text.includes("BUILD_TASK"))
-          return toolCall("background_job", { action: "start", command: command(), ...start });
+          return toolCall("background_job__start", { command: command(), ...start });
         // The job's receipt, finished or interrupted.
         if (text.includes("Background job bash-1")) return receipt();
         return fauxAssistantMessage("OTHER");
@@ -720,7 +755,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         "the wait result",
       );
       const waited = (await toolResults(harness, parentConversation))[1]!;
-      expect(waited.toolName).toBe("subagent");
+      expect(waited.toolName).toMatch(/^subagent__/);
       expect(waited.isError).toBeFalsy();
       await expectAnswerNamingRunningJob(f, child, waited.text, "Builder: WAITING_ON_JOB");
       // The child still waits on its job.
@@ -755,8 +790,8 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
 
       await f.manager.sendPrompt(f.parent.id, "Wait for Builder");
       const slot = async () =>
-        (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find(
-          (candidate) => candidate.name === "subagent",
+        (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find((candidate) =>
+          candidate.name.startsWith("subagent__"),
         );
       await until(async () => (await slot())?.status === "sleeping", "the wait call parked");
       await pillPass(harness, parentConversation, "Builder", [
@@ -803,7 +838,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         "the spawn result",
       );
       const spawned = (await toolResults(harness, parentConversation))[0]!;
-      expect(spawned.toolName).toBe("subagent");
+      expect(spawned.toolName).toMatch(/^subagent__/);
       const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
       await expectAnswerNamingRunningJob(f, child, spawned.text, "WAITING_ON_JOB");
       const childConversation = conversationOf(f.storage, child);
@@ -822,7 +857,7 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         "the wait result",
       );
       expect((await toolResults(harness, parentConversation))[1]).toMatchObject({
-        toolName: "subagent",
+        toolName: expect.stringMatching(/^subagent__/),
         text: "Builder: BUILD_DONE",
       });
     });
@@ -933,14 +968,13 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
       const f = await fixture(
         model(async ({ last, text, signal }) => {
           if (text.includes("[session")) return fauxAssistantMessage("NOTED");
-          if (last.role === "toolResult" && last.toolName === "background_job")
+          if (last.role === "toolResult" && last.toolName?.startsWith("background_job__"))
             return fauxAssistantMessage("WAITING_ON_JOB");
           if (last.role === "toolResult") return fauxAssistantMessage("PARENT_DONE");
           if (text.includes("Delegate")) return spawnCall({ name: "Builder", task: "BUILD_TASK" });
           if (text.includes("Wait for Builder"))
             return subagentCall("wait", { names: ["Builder"] });
-          if (text.includes("BUILD_TASK"))
-            return toolCall("background_job", { action: "start", command });
+          if (text.includes("BUILD_TASK")) return toolCall("background_job__start", { command });
           // The job's receipt: the child's turn that the parent's wait then finds it in.
           if (text.includes("Background job bash-1")) {
             await receiptTurn.wait(signal);
@@ -1358,14 +1392,12 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
         if (text.includes("Delegate"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", {
-                action: "spawn",
+              fauxToolCall("subagent__spawn", {
                 name: "Fox",
                 task: "CHILD_TASK fox",
                 agent: "Fox",
               }),
-              fauxToolCall("subagent", {
-                action: "spawn",
+              fauxToolCall("subagent__spawn", {
                 name: "Plain",
                 task: "CHILD_TASK plain",
               }),

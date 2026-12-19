@@ -55,7 +55,8 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 
 ### Durable extensions
 
-- `PluginHost` (`plugin-host.ts`, discovery in `plugin-discovery.ts`) loads built-ins, `<agentDir>/plugins/`, and enabled user-scope Pi packages (project trust off) via jiti `virtualModules` (`oppi/v1`, pi-durable, chord, pi-ai, pi-schema) onto a store-less Chord host. `CodemodeSandbox` caps scripts at 256 MiB and 8 concurrent server-wide.
+- `PluginHost` (`plugin-host.ts`, discovery in `plugin-discovery.ts`) loads built-ins, `<agentDir>/plugins/`, and enabled user-scope Pi packages (project trust off) via jiti `virtualModules` (`oppi/v1`, pi-durable, chord, pi-ai, pi-schema) onto a store-less Chord host. `codemodeScriptSandbox` (`durable-harness.ts`) caps scripts at 256 MiB each and 32 alive server-wide, waiting ones included; nothing caps their CPU beyond that.
+- **Direct tools:** beside `codemode`, a durable request offers only `DURABLE_DIRECT_TOOL_NAMES`; `syncDirectTools` keeps `modelTools`. Read `enabledTools`, never `agent.tools`, for what a conversation has.
 - Name collisions resolve before Chord: owner plugins may replace non-core built-ins (never core `REQUIRED_PLUGINS`), loaded beats new, and failed reloads keep previous working code.
 - `oppiHost()` (`durable-oppi-host.ts`) binds once in a non-writable `globalThis` slot and scopes answers to the caller's server-created `env`.
 - Internal `read` URLs (`durable-internal-urls.ts`) are read-only and caller-scoped (no sandbox `ssh://`); `SchemeViewer` registrations expose `GET|POST …/sessions/{id}/internal-url[/stop]` and advertise via `/server/info`.
@@ -64,13 +65,13 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 
 ## Subagents
 
-`oppi.sessions` (`server/plugins/subagents/server.ts`) provides `subagent` (`spawn`, `send`, `wait`, `stop`, `list`) over `oppi.subagents` and Harness ownership edges (`launch.parentSessionId` is the write-once copy for thread lists).
+`oppi.sessions` (`server/plugins/subagents/server.ts`) provides the `subagent` namespace's tools (`subagent__spawn`, `__send`, `__wait`, `__stop`, `__list`) over `oppi.subagents` and Harness ownership edges (`launch.parentSessionId` is the write-once copy for thread lists).
 
 - `spawn` creates the child in one commit; messages deliver via idempotent `oppi.session-reporter` tasks (`Child.reported` prevents duplicates). `wait: true` binds child ownership to the spawning task so Stop propagates; background spawns use a background anchor.
 - A reporter reports only once the child is idle with no pending wakers that end on their own (its own reporters, jobs with a timeout or moved from the foreground); a job that may never end does not hold it. One report carries every answer no report, `wait` or `spawn` took, oldest first. A failure reports at once with those answers; a Stop reports nothing.
 - `wait` runs in-process until children finish (ignoring a child's own background jobs with a note), atomically taking the same untaken answers and withdrawing the newest report if it has not reached the parent, whose text it returns first. `Child.reported` holds the newest taken answer; a record from an older server without it counts answers only after the message being answered, and `wait` returns just its latest answer. Reserved prefixes (`durable-request-ids.ts`): `oppi-spawn:`, `oppi-report:`, `oppi-send:`.
 - **Worktrees:** `DurableThreads.planWorktree` checks host runtime, git repo, and ownership (`"new"` never adopts an existing worktree; missing worktrees fail closed via `ensureManagedWorktreeBinding`).
-- **Tools & nesting:** `narrowTools` intersects with parent tools. `childDelegationGrant` (`agent-launch-service.ts`) allows root spawns and propagates `allowNestedDelegation` (never in sandboxes); `OPPI_CALLER_SESSION_ID` parents CLI spawns.
+- **Tools & nesting:** `narrowTools` intersects with the parent's enabled tools; a namespace names its tools, and a script-only tool brings `codemode`. `childDelegationGrant` (`agent-launch-service.ts`) allows root spawns and propagates `allowNestedDelegation` (never in sandboxes); `OPPI_CALLER_SESSION_ID` parents CLI spawns.
 - **Agents & lifecycle:** `resolveDurableAgent` (`durable-agent.ts`) snapshots Agent capabilities into `oppi.agent` at launch (skipped classic extensions warn). `DurableThreads` materializes child Sessions once (`durable-thread:<conversationId>`, `autoStop`), activating under session lock (`SessionManager.withIncomingWork`). Parent Stop aborts waking tasks only; children and jobs keep running.
 
 ## Durable gaps and branching

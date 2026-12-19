@@ -51,7 +51,7 @@ describe("durable host caller identity", () => {
     model(({ last, text }) => {
       const toolName = (last as { toolName?: string }).toolName;
       if (toolName === "bash") return fauxAssistantMessage("CHECKED");
-      if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+      if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
       if (text.includes("Delegate"))
         return spawnCall({ name: "Probe", task: "PROBE_TASK", ...spawnArgs });
       return toolCall("bash", { command: 'printf "%s" "$OPPI_CALLER_SESSION_ID"' });
@@ -478,7 +478,7 @@ describe("durable engine on create requests", () => {
     );
     const stored = await harness.snapshot(AgentDoc, conversation, context);
     expect(stored?.model).toEqual({ provider: "faux", modelId: "faux-2" });
-    expect(stored?.tools).toContain("subagent");
+    expect(stored?.tools).toContain("subagent__spawn");
     expect(stored?.tools).toContain("bash");
     expect(stored?.tools).not.toContain("write");
     expect(stored?.tools).not.toContain("edit");
@@ -555,9 +555,14 @@ describe("durable engine on create requests", () => {
     const f = await fixture(
       model(async ({ last, text }) => {
         if (last.role === "toolResult") return fauxAssistantMessage("DONE");
-        // No `agent`: the child would be a copy of its parent, the Agent included.
+        // No `agent`: the child would be a copy of its parent, the Agent included. The Agent's
+        // Subagents switch brings codemode, so the subagent tools are its scripts'.
         if (text.includes("Reach"))
-          return spawnCall({ name: "Away", task: "AWAY_TASK", workspace: "Other", wait: true });
+          return toolCall("codemode", {
+            code:
+              'return await tools.subagent__spawn({ name: "Away", task: "AWAY_TASK", ' +
+              'workspace: "Other", wait: true });',
+          });
         return fauxAssistantMessage("AWAY_ANSWER");
       }),
       { git: true },
@@ -592,7 +597,7 @@ describe("durable engine on create requests", () => {
 
     // The Agent may not run in the other workspace, so neither may a child that would run as it.
     const refused = await spawned(1);
-    expect(refused).toMatchObject({ toolName: "subagent", isError: true });
+    expect(refused).toMatchObject({ toolName: "codemode", isError: true });
     expect(refused.text).toContain("Agent Homebody cannot run in this host workspace (Other)");
     expect(f.storage.listSessions().some((session) => session.name === "Away")).toBe(false);
 
@@ -601,7 +606,9 @@ describe("durable engine on create requests", () => {
       launchConstraints: { allowedWorkspaceIds: [f.workspace.id, other.id] },
     });
     await f.manager.sendPrompt(sessionId, "Reach out again");
-    expect(await spawned(2)).toMatchObject({ toolName: "subagent", text: "AWAY_ANSWER" });
+    const reached = await spawned(2);
+    expect(reached).toMatchObject({ toolName: "codemode", isError: false });
+    expect(reached.text).toContain("AWAY_ANSWER");
     const child = f.storage.listSessions().find((session) => session.name === "Away")!;
     expect(child).toMatchObject({ workspaceId: other.id, launch: { agentId: agent.id } });
     const childAgent = await harness.snapshot(AgentDoc, conversationOf(f.storage, child), context);

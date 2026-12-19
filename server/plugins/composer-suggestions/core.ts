@@ -71,10 +71,16 @@ function messageOf(entry: EntryRecord | undefined, role: Message["role"]): Messa
   return entry?.model?.find((message) => message.role === role);
 }
 
+/** Whether a tool result lists an `ask` its script called (code mode's `details.calls`). */
+function scriptAsked(message: Message | undefined): boolean {
+  const calls = (message as { details?: { calls?: unknown } } | undefined)?.details?.calls;
+  return Array.isArray(calls) && calls.some((call) => (call as { name?: unknown })?.name === "ask");
+}
+
 /**
  * The turn that ended as `run` did, or undefined when it gets no suggestions: it ended on a tool
  * round rather than a reply, its reply failed, was aborted or has no text, or the tool round right
- * before the reply asked the person something through `ask`.
+ * before the reply asked the person something through `ask`, directly or from a codemode script.
  */
 export async function readTurn(
   api: Pick<HookApi, "entries" | "entry">,
@@ -97,15 +103,18 @@ export async function readTurn(
   if (!reply) return undefined;
   let user: Message | undefined;
   let lastRound: AssistantMessage | undefined;
+  let asked = false;
   for (const entry of page.items) {
     if (entry.id === run.answer || CompactionEntry.is(entry)) continue;
     user ??= messageOf(entry, "user");
     if (user) break;
+    // The last round's results come before its call, newest first.
+    if (!lastRound) asked ||= scriptAsked(messageOf(entry, "toolResult"));
     lastRound ??= messageOf(entry, "assistant") as AssistantMessage | undefined;
   }
   // A run longer than the page: its input is its first entry.
   user ??= messageOf(await api.entry(run.first, context), "user");
-  if (lastRound?.content.some((part) => part.type === "toolCall" && part.name === "ask"))
+  if (asked || lastRound?.content.some((part) => part.type === "toolCall" && part.name === "ask"))
     return undefined;
   return { user: stripPromptContext(userText(user?.content)).trim(), reply };
 }

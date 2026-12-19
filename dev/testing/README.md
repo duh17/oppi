@@ -15,7 +15,7 @@
 | `changelog/`, `CHANGELOG.md`, `docs/` | `bun scripts/release/changelog.ts check` | [changelog/README.md](../../changelog/README.md) |
 | A red pre-push or land gate | Read the summary lines | [Gate reports](#gate-reports) |
 
-- Never pipe `sim-pool.sh` output through `grep`, `tail`, or `head`; read its summary and log paths. Long runs go through `background_job`.
+- Never pipe `sim-pool.sh` output through `grep`, `tail`, or `head`; read its summary and log paths. Long runs go through `background_job__start`.
 - Identifiers and semantic controls: [iOS accessibility and agent testability](ios-accessibility-testability.md); strict QA receipts: [qa-verification.md](qa-verification.md).
 
 ## Policy as code

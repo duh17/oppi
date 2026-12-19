@@ -520,7 +520,7 @@ async function markStopped(
 }
 
 /**
- * Asks for job `jobId`'s kill as `background_job cancel` does: it marks the job, if it still runs,
+ * Asks for job `jobId`'s kill as `background_job__cancel` does: it marks the job, if it still runs,
  * and the job's runner, which watches the list, kills its process group. False when it does not
  * run.
  */
@@ -586,7 +586,7 @@ export const jobsView = defineView<JobsState>({
         const job = await runningJob(conversation, values, context);
         // This chat's own runner's processes: never another chat's that shares its task id.
         const roots = rootsOf(chat, job);
-        // A sandbox job's processes run in its VM: it stops as `background_job cancel` stops it.
+        // A sandbox job's processes run in its VM: it stops as `background_job__cancel` stops it.
         if (roots.length === 0) {
           if (!(await requestJobStop(conversation, job.id, context)))
             throw new ViewError(`${job.id} is not running.`);

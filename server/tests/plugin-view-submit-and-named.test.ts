@@ -414,8 +414,7 @@ describe("ViewConversation.submit (G1/G1b) and selection: 'named' (G2)", () => {
     const f = await fixture([
       fauxAssistantMessage(
         [
-          fauxToolCall("subagent", {
-            action: "spawn",
+          fauxToolCall("subagent__spawn", {
             name: "helper",
             task: "say hi",
             wait: true,

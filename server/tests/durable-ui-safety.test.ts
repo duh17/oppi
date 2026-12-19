@@ -304,6 +304,19 @@ describe("durable working words activity", () => {
     expect(
       deriveView(live({ run, tools: [{ callId: "a", name: "ask", status: "sleeping" }] })),
     ).toEqual({ run: "7", activity: "asking" });
+    // An ask a codemode script made, parked on the answer, reads as asking too.
+    expect(
+      deriveView(
+        live({
+          run,
+          tools: [{ callId: "a", name: "codemode", status: "running" }],
+          nestedTools: [
+            { callId: "a/c1", parentCallId: "a", name: "read", status: "done" },
+            { callId: "a/c2", parentCallId: "a", name: "ask", status: "sleeping" },
+          ],
+        }),
+      ),
+    ).toEqual({ run: "7", activity: "asking" });
     expect(
       deriveView(
         live({

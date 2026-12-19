@@ -777,7 +777,7 @@ describe("durable conversation stream over the focused session socket", { timeou
           if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
           if (text.includes("Delegate"))
             return fauxAssistantMessage(
-              [fauxToolCall("subagent", { action: "spawn", name: "Kid", task: "KID_TASK" })],
+              [fauxToolCall("subagent__spawn", { name: "Kid", task: "KID_TASK" })],
               { stopReason: "toolUse" },
             );
           if (text.includes("KID_TASK")) {

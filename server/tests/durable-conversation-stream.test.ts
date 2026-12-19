@@ -53,6 +53,7 @@ import {
 } from "../src/durable-conversation-view.js";
 import { parseConversationStreamAttach } from "../src/session-command-parse.js";
 import { utf8Prefix } from "../src/utf8.js";
+import { withNestedCallDetails } from "../src/durable-nested-call-details.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import type { ConversationEntryView, ConversationStreamServerMessage } from "../src/types.js";
 import {
@@ -529,6 +530,87 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
     // Trace history lists the same calls.
     const trace = await readDurableTrace(f.harness, f.conversation.id, "full");
     expect(trace.find((event) => event.type === "toolResult")?.nestedCalls).toEqual(committed);
+    await expectConverged(f, client);
+  });
+
+  it("shows a script call's details live and on its result, and when a running call started", async () => {
+    // A call that names a child conversation, as a spawn does, then runs a while.
+    const probe = defineExtension({
+      name: "oppi.test-probe",
+      tools: [
+        defineTool({
+          name: "probe",
+          description: "Start a child.",
+          parameters: obj({}),
+          async execute(_args, api, context) {
+            await api.details({ conversationId: 7, sessionId: "s-child" }, context);
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            return {
+              output: [{ type: "text" as const, text: "started" }],
+              // Private to the server: never sent to clients.
+              details: { conversationId: 7, sessionId: "s-child", fullOutputPath: "/private/out" },
+            };
+          },
+        }),
+      ],
+    });
+    const codemode = withNestedCallDetails(
+      createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }),
+    );
+    const f = await fixture(
+      [
+        fauxAssistantMessage(
+          [
+            fauxToolCall(
+              "codemode",
+              { code: 'await tools.probe({});\nawait tools.bash({ command: "true" });' },
+              { id: "call-1" },
+            ),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+      ],
+      { toolExtensions: [codemode, probe] },
+    );
+    const client = await attach(f);
+    const before = Date.now();
+    await prompt(f.conversation, "script it");
+    await settle();
+
+    type Call = { id: string; status: string; details?: unknown; startedAt?: number };
+    const replay = new Client();
+    const running: Call[] = [];
+    for (const frame of client.frames) {
+      replay.apply(frame);
+      const calls = (
+        replay.live()?.nestedCalls as Record<string, { calls: Call[] }> | undefined
+      )?.["call-1"]?.calls;
+      const first = calls?.[0];
+      if (first?.status === "running") running.push(first);
+    }
+    const live = running.findLast((call) => call.startedAt !== undefined);
+    expect(live).toMatchObject({
+      id: "call-1/c1",
+      details: { conversationId: 7, sessionId: "s-child" },
+    });
+    expect(live?.startedAt).toBeGreaterThanOrEqual(before);
+    expect(live?.startedAt).toBeLessThanOrEqual(Date.now());
+
+    // The result keeps each call's own details, so a reload finds the child too.
+    const result = client.entries.find((entry) => entry.kind === "pi.tool-result");
+    const committed = result?.toolResult?.nestedCalls?.calls;
+    expect(committed?.[0]).toMatchObject({
+      id: "call-1/c1",
+      status: "ok",
+      details: { conversationId: 7, sessionId: "s-child" },
+    });
+    expect(committed?.[0]).not.toHaveProperty("startedAt");
+    expect(JSON.stringify(client.frames)).not.toContain("/private/out");
+    const trace = await readDurableTrace(f.harness, f.conversation.id, "full");
+    expect(trace.find((event) => event.type === "toolResult")?.nestedCalls?.calls[0]).toEqual(
+      committed?.[0],
+    );
     await expectConverged(f, client);
   });
 

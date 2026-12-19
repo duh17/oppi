@@ -4,6 +4,8 @@ import {
   type ModelRef,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { CODEMODE_TOOL_NAME, namespacesOf } from "@earendil-works/pi-durable/codemode";
+import { DURABLE_DIRECT_TOOL_NAMES } from "./pi-tool-names.js";
 
 import type { AgentDefinition } from "./agent-definition.js";
 import {
@@ -87,6 +89,35 @@ export function piDefaultTools(settings: {
 }
 
 /**
+ * `compiled` as a durable session runs it: an Agent with its own tool set that reaches a tool
+ * only codemode scripts call while the request offers codemode (a switch's, a plugin's, an MCP
+ * server's: every tool but `DURABLE_DIRECT_TOOL_NAMES`) gets codemode with it, as an Agent naming
+ * a codemode MCP server does. Classic sessions offer those tools directly and keep the plan as
+ * compiled.
+ *
+ * An Agent cannot exclude codemode itself: its own set only leaves it out, and that absence is
+ * the `excluded` entry this drops. An explicit exclusion of codemode (a spawn's `excludeTools`)
+ * is applied past this plan and wins: the session then has no codemode, so its tools stay direct.
+ */
+export function durableCapabilities(
+  compiled: CompiledAgentCapabilities,
+): CompiledAgentCapabilities {
+  const scriptOnly =
+    compiled.ask ||
+    compiled.notify ||
+    compiled.subagent ||
+    compiled.plugins.length > 0 ||
+    (compiled.mcp.servers?.length ?? 0) > 0;
+  if (compiled.tools === undefined || !scriptOnly || compiled.discovery.includes("codemode"))
+    return compiled;
+  return {
+    ...compiled,
+    discovery: [...compiled.discovery, "codemode"],
+    excluded: compiled.excluded.filter((name) => name !== CODEMODE_TOOL_NAME),
+  };
+}
+
+/**
  * The Pi tools a durable session runs with: the Agent's own set when it states one (plus
  * `codemode` when an admitted MCP server is reached through it, so such a server stays reachable),
  * else `fallback` (the Pi Tools setting for a top-level session, or the parent's tools for a
@@ -102,19 +133,32 @@ export function sessionPiTools(
   return own === undefined ? fallback : new Set(own);
 }
 
+/** Whether a name list matches a tool, by its name or its code-mode namespace's. */
+type ToolNameMatcher = (name: string, namespace?: string) => boolean;
+
 /**
  * Pi's matcher for one name list, built once per list: a policy is asked about every tool a
- * session offers, and Pi's matcher compiles a pattern per entry.
+ * session offers, and Pi's matcher compiles a pattern per entry. An entry equal to a tool's
+ * code-mode namespace (`subagent`, `background_job`, `mcp__github`) also matches that tool, so a
+ * list naming a tool that became a namespace of per-action tools still names all of them.
  */
-const toolNameMatchers = new WeakMap<readonly string[], (name: string) => boolean>();
+const toolNameMatchers = new WeakMap<readonly string[], ToolNameMatcher>();
 
-function toolNameMatcher(entries: readonly string[]): (name: string) => boolean {
+function toolNameMatcher(entries: readonly string[]): ToolNameMatcher {
   let matcher = toolNameMatchers.get(entries);
   if (matcher === undefined) {
-    matcher = piToolNameMatcher(entries);
+    const byName = piToolNameMatcher(entries);
+    const named = new Set(entries);
+    matcher = (name, namespace) =>
+      byName(name) || (namespace !== undefined && named.has(namespace));
     toolNameMatchers.set(entries, matcher);
   }
   return matcher;
+}
+
+/** Each tool's code-mode namespace name, by tool name, for `toolAllowed`. */
+export function toolNamespaces(extensions: readonly Extension[]): ReadonlyMap<string, string> {
+  return new Map([...namespacesOf(extensions)].map(([tool, namespace]) => [tool, namespace.name]));
 }
 
 /**
@@ -157,16 +201,19 @@ export function selectedPiTools(
  * extension and MCP tools, and a tool the Pi Tools setting governs is on only when the session's
  * Pi tools (`piTools`, edited by a modifier-only list) name it. `excluded` always applies.
  *
- * Entries are matched as Pi matches them (`toolNameMatcher`): a name exactly, or a `*` pattern.
+ * Entries are matched as Pi matches them (`toolNameMatcher`): a name exactly, or a `*` pattern,
+ * and also the tool's namespace (`namespaces`, from `toolNamespaces`).
  */
 export function toolAllowed(
   policy: DurableToolPolicy | undefined,
   name: string,
   piTools: ReadonlySet<string>,
+  namespaces?: ReadonlyMap<string, string>,
 ): boolean {
-  if (policy?.excluded?.length && toolNameMatcher(policy.excluded)(name)) return false;
+  const namespace = namespaces?.get(name);
+  if (policy?.excluded?.length && toolNameMatcher(policy.excluded)(name, namespace)) return false;
   const allowed = effectiveAllowedTools(policy);
-  if (allowed !== undefined) return toolNameMatcher(allowed)(name);
+  if (allowed !== undefined) return toolNameMatcher(allowed)(name, namespace);
   // No allow list: the session's Pi tools are its selection, which a modifier-only list may have
   // edited. `builtin` drops the built-in ones unless that list names one back (`+read`).
   const selected = selectedPiTools(policy, piTools);
@@ -211,10 +258,16 @@ export type DurableToolNarrowing = {
 /** What `readOnly: true` leaves: Pi's `read` and `bash` (`bash` is not a sandbox). */
 const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set(["read", "bash"]);
 
+/** The tools a request that offers codemode offers directly; scripts reach every other one. */
+const DIRECT_TOOLS: ReadonlySet<string> = new Set(DURABLE_DIRECT_TOOL_NAMES);
+
 /**
- * The child's tools: those the parent offers and the child's own policy allows, then the spawn's
+ * The child's tools: those the parent has and the child's own policy allows, then the spawn's
  * ask. `tools` and `readOnly` name an exact set (together, only their intersection), so the
- * document's policy becomes that allow list. `excludeTools` alone only adds exclusions: the
+ * document's policy becomes that allow list. Every list matches as `toolAllowed` does, a
+ * code-mode namespace (`subagent`, `mcp__github`) naming every tool in it, and a set with a tool
+ * that is not a direct one brings `codemode` along when the parent has it, as the scripts that
+ * call such a tool need it. `excludeTools` alone only adds exclusions: the
  * policy keeps its shape, so a tool the child gets later, such as an MCP or `notify` tool that
  * only exists at attach, is not dropped for being outside a list nobody asked for. Either way
  * every tool of the child's extensions absent from the parent is excluded by name, so the stored
@@ -227,9 +280,16 @@ function narrowTools(
   policy: DurableToolPolicy | undefined,
   narrowing: DurableToolNarrowing,
   piTools: ReadonlySet<string>,
+  namespaces: ReadonlyMap<string, string>,
 ): { tools: ToolRegistration[]; policy: DurableToolPolicy } {
   const offered = new Set(narrowing.parentTools);
-  const named = narrowing.tools === undefined ? undefined : new Set(narrowing.tools);
+  const asked = narrowing.tools === undefined ? undefined : toolNameMatcher(narrowing.tools);
+  const named =
+    asked === undefined
+      ? undefined
+      : new Set(
+          selectable.map((tool) => tool.name).filter((name) => asked(name, namespaces.get(name))),
+        );
   const wanted = narrowing.readOnly
     ? named
       ? new Set([...READ_ONLY_TOOL_NAMES].filter((name) => named.has(name)))
@@ -243,13 +303,22 @@ function narrowTools(
   ];
   // The spawn's own exclusions are matched as Pi matches them, `*` patterns included.
   const isExcluded = toolNameMatcher(excluded);
+  const available = (tool: ToolRegistration): boolean =>
+    offered.has(tool.name) &&
+    toolAllowed(policy, tool.name, piTools, namespaces) &&
+    !isExcluded(tool.name, namespaces.get(tool.name));
   const kept = tools.filter(
-    (tool) =>
-      offered.has(tool.name) &&
-      toolAllowed(policy, tool.name, piTools) &&
-      (wanted === undefined || wanted.has(tool.name)) &&
-      !isExcluded(tool.name),
+    (tool) => available(tool) && (wanted === undefined || wanted.has(tool.name)),
   );
+  const codemode = tools.find((tool) => tool.name === CODEMODE_TOOL_NAME);
+  if (
+    wanted !== undefined &&
+    codemode !== undefined &&
+    available(codemode) &&
+    !kept.includes(codemode) &&
+    kept.some((tool) => !DIRECT_TOOLS.has(tool.name))
+  )
+    kept.push(codemode);
   return {
     tools: kept,
     policy: wanted
@@ -456,9 +525,10 @@ export function resolveDurableAgent(input: DurableAgentInput): {
     input.policy ??
     (compiled && saved ? compiledPolicy(compiled) : undefined) ??
     input.inherited?.tools;
+  const namespaces = toolNamespaces(extensions);
   const resolved: ToolRegistration[] = extensions
     .flatMap((extension) => extension.tools ?? [])
-    .filter((tool) => toolAllowed(policy, tool.name, input.piTools));
+    .filter((tool) => toolAllowed(policy, tool.name, input.piTools, namespaces));
   const narrowed = input.narrow
     ? narrowTools(
         resolved,
@@ -466,6 +536,7 @@ export function resolveDurableAgent(input: DurableAgentInput): {
         policy,
         input.narrow,
         input.piTools,
+        namespaces,
       )
     : undefined;
   const tools: ToolRegistration[] = narrowed?.tools ?? resolved;

@@ -29,6 +29,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { durableCodemode } from "./durable-prompt-sections.js";
+import { withNestedCallDetails } from "./durable-nested-call-details.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -139,8 +140,30 @@ const log = createLogger({ base: { component: "durable_harness" } });
 const RECOVERY_DELAYS_MS = [0, 1_000, 5_000];
 /** VM memory of one codemode script; the VM runs in a worker of the server process. */
 const CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
-/** Codemode script VMs running at once on this server, across every durable session. */
-const MAX_CODEMODE_SCRIPTS = 8;
+/**
+ * Codemode script VMs alive at once on this server, waiting ones included: a script waiting on a
+ * nested call keeps its VM (pi-durable 1.10.0 does not park scripts). An idle waiting VM measured
+ * about 11-13 MB of RSS on Node 26; at worst 32 × 256 MiB. Nothing bounds their CPU beyond this.
+ */
+const MAX_CODEMODE_SCRIPTS = 32;
+
+/** The server's codemode sandbox: one VM worker per script, at most `MAX_CODEMODE_SCRIPTS`. */
+export function codemodeScriptSandbox(): CodemodeSandbox {
+  let alive = 0;
+  return new CodemodeSandbox({
+    memoryLimitBytes: CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES,
+    acquireWorker: () => {
+      if (alive >= MAX_CODEMODE_SCRIPTS)
+        throw new Error(
+          `${MAX_CODEMODE_SCRIPTS} codemode scripts are already running or waiting on this server; try again when one finishes`,
+        );
+      alive++;
+      return () => {
+        alive--;
+      };
+    },
+  });
+}
 
 /**
  * One socket's transcript stream; re-attached from its cursor when the store recovers or its
@@ -1385,27 +1408,8 @@ export class DurableHarness {
    * (`failure` is the last error). Re-attach or end the sessions of that tree.
    */
   onHostRecovered?: (host: SessionHost, failure: unknown) => Promise<void>;
-  /** Script VMs running now, across every durable session (`acquireWorker`). */
-  private runningScripts = 0;
-  /**
-   * Runs every durable session's codemode scripts. A sandbox only holds defaults; each script
-   * gets its own VM worker, limited so a runaway script fails inside it, not the server, and at
-   * most `MAX_CODEMODE_SCRIPTS` run at once, so scripts a sandbox session starts cannot take the
-   * server's memory and CPU. Another one fails to start until one exits.
-   */
-  private readonly codemodeSandbox = new CodemodeSandbox({
-    memoryLimitBytes: CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES,
-    acquireWorker: () => {
-      if (this.runningScripts >= MAX_CODEMODE_SCRIPTS)
-        throw new Error(
-          `${MAX_CODEMODE_SCRIPTS} codemode scripts are already running on this server; try again when one finishes`,
-        );
-      this.runningScripts++;
-      return () => {
-        this.runningScripts--;
-      };
-    },
-  });
+  /** Runs every durable session's codemode scripts (`codemodeScriptSandbox`). */
+  private readonly codemodeSandbox = codemodeScriptSandbox();
   /**
    * pi-durable's own `codemode`, one extension for every durable session: scripts call the
    * conversation's tools as nested calls and resume after a restart without running finished
@@ -1415,9 +1419,12 @@ export class DurableHarness {
    * extension in `durable-mcp.ts` declares its own. Every workspace session
    * selects it; whether it offers the tool is the Pi Tools setting's and MCP's, and its prompt
    * section, which declares the tools scripts can call, renders only in a request that offers it.
+   * Its result lists each script call's details (`withNestedCallDetails`).
    */
   readonly codemode: Extension = durableCodemode(
-    createCodemodeExtension({ sandbox: this.codemodeSandbox, models: false }),
+    withNestedCallDetails(
+      createCodemodeExtension({ sandbox: this.codemodeSandbox, models: false }),
+    ),
   );
   /** The plugins of every session and which of them each selects. */
   private readonly plugins = new DurablePluginCatalog(

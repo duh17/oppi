@@ -12,6 +12,7 @@ import {
   SUGGESTION_INSTRUCTIONS,
 } from "../plugins/composer-suggestions/contract.js";
 import { createLogger } from "./logger.js";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { stripPromptContext } from "./prompt-context.js";
 
 const log = createLogger({ base: { component: "e2e_faux_provider" } });
@@ -69,14 +70,30 @@ export function e2eFauxReplyText(prompt: string): string {
  *
  * Only the last line counts, so a reply that echoes a directive (every reply ends with
  * `End of faux reply.`) never triggers another call. No directive: no calls.
+ *
+ * A call to a tool the request does not offer goes through `codemode` when it offers that, as a
+ * model calls a script-only tool (a server-durable request offers only the direct tools beside
+ * codemode): a one-line script that returns the tool's result.
  */
 export function e2eFauxToolCalls(messages: readonly Message[]): FauxCall[] {
   if (messages.at(-1)?.role !== "user") return [];
   const line = lastDirective(messages);
   const [, many] = /^faux:subagents\s+(.+)$/.exec(line) ?? [];
-  if (many)
-    return many.split("||").flatMap((spec) => directiveCall(`faux:subagent ${spec.trim()}`));
-  return directiveCall(line);
+  const calls = many
+    ? many.split("||").flatMap((spec) => directiveCall(`faux:subagent ${spec.trim()}`))
+    : directiveCall(line);
+  const offered = new Set(getCurrentTools(messages).map((tool) => tool.name));
+  if (!offered.has("codemode")) return calls;
+  return calls.map((call) =>
+    offered.has(call.name)
+      ? call
+      : {
+          name: "codemode",
+          arguments: {
+            code: `return await tools.${call.name}(${JSON.stringify(call.arguments)});`,
+          },
+        },
+  );
 }
 
 type FauxCall = { name: string; arguments: Record<string, unknown> };
@@ -109,12 +126,11 @@ function directiveCall(line: string): FauxCall[] {
   const [, mode, name, task] = /^faux:subagent(-wait)?\s+(\S+)\s+(.+)$/.exec(line) ?? [];
   if (!name || !task) return [];
   const args = {
-    action: "spawn",
     name,
     task: task.replaceAll("\\n", "\n"),
     ...(mode ? { wait: true } : {}),
   };
-  return [{ name: "subagent", arguments: args }];
+  return [{ name: "subagent__spawn", arguments: args }];
 }
 
 /** What the model answers the `composer-suggestions` side call: three next messages, one per line. */

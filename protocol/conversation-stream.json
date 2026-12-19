@@ -620,7 +620,7 @@
                   "id": "call-2",
                   "name": "codemode",
                   "arguments": {
-                    "code": "await tools.read({ path: \"README.md\" });\nreturn await tools.bash({ command: \"ls\" });"
+                    "code": "await tools.read({ path: \"README.md\" });\nreturn await tools.subagent__spawn({ name: \"scout\", task: \"Map the repo\", wait: true });"
                   }
                 }
               ],
@@ -689,11 +689,19 @@
                   },
                   {
                     "id": "call-2/c2",
-                    "name": "bash",
+                    "name": "subagent__spawn",
                     "status": "running",
                     "arguments": {
-                      "command": "ls"
-                    }
+                      "name": "scout",
+                      "task": "Map the repo",
+                      "wait": true
+                    },
+                    "details": {
+                      "name": "scout",
+                      "conversationId": 4,
+                      "sessionId": "sess-scout"
+                    },
+                    "startedAt": 1791650007100
                   }
                 ],
                 "complete": true
@@ -718,7 +726,7 @@
               "content": [
                 {
                   "type": "text",
-                  "text": "README.md\nsrc\n"
+                  "text": "scout: The repo has src/ and tests/."
                 }
               ],
               "details": {
@@ -732,10 +740,15 @@
                   },
                   {
                     "id": 2,
-                    "name": "bash",
-                    "args": "{\"command\":\"ls\"}",
+                    "name": "subagent__spawn",
+                    "args": "{\"name\":\"scout\",\"task\":\"Map the repo\",\"wait\":true}",
                     "status": "ok",
-                    "durationMs": 31
+                    "durationMs": 9200,
+                    "details": {
+                      "name": "scout",
+                      "conversationId": 4,
+                      "sessionId": "sess-scout"
+                    }
                   }
                 ]
               },
@@ -760,12 +773,19 @@
                 },
                 {
                   "id": "call-2/c2",
-                  "name": "bash",
+                  "name": "subagent__spawn",
                   "status": "ok",
                   "arguments": {
-                    "command": "ls"
+                    "name": "scout",
+                    "task": "Map the repo",
+                    "wait": true
                   },
-                  "durationMs": 31
+                  "durationMs": 9200,
+                  "details": {
+                    "name": "scout",
+                    "conversationId": 4,
+                    "sessionId": "sess-scout"
+                  }
                 }
               ],
               "complete": true

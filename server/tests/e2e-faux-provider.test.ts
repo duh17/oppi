@@ -2,6 +2,7 @@ import {} from "node:fs";
 import { join } from "node:path";
 
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -81,15 +82,15 @@ describe("E2E faux provider", () => {
     expect(spawn.content).toMatchObject([
       {
         type: "toolCall",
-        name: "subagent",
-        arguments: { action: "spawn", name: "kid", task: "faux:bash echo tick" },
+        name: "subagent__spawn",
+        arguments: { name: "kid", task: "faux:bash echo tick" },
       },
     ]);
     expect(e2eFauxToolCalls(prompt("faux:subagent-wait kid faux:bash echo tick").messages)).toEqual(
       [
         {
-          name: "subagent",
-          arguments: { action: "spawn", name: "kid", task: "faux:bash echo tick", wait: true },
+          name: "subagent__spawn",
+          arguments: { name: "kid", task: "faux:bash echo tick", wait: true },
         },
       ],
     );
@@ -97,8 +98,30 @@ describe("E2E faux provider", () => {
     expect(
       e2eFauxToolCalls(prompt("faux:subagents a Plan it. || b faux:bash sleep 9").messages),
     ).toEqual([
-      { name: "subagent", arguments: { action: "spawn", name: "a", task: "Plan it." } },
-      { name: "subagent", arguments: { action: "spawn", name: "b", task: "faux:bash sleep 9" } },
+      { name: "subagent__spawn", arguments: { name: "a", task: "Plan it." } },
+      { name: "subagent__spawn", arguments: { name: "b", task: "faux:bash sleep 9" } },
+    ]);
+    // A request that offers codemode but not the tool calls it from a script, as a durable
+    // session's model does; an offered tool stays a direct call.
+    const offering = (text: string) =>
+      normalizeContext({
+        ...prompt(text),
+        tools: ["bash", "codemode"].map((name) => ({
+          name,
+          description: name,
+          parameters: { type: "object", properties: {} },
+        })),
+      }).messages;
+    expect(e2eFauxToolCalls(offering("faux:subagent-wait kid Plan it."))).toEqual([
+      {
+        name: "codemode",
+        arguments: {
+          code: 'return await tools.subagent__spawn({"name":"kid","task":"Plan it.","wait":true});',
+        },
+      },
+    ]);
+    expect(e2eFauxToolCalls(offering("faux:bash echo tick"))).toEqual([
+      { name: "bash", arguments: { command: "echo tick" } },
     ]);
     const child = await models.completeSimple(
       model,
@@ -110,11 +133,13 @@ describe("E2E faux provider", () => {
 
     // A one-line prompt hands over a multi-line brief whose last line the child acts on.
     expect(
-      e2eFauxToolCalls(prompt("faux:subagent kid Read the brief.\\n\\nfaux:bash echo tick").messages),
+      e2eFauxToolCalls(
+        prompt("faux:subagent kid Read the brief.\\n\\nfaux:bash echo tick").messages,
+      ),
     ).toEqual([
       {
-        name: "subagent",
-        arguments: { action: "spawn", name: "kid", task: "Read the brief.\n\nfaux:bash echo tick" },
+        name: "subagent__spawn",
+        arguments: { name: "kid", task: "Read the brief.\n\nfaux:bash echo tick" },
       },
     ]);
 
@@ -127,9 +152,7 @@ describe("E2E faux provider", () => {
     expect(
       e2eFauxToolCalls(prompt('faux:tool example_board_add {"title":"Ship it"}').messages),
     ).toEqual([{ name: "example_board_add", arguments: { title: "Ship it" } }]);
-    expect(e2eFauxToolCalls(prompt("faux:tool example_board_add {not json}").messages)).toEqual(
-      [],
-    );
+    expect(e2eFauxToolCalls(prompt("faux:tool example_board_add {not json}").messages)).toEqual([]);
 
     // The tool's result is answered with text, and an echoed directive is not a call.
     expect(

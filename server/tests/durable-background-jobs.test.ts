@@ -239,7 +239,7 @@ describe("native Durable background jobs", () => {
     "discloses truncation when an appended %s error overflows the retained output",
     async (mode) => {
       const f = await fixture([
-        tool("background_job", { action: "start", command: "failure 🐢" }),
+        tool("background_job__start", { command: "failure 🐢" }),
         answer(),
         answer(),
       ]);
@@ -264,7 +264,7 @@ describe("native Durable background jobs", () => {
   );
   it("is idle while running and answers exactly one idempotent follow-up", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       answer(),
     ]);
@@ -325,7 +325,7 @@ describe("native Durable background jobs", () => {
 
   it("emits a compact live notice and keeps internal reports out of get_messages after reattach", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       answer(),
     ]);
@@ -398,7 +398,7 @@ describe("native Durable background jobs", () => {
       const busy = deferred<void>();
       const release = deferred<void>();
       const f = await fixture([
-        tool("background_job", { action: "start", command: "controlled command" }),
+        tool("background_job__start", { command: "controlled command" }),
         answer(),
         async () => {
           busy.resolve();
@@ -486,7 +486,7 @@ describe("native Durable background jobs", () => {
 
   it("clears a pill saved before the panel when a runner resumes after a restart", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       answer(),
     ]);
@@ -529,9 +529,9 @@ describe("native Durable background jobs", () => {
 
   it("server Stop leaves a job running, while cancel kills it and delivers its final cancellation", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
-      tool("background_job", { action: "cancel", job_id: "bash-1" }),
+      tool("background_job__cancel", { job_id: "bash-1" }),
       answer(),
       answer(),
     ]);
@@ -556,7 +556,7 @@ describe("native Durable background jobs", () => {
 
   it("holds the idle timeout while a background job runs, and releases it once delivered", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       answer(),
     ]);
@@ -579,7 +579,7 @@ describe("native Durable background jobs", () => {
 
   it("background abort crosses the ownership boundary and kills the execution", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
     ]);
     await prompt(f.root);
@@ -596,11 +596,7 @@ describe("native Durable background jobs", () => {
     "%s mid-job reports interrupted once without rerunning",
     async (mode) => {
       const f = await fixture(
-        [
-          tool("background_job", { action: "start", command: "controlled command" }),
-          answer(),
-          answer(),
-        ],
+        [tool("background_job__start", { command: "controlled command" }), answer(), answer()],
         false,
         mode === "server graceful shutdown",
       );
@@ -651,7 +647,7 @@ describe("native Durable background jobs", () => {
 
   it("reuses a receipt after submit-before-settlement without submitting twice", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       answer(),
     ]);
@@ -675,7 +671,7 @@ describe("native Durable background jobs", () => {
   it.each(["Stop", "restart"])("hands a queued result to the Harness across %s", async (mode) => {
     const busy = deferred();
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       async (_transcript, options) => {
         busy.resolve();
@@ -834,7 +830,7 @@ describe("native Durable background jobs", () => {
 
   it("reports a thrown execution failure and frees the running job slot", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "cannot spawn" }),
+      tool("background_job__start", { command: "cannot spawn" }),
       answer(),
       answer(),
     ]);
@@ -849,7 +845,7 @@ describe("native Durable background jobs", () => {
 
   it("blocks bash polling while a job runs, without starting another execution", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
+      tool("background_job__start", { command: "controlled command" }),
       answer(),
       tool("bash", { command: "ps" }),
       answer(),
@@ -1010,7 +1006,7 @@ describe("native Durable background jobs", () => {
 
   it("runs background commands through Gondolin, and Stop does not clean up that guest execution", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "guest-command" }),
+      tool("background_job__start", { command: "guest-command" }),
       answer(),
       answer(),
     ]);
@@ -1069,22 +1065,21 @@ describe("native Durable background jobs", () => {
 
 // Argument shapes models sent these tools in recorded durable sessions.
 describe("background job tool arguments", () => {
-  const backgroundJob = toolNamed(DurableBackgroundJobs.tools, "background_job");
+  const startJob = toolNamed(DurableBackgroundJobs.tools, "background_job__start");
+  const cancelJob = toolNamed(DurableBackgroundJobs.tools, "background_job__cancel");
   const bash = toolNamed(DurableBackgroundJobs.tools, "bash");
 
-  it("takes background_job's start and cancel calls, and coerces a timeout sent as text", () => {
-    for (const args of [
-      { action: "start", command: "npm test", timeout: 900 },
-      { action: "start", command: "npm test" },
-      { action: "cancel", job_id: "bash-87" },
-    ])
-      expect(toolArguments(backgroundJob, args)).toEqual(args);
-    expect(
-      toolArguments(backgroundJob, { action: "start", command: "./scrape.sh", timeout: "600" }),
-    ).toEqual({ action: "start", command: "./scrape.sh", timeout: 600 });
-    expect(() =>
-      toolArguments(backgroundJob, { action: "start", command: "npm test", detach: true }),
-    ).toThrow("detach: unknown field");
+  it("takes the recorded start and cancel calls, and coerces a timeout sent as text", () => {
+    for (const args of [{ command: "npm test", timeout: 900 }, { command: "npm test" }])
+      expect(toolArguments(startJob, args)).toEqual(args);
+    expect(toolArguments(cancelJob, { job_id: "bash-87" })).toEqual({ job_id: "bash-87" });
+    expect(toolArguments(startJob, { command: "./scrape.sh", timeout: "600" })).toEqual({
+      command: "./scrape.sh",
+      timeout: 600,
+    });
+    expect(() => toolArguments(startJob, { command: "npm test", detach: true })).toThrow(
+      "detach: unknown field",
+    );
   });
 
   it("runs bash calls that carry another harness's background flag instead of rejecting them", () => {

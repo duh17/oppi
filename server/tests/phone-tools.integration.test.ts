@@ -575,27 +575,25 @@ describe("phone tools on a real server", { timeout: 60_000 }, () => {
     expect((await toolResults(sessionId))[0]?.text).toContain('\\"code\\":\\"phone_error\\"');
   });
 
-  it("never lets tool_search load a phone tool for the model", async () => {
+  it("never offers the model a way to load a phone tool, even with tool_search turned on", async () => {
     const phone = await enabledPhone("Sam's iPhone");
-    // The Pi Tools setting turns tool_search on.
+    // The Pi Tools setting turns tool_search on; beside codemode a durable session has none.
     piSettings(["+tool_search"]);
     let sessionId: string;
     try {
-      sessionId = await startSession([
-        fauxAssistantMessage([fauxToolCall("tool_search", { query: "calendar events" })], {
-          stopReason: "toolUse",
-        }),
-        fauxAssistantMessage("DONE"),
-      ]);
+      sessionId = await startSession([fauxAssistantMessage("DONE")]);
     } finally {
       piSettings();
     }
-    expect(await contextTools(sessionId)).toContain("tool_search");
-    await prompt(sessionId, "Find a calendar tool");
-
-    const [result] = await toolResults(sessionId);
-    expect(result?.text).toContain("No matching tools found.");
-    expect(result?.text).not.toContain("mcp__phone__");
+    const offered = (await sessions.runCommand(sessionId, { type: "get_session_stats" })) as {
+      contextComposition: { tools: { name: string; inContext: boolean }[] };
+    };
+    expect(
+      offered.contextComposition.tools.filter(
+        (tool) =>
+          (tool.name === "tool_search" || tool.name.startsWith("mcp__phone__")) && tool.inContext,
+      ),
+    ).toEqual([]);
     expect(phone.calls).toEqual([]);
   });
 

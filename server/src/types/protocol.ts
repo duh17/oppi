@@ -45,6 +45,13 @@ export interface NestedToolCallRecord extends Omit<PiNestedToolCallRecord, "stat
   /** Future Pi statuses remain inspectable rather than dropping the call. */
   status: string;
   display?: ToolDisplay;
+  /**
+   * The call's tool details, sanitized like a top-level call's: live, the latest the tool
+   * reported; on a result, the call's own result's. Omitted when over 8 KiB as JSON.
+   */
+  details?: unknown;
+  /** Epoch ms the call started running; only on a running call in `pi.live.nestedCalls`. */
+  startedAt?: number;
 }
 export interface NestedToolCalls extends Omit<PiNestedToolCalls, "calls"> {
   calls: NestedToolCallRecord[];

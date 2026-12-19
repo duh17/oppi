@@ -31,6 +31,8 @@ A new Agent is plain Pi. It reaches only what you name:
 
 When an Agent names a plugin or MCP server the server cannot load, its session starts without it and shows a warning.
 
+In a durable session with `codemode`, every tool but `read`, `write`, `edit`, `bash`, and `codemode` is called from `codemode` scripts ([Tools and code mode](sessions.md#tools-and-code-mode)). An Agent with its own Pi tool set that turns on **Ask me**, **Notify me**, **Subagents**, a plugin, or an MCP server gets `codemode` for them, unless a subagent spawn excludes `codemode`: its tools are then offered directly.
+
 ### Launch constraints
 
 **Engine** set to **Durable** makes every session of the Agent [durable](sessions.md#durable-sessions): from Quick Session, the CLI, schedules, and as a subagent. While Durable Sessions is off on the server, the Agent does not start; it never falls back to Classic. From the host: `oppi agent update <agent> --required-engine durable`.

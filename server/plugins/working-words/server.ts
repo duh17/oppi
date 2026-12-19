@@ -101,8 +101,9 @@ type View = { run?: string; activity: Activity };
 
 /**
  * Classic event mapping over `pi.live`: a running tool wins (the latest one
- * started), a finished tool round reads as thinking, otherwise the last
- * thinking/text block of the streaming partial.
+ * started, or the latest running call a codemode script made from it), a
+ * finished tool round reads as thinking, otherwise the last thinking/text block
+ * of the streaming partial.
  */
 export function deriveView(live: Readonly<LiveState> | null | undefined): View {
   const run = live?.run;
@@ -110,13 +111,13 @@ export function deriveView(live: Readonly<LiveState> | null | undefined): View {
   const id = String((run as { taskId?: unknown }).taskId);
   const tools = Array.isArray(live?.tools) ? live.tools : [];
   // A parked call (an ask waiting on you) still reads as its activity.
-  const running = tools
-    .filter(
-      (slot) =>
-        slot.status === "running" || slot.status === "sleeping" || slot.status === "waiting",
-    )
-    .at(-1);
-  if (running) return { run: id, activity: classifyTool(running.name) };
+  const busy = (slot: { status: string }): boolean =>
+    slot.status === "running" || slot.status === "sleeping" || slot.status === "waiting";
+  const running = tools.filter(busy).at(-1);
+  if (running) {
+    const nested = (Array.isArray(live?.nestedTools) ? live.nestedTools : []).filter(busy).at(-1);
+    return { run: id, activity: classifyTool((nested ?? running).name) };
+  }
   if (tools.length) return { run: id, activity: "thinking" };
   const content = (live?.generation?.message as { content?: unknown } | undefined)?.content;
   if (Array.isArray(content)) {

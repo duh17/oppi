@@ -400,16 +400,21 @@ describe("server durable MCP (host)", () => {
     expect(pinned.length).toBeGreaterThan(0);
   }, 30_000);
 
-  it("turns codemode on for a codemode server, whose tools scripts call and tool_search loads, and keeps loaded ones after a restart", async () => {
+  it("turns codemode on for a codemode server, whose tools only scripts call, and offers no tool_search beside it", async () => {
     const marker = join(agentDir, "echo.marker");
     // No exposure: Pi's default, codemode. The Pi Tools setting adds tool_search but not
-    // codemode: the server turns codemode on, as in classic.
+    // codemode: the server turns codemode on, as in classic, and a request that offers codemode
+    // offers only the direct tools: scripts find and call the rest.
     writeMcpJson(agentDir, { echo: echoServer(marker) });
+    const offered: string[][] = [];
     const f = await fixture(
       [
-        fauxAssistantMessage([fauxToolCall("mcp__echo__echo", { text: "early" })], {
-          stopReason: "toolUse",
-        }),
+        (context) => {
+          offered.push(getCurrentTools(context.messages).map((tool) => tool.name));
+          return fauxAssistantMessage([fauxToolCall("mcp__echo__echo", { text: "early" })], {
+            stopReason: "toolUse",
+          });
+        },
         fauxAssistantMessage(
           [
             fauxToolCall("codemode", {
@@ -418,11 +423,7 @@ describe("server durable MCP (host)", () => {
           ],
           { stopReason: "toolUse" },
         ),
-        // A recorded tool_search shape: the query and a limit.
         fauxAssistantMessage([fauxToolCall("tool_search", { query: "echo text back", limit: 3 })], {
-          stopReason: "toolUse",
-        }),
-        fauxAssistantMessage([fauxToolCall("mcp__echo__echo", { text: "found" })], {
           stopReason: "toolUse",
         }),
         fauxAssistantMessage("SEARCH_DONE"),
@@ -434,34 +435,19 @@ describe("server durable MCP (host)", () => {
     await f.manager.startSession(f.session.id, f.workspace);
     await prompt(f.manager, f.session.id, "Find and use the echo tool");
 
+    expect(offered[0]).toEqual(["read", "write", "edit", "bash", "codemode"]);
     const calls = read(marker)
       .split("\n")
       .filter((line) => line.startsWith("call "));
-    // Not offered to the model before tool_search loads it, but scripts call it.
-    expect(calls).toEqual(['call echo {"text":"script"}', 'call echo {"text":"found"}']);
+    expect(calls).toEqual(['call echo {"text":"script"}']);
     const results = await toolResults(f.manager, f.session.id);
-    expect(results).toHaveLength(4);
-    expect(results[0]).not.toContain("echo:early");
+    expect(results).toHaveLength(3);
+    expect(results[0]).toContain("Tool mcp__echo__echo is not available");
     expect(results[1]).toContain("echo:script");
-    expect(results[2]).toContain("mcp__echo__echo");
-    expect(results[3]).toContain("echo:found");
-
-    // A new server process and Harness: the loaded tool stays offered without a search.
-    await f.manager.close();
-    managers.splice(managers.indexOf(f.manager), 1);
-    f.faux.appendResponses([
-      fauxAssistantMessage([fauxToolCall("mcp__echo__echo", { text: "again" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("RESTART_DONE"),
-    ]);
-    const restarted = new SessionManager(new Storage(f.dir));
-    managers.push(restarted);
-    await restarted.resumeDurableSessions();
-    await restarted.startSession(f.session.id, f.workspace);
-    await prompt(restarted, f.session.id, "Echo again");
-    expect(read(marker)).toContain('call echo {"text":"again"}');
-    expect((await toolResults(restarted, f.session.id)).at(-1)).toContain("echo:again");
+    expect(results[2]).toContain("Tool tool_search is not available");
+    // Nor do scripts get it: `api()` finds their tools.
+    const stats = await contextStats(f.manager, f.session.id);
+    expect(stats.tools.map((tool) => tool.name)).not.toContain("tool_search");
   }, 30_000);
 
   it("lists each server as its own codemode namespace, also one that never connects, and scripts find its tools by namespace", async () => {
@@ -767,7 +753,7 @@ describe("server durable MCP (host)", () => {
     expect(results[2]).toContain("mcp__loud__echo unavailable");
   }, 30_000);
 
-  it("keeps an Agent's MCP server to the tools it names, directly, from scripts and through tool_search", async () => {
+  it("keeps an Agent's MCP server to the tools it names, from scripts, whatever its exposure", async () => {
     const marker = (name: string) => join(agentDir, `${name}.marker`);
     // Two tools per server, and no cached list: the compiler cannot name `shout` to exclude it.
     const server = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -803,9 +789,15 @@ describe("server durable MCP (host)", () => {
         fauxAssistantMessage([fauxToolCall("mcp__docs__shout", { text: "found" })], {
           stopReason: "toolUse",
         }),
-        fauxAssistantMessage([fauxToolCall("mcp__loud__echo", { text: "loud" })], {
-          stopReason: "toolUse",
-        }),
+        // A `direct` server's tool is a script's too while the request offers codemode.
+        fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: 'console.log(await tools.mcp__loud__echo({ text: "loud" }));',
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
         fauxAssistantMessage("NARROWED_DONE"),
       ],
       undefined,
@@ -1053,9 +1045,15 @@ describe("server durable MCP (host)", () => {
     const opening = vi.spyOn(SessionHost.prototype, "open");
     const f = await fixture(
       [
-        fauxAssistantMessage([fauxToolCall("mcp__picked__echo", { text: "hi" })], {
-          stopReason: "toolUse",
-        }),
+        // Its tools, a direct server's too, are scripts' beside codemode.
+        fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: 'console.log(await tools.mcp__picked__echo({ text: "hi" }));',
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
         fauxAssistantMessage("SANDBOX_DONE"),
       ],
       { mcpServers: ["picked", "lazy", "remote"], allowedHosts: ["mcp.example.com"] },
@@ -1115,12 +1113,12 @@ describe("server durable MCP (host)", () => {
       BACKGROUND_CONTEXT,
     );
     const offered = agent.tools.map((tool: { name: string }) => tool.name);
-    expect(offered).toEqual(expect.arrayContaining(["codemode", "mcp__picked__echo"]));
-    expect(offered.filter((name: string) => name.startsWith("mcp__"))).toEqual([
-      "mcp__picked__echo",
-    ]);
-    // The codemode server keeps its exposure in a sandbox: callable from scripts, not offered.
-    expect(agent.callable.map((tool: { name: string }) => tool.name)).toContain("mcp__lazy__echo");
+    expect(offered).toContain("codemode");
+    expect(offered.filter((name: string) => name.startsWith("mcp__"))).toEqual([]);
+    // Both picked servers' tools are callable from scripts in a sandbox, neither offered.
+    expect(agent.callable.map((tool: { name: string }) => tool.name)).toEqual(
+      expect.arrayContaining(["mcp__picked__echo", "mcp__lazy__echo"]),
+    );
   }, 30_000);
 
   it.each([

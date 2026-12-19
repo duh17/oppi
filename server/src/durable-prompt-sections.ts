@@ -137,12 +137,37 @@ function splitLegacyInstructions(
 }
 
 /**
+ * What the `codemode` section says before upstream's lists: a request that offers codemode offers
+ * only the direct tools (`durable-direct-tools.ts`), so every tool and namespace the section lists
+ * is a script's, and a model that has not met code mode learns how to look one up.
+ */
+const SCRIPT_ONLY_LEAD =
+  "The tools and namespaces below are not offered as direct calls: call them from a codemode " +
+  'script, as `await tools.<name>(args)`. `api("<namespace>")`, `api("<tool>")` or ' +
+  "`api({ query })` shows their parameters and what they resolve to: the typed value of a tool " +
+  "with an output type, else its text.";
+
+/**
  * pi-durable's `codemode` extension as durable sessions select it: its section renders only in a
- * request that offers codemode. Upstream's section already leaves out the offered tools and says
- * what the ones that do not resolve to their text return, so nothing else is wrapped here.
+ * request that offers codemode, led by `SCRIPT_ONLY_LEAD`. Upstream's section already leaves out
+ * the offered tools and says what the ones that do not resolve to their text return.
  */
 export function durableCodemode(extension: Extension): Extension {
-  return offeredSectionsOnly(extension, CODEMODE_TOOL_NAME);
+  const offered = offeredSectionsOnly(extension, CODEMODE_TOOL_NAME);
+  return {
+    ...offered,
+    sections: offered.sections?.map((section) =>
+      section.key === CODEMODE_TOOL_NAME
+        ? {
+            ...section,
+            render: async (input, context) => {
+              const text = await section.render(input, context);
+              return text === undefined ? undefined : `${SCRIPT_ONLY_LEAD}\n${text}`;
+            },
+          }
+        : section,
+    ),
+  };
 }
 
 /** `extension` whose prompt sections render only in a request that offers the tool `tool`. */

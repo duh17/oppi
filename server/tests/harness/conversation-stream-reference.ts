@@ -1,5 +1,10 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { InboxDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
+import {
+  InboxDoc,
+  LiveDoc,
+  type ConversationId,
+  type Harness,
+} from "@earendil-works/pi-durable";
 import { readQueuedInput } from "../../src/durable-request-content.js";
 import {
   CONVERSATION_CLIENT_DOCS,
@@ -79,11 +84,18 @@ export async function conversationReference(
   for (const item of (await harness.snapshot(InboxDoc, conversationId, context))?.items ?? [])
     if (item.mode !== "write" && !generated.has(item.id))
       queued.set(item.id, await readQueuedInput(harness, conversationId, item));
+  // When each running nested call's task started, as the room reads it.
+  const starts = new Map<number, number>();
+  for (const slot of (await harness.snapshot(LiveDoc, conversationId, context))?.nestedTools ?? []) {
+    const startedAt = (await harness.getTask(slot.taskId, context))?.startedAt;
+    if (startedAt !== undefined) starts.set(slot.taskId, startedAt);
+  }
   const tools: DocPresenter = {
     call: (name, args) => renderToolCall(renderers, name, args),
     committedCall: (callId) => calls.get(callId),
     queuedInput: (id) => queued.get(id),
     rowStream: () => undefined,
+    taskStartedAt: (taskId) => starts.get(taskId),
   };
   const docs: Record<string, unknown> = {};
   for (const spec of CONVERSATION_CLIENT_DOCS) {

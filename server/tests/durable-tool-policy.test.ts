@@ -6,11 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { defineExtension, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import {
+  durableCapabilities,
   effectiveAllowedTools,
   resolveDurableAgent,
   selectedPiTools,
   sessionPiTools,
   toolAllowed,
+  toolNamespaces,
   type DurableToolNarrowing,
 } from "../src/durable-agent.js";
 import {
@@ -384,6 +386,105 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
     expect(spawned({ parentTools, excludeTools: ["mcp__*"] })).toEqual([]);
   });
 
+  it("matches a tool by its code-mode namespace in every allow and exclude list", () => {
+    // As `subagent` and `background_job` became namespaces of per-action tools.
+    const tool = (name: string) => ({ name }) as unknown as ToolRegistration;
+    const Jobs = defineExtension({
+      name: "jobs-for-test",
+      namespace: { name: "background_job", description: "Jobs." },
+      tools: [tool("background_job__start"), tool("background_job__cancel")],
+    });
+    const Agents = defineExtension({
+      name: "agents-for-test",
+      namespace: { name: "subagent", description: "Children." },
+      tools: [tool("subagent__spawn"), tool("subagent__wait")],
+    });
+    const launched = (policy?: Policy, narrow?: DurableToolNarrowing) =>
+      resolveDurableAgent({
+        ...(policy ? { policy } : {}),
+        ...(narrow ? { narrow } : {}),
+        runtime: "host",
+        base: [CodingTools, Jobs, Agents],
+        loaded: [],
+        enabled: () => true,
+        piTools: new Set(["read", "bash"]),
+        codemode: Codemode,
+        sessions: defineExtension({ name: "oppi.sessions" }),
+        spawn: false,
+        grant: false,
+        notify: defineExtension({ name: "oppi.notify" }),
+        notifies: false,
+      });
+    const names = (result: ReturnType<typeof launched>) =>
+      result.change.tools.map((kept) => kept.name).sort();
+    // `oppi session create --tools read,bash,background_job`.
+    expect(names(launched({ allowed: ["read", "bash", "background_job"] }))).toEqual([
+      "background_job__cancel",
+      "background_job__start",
+      "bash",
+      "read",
+    ]);
+    // `excludeTools: ["subagent"]` on a session and on a spawn.
+    expect(names(launched({ excluded: ["subagent"] }))).toEqual([
+      "background_job__cancel",
+      "background_job__start",
+      "bash",
+      "read",
+    ]);
+    const parentTools = ["read", "bash", "background_job__start", "subagent__spawn"];
+    expect(names(launched(undefined, { parentTools, excludeTools: ["subagent"] }))).toEqual([
+      "background_job__start",
+      "bash",
+      "read",
+    ]);
+    // A narrowed child stored before the upgrade, attached again: its allow list still grants them.
+    const stored: Policy = { allowed: ["read", "subagent", "background_job"] };
+    const namespaces = toolNamespaces([Jobs, Agents]);
+    for (const name of ["subagent__spawn", "subagent__wait", "background_job__start"])
+      expect(toolAllowed(stored, name, EVERY_PI_TOOL, namespaces), name).toBe(true);
+    expect(toolAllowed(stored, "bash", EVERY_PI_TOOL, namespaces)).toBe(false);
+  });
+
+  it("gives codemode to an Agent turning on a script-only capability, unless a spawn excludes it", () => {
+    const definition: AgentDefinition = {
+      name: "Asker",
+      capabilities: { tools: ["read", "bash"], ask: true, plugins: [], mcp: {} },
+    };
+    const compiled = durableCapabilities(
+      compileAgentCapabilities({
+        definition,
+        engine: "durable",
+        runtime: "host",
+        piToolNames: [...EVERY_PI_TOOL],
+      }),
+    );
+    const spawned = (narrow?: DurableToolNarrowing) =>
+      resolveDurableAgent({
+        saved: { id: "agent-1", version: 1, definition },
+        compiled,
+        ...(narrow ? { narrow } : {}),
+        runtime: "host",
+        base: [CodingTools, Codemode],
+        loaded: [],
+        enabled: () => true,
+        piTools: sessionPiTools(compiled, EVERY_PI_TOOL),
+        codemode: Codemode,
+        sessions: defineExtension({ name: "oppi.sessions" }),
+        ask: DurableAsk,
+        spawn: false,
+        grant: false,
+        notify: defineExtension({ name: "oppi.notify" }),
+        notifies: false,
+      })
+        .change.tools.map((tool) => tool.name)
+        .sort();
+    expect(spawned()).toEqual(["ask", "bash", "codemode", "read"]);
+    // An explicit exclusion wins: no codemode, so `ask` stays a direct tool.
+    expect(
+      spawned({ parentTools: ["read", "bash", "ask", "codemode"], excludeTools: ["codemode"] }),
+    ).toEqual(["ask", "bash", "read"]);
+  });
+
   it("excludeTools removes only what it names, so a later MCP tool is not dropped", () => {
     const narrow: DurableToolNarrowing = {
       parentTools: ["read", "write", "ask"],
@@ -686,10 +787,11 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
       } as never);
       await mcp!.waitForStartup(10_000);
       await mcp!.beforePrompt();
-      // The direct tool, and the two discovery tools the Pi selection still has.
+      // The direct tool and codemode, which the Pi selection still has; beside codemode, scripts
+      // find tools with `api()`, so there is no `tool_search`.
       expect(agent.tools).toContain("mcp__echo__echo");
       expect(agent.tools).toContain("codemode");
-      expect(agent.tools).toContain("tool_search");
+      expect(agent.tools).not.toContain("tool_search");
     } finally {
       await mcp!.close();
     }

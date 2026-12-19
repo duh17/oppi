@@ -570,6 +570,7 @@ describe("conversation live view", () => {
     committedCall: () => undefined,
     queuedInput: () => undefined,
     rowStream: () => undefined,
+    taskStartedAt: () => undefined,
   };
   const project = (value: object) => live.project(value as JsonObject, presenter);
 
@@ -641,5 +642,38 @@ describe("conversation live view", () => {
       tools: [{ callId: "a", name: "bash", status: "running", output: "x" }],
     });
     expect((laterTools as Streaming).generation).toBe((withTools as Streaming).generation);
+  });
+
+  it("sends a script call's details sanitized, none over the limit, and when a running one started", () => {
+    const slot = (key: string, taskId: number, status: string, details: unknown) => ({
+      callId: `a/${key}`,
+      parentCallId: "a",
+      parentTaskId: 1,
+      taskId,
+      name: "probe",
+      status,
+      arguments: {},
+      details,
+      ...(status === "done" ? { summary: { isError: false } } : {}),
+    });
+    const view = live.project(
+      {
+        tools: [{ callId: "a", name: "codemode", status: "running" }],
+        nestedTools: [
+          slot("c1", 2, "done", { conversationId: 4, fullOutputPath: "/private/out" }),
+          slot("c2", 3, "running", { text: "x".repeat(9 * 1024) }),
+          slot("c3", 4, "sleeping", { conversationId: 5 }),
+        ],
+      } as unknown as JsonObject,
+      { ...presenter, taskStartedAt: (taskId) => (taskId === 1 ? undefined : 1_000 + taskId) },
+    ) as { nestedCalls: Record<string, { calls: Array<Record<string, unknown>> }> };
+
+    const [done, large, parked] = view.nestedCalls.a!.calls;
+    expect(done).toMatchObject({ status: "ok", details: { conversationId: 4 } });
+    expect(done).not.toHaveProperty("startedAt");
+    expect(JSON.stringify(view)).not.toContain("/private/out");
+    expect(large).toMatchObject({ status: "running", startedAt: 1_003 });
+    expect(large).not.toHaveProperty("details");
+    expect(parked).toMatchObject({ details: { conversationId: 5 }, startedAt: 1_004 });
   });
 });

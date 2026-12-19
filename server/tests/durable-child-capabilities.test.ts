@@ -49,7 +49,10 @@ describe("a child Agent spawned as a subagent", () => {
     // same inventory as its parent: without it, `sqlite_*` and `background_job` came back.
     const facts = [
       { name: "oppi-sql-explorer", tools: ["sqlite_query", "sqlite_schema"] },
-      { name: "background-jobs", tools: ["bash", "background_job"] },
+      {
+        name: "background-jobs",
+        tools: ["bash", "background_job__start", "background_job__cancel"],
+      },
       { name: "oppi-live-voice", tools: ["speak"] },
     ];
     const compiled = compileChildCapabilities({
@@ -62,7 +65,9 @@ describe("a child Agent spawned as a subagent", () => {
       builtinFacts: facts,
       piToolNames: PI_TOOL_NAMES,
     });
-    expect(compiled.excluded).toEqual(expect.arrayContaining(["sqlite_query", "background_job"]));
+    expect(compiled.excluded).toEqual(
+      expect.arrayContaining(["sqlite_query", "background_job__start", "background_job__cancel"]),
+    );
     expect(compiled.excluded).not.toContain("bash");
     expect(compiled.excluded).not.toContain("speak");
   });

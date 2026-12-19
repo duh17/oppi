@@ -1,4 +1,4 @@
-import { bool, lit, num, obj, oneOf, opt, str, union } from "oppi/v1/schema";
+import { bool, lit, num, obj, opt, str, union } from "oppi/v1/schema";
 import {
   defineDoc,
   defineExtension,
@@ -567,45 +567,62 @@ function notice(job: Job): ToolExecutionResult {
     details: { jobId: job.id, backgrounded: true, status: "running" },
   };
 }
-const backgroundJob = defineTool({
+/**
+ * The background job tools' namespace: the old single tool's name, so an allowlist that names
+ * `background_job` grants both. Its tools, not this extension, declare it: `bash` stays outside it.
+ */
+const BACKGROUND_JOB_NAMESPACE = {
   name: "background_job",
+  description: "Start shell jobs in the background, and cancel them.",
+} as const;
+const startJob = defineTool({
+  name: `${BACKGROUND_JOB_NAMESPACE.name}__start`,
+  namespace: BACKGROUND_JOB_NAMESPACE,
   description:
-    "Start or cancel a background shell job. start returns immediately; cancel stops a job, not a status check.",
+    "Start a shell command as a background job; returns its job id at once, and its output " +
+    "arrives later as a follow-up.",
   parameters: obj({
-    action: oneOf(["start", "cancel"]),
-    command: opt(str({ description: "Shell command. Required for start." })),
+    command: str({ description: "Shell command." }),
     timeout: opt(num({ description: "Kill the job after this many seconds." })),
-    job_id: opt(str({ description: "Job id returned by start. Required for cancel." })),
   }),
   replay: "safe",
   executionMode: "parallel",
   async execute(args, api, context) {
-    if (args.action === "cancel") {
-      if (!args.job_id) throw new Error("cancel requires job_id.");
-      return api.commit(async (tx) => {
-        const job = (await tx.doc(DurableJobs, api.conversationId)).jobs.find(
-          (item) => item.id === args.job_id,
-        );
-        if (!job) throw new Error(`No background job ${args.job_id}.`);
-        if (job.status !== "running" && job.cancelTask !== api.taskId)
-          throw new Error(
-            `${job.id} already finished. Its final result is delivered as a follow-up. Do not poll.`,
-          );
-        job.cancelRequested = true;
-        job.cancelTask = api.taskId;
-        return {
-          output: [
-            {
-              type: "text" as const,
-              text: `Cancel requested for ${job.id}. You will be told when it stops. Do not poll.`,
-            },
-          ],
-          details: { jobId: job.id, cancelled: true },
-        };
-      }, context);
-    }
-    if (!args.command?.trim()) throw new Error("start requires command.");
+    if (!args.command.trim()) throw new Error("start requires command.");
     return notice(await start(api, args.command.trim(), args.timeout, 0, true, context));
+  },
+});
+const cancelJob = defineTool({
+  name: `${BACKGROUND_JOB_NAMESPACE.name}__cancel`,
+  namespace: BACKGROUND_JOB_NAMESPACE,
+  description:
+    "Stop background job `job_id`; you are told when it stops. Not a status check: " +
+    "`read proc://<id>` shows a job's output.",
+  parameters: obj({ job_id: str({ description: "Job id returned by start." }) }),
+  replay: "safe",
+  executionMode: "parallel",
+  async execute(args, api, context) {
+    return api.commit(async (tx) => {
+      const job = (await tx.doc(DurableJobs, api.conversationId)).jobs.find(
+        (item) => item.id === args.job_id,
+      );
+      if (!job) throw new Error(`No background job ${args.job_id}.`);
+      if (job.status !== "running" && job.cancelTask !== api.taskId)
+        throw new Error(
+          `${job.id} already finished. Its final result is delivered as a follow-up. Do not poll.`,
+        );
+      job.cancelRequested = true;
+      job.cancelTask = api.taskId;
+      return {
+        output: [
+          {
+            type: "text" as const,
+            text: `Cancel requested for ${job.id}. You will be told when it stops. Do not poll.`,
+          },
+        ],
+        details: { jobId: job.id, cancelled: true },
+      };
+    }, context);
   },
 });
 /**
@@ -747,9 +764,9 @@ const bash = defineTool({
     };
   },
 });
-// `proc://` for `read`: this conversation's background jobs, as `background_job` reports them. A
-// running job shows its live tail, a finished one its output until it is delivered (the delivery
-// carries it from then on). Read only; `background_job cancel` stops a job.
+// `proc://` for `read`: this conversation's background jobs, as `background_job__start` reports
+// them. A running job shows its live tail, a finished one its output until it is delivered (the
+// delivery carries it from then on). Read only; `background_job__cancel` stops a job.
 const readProc: SchemeReader = async (target, api, context) => {
   if (target.path !== "" && target.path !== "/")
     throw new Error(`proc://${target.id} has no sub-paths. Read proc://${target.id}.`);
@@ -873,20 +890,27 @@ const viewProc: SchemeViewer = {
 export const DurableBackgroundJobs = defineExtension({
   name: "background-jobs",
   runtimes: ["host", "sandbox"],
-  tools: [backgroundJob, bash],
+  tools: [startJob, cancelJob, bash],
   tasks: [JobRunner],
   sections: [
-    // Rendered for the tools this request offers: a read-only Agent can keep `bash` without
-    // `background_job`, and neither needs guidance for a tool it lacks. When to background is in
-    // the tools' descriptions; this says once, for both, how a job's output arrives.
+    // Rendered for the tools this request reaches, offered or from scripts: a read-only Agent can
+    // keep `bash` without the job tools, and none needs guidance for a tool it lacks. When to
+    // background is in the tools' descriptions; this says once, for all, how a job's output
+    // arrives.
     section("background-jobs", ({ agent }) => {
       const offered = (name: string): boolean => agent.tools.some((tool) => tool.name === name);
-      const hasJobTool = offered(backgroundJob.name);
-      if (!offered(bash.name) && !hasJobTool) return undefined;
+      const reached = (name: string): boolean =>
+        offered(name) || agent.callable.some((tool) => tool.name === name);
+      const jobTool = reached(startJob.name)
+        ? offered(startJob.name)
+          ? startJob.name
+          : `a script's \`tools.${startJob.name}\``
+        : undefined;
+      if (!reached(bash.name) && !jobTool) return undefined;
       return (
         `A background job's output arrives as a follow-up at a safe boundary. ${POLL_RULE} ` +
-        `Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.` +
-        (offered("read") ? " `read proc://<id>` shows a job's output; `proc://` lists jobs." : "")
+        `Do not use bash${jobTool ? ` or ${jobTool}` : ""} for commands that read or print secrets.` +
+        (reached("read") ? " `read proc://<id>` shows a job's output; `proc://` lists jobs." : "")
       );
     }),
   ],

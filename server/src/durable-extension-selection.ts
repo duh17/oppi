@@ -1,10 +1,11 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, type Conversation, type Extension } from "@earendil-works/pi-durable";
 import { CodingTools, FitImages } from "./coding-tools.js";
-import { toolAllowed } from "./durable-agent.js";
+import { toolAllowed, toolNamespaces } from "./durable-agent.js";
 import type { OppiAgentState } from "./durable-agent-doc.js";
 import type { SessionHost } from "./durable-harness.js";
 import type { DurableMcp } from "./durable-mcp.js";
+import { enabledTools, syncDirectTools } from "./durable-direct-tools.js";
 
 /** Owner plugins switched on that this runtime allows, or of the exact selection `doc` launched with. */
 export function selectedPackageExtensions(
@@ -83,12 +84,18 @@ export async function selectBoundExtensions(
   const agent = await conversation.agent(BACKGROUND_CONTEXT);
   // The conversation's stored policy, so a tool its Agent turned off is not added back.
   const policy = doc?.tools;
-  const selected = new Set(agent.tools.map((tool) => tool.name));
+  const selected = new Set(enabledTools(agent).map((tool) => tool.name));
   // As Pi's `/reload`: a tool the Pi Tools setting newly enables joins; one it no longer
   // enables stays until the session ends.
-  const additions = [CodingTools, ...builtIns, ...packageExtensions]
+  const sources = [CodingTools, ...builtIns, ...packageExtensions];
+  // A policy stored before a tool became a namespace of per-action tools (`subagent`) names them.
+  const namespaces = toolNamespaces(sources);
+  const additions = sources
     .flatMap((extension) => extension.tools ?? [])
-    .filter((tool) => !selected.has(tool.name) && toolAllowed(policy, tool.name, target.piTools));
+    .filter(
+      (tool) =>
+        !selected.has(tool.name) && toolAllowed(policy, tool.name, target.piTools, namespaces),
+    );
   // Append names instead of rewriting the list from resolved tools: MCP tools a
   // previous attachment offered are not registered until their servers reconnect.
   if (additions.length)
@@ -98,4 +105,5 @@ export async function selectBoundExtensions(
       for (const tool of additions)
         if (!state.tools.includes(tool.name)) state.tools.push(tool.name);
     }, BACKGROUND_CONTEXT);
+  await syncDirectTools(conversation);
 }

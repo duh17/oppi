@@ -35,6 +35,7 @@ import {
   type Harness,
   type InboxState,
   type JsonObject,
+  type TaskId,
 } from "@earendil-works/pi-durable";
 import { DurableInputCards } from "./durable-ui.js";
 import { readQueuedInput, type QueuedInput } from "./durable-request-content.js";
@@ -191,6 +192,9 @@ class ConversationRoom implements DocPresenter {
    */
   private live: JsonObject | undefined;
   private liveSeen = false;
+  /** Start times of tasks running nested calls (`taskStartedAt`), and the reads in flight. */
+  private readonly taskStarts = new Map<number, number>();
+  private readonly readingTasks = new Set<number>();
   private readonly liveObservation: Promise<Observation<ConversationView>>;
   private readonly detach: Array<() => void> = [];
   /**
@@ -432,6 +436,8 @@ class ConversationRoom implements DocPresenter {
   }
 
   private applyLive(): void {
+    // No nested call runs: the start times read so far are of tasks that ended.
+    if (!this.live?.nestedTools) this.taskStarts.clear();
     if (this.live) this.setDoc(LIVE_KIND, this.live);
     else this.dropDoc(LIVE_KIND);
   }
@@ -681,6 +687,31 @@ class ConversationRoom implements DocPresenter {
 
   /** `showStreamOnRow` changed a row: send `pi.live` again with it. */
   rowStreamsChanged(): void {
+    this.liveChanged();
+  }
+
+  /**
+   * Read once per task, as `pi.live` first shows it running: the record's start survives
+   * restarts, which a first-seen time here would not. `pi.live` is sent again once it is known.
+   */
+  taskStartedAt(taskId: number): number | undefined {
+    const known = this.taskStarts.get(taskId);
+    if (known !== undefined || this.readingTasks.has(taskId)) return known;
+    this.readingTasks.add(taskId);
+    this.harness.getTask(taskId as TaskId, context).then(
+      (task) => {
+        this.readingTasks.delete(taskId);
+        if (task?.startedAt === undefined) return;
+        this.taskStarts.set(taskId, task.startedAt);
+        this.liveChanged();
+      },
+      () => this.readingTasks.delete(taskId),
+    );
+    return undefined;
+  }
+
+  /** Send `pi.live` again: its projection changed, not its value. */
+  private liveChanged(): void {
     if (this.closed || this.pending || !this.live) return;
     this.applyLive();
     for (const subscriber of this.subscribers) subscriber.notify();

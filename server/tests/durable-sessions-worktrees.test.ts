@@ -190,7 +190,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "the wait result",
     );
     expect((await toolResults(reopened, parentConversation))[1]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "Busy: BUSY_ANSWER",
     });
     // wait took the answer, so it is not also reported.
@@ -209,8 +209,8 @@ describe("durable-native threads: restart parks and worktrees", () => {
         if (text.includes("Delegate both"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", { action: "spawn", name: "Quick", task: "QUICK_TASK" }),
-              fauxToolCall("subagent", { action: "spawn", name: "Busy", task: "BUSY_TASK" }),
+              fauxToolCall("subagent__spawn", { name: "Quick", task: "QUICK_TASK" }),
+              fauxToolCall("subagent__spawn", { name: "Busy", task: "BUSY_TASK" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -255,7 +255,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "the wait result",
     );
     expect((await toolResults(reopened, parentConversation))[2]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "Quick: QUICK_ANSWER\n\nBusy: BUSY_ANSWER",
     });
     expect(busyCalls).toBe(2);
@@ -306,7 +306,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "the spawn result",
     );
     expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "LEGACY_ANSWER",
     });
   });
@@ -348,7 +348,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     const f = await fixture(
       model(async ({ last, text, signal }) => {
         const toolName = (last as { toolName?: string }).toolName;
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (toolName === "bash") return fauxAssistantMessage("TREE_RESUMED");
         if (text.includes("Delegate"))
           return spawnCall({ name: "Tree", task: "TREE_TASK", worktree: "new", wait: true });
@@ -438,12 +438,15 @@ describe("durable-native threads: restart parks and worktrees", () => {
     const plain = rowNamed("Plain")!;
     const plainConversation = conversationOf(f.storage, plain);
     expect(plain.launch?.allowsNestedDelegation).toBeUndefined();
-    expect(await toolsOf(plain)).not.toContain("subagent");
+    expect(await toolsOf(plain)).not.toContain("subagent__spawn");
     // Nor its guidance: the extension is not selected, also after the child attached.
     expect((await agentOf(plain)).sections.map((section) => section.key)).not.toContain("sessions");
-    expect(await toolsOf(f.parent)).toContain("subagent");
+    expect(await toolsOf(f.parent)).toContain("subagent__spawn");
     const [refused] = await toolResults(harness, plainConversation);
-    expect(refused).toMatchObject({ toolName: "subagent", isError: true });
+    expect(refused).toMatchObject({
+      toolName: expect.stringMatching(/^subagent__/),
+      isError: true,
+    });
     expect(
       (
         await harness.commit(
@@ -466,7 +469,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     });
     expect(mid!.launch).toMatchObject({ parentSessionId: lead!.id, allowsNestedDelegation: true });
     expect(leaf!.launch).toMatchObject({ parentSessionId: mid!.id, allowsNestedDelegation: true });
-    expect(await toolsOf(leaf!)).toContain("subagent");
+    expect(await toolsOf(leaf!)).toContain("subagent__spawn");
     expect((await toolResults(harness, conversationOf(f.storage, mid!)))[0]).toMatchObject({
       text: "LEAF_ANSWER",
       details: { name: "Leaf", sessionId: leaf!.id },
@@ -505,7 +508,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     await f.manager.sendPrompt(f.parent.id, "Grant it");
     await until(async () => (await toolResults(harness, parentConversation)).length === 1, "grant");
     expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       isError: true,
       text: expect.stringContaining("Sandbox sessions cannot authorize nested delegation"),
     });
@@ -517,7 +520,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Delegate"))
           return spawnCall({ name: "Worker", task: "WORK_COMMIT", worktree: "new", wait: true });
         return toolCall("bash", {
@@ -555,7 +558,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     expect(gitIn(f.repo, ["status", "--porcelain"])).toBe("");
     // Its answer reports the worktree, one commit past its base, clean, and it stays: a commit
     // is something to review or land.
-    expect(result).toMatchObject({ toolName: "subagent" });
+    expect(result).toMatchObject({ toolName: expect.stringMatching(/^subagent__/) });
     expect(result!.text).toContain("WORKER_DONE");
     expect(result!.text).toContain(`worktree: ${worktree.branch} \u00b7 ${worktreeId}`);
     expect(result!.text).toContain("1 commit ahead");
@@ -569,7 +572,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("CHILD_OK");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Spawn"))
           return spawnCall({ name: "Quiet", task: "QUIET_TASK", worktree: "new" });
         if (text.includes("Again"))
@@ -619,7 +622,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     const route = ({ last, text }: { last: Message; text: string }) => {
       const toolName = (last as { toolName?: string }).toolName;
       if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
-      if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+      if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
       if (text.includes("Delegate"))
         return spawnCall({ name: "Worker", task: "WORK_COMMIT", worktree: "new", wait: true });
       if (text.includes("Again"))
@@ -798,19 +801,17 @@ describe("durable-native threads: restart parks and worktrees", () => {
     const f = await fixture(
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Twins"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", {
-                action: "spawn",
+              fauxToolCall("subagent__spawn", {
                 name: "Twin",
                 task: "TWIN_A",
                 worktree: "new",
                 wait: true,
               }),
-              fauxToolCall("subagent", {
-                action: "spawn",
+              fauxToolCall("subagent__spawn", {
                 name: "twin",
                 task: "TWIN_B",
                 worktree: "new",
@@ -868,7 +869,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("CHILD_OK");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Spawn"))
           return spawnCall({ name: "Dirty", task: "DIRTY_TASK", worktree: "new" });
         if (text.includes("Show them")) return subagentCall("list");
@@ -902,11 +903,57 @@ describe("durable-native threads: restart parks and worktrees", () => {
     expect(existsSync(worktree.path)).toBe(true);
   });
 
+  it("spawns from a script beside codemode, and a namespace in tools grants its tools with codemode", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (last.role === "toolResult") return fauxAssistantMessage("PARENT_DONE");
+        if (text.includes("JOBS_TASK")) return fauxAssistantMessage("CHILD_OK");
+        if (text.includes("Delegate"))
+          return toolCall("codemode", {
+            code:
+              'return await tools.subagent__spawn({ name: "Jobs", task: "JOBS_TASK", ' +
+              'tools: ["read", "background_job"], wait: true });',
+          });
+        return fauxAssistantMessage("PARENT_DONE");
+      }),
+      { git: true, settings: { defaultTools: ["read", "bash", "edit", "write", "codemode"] } },
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const agentOf = async (session: Session) =>
+      (await harness.conversation(conversationOf(f.storage, session), context))!.agent(context);
+    const parent = await agentOf(f.parent);
+    // The parent is offered the direct tools only; its scripts reach the subagent tools.
+    expect(parent.tools.map((tool) => tool.name)).toEqual([
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "codemode",
+    ]);
+    expect(parent.callable.map((tool) => tool.name)).toContain("subagent__spawn");
+    await f.manager.sendPrompt(f.parent.id, "Delegate it");
+    await until(
+      async () => (await toolResults(harness, conversationOf(f.storage, f.parent))).length === 1,
+      "the script",
+    );
+    const [result] = await toolResults(harness, conversationOf(f.storage, f.parent));
+    expect(result).toMatchObject({ toolName: "codemode", isError: false });
+    expect(result!.text).toContain("CHILD_OK");
+    const jobs = f.storage.listSessions().find((session) => session.name === "Jobs")!;
+    const child = await agentOf(jobs);
+    // `background_job` names the namespace: both its tools, and codemode for the scripts that call them.
+    expect(
+      [...new Set([...child.tools, ...child.callable].map((tool) => tool.name))].sort(),
+    ).toEqual(["background_job__cancel", "background_job__start", "codemode", "read"]);
+    expect(child.tools.map((tool) => tool.name)).toEqual(["read", "codemode"]);
+  });
+
   it("narrows a child's tools and never widens them", async () => {
     const f = await fixture(
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("RO_TASK") || text.includes("NARROW_TASK"))
           return fauxAssistantMessage("CHILD_OK");
         if (text.includes("Read only"))
@@ -971,7 +1018,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("REVIEWER_DONE");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Review the worker"))
           return spawnCall({
             name: "Reviewer",
@@ -1017,7 +1064,10 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "refusal",
     );
     const refused = (await toolResults(harness, parentConversation))[1]!;
-    expect(refused).toMatchObject({ toolName: "subagent", isError: true });
+    expect(refused).toMatchObject({
+      toolName: expect.stringMatching(/^subagent__/),
+      isError: true,
+    });
     expect(refused.text).toContain("is not a worktree of workspace");
     expect(existsSync(stranger.path)).toBe(true);
   });
@@ -1028,7 +1078,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
         if (text.includes("[session")) return fauxAssistantMessage("NOTED");
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("REMOTE_DONE");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Delegate"))
           return spawnCall({ name: "Remote", task: "REMOTE_TASK", workspace: "Other" });
         if (text.includes("Show them")) return subagentCall("list");
@@ -1149,7 +1199,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
         if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Delegate"))
           return spawnCall({
             name: "Worker",
@@ -1284,7 +1334,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "the refusal",
     );
     expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       isError: true,
       text: expect.stringContaining("Workspace not found: Nowhere"),
     });
@@ -1308,7 +1358,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
     const f = await fixture(
       model(async ({ last, text }) => {
         const toolName = (last as { toolName?: string }).toolName;
-        if (toolName === "subagent") return fauxAssistantMessage("LEAD_ANSWER");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("LEAD_ANSWER");
         if (text.includes("Delegate lead"))
           return spawnCall({
             name: "Lead",
@@ -1367,7 +1417,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       "worktree refusal",
     );
     expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       isError: true,
       text: expect.stringContaining("sandbox session cannot spawn a worktree child"),
     });
@@ -1380,7 +1430,7 @@ describe("durable-native threads: restart parks and worktrees", () => {
       model(async ({ last, text }) => {
         if (text.includes("[session")) return fauxAssistantMessage("NOTED");
         const toolName = (last as { toolName?: string }).toolName;
-        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (toolName?.startsWith("subagent__")) return fauxAssistantMessage("PARENT_DONE");
         if (text.includes("Spawn"))
           return spawnCall({ name: "Gone", task: "GONE_TASK", worktree: "new" });
         if (text.includes("Message it"))

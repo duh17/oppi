@@ -106,7 +106,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
     await parentEnd;
     const [result] = await toolResults(harness, parentConversation);
     expect(result).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "CHILD_ANSWER",
       details: { name: "Scout", conversationId: childConversation, sessionId: child.id },
     });
@@ -363,7 +363,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
           if (text.includes("Delegate many"))
             return fauxAssistantMessage(
               names.map((name) =>
-                fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
+                fauxToolCall("subagent__spawn", { name, task: `CHILD_TASK ${name}` }),
               ),
               { stopReason: "toolUse" },
             );
@@ -432,7 +432,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
         if (text.includes("Delegate many"))
           return fauxAssistantMessage(
             names.map((name) =>
-              fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
+              fauxToolCall("subagent__spawn", { name, task: `CHILD_TASK ${name}` }),
             ),
             { stopReason: "toolUse" },
           );
@@ -502,7 +502,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
       model(async ({ last, text, signal }) => {
         if (text.includes("[session")) return fauxAssistantMessage("NOTED");
         if (text.includes("Delegate")) return spawnCall({ task: "CHILD_TASK busy", name: "Busy" });
-        if (last.role === "toolResult" && last.toolName === "subagent")
+        if (last.role === "toolResult" && last.toolName?.startsWith("subagent__"))
           return fauxAssistantMessage("STARTED");
         // The child: one tool call, so its transcript grows past what the watcher read, then a
         // long answer.
@@ -591,7 +591,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
         if (text.includes("Delegate many"))
           return fauxAssistantMessage(
             names.map((name) =>
-              fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
+              fauxToolCall("subagent__spawn", { name, task: `CHILD_TASK ${name}` }),
             ),
             { stopReason: "toolUse" },
           );
@@ -948,12 +948,11 @@ describe("durable-native threads: pill, watch, and stop", () => {
         if (text.includes("Delegate many"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", {
-                action: "spawn",
+              fauxToolCall("subagent__spawn", {
                 name: "Failing",
                 task: "CHILD_TASK failing",
               }),
-              fauxToolCall("subagent", { action: "spawn", name: "Busy", task: "CHILD_TASK busy" }),
+              fauxToolCall("subagent__spawn", { name: "Busy", task: "CHILD_TASK busy" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -1130,9 +1129,9 @@ describe("durable-native threads: pill, watch, and stop", () => {
         if (text.includes("Delegate many"))
           return fauxAssistantMessage(
             [
-              fauxToolCall("subagent", { action: "spawn", name: "Failing", task: "CHILD_TASK x" }),
-              fauxToolCall("subagent", { action: "spawn", name: "Old", task: "CHILD_TASK old" }),
-              fauxToolCall("subagent", { action: "spawn", name: "Busy", task: "CHILD_TASK busy" }),
+              fauxToolCall("subagent__spawn", { name: "Failing", task: "CHILD_TASK x" }),
+              fauxToolCall("subagent__spawn", { name: "Old", task: "CHILD_TASK old" }),
+              fauxToolCall("subagent__spawn", { name: "Busy", task: "CHILD_TASK busy" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -1377,7 +1376,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
     expect((await harness.snapshot(LiveDoc, childConversation, context))?.run).toBeDefined();
 
     expect(await call("Stop nobody")).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       isError: true,
       text: "No subagent named Nobody.",
     });
@@ -1479,7 +1478,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
       "stranger stop",
     );
     expect((await toolResults(strangerHarness, strangerConversation))[1]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "Stopped Worker.",
       details: { sessionId: strangerChild.id },
     });
@@ -1543,7 +1542,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
     await f.manager.sendPrompt(f.parent.id, "Wait for it please");
     await until(async () => (await toolResults(harness, parentConversation)).length === 3, "wait");
     expect((await toolResults(harness, parentConversation))[2]).toMatchObject({
-      toolName: "subagent",
+      toolName: expect.stringMatching(/^subagent__/),
       text: "Quick: CHILD_REPLY",
     });
 
@@ -1788,8 +1787,8 @@ describe("subagent stop replay", () => {
         return memos.get(name);
       },
     } as unknown as ToolExecutionApi;
-    const [subagent] = createDurableSessions(() => undefined).tools!;
-    const stop = () => subagent!.execute({ action: "stop", name: "Worker" }, api, context);
+    const subagent = toolNamed(createDurableSessions(() => undefined).tools, "subagent__stop");
+    const stop = () => subagent.execute({ name: "Worker" }, api, context);
 
     await expect(stop()).rejects.toThrow("crash after abort");
     // The rerun reports the stop without aborting the child's newer work.
@@ -1798,12 +1797,14 @@ describe("subagent stop replay", () => {
   });
 });
 
-// Argument shapes models sent subagent in recorded durable sessions.
+// Argument shapes models sent subagent in recorded durable sessions, each now the call of its
+// action's own tool.
 describe("subagent arguments", () => {
-  const subagent = toolNamed(createDurableSessions(() => undefined).tools, "subagent");
+  const tools = createDurableSessions(() => undefined).tools;
+  const toolOf = (action: string) => toolNamed(tools, `subagent__${action}`);
 
   it("takes every recorded action and spawn option, and rejects a field the tool does not have", () => {
-    for (const args of [
+    for (const { action, ...args } of [
       { action: "list" },
       { action: "stop", name: "worker" },
       { action: "wait", names: ["review", "worker"] },
@@ -1845,13 +1846,12 @@ describe("subagent arguments", () => {
         allowNestedDelegation: true,
       },
     ])
-      expect(toolArguments(subagent, args)).toEqual(args);
+      expect(toolArguments(toolOf(action), args)).toEqual(args);
+    expect(() => toolArguments(toolOf("spawn"), { name: "w", task: "t", timeout: 600 })).toThrow(
+      "timeout: unknown field",
+    );
     expect(() =>
-      toolArguments(subagent, { action: "spawn", name: "w", task: "t", timeout: 600 }),
-    ).toThrow("timeout: unknown field");
-    expect(() =>
-      toolArguments(subagent, {
-        action: "spawn",
+      toolArguments(toolOf("spawn"), {
         name: "w",
         task: "t",
         worktree: { branch: "b", path: "/tmp/b" },

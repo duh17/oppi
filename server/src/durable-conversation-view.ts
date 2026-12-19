@@ -77,6 +77,11 @@ export interface DocPresenter extends ToolPresenter {
    * (`oppiHost().sessionLiveStreams`), which its `pi.live` slot shows as `details.liveStream`.
    */
   rowStream(callId: string): OppiToolLiveStream | undefined;
+  /**
+   * When running task `taskId` started (its record's `startedAt`), once the room has read it;
+   * a nested call's live record shows it as `startedAt`.
+   */
+  taskStartedAt(taskId: number): number | undefined;
 }
 
 /** A client document with its value type erased, for iteration. */
@@ -514,8 +519,8 @@ function queueView(value: InboxState, presenter: DocPresenter): ConversationQueu
 /**
  * `pi.live` plus `toolCalls`: presentation by call id for the streaming answer's tool
  * calls and the running tool round. Slot `details` are sanitized like results.
- * `nestedTools` leaves as `nestedCalls` (`LiveProjection.nestedCalls`): their raw arguments,
- * details, and usage stay on the server.
+ * `nestedTools` leaves as `nestedCalls` (`LiveProjection.nestedCalls`), each running call with
+ * its `startedAt`: their raw arguments and usage stay on the server, and details are sanitized.
  */
 function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): object {
   const toolCalls: Record<string, ConversationToolCallView> = {};
@@ -545,7 +550,11 @@ function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): 
     : value;
   if (value.nestedTools) {
     const { nestedTools: _slots, ...rest } = projected as LiveState;
-    const nestedCalls = live.nestedCalls(value.nestedTools);
+    const nestedCalls = withStartedAt(
+      live.nestedCalls(value.nestedTools),
+      value.nestedTools,
+      tools,
+    );
     projected = Object.keys(nestedCalls).length ? { ...rest, nestedCalls } : rest;
   }
   if (!Object.keys(toolCalls).length && !slots) return projected;
@@ -554,6 +563,34 @@ function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): 
     ...(slots ? { tools: slots } : {}),
     ...(Object.keys(toolCalls).length ? { toolCalls } : {}),
   };
+}
+
+/**
+ * `view` with `startedAt` on each running call whose task start the presenter knows. Copied only
+ * when one does: `view` is shared by every room.
+ */
+function withStartedAt(
+  view: Record<string, NestedToolCalls>,
+  slots: readonly NestedToolSlot[],
+  presenter: DocPresenter,
+): Record<string, NestedToolCalls> {
+  const started = new Map<string, number>();
+  for (const slot of slots) {
+    if (slot.status === "done" || slot.status === "pending") continue;
+    const at = presenter.taskStartedAt(slot.taskId);
+    if (at !== undefined) started.set(slot.callId, at);
+  }
+  if (!started.size) return view;
+  const copy: Record<string, NestedToolCalls> = {};
+  for (const [root, calls] of Object.entries(view))
+    copy[root] = {
+      ...calls,
+      calls: calls.calls.map((call) => {
+        const at = started.get(call.id);
+        return at === undefined ? call : { ...call, startedAt: at };
+      }),
+    };
+  return copy;
 }
 
 /** Shared by every room: the source values it keys on are the store's own revisions. */

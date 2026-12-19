@@ -15,7 +15,9 @@
  *   offered to the model; `codemode` and `deferred` ones are pi-durable `deferred` tools, not
  *   offered until `tool_search` returns them in `control.addTools`, which pi-durable commits
  *   with the round. As Pi does, a `codemode` server turns codemode on (unless `mcp.json` sets
- *   `autoEnableCodemode: false`) and a `deferred` one turns `tool_search` on.
+ *   `autoEnableCodemode: false`) and a `deferred` one turns `tool_search` on. A session with
+ *   codemode offers none of them and has no `tool_search`: scripts find them with `api()` and
+ *   call them (`durable-direct-tools.ts`).
  * - Each server's extension declares its codemode namespace (`mcp__<server>`), installed and
  *   selected at open, before the server has tools. While its first connection is still
  *   running, the namespace is `pending`, so the `codemode` section lists it as connecting and a
@@ -281,7 +283,7 @@ function configuredExposures(entry: McpServerEntry): Set<McpExposure> {
   return new Set([exposureOf(entry), ...Object.values(entry.config.toolExposure ?? {})]);
 }
 
-/** Codemode scripts, and `tool_search` for the model, reach these tools; nothing offers them directly. */
+/** Codemode scripts, or `tool_search` without codemode, reach these tools; nothing offers them directly. */
 function reachedOnlyByCodemode(entry: McpServerEntry): boolean {
   return [...configuredExposures(entry)].every(
     (exposure) => exposure === "codemode" || exposure === "hidden",
@@ -733,22 +735,24 @@ export class DurableMcp {
     const exposures = new Set(
       this.servers.flatMap((server) => [...configuredExposures(server.entry)]),
     );
-    // Tool search reaches every tool the model is not offered: `codemode` and `deferred` ones.
-    this.toolSearch =
-      (exposures.has("deferred") || exposures.has("codemode")) &&
-      this.permitted(DURABLE_TOOL_SEARCH_NAME, "direct")
-        ? liveToolSearch(this.live, internals)
-        : undefined;
     // Pi's `ensureDiscoveryActive`: the tool the servers' exposure asks for is on, as is one the
     // Pi Tools setting (or the allow list) enables.
     const enabled = (name: string): boolean =>
       this.allowed ? this.allowed(name) : options.piTools.has(name);
+    const codemodePermitted = this.permitted(CODEMODE_TOOL_NAME, "direct");
+    const exposureCodemode = exposures.has("codemode") && autoEnableCodemode && codemodePermitted;
+    // Tool search reaches every tool the model is not offered: `codemode` and `deferred` ones. A
+    // session with codemode has none: its request offers no MCP tool, and a script finds tools
+    // with `api()`.
+    const codemode = exposureCodemode || (codemodePermitted && enabled(CODEMODE_TOOL_NAME));
+    this.toolSearch =
+      !codemode &&
+      (exposures.has("deferred") || exposures.has("codemode")) &&
+      this.permitted(DURABLE_TOOL_SEARCH_NAME, "direct")
+        ? liveToolSearch(this.live, internals)
+        : undefined;
     this.discoveryTools = [
-      ...(exposures.has("codemode") &&
-      autoEnableCodemode &&
-      this.permitted(CODEMODE_TOOL_NAME, "direct")
-        ? [CODEMODE_TOOL_NAME]
-        : []),
+      ...(exposureCodemode ? [CODEMODE_TOOL_NAME] : []),
       ...(this.toolSearch && (exposures.has("deferred") || enabled(DURABLE_TOOL_SEARCH_NAME))
         ? [DURABLE_TOOL_SEARCH_NAME]
         : []),

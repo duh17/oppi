@@ -286,7 +286,7 @@ const scriptCallEntry: ConversationEntryView = {
           id: "call-2",
           name: "codemode",
           arguments: {
-            code: 'await tools.read({ path: "README.md" });\nreturn await tools.bash({ command: "ls" });',
+            code: 'await tools.read({ path: "README.md" });\nreturn await tools.subagent__spawn({ name: "scout", task: "Map the repo", wait: true });',
           },
         },
       ],
@@ -307,11 +307,19 @@ const scriptResultEntry: ConversationEntryView = {
       role: "toolResult",
       toolCallId: "call-2",
       toolName: "codemode",
-      content: [{ type: "text", text: "README.md\nsrc\n" }],
+      content: [{ type: "text", text: "scout: The repo has src/ and tests/." }],
       details: {
         calls: [
           { id: 1, name: "read", args: '{"path":"README.md"}', status: "ok", durationMs: 4 },
-          { id: 2, name: "bash", args: '{"command":"ls"}', status: "ok", durationMs: 31 },
+          {
+            id: 2,
+            name: "subagent__spawn",
+            args: '{"name":"scout","task":"Map the repo","wait":true}',
+            status: "ok",
+            durationMs: 9_200,
+            // The call's own result details (`withNestedCallDetails`).
+            details: { name: "scout", conversationId: 4, sessionId: "sess-scout" },
+          },
         ],
       },
       isError: false,
@@ -332,10 +340,12 @@ const scriptResultEntry: ConversationEntryView = {
         },
         {
           id: "call-2/c2",
-          name: "bash",
+          name: "subagent__spawn",
           status: "ok",
-          arguments: { command: "ls" },
-          durationMs: 31,
+          arguments: { name: "scout", task: "Map the repo", wait: true },
+          durationMs: 9_200,
+          // The child a client tails, also after a reload.
+          details: { name: "scout", conversationId: 4, sessionId: "sess-scout" },
         },
       ],
       complete: true,
@@ -552,7 +562,15 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
                   arguments: { path: "README.md" },
                   durationMs: 4,
                 },
-                { id: "call-2/c2", name: "bash", status: "running", arguments: { command: "ls" } },
+                {
+                  id: "call-2/c2",
+                  name: "subagent__spawn",
+                  status: "running",
+                  arguments: { name: "scout", task: "Map the repo", wait: true },
+                  // What the call reported so far, and when it started running.
+                  details: { name: "scout", conversationId: 4, sessionId: "sess-scout" },
+                  startedAt: 1_791_650_007_100,
+                },
               ],
               complete: true,
             },

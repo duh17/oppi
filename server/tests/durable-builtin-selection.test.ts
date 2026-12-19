@@ -295,8 +295,13 @@ describe("durable built-in selection", () => {
       "edit",
       "bash",
       "ask",
-      "background_job",
-      "subagent",
+      "background_job__start",
+      "background_job__cancel",
+      "subagent__spawn",
+      "subagent__send",
+      "subagent__wait",
+      "subagent__stop",
+      "subagent__list",
     ]);
     expect(on.sections).toEqual(
       expect.arrayContaining(["ask-guidelines", "background-jobs", "sessions"]),
@@ -308,7 +313,18 @@ describe("durable built-in selection", () => {
     await f.manager.startSession(session.id, workspace);
     const off = await selection(f, session.id);
     expect(off.extensions).not.toContain("background-jobs");
-    expect(off.tools).toEqual(["read", "write", "edit", "bash", "ask", "subagent"]);
+    expect(off.tools).toEqual([
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "ask",
+      "subagent__spawn",
+      "subagent__send",
+      "subagent__wait",
+      "subagent__stop",
+      "subagent__list",
+    ]);
     await f.manager.stopSession(session.id);
   }, 30_000);
 
@@ -338,7 +354,7 @@ describe("durable built-in selection", () => {
     expect(await attach(host)).toEqual({ extensions: PLAIN_PI, tools: PLAIN_PI_TOOLS });
   }, 30_000);
 
-  it("offers the Pi tools the Pi Tools setting enables: host grep and a codemode script over them", async () => {
+  it("offers only the direct tools beside codemode, and the Pi tools the Pi Tools setting enables to its scripts", async () => {
     const f = await fixture(
       [
         fauxAssistantMessage([fauxToolCall("grep", { pattern: "needle" })], {
@@ -368,9 +384,15 @@ describe("durable built-in selection", () => {
 
     await f.manager.startSession(session.id, workspace);
     const created = await selection(f, session.id);
-    expect(created.tools).toEqual(expect.arrayContaining(["grep", "codemode", "read"]));
-    expect(created.tools).not.toContain("write");
-    expect(created.tools).not.toContain("ls");
+    // `write` is off; grep is the scripts' only.
+    expect(created.tools).toEqual(["read", "edit", "bash", "codemode"]);
+    const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
+    const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+    const agent = await (await harness.conversation(id, context))!.agent(context);
+    const callable = agent.callable.map((tool) => tool.name);
+    expect(callable).toEqual(expect.arrayContaining(["grep", "read"]));
+    expect(callable).not.toContain("write");
+    expect(callable).not.toContain("ls");
 
     const ended = new Promise<void>((resolve) => {
       const unsubscribe = f.manager.subscribe(session.id, (message: ServerMessage) => {
@@ -381,8 +403,9 @@ describe("durable built-in selection", () => {
     });
     await f.manager.sendPrompt(session.id, "Find the needle");
     await ended;
-    const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
-    const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+    // The codemode section the model read says those tools are scripts', and how to find them.
+    const sent = await (await harness.conversation(id, context))!.context(context);
+    expect(JSON.stringify(sent.messages)).toContain("not offered as direct calls");
     const page = await (await harness.conversation(id, context))!.entries(
       {},
       50,
@@ -395,9 +418,9 @@ describe("durable built-in selection", () => {
       .map((message) => JSON.stringify(message?.content));
     expect(results).toEqual(
       expect.arrayContaining([
-        // Pi's grep ran over the host workspace.
-        expect.stringContaining("notes.txt:1: a needle in the hay"),
-        // The script called the same tools as nested calls.
+        // The model is not offered grep.
+        expect.stringContaining("Tool grep is not available"),
+        // A script calls it, and read, as nested calls, over the host workspace.
         expect.stringContaining("SCRIPT string a needle in the hay"),
         // The setting's `-write` leaves the model without it.
         expect.stringContaining("Tool write is not available"),
@@ -607,7 +630,10 @@ describe("durable built-in selection", () => {
     // As the server does: the built-in inventory reaches the manager after it was constructed.
     f.manager.builtinPluginFacts = async () => [
       { name: "oppi-sql-explorer", tools: ["sqlite_schema", "sqlite_query"] },
-      { name: "background-jobs", tools: ["background_job", "bash"] },
+      {
+        name: "background-jobs",
+        tools: ["background_job__start", "background_job__cancel", "bash"],
+      },
     ];
     const agent = f.storage.getAgentDefinitionStore().createAgent({
       name: "Reviewer",
@@ -627,8 +653,15 @@ describe("durable built-in selection", () => {
       agentVersion: 1,
     } as Session["launch"]);
     const { created, reattached } = await createdAndReattached(f, session, workspace);
-    expect(created.tools.sort()).toEqual(["background_job", "bash", "read"]);
-    expect(reattached.tools.sort()).toEqual(["background_job", "bash", "read"]);
+    // The plugin's tools bring codemode: only the direct ones are offered, its scripts call the rest.
+    expect(created.tools.sort()).toEqual(["bash", "codemode", "read"]);
+    expect(reattached.tools.sort()).toEqual(["bash", "codemode", "read"]);
+    const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
+    const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+    const resolved = await (await harness.conversation(id, context))!.agent(context);
+    expect(
+      [...new Set([...resolved.tools, ...resolved.callable].map((tool) => tool.name))].sort(),
+    ).toEqual(["background_job__cancel", "background_job__start", "bash", "codemode", "read"]);
   });
 
   it("gives speak only during a Live Voice call and says each reply's opening as it is written", async () => {

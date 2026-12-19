@@ -324,12 +324,11 @@ describe("the jobs view", () => {
     // A command line only this run can match: a copy of this test running beside it carries another.
     const sleeperCommand = `sleep 301.${process.pid}`;
 
-    await f.call("background_job", { action: "start", command: sleeperCommand });
-    await f.call("background_job", {
-      action: "start",
+    await f.call("background_job__start", { command: sleeperCommand });
+    await f.call("background_job__start", {
       command: `node -e "const h = require('http'); h.createServer((q, s) => s.end('ok')).listen(${local}, '127.0.0.1'); h.createServer((q, s) => s.end('ok')).listen(${wide}, '0.0.0.0')"`,
     });
-    await f.call("background_job", { action: "start", command: "echo boom; exit 1" });
+    await f.call("background_job__start", { command: "echo boom; exit 1" });
 
     const app = f.app();
     watch(app, "i1", CHAT_INDEX_ID, f.session);
@@ -470,8 +469,8 @@ describe("the jobs view", () => {
     const stray = await strayProcess(commandA);
     // Each chat's store numbers its own tasks: the two jobs' runners share a task id.
     await Promise.all([
-      a.call("background_job", { action: "start", command: commandA }),
-      b.call("background_job", { action: "start", command: commandB }),
+      a.call("background_job__start", { command: commandA }),
+      b.call("background_job__start", { command: commandB }),
     ]);
     const app = a.app();
     watch(app, "wa", "background-jobs", a.session);

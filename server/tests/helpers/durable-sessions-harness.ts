@@ -96,8 +96,9 @@ export function model(
 
 export const toolCall = (name: string, args: Record<string, unknown>) =>
   fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+/** A call of the subagent tool of `action` (`subagent__spawn`, ...), as a model makes it. */
 export const subagentCall = (action: string, args: Record<string, unknown> = {}) =>
-  toolCall("subagent", { action, ...args });
+  toolCall(`subagent__${action}`, args);
 export const spawnCall = (args: Record<string, unknown>) => subagentCall("spawn", args);
 
 /** Run git in `cwd` for a test fixture's repo, as the worktree tests do. */
@@ -343,9 +344,11 @@ export async function toolResults(harness: Harness, id: ConversationId): Promise
   });
 }
 
-/** The `subagent` call of a conversation's current tool round, from its `pi.live`. */
+/** The subagent tool call of a conversation's current tool round, from its `pi.live`. */
 export const subagentSlot = async (harness: Harness, id: ConversationId) =>
-  (await harness.snapshot(LiveDoc, id, context))?.tools?.find((slot) => slot.name === "subagent");
+  (await harness.snapshot(LiveDoc, id, context))?.tools?.find((slot) =>
+    slot.name.startsWith("subagent__"),
+  );
 
 export const userTexts = async (harness: Harness, id: ConversationId): Promise<string[]> =>
   (await (await harness.conversation(id, context))!.entries({}, 200, undefined, context)).items

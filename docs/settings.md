@@ -122,7 +122,7 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 | `working-words` | Custom status phrases while working | On |
 | `ask` | `ask` tool (interactive question cards) | Off |
 | `background-jobs` | Background shell jobs and chat **Jobs** pill ([Sessions](sessions.md#composer-pills-subagents-jobs-and-live)) | Off |
-| `subagents` | `subagent` tool and chat **Subagents** pill | Off |
+| `subagents` | Subagent tools (`subagent__spawn`, `__send`, `__wait`, `__stop`, `__list` in durable sessions; `subagent` in classic) and chat **Subagents** pill | Off |
 | `oppi-sql-explorer` | SQL explorer tools | Off |
 | `cached-compaction` | Durable compaction reusing a warm prompt cache when cheaper | Off |
 | `auto-name` | Names unnamed sessions from their first message (`~/.pi/agent/auto-name.json`: `{ "model": "provider/model-id" }`, e.g. `omlx/<id>` or any OpenAI-compatible provider in `~/.pi/agent/models.json`; thinking is off for the side call; required for OpenAI Codex subscriptions) | Off |

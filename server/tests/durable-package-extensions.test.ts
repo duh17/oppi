@@ -966,8 +966,7 @@ describe("plugins in a sandbox workspace", () => {
       if (textOf(last).includes("CHILD_TASK")) return fauxAssistantMessage("CHILD_DONE");
       return fauxAssistantMessage(
         [
-          fauxToolCall("subagent", {
-            action: "spawn",
+          fauxToolCall("subagent__spawn", {
             name: "Kid",
             task: "CHILD_TASK",
             agent: "Hosty",

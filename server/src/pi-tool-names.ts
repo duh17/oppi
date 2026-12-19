@@ -7,3 +7,11 @@
  * loads Pi's dist.
  */
 export const PI_DISCOVERY_TOOL_NAMES = ["codemode", "tool_search"] as const;
+
+/**
+ * The tools a server-durable request offers the model directly while it offers `codemode`, with
+ * any tool scripts cannot call: every other tool (a plugin's, an extension's, an MCP server's) is
+ * reached from codemode scripts (`durable-direct-tools.ts`). Classic sessions offer every tool
+ * directly.
+ */
+export const DURABLE_DIRECT_TOOL_NAMES = ["read", "write", "edit", "bash", "codemode"] as const;

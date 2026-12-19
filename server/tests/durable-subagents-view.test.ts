@@ -348,7 +348,7 @@ const scripted: FauxResponseFactory = async (transcript, options) => {
         .slice("Spawn ".length)
         .split(" ")
         .map((name) =>
-          fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
+          fauxToolCall("subagent__spawn", { name, task: `CHILD_TASK ${name}` }),
         ),
       { stopReason: "toolUse" },
     );

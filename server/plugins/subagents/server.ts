@@ -1,4 +1,4 @@
-import { arr, bool, lit, obj, oneOf, opt, str, union } from "oppi/v1/schema";
+import { arr, bool, lit, obj, opt, str, union } from "oppi/v1/schema";
 import {
   AgentDoc,
   InboxDoc,
@@ -126,7 +126,37 @@ function parkOn(signals: Array<SignalKey<unknown>>, checkpoint: FollowCheckpoint
 /** The key under which a foreground spawn's task, settled, signals the call. */
 const SPAWN_KEY = "spawn";
 
-const SUBAGENT_TOOL = "subagent";
+/**
+ * The subagent tools' namespace: the old single tool's name, so an allowlist that names
+ * `subagent` (a saved Agent's, a spawn's `tools`) grants every one of them. Each action is a tool
+ * of its own, `subagent__<action>`, which a request offering codemode leaves to scripts.
+ */
+const SUBAGENT_NAMESPACE = {
+  name: "subagent",
+  description: "Child sessions: spawn, message, wait for, stop and list them by name.",
+  instructions:
+    'A child starts in your folder, or with worktree in a checkout of its own: "new" for a ' +
+    "branch named after it, a { branch } to create or adopt that branch (from base or your " +
+    "HEAD), or an existing worktree id (wt_…) to adopt. Work that may land should use worktree, " +
+    "so your checkout stays untouched; spawn never removes the worktree it made, landing or the " +
+    "daily cleanup does. Those children's answers and list rows also report their worktree, " +
+    "commits ahead and whether they are dirty. workspace starts the child in another workspace, " +
+    "by id or unique name: in its main checkout, or with worktree in a worktree of it. Tools " +
+    "narrow only: tools and readOnly name an exact set (readOnly keeps read and bash, and bash " +
+    "is not a sandbox), excludeTools only removes the tools it names; naming a namespace in " +
+    "tools gives its tools. Neither send nor wait waits for a child's own background jobs that " +
+    "still run once it is idle: its answer then ends with a note naming them.",
+} as const;
+
+/** The installed name of the subagent tool of `action`. */
+function subagentTool(action: "spawn" | "send" | "wait" | "stop" | "list"): string {
+  return `${SUBAGENT_NAMESPACE.name}__${action}`;
+}
+
+/** Every subagent tool's name: a `wait` waits for the earlier calls of its round to these. */
+const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(
+  (["spawn", "send", "wait", "stop", "list"] as const).map(subagentTool),
+);
 
 /**
  * What a `readOnly` child reads before its task. `bash` is not a sandbox: a command can still
@@ -202,8 +232,8 @@ async function undelivered(
   );
 }
 
-// The tool's description and parameters say what each action does; this adds only how answers
-// arrive, which neither says.
+// The tools' descriptions and parameters say what each does; this adds only how answers arrive,
+// which none says.
 const GUIDANCE =
   "A child's answers arrive as follow-up messages: do not poll for them. A child reports once " +
   "it is idle and its own background work that ends by itself has ended (its subagents, or " +
@@ -213,6 +243,13 @@ const GUIDANCE =
   "(on a job's result, say) arrives only with answers it held, once it settles. An answer " +
   "that wait returns does not arrive again. For work in another workspace, spawn with " +
   "workspace instead of oppi session create.";
+
+/** How a request that offers the subagent tools only to scripts calls them. */
+const SCRIPT_CALLS =
+  "The subagent tools are a codemode script's: `await tools.subagent__spawn({ name, task })`, " +
+  "`subagent__send({ name, message })`, `subagent__wait({ names })`, `subagent__stop`, " +
+  "`subagent__list`; each resolves to its text. Start children and end the script: a script " +
+  "awaiting `subagent__wait` or `spawn` with `wait: true` holds your turn until they answer.";
 
 type ReplyDetails = Record<string, JsonValue>;
 
@@ -355,50 +392,28 @@ export function createDurableSessions(
   };
   const background = { ownership: { kind: "conversation" }, background: true } as const;
 
-  const subagent = defineTool({
-    name: SUBAGENT_TOOL,
+  // A rerun after a crash finds the same child, Session, and submissions (every tool is
+  // `replay: "safe"`); stop records its decision before it aborts, so a rerun does not stop newer
+  // work.
+  const spawnTool = defineTool({
+    name: subagentTool("spawn"),
+    namespace: SUBAGENT_NAMESPACE,
     description:
-      "Manage child sessions by name. spawn (name, task; optional agent, model, thinking, wait, " +
-      "allowNestedDelegation, workspace, worktree, tools, excludeTools, readOnly) starts one: in the " +
-      "background by default, its answer arrives later as a follow-up message; wait: true " +
-      "instead returns every answer it gave, oldest first, once it has no background work of " +
-      "its own pending. " +
-      'worktree runs the child in a checkout of its own: "new" for a branch named after it, a ' +
-      "{ branch } to create or adopt that branch, or an existing worktree id to adopt; work " +
-      "that may land should use worktree, so the parent's checkout stays untouched. Those " +
-      "children's answers and list rows also report their worktree, commits ahead and whether " +
-      "they are dirty. spawn never removes the worktree it made; landing or the daily cleanup " +
-      "does. workspace starts the child in another workspace, by id or unique name: in its " +
-      "main checkout, or with worktree in a worktree of it. " +
-      "Tools narrow only: tools and readOnly name an exact set (readOnly keeps read and bash, " +
-      "and bash is not a sandbox), while excludeTools only removes the tools it names. " +
-      "send (name, message; " +
-      "followUp: true queues after its current answer instead of steering) messages one; its " +
-      "answer arrives later as a follow-up message too, once the child is idle and its own " +
-      "background work that ends by itself has ended, together with its other answers since " +
-      "its last report. wait (names) blocks until they answered your messages and are idle with no " +
-      "background work of their own pending, and returns every answer of theirs not reported " +
-      "yet, oldest first, or else their latest. Neither waits for a child's own background " +
-      "jobs that still run once it is idle: its answer then ends with a note naming them. stop " +
-      "(name) aborts its current work; it stays usable. list shows every child.",
+      "Start child session `name` on `task`. In the background by default: its answer arrives " +
+      "later as a follow-up message. wait: true instead returns every answer it gave, oldest " +
+      "first, once it has no background work of its own pending. tools, excludeTools and " +
+      "readOnly narrow its tools; it never gains one you lack.",
     parameters: obj({
-      action: oneOf(["spawn", "send", "wait", "stop", "list"]),
-      name: opt(str({ description: "The child, for spawn, send, and stop." })),
-      names: opt(arr(str(), { description: "The children to wait for." })),
-      task: opt(str({ description: "spawn: what the child should do." })),
-      message: opt(str({ description: "send: the message." })),
-      followUp: opt(bool({ description: "send: queue after the child's current answer." })),
-      agent: opt(str({ description: "spawn: a saved Agent, by name or id." })),
-      model: opt(str({ description: "spawn: provider/model; default: the Agent's or yours." })),
-      thinking: opt(str({ description: "spawn: thinking level; default: the Agent's or yours." })),
-      wait: opt(bool({ description: "spawn: wait for the child's answer and return it." })),
-      allowNestedDelegation: opt(
-        bool({ description: "spawn: let the child spawn children of its own." }),
-      ),
+      name: str({ description: "The child's name, unique among your children." }),
+      task: str({ description: "What the child should do." }),
+      agent: opt(str({ description: "A saved Agent, by name or id." })),
+      model: opt(str({ description: "provider/model; default: the Agent's or yours." })),
+      thinking: opt(str({ description: "Thinking level; default: the Agent's or yours." })),
+      wait: opt(bool({ description: "Wait for the child's answer and return it." })),
+      allowNestedDelegation: opt(bool({ description: "Let the child spawn children of its own." })),
       workspace: opt(
         str({
-          description:
-            "spawn: run the child in another workspace, by id or unique name; default: yours.",
+          description: "Run the child in another workspace, by id or unique name; default: yours.",
         }),
       ),
       worktree: opt(
@@ -410,204 +425,251 @@ export function createDurableSessions(
           ],
           {
             description:
-              'spawn: run the child in its own worktree. "new" branches from your HEAD with a ' +
-              "branch named after the child; { branch } creates or adopts that branch, based on " +
-              '`base` or your HEAD; a "wt_…" id adopts that worktree of this workspace. With ' +
+              'Run the child in its own worktree. "new" branches from your HEAD with a branch ' +
+              "named after the child; { branch } creates or adopts that branch, based on `base` " +
+              'or your HEAD; a "wt_…" id adopts that worktree of this workspace. With ' +
               "`workspace`, the worktree and the HEAD are that workspace's. Use it for work " +
               "that may land.",
           },
         ),
       ),
       tools: opt(
-        arr(str(), { description: "spawn: only these tools; a child never gains one you lack." }),
+        arr(str(), {
+          description:
+            "Only these tools, or every tool of a namespace named here; a child never gains one you lack.",
+        }),
       ),
-      excludeTools: opt(arr(str(), { description: "spawn: never these tools." })),
+      excludeTools: opt(arr(str(), { description: "Never these tools." })),
       readOnly: opt(
         bool({
           description:
-            "spawn: read and bash only, and the task says so. bash is not a sandbox: it can " +
-            "still write.",
+            "read and bash only, and the task says so. bash is not a sandbox: it can still write.",
         }),
       ),
     }),
-    // A rerun after a crash finds the same child, Session, and submissions; stop records its
-    // decision before it aborts, so a rerun does not stop newer work.
+    replay: "safe",
+    execute: (args, api, context) => spawn(args, api, context),
+  });
+
+  const sendTool = defineTool({
+    name: subagentTool("send"),
+    namespace: SUBAGENT_NAMESPACE,
+    description:
+      "Message child `name`: it steers its current work, or with followUp: true queues after its " +
+      "current answer. Its answer arrives later as a follow-up message, once it is idle and its " +
+      "own background work that ends by itself has ended, with its other answers since its last " +
+      "report.",
+    parameters: obj({
+      name: str({ description: "The child." }),
+      message: str({ description: "The message." }),
+      followUp: opt(bool({ description: "Queue after the child's current answer." })),
+    }),
     replay: "safe",
     async execute(args, api, context) {
-      switch (args.action) {
-        case "spawn":
-          return spawn(args, api, context);
-        case "send": {
-          const name = args.name?.trim() ?? "";
-          const child = (await children(api, context))[name];
-          if (!child) return reply(`No subagent named ${name}.`, { name }, true);
-          if (!args.message) return reply("send needs a message.", { name }, true);
-          const sessions = bound(api.env);
-          // Its reporter attaches the child when it delivers the message.
-          const sessionId = await sessionIdOf(api, name, child);
-          const whenBusy = args.followUp === true ? "followUp" : "steer";
-          const requestId = `oppi-send:${sessions.storeId}:${api.conversationId}:${api.taskId}`;
-          const parent = sessions.sender();
-          const message = args.message;
-          // A reporter delivers the message and reports its answer, keyed by this call so a
-          // rerun creates no second one.
-          await api.commit(async (tx) => {
-            const state = await tx.doc(Subagents, api.conversationId);
-            state.reporters ??= {};
-            if (state.reporters[String(api.taskId)] !== undefined) return;
-            state.reporters[String(api.taskId)] = await tx.createTask(
-              Reporter,
-              {
-                conversationId: child.conversationId,
-                sessionId,
-                name,
-                task: message,
-                ...(parent ? { parent } : {}),
-                send: { whenBusy, requestId },
-              },
-              background,
-            );
-          }, context);
-          return reply(
-            `Sent to ${name} (${whenBusy}). Its answer arrives later as a follow-up message; ` +
-              "do not poll.",
-            { name, conversationId: child.conversationId, sessionId, requestId },
-          );
-        }
-        case "wait": {
-          const names = args.names ?? (args.name ? [args.name] : []);
-          if (names.length === 0) return reply("wait needs names.", {}, true);
-          const known = await children(api, context);
-          const found = names.flatMap((name) => {
-            const child = known[name];
-            return child ? [{ name, child }] : [];
-          });
-          const missing = names.filter((name) => !known[name]);
-          if (missing.length)
-            return reply(`No subagent named ${missing.join(", ")}.`, { missing }, true);
-          const sessions = bound(api.env);
-          // Earlier subagent calls of this round (a `send` in the same answer) take effect first.
-          const slots = (await api.snapshot(LiveDoc, api.conversationId, context))?.tools ?? [];
-          for (const slot of slots)
-            if (
-              slot.name === SUBAGENT_TOOL &&
-              slot.taskId !== undefined &&
-              slot.taskId < api.taskId &&
-              slot.status !== "done"
-            )
-              await api.waitForTask(slot.taskId, context);
-          // Parked until a child it follows changes; each run follows those not done yet.
-          const parked = api.checkpoint as FollowCheckpoint | undefined;
-          const round = (parked?.round ?? 0) + 1;
-          const done: Record<string, Followed> = { ...parked?.done };
-          const parks: Array<SignalKey<unknown>> = [];
-          const outcomes = await Promise.all(
-            found.map(async ({ name, child }) => {
-              const sessionId = await sessionIdOf(api, name, child);
-              const ids = { name, conversationId: child.conversationId, sessionId };
-              const outcome =
-                done[name] ?? (await waitFor(api, sessions, ids, !parked, round, context));
-              if (outcome.park) {
-                parks.push(outcome.park);
-                return [];
-              }
-              done[name] = outcome;
-              return [{ ids, name, ...outcome }];
-            }),
-          );
-          if (parks.length > 0) return parkOn(parks, { round, done });
-          const waited = outcomes.flat();
-          // Only once every child is done: an answer taken (and its report withdrawn) is in
-          // this call's result, so no abort or other child's error can lose it.
-          const idle = waited.filter((result) => result.error === undefined);
-          const answers = await takeAnswers(
-            api,
-            idle.map(({ name, ids }) => ({ name, conversationId: ids.conversationId })),
-            context,
-          );
-          const reports = await Promise.all(
-            waited.map((result) =>
-              result.error === undefined
-                ? worktreeReport(sessions, known[result.name]?.worktree)
-                : undefined,
-            ),
-          );
-          for (const [index, result] of waited.entries())
-            await recordProgress(api, result.name, reports[index], context);
-          const states = reports.map((report) => report?.line);
-          const lines = waited.map((result, index) => {
-            const line =
-              result.error === undefined
-                ? `${result.name}: ${answerWithNote(answers[idle.indexOf(result)], result.note)}`
-                : `${result.name}: ${result.error}`;
-            const state = states[index];
-            return state ? `${line}\n[${state}]` : line;
-          });
-          const failed = waited.some((result) => result.error !== undefined);
-          return reply(lines.join("\n\n"), { children: waited.map((r) => r.ids) }, failed);
-        }
-        case "stop": {
-          const name = args.name?.trim() ?? "";
-          const child = (await children(api, context))[name];
-          if (!child) return reply(`No subagent named ${name}.`, { name }, true);
-          const details = {
-            name,
+      const name = args.name.trim();
+      const child = (await children(api, context))[name];
+      if (!child) return reply(`No subagent named ${name}.`, { name }, true);
+      if (!args.message) return reply("send needs a message.", { name }, true);
+      const sessions = bound(api.env);
+      // Its reporter attaches the child when it delivers the message.
+      const sessionId = await sessionIdOf(api, name, child);
+      const whenBusy = args.followUp === true ? "followUp" : "steer";
+      const requestId = `oppi-send:${sessions.storeId}:${api.conversationId}:${api.taskId}`;
+      const parent = sessions.sender();
+      const message = args.message;
+      // A reporter delivers the message and reports its answer, keyed by this call so a
+      // rerun creates no second one.
+      await api.commit(async (tx) => {
+        const state = await tx.doc(Subagents, api.conversationId);
+        state.reporters ??= {};
+        if (state.reporters[String(api.taskId)] !== undefined) return;
+        state.reporters[String(api.taskId)] = await tx.createTask(
+          Reporter,
+          {
             conversationId: child.conversationId,
-            ...(child.sessionId ? { sessionId: child.sessionId } : {}),
-          };
-          const conversation = await api.conversation(child.conversationId, context);
-          if (!conversation) return reply(`Subagent ${name} has no conversation.`, details, true);
-          // The commit that stores this call's token decides to abort; a rerun finds an earlier
-          // decision and skips the abort, which may already have reached newer work.
-          const decision = globalThis.crypto.randomUUID();
-          if ((await api.memo<JsonValue>("stopped", decision, context)) === decision)
-            await conversation.abort(context);
-          return reply(`Stopped ${name}.`, details);
-        }
-        case "list": {
-          const known = Object.entries(await children(api, context));
-          if (known.length === 0) return reply("No subagents.", { children: [] });
-          const sessions = bound(api.env);
-          const rows = await Promise.all(
-            known.map(async ([name, child]) => {
-              const busy =
-                (await api.snapshot(LiveDoc, child.conversationId, context))?.run !== undefined;
-              const wakers = busy ? [] : await sessions.pendingWakers(child.conversationId);
-              const waiting = (
-                await Promise.all(wakers.map((id) => api.getTask(id, context)))
-              ).some(isLive);
-              const model = (await api.snapshot(AgentDoc, child.conversationId, context))?.model;
-              const worktree = (await worktreeReport(sessions, child.worktree))?.line;
-              return {
-                line: [
-                  name,
-                  busy ? "working" : waiting ? "waiting on background work" : "idle",
-                  `agent: ${child.agent ?? "none"}`,
-                  `model: ${model ? `${model.provider}/${model.modelId}` : "default"}`,
-                  `session: ${child.sessionId ?? "pending"}`,
-                  ...(child.workspace ? [`workspace: ${child.workspace.name}`] : []),
-                  ...(worktree ? [worktree] : []),
-                ].join(" | "),
-                ids: {
-                  name,
-                  conversationId: child.conversationId,
-                  ...(child.sessionId !== undefined ? { sessionId: child.sessionId } : {}),
-                },
-              };
-            }),
+            sessionId,
+            name,
+            task: message,
+            ...(parent ? { parent } : {}),
+            send: { whenBusy, requestId },
+          },
+          background,
+        );
+      }, context);
+      return reply(
+        `Sent to ${name} (${whenBusy}). Its answer arrives later as a follow-up message; ` +
+          "do not poll.",
+        { name, conversationId: child.conversationId, sessionId, requestId },
+      );
+    },
+  });
+
+  const waitTool = defineTool({
+    name: subagentTool("wait"),
+    namespace: SUBAGENT_NAMESPACE,
+    description:
+      "Block until the named children answered your messages and are idle with no background " +
+      "work of their own pending; returns every answer of theirs not reported yet, oldest first, " +
+      "or else their latest. An answer it returns does not arrive again as a message.",
+    parameters: obj({ names: arr(str(), { description: "The children to wait for." }) }),
+    replay: "safe",
+    async execute(args, api, context) {
+      const names = args.names;
+      if (names.length === 0) return reply("wait needs names.", {}, true);
+      const known = await children(api, context);
+      const found = names.flatMap((name) => {
+        const child = known[name];
+        return child ? [{ name, child }] : [];
+      });
+      const missing = names.filter((name) => !known[name]);
+      if (missing.length)
+        return reply(`No subagent named ${missing.join(", ")}.`, { missing }, true);
+      const sessions = bound(api.env);
+      // Earlier subagent calls of this round (a `send` in the same answer) take effect first, and
+      // those of the same script, when a script made this call.
+      const live = await api.snapshot(LiveDoc, api.conversationId, context);
+      const nested = live?.nestedTools ?? [];
+      const caller = nested.find((slot) => slot.taskId === api.taskId)?.parentTaskId;
+      const slots = [
+        ...(live?.tools ?? []),
+        ...(caller === undefined ? [] : nested.filter((slot) => slot.parentTaskId === caller)),
+      ];
+      for (const slot of slots)
+        if (
+          SUBAGENT_TOOLS.has(slot.name) &&
+          slot.taskId !== undefined &&
+          slot.taskId < api.taskId &&
+          slot.status !== "done"
+        )
+          await api.waitForTask(slot.taskId, context);
+      // Parked until a child it follows changes; each run follows those not done yet.
+      const parked = api.checkpoint as FollowCheckpoint | undefined;
+      const round = (parked?.round ?? 0) + 1;
+      const done: Record<string, Followed> = { ...parked?.done };
+      const parks: Array<SignalKey<unknown>> = [];
+      const outcomes = await Promise.all(
+        found.map(async ({ name, child }) => {
+          const sessionId = await sessionIdOf(api, name, child);
+          const ids = { name, conversationId: child.conversationId, sessionId };
+          const outcome =
+            done[name] ?? (await waitFor(api, sessions, ids, !parked, round, context));
+          if (outcome.park) {
+            parks.push(outcome.park);
+            return [];
+          }
+          done[name] = outcome;
+          return [{ ids, name, ...outcome }];
+        }),
+      );
+      if (parks.length > 0) return parkOn(parks, { round, done });
+      const waited = outcomes.flat();
+      // Only once every child is done: an answer taken (and its report withdrawn) is in
+      // this call's result, so no abort or other child's error can lose it.
+      const idle = waited.filter((result) => result.error === undefined);
+      const answers = await takeAnswers(
+        api,
+        idle.map(({ name, ids }) => ({ name, conversationId: ids.conversationId })),
+        context,
+      );
+      const reports = await Promise.all(
+        waited.map((result) =>
+          result.error === undefined
+            ? worktreeReport(sessions, known[result.name]?.worktree)
+            : undefined,
+        ),
+      );
+      for (const [index, result] of waited.entries())
+        await recordProgress(api, result.name, reports[index], context);
+      const states = reports.map((report) => report?.line);
+      const lines = waited.map((result, index) => {
+        const line =
+          result.error === undefined
+            ? `${result.name}: ${answerWithNote(answers[idle.indexOf(result)], result.note)}`
+            : `${result.name}: ${result.error}`;
+        const state = states[index];
+        return state ? `${line}\n[${state}]` : line;
+      });
+      const failed = waited.some((result) => result.error !== undefined);
+      return reply(lines.join("\n\n"), { children: waited.map((r) => r.ids) }, failed);
+    },
+  });
+
+  const stopTool = defineTool({
+    name: subagentTool("stop"),
+    namespace: SUBAGENT_NAMESPACE,
+    description: "Abort child `name`'s current work; it stays usable.",
+    parameters: obj({ name: str({ description: "The child." }) }),
+    replay: "safe",
+    async execute(args, api, context) {
+      const name = args.name.trim();
+      const child = (await children(api, context))[name];
+      if (!child) return reply(`No subagent named ${name}.`, { name }, true);
+      const details = {
+        name,
+        conversationId: child.conversationId,
+        ...(child.sessionId ? { sessionId: child.sessionId } : {}),
+      };
+      const conversation = await api.conversation(child.conversationId, context);
+      if (!conversation) return reply(`Subagent ${name} has no conversation.`, details, true);
+      // The commit that stores this call's token decides to abort; a rerun finds an earlier
+      // decision and skips the abort, which may already have reached newer work.
+      const decision = globalThis.crypto.randomUUID();
+      if ((await api.memo<JsonValue>("stopped", decision, context)) === decision)
+        await conversation.abort(context);
+      return reply(`Stopped ${name}.`, details);
+    },
+  });
+
+  const listTool = defineTool({
+    name: subagentTool("list"),
+    namespace: SUBAGENT_NAMESPACE,
+    description:
+      "Every child: whether it works, waits on background work or is idle, its Agent, model, " +
+      "session, workspace and worktree.",
+    parameters: obj({}),
+    replay: "safe",
+    async execute(_args, api, context) {
+      const known = Object.entries(await children(api, context));
+      if (known.length === 0) return reply("No subagents.", { children: [] });
+      const sessions = bound(api.env);
+      const rows = await Promise.all(
+        known.map(async ([name, child]) => {
+          const busy =
+            (await api.snapshot(LiveDoc, child.conversationId, context))?.run !== undefined;
+          const wakers = busy ? [] : await sessions.pendingWakers(child.conversationId);
+          const waiting = (await Promise.all(wakers.map((id) => api.getTask(id, context)))).some(
+            isLive,
           );
-          return reply(rows.map((row) => row.line).join("\n"), {
-            children: rows.map((row) => row.ids),
-          });
-        }
-      }
+          const model = (await api.snapshot(AgentDoc, child.conversationId, context))?.model;
+          const worktree = (await worktreeReport(sessions, child.worktree))?.line;
+          return {
+            line: [
+              name,
+              busy ? "working" : waiting ? "waiting on background work" : "idle",
+              `agent: ${child.agent ?? "none"}`,
+              `model: ${model ? `${model.provider}/${model.modelId}` : "default"}`,
+              `session: ${child.sessionId ?? "pending"}`,
+              ...(child.workspace ? [`workspace: ${child.workspace.name}`] : []),
+              ...(worktree ? [worktree] : []),
+            ].join(" | "),
+            ids: {
+              name,
+              conversationId: child.conversationId,
+              ...(child.sessionId !== undefined ? { sessionId: child.sessionId } : {}),
+            },
+          };
+        }),
+      );
+      return reply(rows.map((row) => row.line).join("\n"), {
+        children: rows.map((row) => row.ids),
+      });
     },
   });
 
   async function spawn(
     args: {
-      name?: string;
-      task?: string;
+      name: string;
+      task: string;
       agent?: string;
       model?: string;
       thinking?: string;
@@ -623,8 +685,8 @@ export function createDurableSessions(
     context: Context,
   ): Promise<ToolExecutionResult<ReplyDetails> | ToolPark> {
     const sessions = bound(api.env);
-    const name = args.name?.trim();
-    const task = args.task?.trim();
+    const name = args.name.trim();
+    const task = args.task.trim();
     if (!name) return reply("spawn needs a name.", {}, true);
     if (!task) return reply("spawn needs a task.", { name }, true);
     const request = worktreeRequest(args.worktree);
@@ -797,9 +859,16 @@ export function createDurableSessions(
   return defineExtension({
     name: "oppi.sessions",
     runtimes: ["host", "sandbox"],
-    tools: [subagent],
+    tools: [spawnTool, sendTool, waitTool, stopTool, listTool],
     tasks: [Anchor, Reporter, SubagentWidget],
-    sections: [section("sessions", () => GUIDANCE)],
+    sections: [
+      // Where this request reaches the tools: offered, or from scripts only.
+      section("sessions", ({ agent }) => {
+        if (agent.tools.some((tool) => SUBAGENT_TOOLS.has(tool.name))) return GUIDANCE;
+        if (!agent.callable.some((tool) => SUBAGENT_TOOLS.has(tool.name))) return undefined;
+        return `${GUIDANCE} ${SCRIPT_CALLS}`;
+      }),
+    ],
   });
 }
 

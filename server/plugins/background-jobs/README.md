@@ -68,8 +68,11 @@ under them in the host's process table (`processes.ts`): `ps` for the tree, `lso
 the page is on screen, never for the pill and never for any other process. Stop reads the tree
 again as it acts: a job whose sampled process is no longer under it, or whose pid now names a
 process started at another time, is refused and nothing is signalled. A job ended by Stop reports
-itself cancelled to the agent, as `background_job cancel` does. A sandbox job's processes run in
-its VM: it shows no usage or ports, and its Stop cancels it as `background_job cancel` does.
+itself cancelled to the agent, as `background_job__cancel` does. A sandbox job's processes run in
+its VM: it shows no usage or ports, and its Stop cancels it as `background_job__cancel` does.
+
+In durable sessions the job tools are `background_job__start` and `background_job__cancel`, in the
+`background_job` namespace; a request that offers `codemode` leaves them to its scripts.
 
 The live output is read from what the job's runner already holds in memory. It is never saved,
 and it does not reach the transcript or the model. A job's output is still saved once, when the

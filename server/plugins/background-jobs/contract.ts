@@ -43,7 +43,7 @@ export type Job = {
   /**
    * The signal the person sent the job's processes from the jobs view: Stop's SIGTERM (SIGKILL in
    * a job an older server's per-process Kill ended). A job that then ends reports itself
-   * cancelled, as `background_job cancel` does.
+   * cancelled, as `background_job__cancel` does.
    */
   signal?: "SIGTERM" | "SIGKILL";
   /**
@@ -58,7 +58,7 @@ export type Job = {
 /**
  * Whether running `job` ends on its own: it has a timeout, or it was started to be awaited (a
  * `bash` call that waits in the foreground before it moves to the background, so the agent
- * expected it to finish). A job started straight into the background (`background_job start`, a
+ * expected it to finish). A job started straight into the background (`background_job__start`, a
  * command ending in `&`) with no timeout may be a dev server or a watcher that never ends.
  * `oppi.sessions` holds a child's answers while all its running jobs end on their own.
  */

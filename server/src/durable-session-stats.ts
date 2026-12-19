@@ -16,6 +16,7 @@ import { ProjectContextDoc } from "../plugins/project-context/contract.js";
 import type { AgentBackend } from "./agent-backend.js";
 import { computeCacheWaste, type CacheMissModelPriceSource } from "./cache-miss.js";
 import { OppiAgentDoc } from "./durable-agent-doc.js";
+import { enabledTools } from "./durable-direct-tools.js";
 import type { PresentedResources } from "./durable-prompt-sections.js";
 import { splitCanonicalModelId } from "./canonical-model-id.js";
 import type { PiMessage } from "./pi-events.js";
@@ -118,7 +119,10 @@ export async function readDurablePromptRows(
   };
 }
 
-/** Offered tools, then the deferred ones `tool_search` can load, each under its extension. */
+/**
+ * Offered tools, then those not in context: the ones only codemode scripts call and the deferred
+ * ones `tool_search` can load, each under its extension.
+ */
 function contextTools(
   agent: Awaited<ReturnType<Conversation["agent"]>>,
   mcpServerOf?: (toolName: string) => string | undefined,
@@ -131,9 +135,12 @@ function contextTools(
     );
     return { kind: "extension", name: extension?.name ?? "" };
   };
+  const offered = new Set(agent.tools.map((tool) => tool.name));
   return [
     ...agent.tools.map((tool) => ({ tool, inContext: true })),
-    ...agent.deferred.map((tool) => ({ tool, inContext: false })),
+    ...enabledTools(agent)
+      .filter((tool) => !offered.has(tool.name))
+      .map((tool) => ({ tool, inContext: false })),
   ].map(({ tool, inContext }) => ({
     name: tool.name,
     tokens: estimateToolDeclarationTokens(tool),

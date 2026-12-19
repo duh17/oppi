@@ -7,6 +7,12 @@
 import type { NestedToolSlot } from "@earendil-works/pi-durable";
 import type { NestedToolCallRecord, NestedToolCalls, ToolDisplay } from "./types.js";
 import { utf8ByteLength } from "./utf8.js";
+import { sanitizeToolResultDetails } from "./visual-schema.js";
+
+/** One call's details as JSON, at most; larger ones are left out. */
+const MAX_CALL_DETAILS_BYTES = 8 * 1024;
+/** All calls' details together, at most. */
+const MAX_DETAILS_BYTES = 32 * 1024;
 
 export type NestedCallDisplay = (name: string) => ToolDisplay | undefined;
 
@@ -20,6 +26,7 @@ export function validatedNestedCallsWith(
   if (!Array.isArray(record.calls) || typeof record.complete !== "boolean") return undefined;
   let complete = record.complete && record.calls.length <= 256;
   let totalBytes = 0;
+  let detailsBytes = 0;
   const calls: NestedToolCallRecord[] = [];
   for (const raw of record.calls.slice(0, 256)) {
     if (!raw || typeof raw !== "object") {
@@ -61,6 +68,20 @@ export function validatedNestedCallsWith(
     if (typeof c.durationMs === "number" && Number.isFinite(c.durationMs) && c.durationMs >= 0)
       call.durationMs = c.durationMs;
     if (typeof c.error === "string") call.error = c.error.slice(0, 500);
+    if (c.details !== undefined && c.details !== null) {
+      try {
+        const json = JSON.stringify(sanitizeToolResultDetails(c.details).details);
+        const bytes = utf8ByteLength(json);
+        if (bytes <= MAX_CALL_DETAILS_BYTES && detailsBytes + bytes <= MAX_DETAILS_BYTES) {
+          call.details = JSON.parse(json) as unknown;
+          detailsBytes += bytes;
+        }
+      } catch {
+        // Details that are not JSON are left out, as over-limit ones are.
+      }
+    }
+    if (typeof c.startedAt === "number" && Number.isFinite(c.startedAt) && c.startedAt >= 0)
+      call.startedAt = c.startedAt;
     calls.push(call);
   }
   return { calls, complete };
@@ -71,8 +92,9 @@ export function validatedNestedCallsWith(
  * pi-durable's code mode writes `details.calls` once with its result (`CodemodeToolDetails`):
  * `{ id: number; name; args: string; status; durationMs?; error? }` per call, where `id` is the
  * script's call number, the nested call's ID is `<callId>/c<id>` (the same ID its live slot in
- * `pi.live.nestedTools` had), and `args` is compact JSON cut for display. Recognized by that
- * shape, never by tool name: details whose `calls` do not all match it list no nested calls.
+ * `pi.live.nestedTools` had), and `args` is compact JSON cut for display. A call's `details`,
+ * which Oppi adds from the call's result (`withNestedCallDetails`), pass through. Recognized by
+ * that shape, never by tool name: details whose `calls` do not all match it list no nested calls.
  */
 export function durableNestedCallsWith(
   callId: string,
@@ -101,6 +123,7 @@ export function durableNestedCallsWith(
       ...durableArguments(c.args),
       durationMs: c.durationMs,
       error: c.error,
+      details: c.details,
     });
   }
   return validatedNestedCallsWith({ calls, complete: true }, displayFor);
@@ -137,6 +160,7 @@ export function liveNestedCallsWith(
       arguments: slot.arguments,
       durationMs: slot.summary?.durationMs,
       error: slot.summary?.error,
+      details: slot.details,
     });
     byRoot.set(root, calls);
   }

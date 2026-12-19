@@ -100,6 +100,9 @@ export default definePlugin({
 - `runtimes` defaults to `["host"]`. Add `"sandbox"` only when all commands and file access go through `api.env`.
 - `selection` defaults to `"default"`. Set `selection: "named"` so the extension's tools, slash commands, and chat views load only in sessions whose saved Agent names it in `capabilities.plugins`—never in plain sessions or in child sessions copying a parent without a saved Agent. Turning the plugin off (`oppi extensions disable <name>`) still removes it everywhere.
 - `obj()` rejects undeclared arguments unless you pass `{ open: true }`.
+- A session that has `codemode` offers your tool to `codemode` scripts only ([Tools and code mode](../sessions.md#tools-and-code-mode)): its prompt lists the name, and a script reads the `description` and parameters with `api()`. Keep the `description` under about 400 characters so `api()` shows it whole. A tool with several actions reads best as one tool per action in a namespace: name them `<namespace>__<action>` and give each `namespace: { name, description, instructions }`, a one-line `description` and longer `instructions` that `api("<namespace>")` returns. Without `codemode` the session offers every tool directly.
+- A `structuredOutputSchema` makes a script's call resolve to your tool's `structuredOutput` value; without one it resolves to the output's text.
+- A section that guides the model on your tool should render when the request reaches it: offered (`input.agent.tools`) or only from scripts (`input.agent.callable`).
 
 ## Add a slash command
 
@@ -202,7 +205,7 @@ export default definePlugin({ views: [view], serverDocs: [Bookmarks] });
 
 ## Keep the session awake
 
-Oppi stops an idle session after its idle timeout. A durable task that will wake its chat later can keep the session up while it runs: declare the task's kind as a waking task, and a live task of that kind counts as pending work until it ends. Subagent reporters work this way, and so do the subagents pill and `subagent wait`: a child chat with a live waking task is not finished.
+Oppi stops an idle session after its idle timeout. A durable task that will wake its chat later can keep the session up while it runs: declare the task's kind as a waking task, and a live task of that kind counts as pending work until it ends. Subagent reporters work this way, and so do the subagents pill and `subagent__wait`: a child chat with a live waking task is not finished.
 
 ```ts
 import { declareWakingTask, defineExtension, definePlugin, defineTask } from "oppi/v1";
@@ -224,7 +227,7 @@ export default definePlugin({
 - Create the task in the chat it should wake, from that chat's commit, with `{ ownership: { kind: "conversation" }, background: true }`, as subagent reporters are. A task that is not `background` is aborted when the person stops the composer, and the chat never goes idle while it lives.
 - A task counts while it is live and its definition is available. A task Oppi cannot run (no definition, or a migration it cannot apply) does not hold the session.
 - Stop aborts the stopped session's live waking tasks, as it aborts subagent reporters. Background jobs are separate: Stop leaves them running until they finish or you cancel them.
-- The built-in subagents plugin reads the same declaration. `oppi.session-reporter` is the first declared kind, and a child chat with a live task of any declared kind shows as working and keeps `subagent wait` waiting.
+- The built-in subagents plugin reads the same declaration. `oppi.session-reporter` is the first declared kind, and a child chat with a live task of any declared kind shows as working and keeps `subagent__wait` waiting.
 
 ## Ask the user
 

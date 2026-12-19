@@ -296,14 +296,12 @@ describe("internal URLs through the durable read tool", () => {
       if (text.includes("Delegate"))
         return fauxAssistantMessage(
           [
-            fauxToolCall("subagent", {
-              action: "spawn",
+            fauxToolCall("subagent__spawn", {
               name: "Plain",
               task: "CHILD_TASK plain",
               wait: true,
             }),
-            fauxToolCall("subagent", {
-              action: "spawn",
+            fauxToolCall("subagent__spawn", {
               name: "Other",
               task: "CHILD_TASK other",
               agent: open.id,
@@ -357,7 +355,7 @@ describe("internal URLs through the durable read tool", () => {
     );
     f.faux.setResponses([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "watch things" })],
+        [fauxToolCall("background_job__start", { command: "watch things" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),
@@ -401,8 +399,7 @@ describe("the app's view of an internal URL", () => {
     f.faux.setResponses([
       fauxAssistantMessage(
         [
-          fauxToolCall("background_job", {
-            action: "start",
+          fauxToolCall("background_job__start", {
             command: "cd /tmp && make build",
           }),
         ],
@@ -483,7 +480,7 @@ describe("the app's view of an internal URL", () => {
     });
     f.faux.setResponses([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "make logs" })],
+        [fauxToolCall("background_job__start", { command: "make logs" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),

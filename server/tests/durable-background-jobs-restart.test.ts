@@ -173,7 +173,7 @@ function sandboxVm(killSucceeds: boolean) {
 describe("a background job across a server restart", () => {
   it("kills a live host job on graceful close, clears clean-close on open, and reports it cleanly", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "echo $$ > shell.pid; sleep 60" }),
+      tool("background_job__start", { command: "echo $$ > shell.pid; sleep 60" }),
       answer(),
       answer(),
     ]);
@@ -224,7 +224,7 @@ describe("a background job across a server restart", () => {
 
   it("keeps the process-may-still-run warning when a store reopens without a clean close", async () => {
     const f = await fixture([
-      tool("background_job", { action: "start", command: "echo $$ > shell.pid; sleep 60" }),
+      tool("background_job__start", { command: "echo $$ > shell.pid; sleep 60" }),
       answer(),
       answer(),
     ]);
@@ -260,7 +260,7 @@ describe("a background job across a server restart", () => {
     "handles sandbox close ($label) and resumes without an attached VM",
     async ({ killSucceeds }) => {
       const f = await fixture([
-        tool("background_job", { action: "start", command: "sleep 60" }),
+        tool("background_job__start", { command: "sleep 60" }),
         answer(),
         answer(),
       ]);

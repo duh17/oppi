@@ -178,7 +178,7 @@ describe("slots stored before the panel and the tool rows", () => {
   it("clears the stored pill when the background jobs plugin next writes for the conversation", async () => {
     const f = await sessionWithStoredSlots([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "sleep 1" })],
+        [fauxToolCall("background_job__start", { command: "sleep 1" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),

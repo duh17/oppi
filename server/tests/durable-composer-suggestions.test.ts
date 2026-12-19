@@ -622,12 +622,25 @@ describe("which turns get suggestions", () => {
       kind: "pi.assistant",
       model: [{ role: "assistant", content, stopReason } as AssistantMessage],
     }) as unknown as EntryRecord;
-  const toolResult = (id: number): EntryRecord =>
+  const toolResult = (id: number, details?: object): EntryRecord =>
     ({
       id,
       kind: "pi.tool-result",
-      model: [{ role: "toolResult", toolCallId: "c", toolName: "x", content: [], isError: false }],
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "c",
+          toolName: "x",
+          content: [],
+          isError: false,
+          ...(details ? { details } : {}),
+        },
+      ],
     }) as unknown as EntryRecord;
+  /** A codemode result's details: the calls its script made (`CodemodeToolDetails`). */
+  const scriptCalls = (...names: string[]) => ({
+    calls: names.map((name, index) => ({ id: index + 1, name, args: "{}", status: "done" })),
+  });
   const call = (name: string) => ({ type: "toolCall" as const, id: "c", name, arguments: {} });
   const text = (value: string) => ({ type: "text" as const, text: value });
 
@@ -682,6 +695,28 @@ describe("which turns get suggestions", () => {
         toolResult(3),
         assistant(4, [call("bash")]),
         toolResult(5),
+        assistant(6, [text("Set up with Postgres.")]),
+      ]),
+    ).toEqual({ user: "Set it up", reply: "Set up with Postgres." });
+  });
+
+  it("skips a reply whose tool round right before it asked from a codemode script", async () => {
+    expect(
+      await read([
+        user(1, "Set it up"),
+        assistant(2, [call("codemode")]),
+        toolResult(3, scriptCalls("read", "ask")),
+        assistant(4, [text("Using Postgres.")]),
+      ]),
+    ).toBeUndefined();
+    // A script ask earlier in the turn, before more work, does not count.
+    expect(
+      await read([
+        user(1, "Set it up"),
+        assistant(2, [call("codemode")]),
+        toolResult(3, scriptCalls("ask")),
+        assistant(4, [call("codemode")]),
+        toolResult(5, scriptCalls("bash")),
         assistant(6, [text("Set up with Postgres.")]),
       ]),
     ).toEqual({ user: "Set it up", reply: "Set up with Postgres." });

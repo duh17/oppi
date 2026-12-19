@@ -128,10 +128,15 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
       "edit",
       "bash",
       "ask",
-      "background_job",
+      "background_job__start",
+      "background_job__cancel",
       "sqlite_schema",
       "sqlite_query",
-      "subagent",
+      "subagent__spawn",
+      "subagent__send",
+      "subagent__wait",
+      "subagent__stop",
+      "subagent__list",
     ]);
     const settled = await (
       await conversation.submit({ type: "input", content: "write and read" }, context)
@@ -168,7 +173,7 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
       const fenced = mode !== "live";
       const f = await fixture([
         fauxAssistantMessage(
-          [fauxToolCall("background_job", { action: "start", command: "controlled startup job" })],
+          [fauxToolCall("background_job__start", { command: "controlled startup job" })],
           { stopReason: "toolUse" },
         ),
         fauxAssistantMessage("STARTED"),
@@ -317,7 +322,7 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
   it("keeps a conversation-owned background job alive after a full server Stop, and its result wakes the session", async () => {
     const f = await fixture([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
+        [fauxToolCall("background_job__start", { command: "controlled host job" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),
@@ -453,7 +458,7 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
     });
     const f = await fixture([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
+        [fauxToolCall("background_job__start", { command: "controlled host job" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),
@@ -552,7 +557,7 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
   it("kills a deleted session's background job instead of starting a turn nobody watches", async () => {
     const f = await fixture([
       fauxAssistantMessage(
-        [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
+        [fauxToolCall("background_job__start", { command: "controlled host job" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("STARTED"),

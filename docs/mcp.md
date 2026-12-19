@@ -36,6 +36,8 @@ Each server's **exposure** decides how its tools reach the model:
 
 Tools are named `mcp__<server>__<tool>`. Every call, including one from a codemode script, goes through the normal tool pipeline, so permission extensions apply.
 
+In a [durable session](sessions.md#tools-and-code-mode) that has `codemode`, every server's tools are reached from codemode scripts whatever their exposure, and the session has no `tool_search`, even when Pi Tools turns it on: a script finds tools with `api()`. **Direct** and **Deferred** apply to classic sessions and to durable sessions without `codemode`; **Hidden** applies everywhere.
+
 In a durable session, a tool that declares an `outputSchema` gives a codemode script its `structuredContent` as an object, not its text. A failed call whose `structuredContent` is `{ error: { code, message } }` resolves to that object so the script can check `result.error?.code`; any other failure rejects with its text. A successful result with no `structuredContent`, or one that does not match the schema, fails the script's call.
 
 `codemode` and `tool_search` are off unless a server's exposure needs one. To keep one on in every session, turn it on under **Agents → Pi → Tools → Optional Pi Tools**. To stop a built-in from loading, add `"extensions": ["-builtin:mcp"]` (or `-builtin:codemode`, `-builtin:tool-search`) to Pi's settings.

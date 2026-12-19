@@ -20,6 +20,38 @@ const AskTurn = defineDoc<{ assistant?: number; task?: number }>({
   // Written by every ask call for the conversation's lifetime; a base bounds its replay.
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
+/**
+ * The questions as the card and the answer map carry them: a question without an `id` gets the
+ * first `q<n>` (from its place) no other question uses, an option without a `value` its label.
+ * Answers are keyed by id and value, so a duplicate of either would lose an answer: refused.
+ */
+export function keyedQuestions<
+  Q extends { id?: string; question: string; options: { value?: string; label: string }[] },
+>(
+  questions: readonly Q[],
+): (Q & { id: string; options: (Q["options"][number] & { value: string })[] })[] {
+  const taken = new Set(questions.flatMap((question) => question.id ?? []));
+  const ids = new Set<string>();
+  return questions.map((question, index) => {
+    let id = question.id;
+    for (let n = index + 1; id === undefined; n++) if (!taken.has(`q${n}`)) id = `q${n}`;
+    taken.add(id);
+    if (ids.has(id)) throw new Error(`Two questions share the id "${id}"; give each its own id.`);
+    ids.add(id);
+    const values = new Set<string>();
+    const options = question.options.map((option) => {
+      const value = option.value ?? option.label;
+      if (values.has(value))
+        throw new Error(
+          `Question "${id}" has two options with the value "${value}"; give each its own value.`,
+        );
+      values.add(value);
+      return { ...option, value };
+    });
+    return { ...question, id, options };
+  });
+}
+
 const ask = defineTool({
   name: "ask",
   description:
@@ -31,12 +63,14 @@ const ask = defineTool({
     questions: arr(
       obj(
         {
-          id: str({ description: "Stable key for the answer map" }),
+          id: opt(
+            str({ description: "Key of this question's answer. Default: q1, q2, ... in order" }),
+          ),
           question: str({ description: "Full question text" }),
           context: opt(str({ description: "Optional Markdown: what this question is about" })),
           options: arr(
             obj({
-              value: str({ description: "Return value when selected" }),
+              value: opt(str({ description: "Return value when selected. Default: its label" })),
               label: str({ description: "Display label" }),
               description: opt(str({ description: "Short description below label" })),
               detail: opt(str({ description: "Optional Markdown page explaining this option" })),
@@ -64,6 +98,7 @@ const ask = defineTool({
   replay: "safe",
   // Parks until the app answers (see `requestUI`); runs again with the answer.
   async execute(args, api, context) {
+    const questions = keyedQuestions(args.questions);
     // The woken run already holds this turn's ask.
     if (api.wake === undefined) {
       const own = await api.getTask(api.taskId, context);
@@ -85,7 +120,7 @@ const ask = defineTool({
       {
         id: `durable-ui:${api.taskId}`,
         method: "ask",
-        questions: args.questions,
+        questions,
         allowCustom: args.allowCustom ?? true,
         extensionScopeId: "repo:ask",
         extensionDisplayName: "Ask",
@@ -117,7 +152,7 @@ const ask = defineTool({
       }
     }
     // ask-shared builds the classic Pi result shape; Durable names its model content `output`.
-    const { content, details } = buildAskToolResult(args.questions, answers);
+    const { content, details } = buildAskToolResult(questions, answers);
     return { output: content, details };
   },
   cancel: withdrawUI,
@@ -129,11 +164,18 @@ export const DurableAsk = defineExtension({
   sections: [
     section(
       "ask-guidelines",
-      // Only when this request offers the tool: an Agent without `ask` still loads the extension.
-      ({ agent }) =>
-        agent.tools.some((tool) => tool.name === ask.name)
-          ? ASK_GUIDELINES.map((line) => `- ${line}`).join("\n")
-          : undefined,
+      // Only when this request reaches the tool, offered or from scripts: an Agent without `ask`
+      // still loads the extension.
+      ({ agent }) => {
+        const guidelines = ASK_GUIDELINES.map((line) => `- ${line}`).join("\n");
+        if (agent.tools.some((tool) => tool.name === ask.name)) return guidelines;
+        if (!agent.callable.some((tool) => tool.name === ask.name)) return undefined;
+        return (
+          `${guidelines}\n- Ask from a codemode script: \`await tools.ask({ questions })\` ` +
+          "waits for the answers and resolves to their text; end the script after it unless the " +
+          "rest needs them."
+        );
+      },
     ),
   ],
 });

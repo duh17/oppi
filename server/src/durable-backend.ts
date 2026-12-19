@@ -44,6 +44,7 @@ import {
   effectiveAllowedTools,
   selectedPiTools,
   piDefaultTools,
+  durableCapabilities,
   resolveDurableAgent,
   sessionPiTools,
   toolAllowed,
@@ -140,6 +141,7 @@ import { dispatchUIRequest, DurableUIProjection } from "./durable-ui-projection.
 import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
 import { DurableMcp } from "./durable-mcp.js";
 import { selectBoundExtensions, selectedPackageExtensions } from "./durable-extension-selection.js";
+import { syncDirectTools } from "./durable-direct-tools.js";
 import { McpToolCache, mcpToolCachePath } from "./mcp-tool-cache.js";
 import type { PhoneTools } from "./phone-tools.js";
 import { sandboxMcpForWorkspace } from "./sandbox-mcp.js";
@@ -436,23 +438,25 @@ export class DurableBackend implements AgentBackend {
         ? await options.getBuiltinPluginFacts()
         : undefined;
     const compiled = options.agentDefinition
-      ? compileAgentCapabilities({
-          definition: options.agentDefinition,
-          engine: "durable",
-          runtime: sandbox ? "sandbox" : "host",
-          mcpServers: await mcpServerFacts({
-            agentDir,
-            cwd,
-            projectTrusted,
-            ...(sandboxMcp ? { sandbox: sandboxMcp } : {}),
-            dataDir: options.dataDir,
-            ...(workspace && sandbox ? { toolScope: `sandbox:${workspace.id}` } : {}),
+      ? durableCapabilities(
+          compileAgentCapabilities({
+            definition: options.agentDefinition,
+            engine: "durable",
+            runtime: sandbox ? "sandbox" : "host",
+            mcpServers: await mcpServerFacts({
+              agentDir,
+              cwd,
+              projectTrusted,
+              ...(sandboxMcp ? { sandbox: sandboxMcp } : {}),
+              dataDir: options.dataDir,
+              ...(workspace && sandbox ? { toolScope: `sandbox:${workspace.id}` } : {}),
+            }),
+            mcpAvailable: options.mcpEnabled?.() !== false,
+            piToolNames: piToolNames(piSettings.getDefaultTools() ?? null),
+            ...(builtinFacts ? { builtinPlugins: builtinFacts } : {}),
+            ...(builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
           }),
-          mcpAvailable: options.mcpEnabled?.() !== false,
-          piToolNames: piToolNames(piSettings.getDefaultTools() ?? null),
-          ...(builtinFacts ? { builtinPlugins: builtinFacts } : {}),
-          ...(builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
-        })
+        )
       : undefined;
     const resolvedPiTools = sessionPiTools(compiled, piTools);
     // Pi's base prompt for this session, read where a conversation is created or laid out again.
@@ -818,6 +822,8 @@ export class DurableBackend implements AgentBackend {
         },
         BACKGROUND_CONTEXT,
       );
+      // Only the direct tools while it has codemode; the attach of a bound one does this too.
+      await syncDirectTools(conversation);
       // Keep the rest of the enrollment (the store) when binding.
       session.serverDurable = { ...session.serverDurable, conversationId: conversation.id };
       // Bind before any submit can be accepted. A crash before this save leaves
@@ -1295,6 +1301,9 @@ export class DurableBackend implements AgentBackend {
       ? [{ type: "text" as const, text }, ...(await this.fitPromptImages(options.images))]
       : text;
     await this.mcp?.beforePrompt();
+    // MCP may have turned codemode on since the attach (its servers' exposure): from this request
+    // on, its tools and the plugins' are script-only.
+    if (this.mcp) await syncDirectTools(this.conversation);
     // Admission, not the whole generation, holds the permit. Abort must not
     // wait behind a stream, and a duplicate can find its settled submission.
     const { duplicate, settled } = await (

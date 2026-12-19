@@ -24,6 +24,7 @@ import type { AgentDefinition, AgentMcpServerFact } from "./agent-definition.js"
 import { BASE_PROMPT_FIELDS, BasePromptDoc } from "../plugins/project-context/contract.js";
 import { OppiAgentDoc } from "./durable-agent-doc.js";
 import {
+  durableCapabilities,
   resolveDurableAgent,
   retargetInstructions,
   sessionPiTools,
@@ -37,6 +38,7 @@ import {
 } from "./agent-capabilities.js";
 import { DurableRuntime, type DurableHarness, type SessionHost } from "./durable-harness.js";
 import { mcpServerFacts } from "./durable-mcp.js";
+import { enabledTools } from "./durable-direct-tools.js";
 import { piBaseSystemPrompt, piToolNames, readPiDefaultTools } from "./pi-global-config.js";
 import { durableStoreId } from "./session-runtime-capabilities.js";
 import { DURABLE_THREAD_KEY_PREFIX } from "./reserved-launch-keys.js";
@@ -116,15 +118,17 @@ export function compileChildCapabilities(input: {
   /** Pi's own tool names, so the child's own set denies the ones it does not name. */
   piToolNames: readonly string[];
 }): CompiledAgentCapabilities {
-  return compileAgentCapabilities({
-    definition: input.definition,
-    engine: "durable",
-    runtime: input.runtime,
-    mcpServers: input.mcpServers,
-    piToolNames: input.piToolNames,
-    ...(input.builtinFacts ? { builtinPlugins: input.builtinFacts } : {}),
-    ...(input.builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
-  });
+  return durableCapabilities(
+    compileAgentCapabilities({
+      definition: input.definition,
+      engine: "durable",
+      runtime: input.runtime,
+      mcpServers: input.mcpServers,
+      piToolNames: input.piToolNames,
+      ...(input.builtinFacts ? { builtinPlugins: input.builtinFacts } : {}),
+      ...(input.builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
+    }),
+  );
 }
 
 /**
@@ -377,7 +381,10 @@ export class DurableThreads {
     });
     // The child's own Pi tools: its saved Agent's (plus codemode when an admitted MCP server needs
     // it), else what its parent offers.
-    const piTools = sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name)));
+    // What the parent has, also what only its scripts call: its requests offer only the direct
+    // tools while it has codemode (`durable-direct-tools.ts`).
+    const parentTools = enabledTools(agent).map((tool) => tool.name);
+    const piTools = sessionPiTools(compiled, new Set(parentTools));
     const { change, doc, basePrompt } = resolveDurableAgent({
       ...(saved ? { saved } : {}),
       ...choice,
@@ -410,7 +417,7 @@ export class DurableThreads {
       request.readOnly !== undefined
         ? {
             narrow: {
-              parentTools: agent.tools.map((tool) => tool.name),
+              parentTools,
               ...(request.tools !== undefined ? { tools: request.tools } : {}),
               ...(request.excludeTools !== undefined ? { excludeTools: request.excludeTools } : {}),
               ...(request.readOnly !== undefined ? { readOnly: request.readOnly } : {}),
