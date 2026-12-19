@@ -406,18 +406,23 @@ struct DeviceHostPiRuntimeTests {
             text: #"{"type":"prompt","requestId":"p-1","message":"Hello without key"}"#
         )
 
-        let sawErrorAndSettled = await Self.waitUntil(timeout: .seconds(15)) {
+        // The `state` frame with the ready record follows `agent_settled`: the host sends it for the
+        // runtime's later `run` settlement event, so the wait covers it rather than checking it once.
+        let sawErrorSettledAndReady = await Self.waitUntil(timeout: .seconds(15)) {
             let list = frames.frames
             let hasError = list.contains { $0.objectValue?["type"]?.stringValue == "error" }
             let hasSettled = list.contains { $0.objectValue?["type"]?.stringValue == "agent_settled" }
-            return hasError && hasSettled
+            let hasReadyState = list.contains {
+                $0.objectValue?["type"]?.stringValue == "state"
+                    && $0.objectValue?["session"]?.objectValue?["status"]?.stringValue == "ready"
+            }
+            return hasError && hasSettled && hasReadyState
         }
-        #expect(sawErrorAndSettled, "Expected error + agent_settled frames for missing API key; got \(frames.frames)")
+        #expect(
+            sawErrorSettledAndReady,
+            "Expected error, agent_settled and a ready state frame for missing API key; got \(frames.frames)"
+        )
         #expect(frames.frames.contains { $0.objectValue?["type"]?.stringValue == "agent_end" })
-        #expect(frames.frames.contains {
-            $0.objectValue?["type"]?.stringValue == "state"
-                && $0.objectValue?["session"]?.objectValue?["status"]?.stringValue == "ready"
-        })
         #expect(stub.requests.isEmpty)
         await fixture.closeRuntime()
     }
