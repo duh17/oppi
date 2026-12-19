@@ -34,7 +34,10 @@ function env(extra: Record<string, string> = {}): Record<string, string> {
     if (value === undefined || key.startsWith("OPPI_HEAVY") || key === "LAND_QUEUE_BATCH") continue;
     base[key] = value;
   }
-  return { ...base, OPPI_HEAVY_DIR: join(dir, "slots"), OPPI_HEAVY_POLL: "0.05", ...extra };
+  // Load admission off unless a test turns it on: the machine running the tests may be busy.
+  // OPPI_CALLER_SESSION_ID is the caller's own session, which the status files record.
+  delete base.OPPI_CALLER_SESSION_ID;
+  return { ...base, OPPI_HEAVY_DIR: join(dir, "slots"), OPPI_HEAVY_POLL: "0.05", OPPI_HEAVY_LOAD_WAIT: "0", ...extra };
 }
 
 function run(args: string[], extra: Record<string, string> = {}) {
@@ -51,16 +54,40 @@ async function waitFor(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
-// A command that records that it started, then blocks until `release` exists.
+// A command that records that it started, then blocks until `release` exists, or until the test's
+// folder is gone: a holder whose heavy.sh a test killed is never waited on, and must not outlive it.
+const HOLD = 'echo started > "$0.started"; while [ ! -e "$1" ] && [ -d "${1%/*}" ]; do sleep 0.02; done';
+
 function holder(name: string, cls = "xcode-build", extra: Record<string, string> = {}) {
-  const script = 'echo started > "$0.started"; while [ ! -e "$1" ]; do sleep 0.02; done';
-  return run([cls, "--", "bash", "-c", script, join(dir, name), join(dir, "release")], extra);
+  return run([cls, "--", "bash", "-c", HOLD, join(dir, name), join(dir, "release")], extra);
 }
 
 // The same holder, released on its own `<name>-release` file, so two slots can free one at a time.
 function ownHolder(name: string) {
-  const script = 'echo started > "$0.started"; while [ ! -e "$1" ]; do sleep 0.02; done';
-  return run(["xcode-build", "--", "bash", "-c", script, join(dir, name), join(dir, `${name}-release`)]);
+  return run(["xcode-build", "--", "bash", "-c", HOLD, join(dir, name), join(dir, `${name}-release`)]);
+}
+
+// Any load is above 0: admission holds a non-gate job for up to `seconds`.
+function busyMachine(seconds: number): Record<string, string> {
+  return { OPPI_HEAVY_MAX_LOAD: "0", OPPI_HEAVY_LOAD_WAIT: String(seconds) };
+}
+
+function statusPath(pid: number, cls = "xcode-build"): string {
+  return join(dir, "slots", "status", `${cls}.${pid}.json`);
+}
+
+function readStatus(pid: number, cls = "xcode-build"): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(readFileSync(statusPath(pid, cls), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function waitLines(): Array<Record<string, unknown>> {
+  const path = join(dir, "slots", "waits.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
 }
 
 // Where heavy.sh leaves a gate job's waiting marker: the class and the waiting job's pid.
@@ -93,7 +120,7 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
 
     const third = run(["xcode-build", "--", "bash", "-c", `echo ran > "${join(dir, "third")}"`]);
     const stderr = new Response(third.stderr).text();
-    await Bun.sleep(300);
+    await waitFor(() => readStatus(third.pid)?.reason === "slots", "the third job to find both slots busy");
     expect(existsSync(join(dir, "third"))).toBe(false);
     expect(third.exitCode).toBeNull();
 
@@ -103,7 +130,7 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
     expect(await stderr).toContain("all 2 'xcode-build' slots busy; waiting");
     expect(await a.exited).toBe(0);
     expect(await b.exited).toBe(0);
-  });
+  }, 20_000);
 
   test("a busy slot does not make a command exiting 75 look queued", async () => {
     const a = holder("a", "server-full");
@@ -149,8 +176,8 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
       { env: env(), stdout: "ignore", stderr: "ignore" },
     );
     await outer.exited;
-    await waitFor(() => existsSync(out), "orphaned caller to run its command");
-    expect(readFileSync(out, "utf8")).toBe("ran\n");
+    // The redirect creates the file before echo writes to it: wait for the line, not the file.
+    await waitFor(() => existsSync(out) && readFileSync(out, "utf8") === "ran\n", "orphaned caller to run its command");
   });
 
   test("classes are independent", async () => {
@@ -236,5 +263,102 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
     writeFileSync(join(dir, "release"), "");
     expect(await outer.exited).toBe(0);
     expect(await a.exited).toBe(0);
+  });
+  test("a non-gate job waits while the machine is busy, then logs the wait and its status ends", async () => {
+    const out = join(dir, "ran");
+    const job = run(["server-full", "--", "bash", "-c", `echo ran > "${out}"`], { ...busyMachine(2), OPPI_CALLER_SESSION_ID: "s-test" });
+    const stderr = new Response(job.stderr).text();
+    await waitFor(() => readStatus(job.pid, "server-full")?.state === "waiting", "the waiting status");
+    const waiting = readStatus(job.pid, "server-full")!;
+    expect(waiting).toMatchObject({ pid: job.pid, class: "server-full", state: "waiting", reason: "load", session: "s-test", gate: false });
+    expect(waiting.cmd).toBe(`bash -c echo ran > "${out}"`);
+    expect(typeof waiting.since).toBe("number");
+    expect(existsSync(out)).toBe(false);
+
+    // Past OPPI_HEAVY_LOAD_WAIT the job starts anyway, as the land queue's batch does.
+    expect(await job.exited).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    const text = await stderr;
+    expect(text).toContain("the machine is busy (1-minute load");
+    expect(text).toMatch(/waited [0-9]+s for a 'server-full' slot \(mostly load\)/);
+    const [line] = waitLines();
+    expect(line).toMatchObject({ class: "server-full", pid: job.pid, session: "s-test", gate: false, reason: "load" });
+    expect(line.waitedSec).toBeGreaterThanOrEqual(2);
+    expect(line.end as number - (line.start as number)).toBe(line.waitedSec as number);
+    expect(existsSync(statusPath(job.pid, "server-full"))).toBe(false);
+  });
+
+  test("a holder's status reads holding, a slot waiter's reads slots, and both go when they end", async () => {
+    const a = holder("a", "server-full");
+    await waitFor(() => existsSync(join(dir, "a.started")), "holder");
+    expect(readStatus(a.pid, "server-full")).toMatchObject({ state: "holding", session: null, cwd: process.cwd(), gate: false });
+    expect(readStatus(a.pid, "server-full")).not.toHaveProperty("reason");
+
+    const waiter = run(["server-full", "--", "true"]);
+    await waitFor(() => readStatus(waiter.pid, "server-full")?.reason === "slots", "the slot waiter's status");
+    writeFileSync(join(dir, "release"), "");
+    expect(await waiter.exited).toBe(0);
+    expect(await a.exited).toBe(0);
+    expect(existsSync(statusPath(a.pid, "server-full"))).toBe(false);
+    expect(existsSync(statusPath(waiter.pid, "server-full"))).toBe(false);
+    expect(waitLines()).toEqual([expect.objectContaining({ pid: waiter.pid, reason: "slots", gate: false })]);
+  });
+
+  test("a job that did not wait logs no wait", async () => {
+    expect(await run(["server-full", "--", "true"]).exited).toBe(0);
+    expect(waitLines()).toEqual([]);
+  });
+
+  test("a killed holder's status file is left for readers to ignore, and the next job removes it", async () => {
+    const a = holder("a", "server-full");
+    await waitFor(() => existsSync(join(dir, "a.started")), "holder");
+    a.kill("SIGKILL");
+    await a.exited;
+    expect(readStatus(a.pid, "server-full")?.state).toBe("holding");
+    expect(await run(["xcode-build", "--", "true"]).exited).toBe(0);
+    expect(existsSync(statusPath(a.pid, "server-full"))).toBe(false);
+  });
+
+  test("a live job's status file stays whatever its command holds", async () => {
+    // ps escapes newlines, tabs and (in the C locale) non-ASCII, so no command text is compared.
+    const live = Bun.spawn(["bash", "-c", "sleep 600\n: é\t"]);
+    parents.push(live);
+    const statusDir = join(dir, "slots", "status");
+    mkdirSync(statusDir, { recursive: true });
+    const cmd = "bash -c sleep 600\n: é\t";
+    writeFileSync(
+      statusPath(live.pid, "server-full"),
+      `${JSON.stringify({ pid: live.pid, class: "server-full", state: "holding", since: 1, session: null, cwd: "/", gate: false, cmd })}\n`,
+    );
+    expect(await run(["xcode-build", "--", "true"], { LC_ALL: "C", LC_CTYPE: "C" }).exited).toBe(0);
+    expect(existsSync(statusPath(live.pid, "server-full"))).toBe(true);
+  });
+
+  test("gate jobs and nested use skip load admission", async () => {
+    const busy = busyMachine(600);
+    const gate = run(["server-full", "--", "true"], { ...busy, LAND_QUEUE_BATCH: "b-test-1" });
+    expect(await gate.exited).toBe(0);
+    const nested = run(["server-full", "--", "bash", heavy, "server-full", "--", "echo", "inner"], { ...busy, OPPI_HEAVY_HELD: ":server-full:" });
+    expect(await nested.exited).toBe(0);
+    expect((await new Response(nested.stdout).text()).trim()).toBe("inner");
+    expect(existsSync(statusPath(nested.pid, "server-full"))).toBe(false);
+    expect(waitLines()).toEqual([]);
+  });
+
+  test("a job waiting for the load gives up with 143 once its parent is gone", async () => {
+    const parent = Bun.spawn(["sleep", "600"]);
+    parents.push(parent);
+    const waiter = run(["server-full", "--", "bash", "-c", `echo ran > "${join(dir, "ran")}"`], {
+      ...busyMachine(600),
+      OPPI_HEAVY_PARENT_PID: String(parent.pid),
+    });
+    const stderr = new Response(waiter.stderr).text();
+    await waitFor(() => readStatus(waiter.pid, "server-full")?.reason === "load", "the load wait");
+    parent.kill();
+    expect(await waiter.exited).toBe(143);
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+    expect(await stderr).toContain("caller is gone");
+    expect(existsSync(statusPath(waiter.pid, "server-full"))).toBe(false);
+    expect(waitLines()).toEqual([]);
   });
 });

@@ -419,8 +419,9 @@ describe("acquireHeavySlot ui-suite tokens", () => {
   function env(): NodeJS.ProcessEnv {
     const root = mkdtempSync(join(tmpdir(), "heavy-ui-"));
     dirs.push(root);
-    const base: NodeJS.ProcessEnv = { ...process.env, OPPI_HEAVY_DIR: join(root, "heavy"), OPPI_HEAVY_POLL: "0.1" };
-    for (const name of ["OPPI_HEAVY_HELD", "OPPI_HEAVY_PARENT_PID", "LAND_QUEUE_BATCH", "OPPI_HEAVY_UI_SUITE"]) {
+    // Load admission off: the machine running the tests may be busy.
+    const base: NodeJS.ProcessEnv = { ...process.env, OPPI_HEAVY_DIR: join(root, "heavy"), OPPI_HEAVY_POLL: "0.1", OPPI_HEAVY_LOAD_WAIT: "0" };
+    for (const name of ["OPPI_HEAVY_HELD", "OPPI_HEAVY_PARENT_PID", "LAND_QUEUE_BATCH", "OPPI_HEAVY_UI_SUITE", "OPPI_HEAVY_MAX_LOAD", "OPPI_CALLER_SESSION_ID"]) {
       delete base[name];
     }
     return base;
@@ -480,6 +481,53 @@ describe("acquireHeavySlot ui-suite tokens", () => {
     for (const other of held) other.lock!.release();
   });
 
+  test("a busy machine holds a non-gate caller, which then writes heavy.sh's status and wait log", async () => {
+    const e = { ...env(), OPPI_HEAVY_MAX_LOAD: "0", OPPI_HEAVY_LOAD_WAIT: "1", OPPI_CALLER_SESSION_ID: "s-test" };
+    const status = join(e.OPPI_HEAVY_DIR!, "status", `ui-suite.${process.pid}.json`);
+    const seen: Array<Record<string, unknown>> = [];
+    let message = "";
+    const watching = {
+      canceled: false,
+      waitWhileIdle: async () => {
+        seen.push(JSON.parse(readFileSync(status, "utf8")));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      },
+    };
+    const token = await acquireHeavySlot("ui-suite", e, watching, (line) => { message ||= line; });
+    expect(message).toContain("the machine is busy (1-minute load");
+    expect(seen[0]).toMatchObject({ pid: process.pid, class: "ui-suite", state: "waiting", reason: "load", session: "s-test", cwd: process.cwd(), gate: false });
+    expect(JSON.parse(readFileSync(status, "utf8"))).toMatchObject({ state: "holding", session: "s-test" });
+    const lines = readFileSync(join(e.OPPI_HEAVY_DIR!, "waits.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines).toEqual([expect.objectContaining({ class: "ui-suite", pid: process.pid, session: "s-test", gate: false, reason: "load" })]);
+    expect(lines[0].end - lines[0].start).toBe(lines[0].waitedSec);
+    token!.lock!.release();
+    expect(existsSync(status)).toBe(false);
+  });
+
+  test("a load wait as long as the deadline starts the job instead of timing out", async () => {
+    const e = { ...env(), OPPI_HEAVY_MAX_LOAD: "0", OPPI_HEAVY_LOAD_WAIT: "1" };
+    const pacing = { canceled: false, waitWhileIdle: async () => { await new Promise((resolve) => setTimeout(resolve, 100)); } };
+    let message = "";
+    const token = await acquireHeavySlot("ui-suite", e, pacing, (line) => { message = line; }, 500);
+    expect(token?.lock).toBeDefined();
+    expect(message).toContain("starting the ui-suite job anyway");
+    token!.lock!.release();
+  });
+
+  test("a caller that skips load admission takes a free slot on a busy machine", async () => {
+    const e = { ...env(), OPPI_HEAVY_MAX_LOAD: "0", OPPI_HEAVY_LOAD_WAIT: "600" };
+    const token = await acquireHeavySlot("ui-suite", e, session, () => {}, 0, true);
+    expect(token?.lock).toBeDefined();
+    token!.lock!.release();
+  });
+
+  test("a gate caller skips load admission", async () => {
+    const e = { ...env(), OPPI_HEAVY_MAX_LOAD: "0", OPPI_HEAVY_LOAD_WAIT: "600", LAND_QUEUE_BATCH: "b-test-1" };
+    const token = await acquireHeavySlot("ui-suite", e, session, () => {}, 0);
+    expect(token?.lock).toBeDefined();
+    token!.lock!.release();
+  });
+
   test("a caller inside a job that holds ui-suite takes no token of its own", async () => {
     const e = { ...env(), OPPI_HEAVY_HELD: ":ui-suite:" };
     const nested = await acquireHeavySlot("ui-suite", e, session, () => {}, 0);
@@ -498,8 +546,8 @@ describe("acquireHeavySlot gate priority", () => {
     const root = mkdtempSync(join(tmpdir(), "heavy-gate-"));
     dirs.push(root);
     const dir = join(root, "heavy");
-    const env: NodeJS.ProcessEnv = { ...process.env, OPPI_HEAVY_DIR: dir, OPPI_HEAVY_POLL: "0.1" };
-    for (const name of ["OPPI_HEAVY_HELD", "OPPI_HEAVY_PARENT_PID", "LAND_QUEUE_BATCH", "OPPI_HEAVY_XCODE_BUILD", "OPPI_HEAVY_SIM_FIRST_BOOT"]) {
+    const env: NodeJS.ProcessEnv = { ...process.env, OPPI_HEAVY_DIR: dir, OPPI_HEAVY_POLL: "0.1", OPPI_HEAVY_LOAD_WAIT: "0" };
+    for (const name of ["OPPI_HEAVY_HELD", "OPPI_HEAVY_PARENT_PID", "LAND_QUEUE_BATCH", "OPPI_HEAVY_XCODE_BUILD", "OPPI_HEAVY_SIM_FIRST_BOOT", "OPPI_HEAVY_MAX_LOAD", "OPPI_CALLER_SESSION_ID"]) {
       delete env[name];
     }
     const gateDir = join(dir, "gate-waiting");

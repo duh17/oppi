@@ -17,8 +17,8 @@
 //      before the simulator slot so a run waiting for it holds no simulator.
 //   4. the simulator slot, taken after 1 and 2 are released.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, homedir, loadavg } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { buildRootFor } from "./build-root";
@@ -581,15 +581,38 @@ function gateWaiting(dir: string, heavyClass: keyof typeof HEAVY_CLASSES): boole
   return waiting;
 }
 
+/** Why a heavy job waits: every slot busy, a waiting gate job's turn, or a busy machine. */
+type HeavyWaitReason = "slots" | "gate" | "load";
+
+/**
+ * heavy.sh's load admission: why the machine is too busy to start a non-gate job, or null. The
+ * 1-minute load above `maxLoad` (OPPI_HEAVY_MAX_LOAD, default the core count) or a memory pressure
+ * level other than 1, normal. A reading that fails never blocks.
+ */
+function heavyPressureReason(maxLoad: number | null): string | null {
+  const reasons: string[] = [];
+  const load = loadavg()[0];
+  if (maxLoad !== null && load > maxLoad) reasons.push(`1-minute load ${load.toFixed(2)} > ${maxLoad}`);
+  const sysctl = spawnSync("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"], { encoding: "utf8", timeout: 5_000 });
+  const level = sysctl.status === 0 ? sysctl.stdout.trim() : "";
+  if (/^\d+$/.test(level) && level !== "1") reasons.push(`memory pressure level ${level} (normal is 1)`);
+  return reasons.length > 0 ? reasons.join(", ") : null;
+}
+
 /**
  * Take one of scripts/heavy.sh's machine-wide slots of `heavyClass` (same slot files and env knobs),
  * or nothing when an ancestor already holds that class (OPPI_HEAVY_HELD). The child environment must
  * carry `heldEnv` so a nested heavy.sh does not wait on us. Resolves undefined when canceled or when
  * the caller is gone. `deadlineMs` bounds the wait (checked after each full round of busy slots, so
- * 0 means try once); it throws when the wait outlasts it. Without it the wait is unbounded.
+ * 0 means try once); it throws when the wait outlasts it. Without it the wait is unbounded. Time
+ * spent in load admission does not count: that wait has its own cap. `skipLoadAdmission` is for a
+ * caller that already holds a simulator or another heavy slot (sim-first-boot).
  *
  * Priority is heavy.sh's: a job with LAND_QUEUE_BATCH set (the land gate's lanes) gets the next free
  * slot of the class, so while one waits this non-gate caller writes no slot and waits behind it.
+ * So are its load admission (OPPI_HEAVY_MAX_LOAD, OPPI_HEAVY_LOAD_WAIT), its status file
+ * (`status/<class>.<pid>.json`, removed when the slot is released) and its wait log (`waits.jsonl`):
+ * the formats are heavy.sh's, field for field (see its header).
  */
 export async function acquireHeavySlot(
   heavyClass: keyof typeof HEAVY_CLASSES,
@@ -597,6 +620,7 @@ export async function acquireHeavySlot(
   session: Waiter,
   log: (message: string) => void,
   deadlineMs?: number,
+  skipLoadAdmission = false,
 ): Promise<{ lock?: HeldLock; heldEnv: string; waitedSeconds: number } | undefined> {
   const held = env.OPPI_HEAVY_HELD ?? "";
   const marker = `:${heavyClass}:`;
@@ -608,6 +632,14 @@ export async function acquireHeavySlot(
   const slots = Number(env[knob] ?? String(defaultSlots));
   if (!Number.isInteger(slots) || slots < 1) {
     throw new Error(`invalid ${knob} '${env[knob]}'`);
+  }
+  const loadWaitSeconds = Number(env.OPPI_HEAVY_LOAD_WAIT ?? "1800");
+  if (!Number.isInteger(loadWaitSeconds) || loadWaitSeconds < 0) {
+    throw new Error(`invalid OPPI_HEAVY_LOAD_WAIT '${env.OPPI_HEAVY_LOAD_WAIT}'`);
+  }
+  const maxLoad = env.OPPI_HEAVY_MAX_LOAD === undefined ? cpus().length || null : Number(env.OPPI_HEAVY_MAX_LOAD);
+  if (maxLoad !== null && !(maxLoad >= 0)) {
+    throw new Error(`invalid OPPI_HEAVY_MAX_LOAD '${env.OPPI_HEAVY_MAX_LOAD}'`);
   }
   const dir = env.OPPI_HEAVY_DIR ?? join(env.HOME ?? homedir(), "Library", "Caches", "oppi-heavy");
   mkdirSync(dir, { recursive: true });
@@ -621,16 +653,33 @@ export async function acquireHeavySlot(
   const clearGateMarker = () => {
     if (isGate) rmSync(gateMarker, { force: true });
   };
-  let announced = false;
+  const status = heavyStatus(dir, heavyClass, env, isGate);
+  let admission = !isGate && !skipLoadAdmission && loadWaitSeconds > 0;
+  const announced = new Set<HeavyWaitReason>();
+  const waited: Record<HeavyWaitReason, number> = { slots: 0, gate: 0, load: 0 };
+  let waitStart: number | undefined;
+  let last: { reason: HeavyWaitReason; at: number } | undefined;
+  const charge = (now: number) => {
+    if (last) waited[last.reason] += now - last.at;
+  };
+  const giveUp = () => {
+    clearGateMarker();
+    status.remove();
+  };
   while (true) {
+    let reason: HeavyWaitReason | undefined;
+    let busy: string | null = null;
     if (isGate) {
       // Announce before looking for a slot, and again each round while the wait lasts.
       mkdirSync(gateDir, { recursive: true });
       writeFileSync(gateMarker, `${process.pid}\n`);
+    } else if (admission && (busy = heavyPressureReason(maxLoad))) {
+      reason = "load";
+    } else if (gateWaiting(dir, heavyClass)) {
+      // A gate job takes no notice of markers: gate jobs keep racing each other as before.
+      reason = "gate";
     }
-    // A gate job takes no notice of markers: gate jobs keep racing each other as before.
-    const deferred = !isGate && gateWaiting(dir, heavyClass);
-    if (!deferred) {
+    if (!reason) {
       for (let slot = 0; slot < slots; slot += 1) {
         const path = join(dir, `${heavyClass}.${slot}`);
         const fd = openSync(path, "a");
@@ -641,38 +690,85 @@ export async function acquireHeavySlot(
             release: () => {
               if (!isHeld) return;
               isHeld = false;
+              status.remove();
               flockFd(fd, LOCK_UN);
               closeSync(fd);
             },
           };
           clearGateMarker();
-          return { lock, heldEnv, waitedSeconds: Math.round((Date.now() - started) / 1000) };
+          const now = Date.now();
+          status.write("holding", now);
+          if (waitStart !== undefined && last) {
+            charge(now);
+            // The reason with the most time; the latest one on a tie.
+            let top = last.reason;
+            for (const candidate of ["slots", "gate", "load"] as const) if (waited[candidate] > waited[top]) top = candidate;
+            status.logWait(top, waitStart, now);
+          }
+          return { lock, heldEnv, waitedSeconds: Math.round((now - started) / 1000) };
         }
         closeSync(fd);
       }
+      reason = "slots";
     }
+    const now = Date.now();
+    waitStart ??= now;
+    charge(now);
+    if (last?.reason !== reason) status.write("waiting", waitStart, reason);
+    last = { reason, at: now };
     if (session.canceled) {
-      clearGateMarker();
+      giveUp();
       return undefined;
     }
-    if (deadlineMs !== undefined && Date.now() - started >= deadlineMs) {
-      clearGateMarker();
+    if (deadlineMs !== undefined && reason !== "load" && now - started - waited.load >= deadlineMs) {
+      giveUp();
       throw new Error(`timed out after ${Math.round((Date.now() - started) / 1000)}s waiting for a machine-wide ${heavyClass} slot (${dir})`);
     }
-    if (!announced) {
-      announced = true;
-      log(deferred
+    if (!announced.has(reason)) {
+      announced.add(reason);
+      log(reason === "gate"
         ? `[sim-pool] a land-gate job is waiting for a machine-wide ${heavyClass} slot; waiting behind it`
-        : `[sim-pool] all ${slots} machine-wide ${heavyClass} slots busy (${dir}); waiting`);
+        : reason === "load"
+          ? `[sim-pool] the machine is busy (${busy}); waiting to start the ${heavyClass} job`
+          : `[sim-pool] all ${slots} machine-wide ${heavyClass} slots busy (${dir}); waiting`);
+    }
+    if (admission && waited.load >= loadWaitSeconds * 1000) {
+      log(`[sim-pool] starting the ${heavyClass} job anyway after waiting ${Math.round(waited.load / 1000)}s for the machine to settle`);
+      admission = false;
     }
     // Like heavy.sh: a waiter whose caller is gone (a killed pre-push hook) does not build later.
     if (callerGone(env)) {
-      clearGateMarker();
+      giveUp();
       log(`[sim-pool] caller is gone; not starting the queued ${heavyClass} job`);
       return undefined;
     }
     await session.waitWhileIdle(pollMs);
   }
+}
+
+/** This process's heavy.sh status file for `heavyClass`, and its line in the wait log (formats: heavy.sh's header). */
+function heavyStatus(dir: string, heavyClass: string, env: NodeJS.ProcessEnv, gate: boolean) {
+  const statusDir = join(dir, "status");
+  const file = join(statusDir, `${heavyClass}.${process.pid}.json`);
+  const sessionId = env.OPPI_CALLER_SESSION_ID || null;
+  const cwd = process.cwd();
+  const cmd = [basename(process.argv[1] ?? process.argv[0] ?? ""), ...process.argv.slice(2)].join(" ").slice(0, 200);
+  const seconds = (ms: number) => Math.floor(ms / 1000);
+  return {
+    write(state: "waiting" | "holding", since: number, reason?: HeavyWaitReason) {
+      mkdirSync(statusDir, { recursive: true });
+      const body = { pid: process.pid, class: heavyClass, state, ...(reason ? { reason } : {}), since: seconds(since), session: sessionId, cwd, gate, cmd };
+      writeFileSync(`${file}.tmp`, `${JSON.stringify(body)}\n`);
+      renameSync(`${file}.tmp`, file);
+    },
+    remove() {
+      rmSync(file, { force: true });
+    },
+    logWait(reason: HeavyWaitReason, start: number, end: number) {
+      const line = { class: heavyClass, pid: process.pid, session: sessionId, cwd, gate, reason, start: seconds(start), end: seconds(end), waitedSec: seconds(end) - seconds(start) };
+      appendFileSync(join(dir, "waits.jsonl"), `${JSON.stringify(line)}\n`);
+    },
+  };
 }
 
 function callerGone(env: NodeJS.ProcessEnv): boolean {

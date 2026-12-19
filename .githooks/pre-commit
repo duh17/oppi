@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Fast pre-commit checks: private paths, staged ignored files, private patterns, the owner-name
+# guard, gitleaks, and a typecheck of each TypeScript package the commit touches. No test suite
+# runs here: the pre-push gate's lanes run the tests (scripts/worker-gate.sh runs the gate's plan
+# before a land). Target: under 30 s on a loaded machine.
+#
+# The private patterns and the name guard live outside the repo, in ~/.config/oppi-private/
+# (private-patterns.txt and name-guard.sh, which scans for both); the hook refuses to run without them.
+#
+# Install: scripts/install-git-hooks.sh. Bypass: git commit --no-verify
+
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+# A commit runs the copy installed at <git common dir>/hooks/pre-commit, a snapshot taken when it
+# was installed. Hand every commit to this checkout's copy, as .githooks/pre-push does (see there),
+# so the hook a branch carries is the one that runs. OPPI_PRE_COMMIT_DELEGATED stops a loop.
+CHECKOUT_HOOK="$REPO_ROOT/.githooks/pre-commit"
+if [[ -z "${OPPI_PRE_COMMIT_DELEGATED:-}" && -f "$0" && -f "$CHECKOUT_HOOK" ]] \
+  && command -v cmp >/dev/null && ! cmp -s "$0" "$CHECKOUT_HOOK"; then
+  export OPPI_PRE_COMMIT_DELEGATED=1
+  exec bash "$CHECKOUT_HOOK" "$@"
+fi
+cd "$REPO_ROOT"
+GIT_LOCAL_ENV_VARS="$(git rev-parse --local-env-vars)"
+
+# Git exports repository-local variables (GIT_INDEX_FILE and the like) to hooks; tools that run
+# git themselves must not see them.
+run_without_git_local_env() {
+  (
+    local name
+    while IFS= read -r name; do
+      [[ -n "$name" ]] && unset "$name"
+    done <<< "$GIT_LOCAL_ENV_VARS"
+    "$@"
+  )
+}
+
+blocked() {
+  echo "" >&2
+  echo "BLOCKED: $1" >&2
+  shift
+  local line
+  for line in "$@"; do echo "$line" >&2; done
+  exit 1
+}
+
+# --- Private or force-added ignored paths ---
+# .gitignore does not apply to tracked files, so git add -f bypasses it.
+PRIVATE_TRACKED="$(git ls-files | grep -E '^\.(internal|pi|reviews|imagen|claude)/|(^|/)auth\.json$|\.(p8|pem|p12|mobileprovision)$' || true)"
+if [[ -n "$PRIVATE_TRACKED" ]]; then
+  blocked "private paths are tracked:" "$PRIVATE_TRACKED" "" "Remove them with git rm --cached. Do not git add -f ignored files."
+fi
+
+STAGED_IGNORED=""
+while IFS= read -r -d '' path; do
+  if git check-ignore -q --no-index -- "$path"; then
+    STAGED_IGNORED+="$path"$'\n'
+  fi
+done < <(git diff --cached --name-only --diff-filter=A -z)
+if [[ -n "$STAGED_IGNORED" ]]; then
+  blocked "staged additions are gitignored:" "${STAGED_IGNORED%$'\n'}" "" "Remove them from the index. Do not git add -f ignored files."
+fi
+
+# --- Private patterns and the owner-name guard (both live outside the repo) ---
+PRIVATE_DIR="$HOME/.config/oppi-private"
+NAME_GUARD="$PRIVATE_DIR/name-guard.sh"
+PRIVATE_PATTERNS="$PRIVATE_DIR/private-patterns.txt"
+[[ -x "$NAME_GUARD" ]] || blocked "$NAME_GUARD is missing."
+[[ -r "$PRIVATE_PATTERNS" ]] || blocked "$PRIVATE_PATTERNS is missing (the private identifiers this hook blocks)."
+NAME_GUARD_FILE="$PRIVATE_PATTERNS" "$NAME_GUARD" staged \
+  || blocked "staged changes contain private info (patterns in $PRIVATE_PATTERNS)." "Fix the files or use --no-verify to bypass."
+"$NAME_GUARD" staged || exit 1
+
+# --- Gitleaks (generic secret detection) ---
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --config .gitleaks.toml --no-banner --log-level warn \
+    || blocked "gitleaks detected secrets in staged changes." "Fix the files or use --no-verify to bypass."
+else
+  echo "pre-commit: gitleaks is not installed; secret scan skipped." >&2
+fi
+
+# --- Typecheck each TypeScript package the commit touches ---
+# The packages the push gate typechecks: server/ (its `typecheck` script, in the server-bun lane's
+# `npm run check:server`) and clients/apple/scripts/ (sim-pool self-test, in the harness lane), each
+# with the same command. Both read the working tree, so a partly staged file is checked as it stands.
+# Both read server/node_modules. The hook never installs it (a cold `npm ci` takes a minute or more
+# on a busy machine); it stops and names the command instead.
+server_deps_ready() {
+  (cd server && run_without_git_local_env node scripts/ensure-installed-deps.mjs --check >/dev/null 2>&1) \
+    || blocked "server/node_modules is missing or out of date; the typecheck needs it." \
+      "Run: (cd server && node scripts/ensure-installed-deps.mjs), then commit again."
+}
+STAGED="$(git diff --cached --name-only --diff-filter=ACMRD)"
+if grep -qE '^server/.*\.(ts|tsx|mts|cts)$|^server/(tsconfig[^/]*\.json|package(-lock)?\.json)$' <<< "$STAGED"; then
+  echo "pre-commit: typechecking server/"
+  server_deps_ready
+  (cd server && run_without_git_local_env npm run --silent typecheck) || blocked "server/ does not typecheck."
+fi
+if grep -qE '^clients/apple/scripts/.*\.ts$|^clients/apple/scripts/tsconfig\.json$' <<< "$STAGED"; then
+  echo "pre-commit: typechecking clients/apple/scripts/"
+  # It reads server/node_modules/@types/node, as sim-pool self-test does.
+  server_deps_ready
+  run_without_git_local_env tsc --noEmit -p clients/apple/scripts/tsconfig.json || blocked "clients/apple/scripts/ does not typecheck."
+fi

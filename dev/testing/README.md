@@ -20,12 +20,13 @@
 
 ## Policy as code
 
-- Local gate: `.githooks/pre-push` (install with `install -m 755 .githooks/pre-push "$(git rev-parse --git-path hooks)/pre-push"`; `--self-test`, lane fixtures only `--self-test --lanes-only`).
+- Hooks: `scripts/install-git-hooks.sh`. Pre-commit and commit-msg are maintainer-only; contributors skip them. `.githooks/pre-commit`: fast checks only (private paths and patterns, gitleaks, `tsc` per touched package). Pre-push gate: `.githooks/pre-push` (`--self-test`; fixtures only `--self-test --lanes-only`).
+- Before landing: `scripts/worker-gate.sh [--tests <filter>]... [--profiles <list>]` runs the land queue's gate on HEAD.
 - Full non-coverage server gate: `cd server && npm run check && npm run test:bun`. Coverage thresholds (no CI runs them): `cd server && npm run test:gate:ci-coverage` (`check` plus `test:coverage`; thresholds in `server/vitest.config.ts`) and `clients/apple/scripts/check-coverage.sh`. Release cuts: [`scripts/release/README.md`](../../scripts/release/README.md).
 - Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, Release compile, full E2E) on a spare machine; usage in its header.
-- Weekly dependency check: `bun scripts/deps-check.ts [--out report.md]` prints one Markdown report (npm audit and OSV for every lockfile and Swift pin, outdated npm/Swift/Actions/toolchain pins, a ranked "Do this week" list, and a Gaps section). Read-only, needs network and a signed-in `gh`, exits 0 even with findings. It reads pin reasons from the comments next to `project.yml` packages; keep them there.
-- Test-health scoreboard: `bun scripts/test-health-audit.ts [--days N]` prints one Markdown report from local gate logs and history: land-queue and lane latency with unit-shard skew, shard-weight freshness, top flaky and red-lane tests, slowest tests against `lane-budgets.json`. Read-only, offline, exits 0; a missing log leaves its section empty.
-- `.github/workflows/hygiene.yml` runs secret, file-size, and tracked-private-path checks on every push; `.gitignore` does not protect a path after `git add -f`.
+- Weekly dependency check: `bun scripts/deps-check.ts [--out report.md]` prints one Markdown report (npm audit and OSV for every lockfile and Swift pin, outdated npm/Swift/Actions/toolchain pins, a ranked "Do this week" list, and a Gaps section). Read-only, needs network and signed-in `gh`, exits 0 on findings. Pin reasons live in comments next to `project.yml` packages; keep them.
+- Test-health scoreboard: `bun scripts/test-health-audit.ts [--days N]` reports in Markdown from local gate logs and history: land-queue and lane latency with unit-shard skew, shard-weight freshness, top flaky and red-lane tests, slowest tests against `lane-budgets.json`. Read-only, offline, exits 0; a missing log empties its section.
+- `.github/workflows/hygiene.yml` runs secret, file-size, and tracked-private-path checks on every push.
 
 ## The pre-push gate
 
@@ -35,7 +36,7 @@
 - A planned server or harness lane first runs `server/scripts/ensure-installed-deps.mjs` (`npm ci` when `server/node_modules` is missing or differs from the lockfile). Never symlink or copy main's `node_modules` (a symlink counts as not installed).
 - That install refuses while `dist/current`, or a build a live PID pins, lacks its own `node_modules` (its server imports `server/node_modules`); restart the server onto a new build (which gets its own copy) and rerun.
 - `ios-release` (device SDK, pinned Xcode, `.build/pre-push-release`) runs only when `releaseCompileReason` in `scripts/pre-push-plan.ts` says the push compiles differently in Release, or with `OPPI_PRE_PUSH_RELEASE=1`; otherwise only a TestFlight archive compiles Release. It starts once the Debug build holds a slot. A red run prints compiler errors and its log.
-- `catalyst` compiles the Mac app (Mac Catalyst, Debug, arm64) once the iOS Debug build passed, into `.build/pre-push-catalyst`. Compile only: a Mac UI test would take over the host's screen. A red run prints compiler errors and `.git/oppi/pre-push-logs/catalyst-*.log`.
+- `catalyst` compiles the Mac app (Mac Catalyst, Debug, arm64) once the iOS Debug build passed, into `.build/pre-push-catalyst`. Compile only: a Mac UI test would take the host's screen. A red run prints compiler errors and `.git/oppi/pre-push-logs/catalyst-*.log`.
 - `server-bun` is the only server lane on push: static checks, the `bun test` suites of `server/plugins/{background-jobs,subagents}` (on `server=full` all of them, else those whose imports a pushed path touches, `bun test --changed`), then Vitest under the Bun in `server/.bun-version`, the one the Mac app bundles. It runs affected tests, or the whole suite in the `server-full` slot when configuration, protocol, `server/scripts/`, the Bun pin, or `server/plugins/` changed (the plugin host loads plugins outside Vitest's import graph). `server/scripts/check-bun-version.mjs` fails it first when Bun is missing or differs; the cache key carries `bun --version`. A red run keeps `.git/oppi/pre-push-logs/server-bun-*`.
 - The Node suite (`npm test`) is not a push lane; the release gates (`server-coverage`, `server-tests`) run it in full.
 - The Apple lane builds `-scheme Oppi` when UI or E2E code changed (or `OPPI_PRE_PUSH_UI_LANES=1`), else `OppiUnitTests`; the unit shards reuse that build.
@@ -44,10 +45,11 @@
 
 ## Heavy-job slots
 
-`scripts/heavy.sh <class> -- <command...>` is a machine-wide counting semaphore (BSD `lockf`): `xcode-build` 2, `server-full` 1, `ui-suite` 6 (sim-pool's test phases), `sim-first-boot` 1 (overrides `OPPI_HEAVY_XCODE_BUILD` and the like; `OPPI_HEAVY_DIR`, `OPPI_HEAVY_POLL`). Run a hand-started full server suite as `scripts/heavy.sh server-full -- npm run test:bun` (or `npm test`) from `server/`.
+`scripts/heavy.sh <class> -- <command...>` is a machine-wide counting semaphore (BSD `lockf`): `xcode-build` 2, `server-full` 1, `ui-suite` 6 (sim-pool's test phases), `sim-first-boot` 1 (env knobs: its header). Full server suite by hand: `scripts/heavy.sh server-full -- npm run test:bun` from `server/`.
 
-- Ordinary jobs get no queue or fairness. A waiting land-gate job (`LAND_QUEUE_BATCH` set) leaves a `<class>.<pid>` marker under `$OPPI_HEAVY_DIR/gate-waiting`, and no non-gate newcomer for that class takes a slot while a live marker exists; gate jobs never defer to each other.
-- A waiter exits 143 once `OPPI_HEAVY_PARENT_PID` dies or it is orphaned; nested use of a held class runs directly.
+- No queue: a waiting land-gate job (`LAND_QUEUE_BATCH`) goes before non-gate newcomers of its class (markers in `$OPPI_HEAVY_DIR/gate-waiting`).
+- Non-gate jobs wait while load exceeds the cores (`OPPI_HEAVY_MAX_LOAD`) or memory pressure is up, at most `OPPI_HEAVY_LOAD_WAIT` (1800 s; `0` off). Status and wait-log files: its header.
+- A waiter exits 143 once `OPPI_HEAVY_PARENT_PID` dies or it is orphaned; nested use runs directly.
 - `sim-pool run` takes an `xcode-build` slot around its build only, never while holding a simulator, and honours `OPPI_HEAVY_HELD`.
 
 ## Batch gate (land queue)

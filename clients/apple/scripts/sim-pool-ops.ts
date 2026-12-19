@@ -1279,10 +1279,11 @@ async function takeHeavyGate(
   heavyClass: Parameters<typeof acquireHeavySlot>[0],
   purpose: string,
   waitSeconds: number,
+  skipLoadAdmission = false,
 ): Promise<{ lock: HeldLock; heldEnv: string; waitedSeconds: number }> {
   let heavy: Awaited<ReturnType<typeof acquireHeavySlot>>;
   try {
-    heavy = await acquireHeavySlot(heavyClass, process.env, session, log, waitSeconds * 1000);
+    heavy = await acquireHeavySlot(heavyClass, process.env, session, log, waitSeconds * 1000, skipLoadAdmission);
   } catch (error) {
     return die(`${error instanceof Error ? error.message : String(error)} (OPPI_SIM_POOL_WAIT=${waitSeconds})`);
   }
@@ -1296,7 +1297,9 @@ async function takeHeavyGate(
 }
 
 async function takeFirstBootGate(session: CommandSession, config: PoolConfig): Promise<HeldLock> {
-  return (await takeHeavyGate(session, config, "sim-first-boot", "booting a new simulator", config.waitSeconds)).lock;
+  // Taken while holding a simulator slot (and, for a test run, its ui-suite token, where load
+  // admission happened): waiting for the load here would hold both idle.
+  return (await takeHeavyGate(session, config, "sim-first-boot", "booting a new simulator", config.waitSeconds, true)).lock;
 }
 
 /** The app the pool resets between runs (project.yml `Oppi` target; sim-pool-ops.test.ts checks they agree). */

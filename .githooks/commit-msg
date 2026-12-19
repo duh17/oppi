@@ -1,0 +1,20 @@
+#!/bin/sh
+# Commit message checks. Install: scripts/install-git-hooks.sh.
+branch=$(git rev-parse --abbrev-ref HEAD)
+if [ "$branch" = main ]; then
+  subject=$(head -n1 "$1")
+  case "$subject" in
+    "Merge branch "*|"Merge branches "*|"Merge pull request "*)
+      echo "error: merge commits on main are forbidden. Rebase, then git merge --ff-only." >&2
+      exit 1
+      ;;
+  esac
+fi
+# Optional machine-local step (outside the repo), which may edit the message.
+x="$HOME/.config/oppi-private/commit-msg.sh"
+if [ -x "$x" ]; then "$x" "$1" || exit 1; fi
+# Private guard (outside the repo); checks the final message, trailers included.
+g="$HOME/.config/oppi-private/name-guard.sh"
+if [ ! -x "$g" ]; then echo "error: $g is missing; refusing to commit." >&2; exit 1; fi
+"$g" msg "$1" || exit 1
+exit 0

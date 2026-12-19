@@ -98,11 +98,16 @@ run_self_test() {
   # OPPI_PRE_PUSH_DELEGATED too: the fixtures push into their own repositories, and a copy they
   # install there must hand that push over, not read the breaker that got this hook here.
   unset OPPI_PRE_PUSH_EVENTS APPLE_SLOT_SIGNAL OPPI_HEAVY_HELD OPPI_PRE_PUSH_DELEGATED
+  # The fixtures' heavy.sh jobs test slots, not load admission: on a busy machine a run that is no
+  # land-queue batch (a manual push, scripts/worker-gate.sh) would hold each of them for the load.
+  export OPPI_HEAVY_LOAD_WAIT=0
   # The harness lane runs after the push's own plan: its APPLE_RELEASE must not decide whether the
   # fixtures' apple_lane starts a Release compile. Each fixture that wants none sets 0 itself.
   APPLE_RELEASE=1
   if [[ "$mode" != "--lanes-only" ]]; then
-    bash -n "$REPO_ROOT/.githooks/pre-push" "$REPO_ROOT/clients/apple/scripts/check-coverage.sh" "$SIM_POOL" "$HEAVY"
+    bash -n "$REPO_ROOT/.githooks/pre-push" "$REPO_ROOT/.githooks/pre-commit" "$REPO_ROOT/clients/apple/scripts/check-coverage.sh" "$SIM_POOL" "$HEAVY" \
+      "$REPO_ROOT/scripts/worker-gate.sh" "$REPO_ROOT/scripts/install-git-hooks.sh"
+    sh -n "$REPO_ROOT/.githooks/commit-msg"
     bun test "$REPO_ROOT/scripts/pre-push-plan.test.ts" "$REPO_ROOT/scripts/heavy.test.ts" \
       "$REPO_ROOT/scripts/batch-gate.test.ts" "$REPO_ROOT/scripts/batch-gate-health.test.ts" \
       "$REPO_ROOT/scripts/gate-report.test.ts" "$REPO_ROOT/scripts/dev-docs-guard.test.ts" \
