@@ -22,6 +22,7 @@ import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { checkPushRegistration } from "../push/registration.js";
 import type {
+  ModelJobsCapability,
   PushRegistrationRequest,
   ServerSurfacesCapability,
   WorkspaceFileEditingCapability,
@@ -651,6 +652,8 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // marker keeps it on. Absent means off, so clients hide the vault section,
         // enrollment/approval UI and vault push alerts.
         credentialVault: ctx.credentialVaultEnabled === true ? { version: 1 } : undefined,
+        // `GET /model-jobs` and `PUT /model-jobs/{id}`: the Models page.
+        modelJobs: { version: 1 } satisfies ModelJobsCapability,
         // Structural host surfaces: every real Oppi server serves all of them; an in-process
         // device host sets the server-only ones to false so the app hides them generically.
         surfaces: {

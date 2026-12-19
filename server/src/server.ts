@@ -1211,6 +1211,7 @@ export class Server {
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
       ensureVaultModelsFresh: (options) => this.ensureVaultModelsFresh(options),
       getModelCatalog: () => this.models.getAll(),
+      modelCatalog: this.models,
       getProviderQuotasStatus: () => this.providerQuotas.status(),
       getProviderAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
       getProviderBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,

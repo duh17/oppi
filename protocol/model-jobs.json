@@ -1,0 +1,244 @@
+{
+  "_meta": {
+    "description": "capabilities.modelJobs, a GET /model-jobs answer from the real job registry over fixed models and settings, and PUT /model-jobs/{id} bodies (answered with the updated job). Built by server/tests/model-jobs-fixtures.ts; server/tests/model-jobs-fixtures.test.ts fails when the committed bytes differ.",
+    "source": "server/src/types/protocol.ts, server/src/model-jobs.ts"
+  },
+  "capability": {
+    "version": 1
+  },
+  "response": {
+    "sections": [
+      {
+        "id": "sessions",
+        "title": "Sessions",
+        "jobs": [
+          {
+            "id": "defaultModel",
+            "title": "Default Model",
+            "detail": "The model a new session starts on.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "anthropic/claude-sonnet-5-5",
+                "title": "Claude Sonnet 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "anthropic/claude-haiku-5-5",
+                "title": "Claude Haiku 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "openrouter/google/gemini-3-flash",
+                "title": "Google: Gemini 3 Flash",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → Google"
+              },
+              {
+                "value": "omlx/qwen4-35b-a3b",
+                "title": "Qwen4 35B A3B",
+                "group": "oMLX",
+                "destination": "On this Mac"
+              }
+            ],
+            "value": "anthropic/claude-sonnet-5-5",
+            "valueLabel": "Claude Sonnet 5.5",
+            "destination": "Anthropic",
+            "writable": true
+          },
+          {
+            "id": "defaultThinking",
+            "title": "Default Thinking",
+            "detail": "How hard a new session's model thinks; a model that cannot uses its closest level.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "off",
+                "title": "Off"
+              },
+              {
+                "value": "minimal",
+                "title": "Minimal"
+              },
+              {
+                "value": "low",
+                "title": "Low"
+              },
+              {
+                "value": "medium",
+                "title": "Medium"
+              },
+              {
+                "value": "high",
+                "title": "High"
+              },
+              {
+                "value": "xhigh",
+                "title": "Extra High"
+              },
+              {
+                "value": "max",
+                "title": "Max"
+              }
+            ],
+            "value": "high",
+            "valueLabel": "High",
+            "writable": true
+          },
+          {
+            "id": "pickerModels",
+            "title": "Shown in Picker",
+            "detail": "The models the session picker offers. None chosen offers every connected model, and a provider with none chosen offers all of its models.",
+            "kind": "multi",
+            "value": [
+              "anthropic/claude-sonnet-5-5",
+              "anthropic/claude-haiku-5-5"
+            ],
+            "valueLabel": "2 models",
+            "options": [
+              {
+                "value": "anthropic/claude-sonnet-5-5",
+                "title": "Claude Sonnet 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "anthropic/claude-haiku-5-5",
+                "title": "Claude Haiku 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "anthropic/claude-opus-5-5",
+                "title": "Claude Opus 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "openrouter/google/gemini-3-flash",
+                "title": "Google: Gemini 3 Flash",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → Google"
+              },
+              {
+                "value": "omlx/qwen4-35b-a3b",
+                "title": "Qwen4 35B A3B",
+                "group": "oMLX",
+                "destination": "On this Mac"
+              }
+            ],
+            "writable": true
+          }
+        ]
+      },
+      {
+        "id": "background",
+        "title": "Background",
+        "jobs": [
+          {
+            "id": "titlesAndSuggestions",
+            "title": "Titles & Suggestions",
+            "detail": "The model that names sessions and suggests what to type next.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "automatic",
+                "title": "Automatic",
+                "subtitle": "A small model of each session's own provider"
+              },
+              {
+                "value": "anthropic/claude-sonnet-5-5",
+                "title": "Claude Sonnet 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "anthropic/claude-haiku-5-5",
+                "title": "Claude Haiku 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "anthropic/claude-opus-5-5",
+                "title": "Claude Opus 5.5",
+                "group": "Anthropic",
+                "destination": "Anthropic"
+              },
+              {
+                "value": "openrouter/google/gemini-3-flash",
+                "title": "Google: Gemini 3 Flash",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → Google"
+              },
+              {
+                "value": "omlx/qwen4-35b-a3b",
+                "title": "Qwen4 35B A3B",
+                "group": "oMLX",
+                "destination": "On this Mac"
+              }
+            ],
+            "value": null,
+            "valueLabel": "Mixed",
+            "note": "Titles use Claude Haiku 5.5; suggestions use Automatic. Choose one for both.",
+            "writable": true
+          }
+        ]
+      },
+      {
+        "id": "agentTools",
+        "title": "Agent Tools",
+        "jobs": [
+          {
+            "id": "imageGeneration",
+            "title": "Image Generation",
+            "detail": "Image models agents can call. Each call names its model; there is no default.",
+            "kind": "info",
+            "value": null,
+            "valueLabel": "2 models",
+            "options": [
+              {
+                "value": "openai/gpt-image-2",
+                "title": "GPT Image 2",
+                "group": "OpenAI",
+                "destination": "OpenAI"
+              },
+              {
+                "value": "openrouter/google/gemini-3-pro-image",
+                "title": "Google: Gemini 3 Pro Image",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → Google"
+              }
+            ],
+            "writable": false
+          },
+          {
+            "id": "classifier",
+            "title": "Classifier",
+            "detail": "Classifier models agents can call. Each call names its model; there is no default.",
+            "kind": "info",
+            "value": null,
+            "valueLabel": "None available",
+            "options": [],
+            "writable": false
+          }
+        ]
+      }
+    ]
+  },
+  "putRequests": [
+    {
+      "value": "anthropic/claude-haiku-5-5"
+    },
+    {
+      "value": [
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "value": "automatic"
+    }
+  ]
+}

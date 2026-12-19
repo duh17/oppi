@@ -23,6 +23,7 @@ import { createTelemetryRoutes } from "./telemetry.js";
 import { createWorkspaceFileRoutes } from "./workspace-files.js";
 import { createHostFileRoutes } from "./host-files.js";
 import { createProviderAuthRoutes } from "./provider-auth.js";
+import { createModelJobRoutes } from "./model-jobs.js";
 import { createMcpRoutes } from "./mcp.js";
 import { createScheduleRoutes } from "./schedules.js";
 import { createPinRoutes } from "./pins.js";
@@ -65,6 +66,7 @@ export class RouteHandler {
       createWorkspaceFileRoutes(this.ctx, this.helpers),
       createHostFileRoutes(this.ctx, this.helpers),
       createProviderAuthRoutes(this.ctx, this.helpers),
+      createModelJobRoutes(this.ctx, this.helpers),
       createMcpRoutes(this.ctx, this.helpers),
       createScheduleRoutes(this.ctx, this.helpers),
       createPinRoutes(this.ctx, this.helpers),

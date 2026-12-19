@@ -4,7 +4,7 @@ import type { Storage } from "../storage.js";
 import type { SessionManager } from "../sessions.js";
 import type { SkillRegistry } from "../skills.js";
 import type { Session, Workspace } from "../types.js";
-import type { ModelInfo } from "../model-catalog.js";
+import type { ModelCatalog, ModelInfo } from "../model-catalog.js";
 import type { SearchIndex } from "../search-index.js";
 import type { ProviderAuthManager } from "../provider-auth/provider-auth-manager.js";
 import type { ProviderQuotasStatus } from "../provider-quota.js";
@@ -94,6 +94,8 @@ export interface RouteContext {
     requestedModel?: string;
   }) => Promise<VaultModelsFreshnessResult>;
   getModelCatalog: () => ModelInfo[];
+  /** Connected models beyond the picker's: every chat model, and image and classifier models. */
+  modelCatalog: Pick<ModelCatalog, "getConnected" | "getAvailableOfType" | "getProviderName">;
   getProviderQuotasStatus?: () => Promise<ProviderQuotasStatus>;
   /** Configured provider credentials (API key or refreshed OAuth token), e.g. xAI for read aloud. */
   getProviderAuth?: SttGetAuth;

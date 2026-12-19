@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 223
+    "routeCount": 225
   },
   "routes": [
     {
@@ -2127,6 +2127,26 @@
         "providerId"
       ],
       "operationId": "removeProviderCredential",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/model-jobs",
+      "params": [],
+      "operationId": "listModelJobs",
+      "surface": "admin",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "PUT",
+      "path": "/model-jobs/{id}",
+      "params": [
+        "id"
+      ],
+      "operationId": "setModelJob",
       "surface": "admin",
       "auth": "owner",
       "transport": "http"
