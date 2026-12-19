@@ -20,7 +20,7 @@
 
 ## Policy as code
 
-- Hooks: `scripts/install-git-hooks.sh`. Pre-commit and commit-msg are maintainer-only; contributors skip them. `.githooks/pre-commit`: fast checks only (private paths and patterns, gitleaks, `tsc` per touched package). Pre-push gate: `.githooks/pre-push` (`--self-test`; fixtures only `--self-test --lanes-only`).
+- Hooks: `scripts/install-git-hooks.sh`. Pre-commit and commit-msg are maintainer-only; contributors skip them. `.githooks/pre-commit`: fast checks only (private paths and patterns, gitleaks, `tsc` per touched package, changelog). Pre-push gate: `.githooks/pre-push` (`--self-test`; fixtures only `--self-test --lanes-only`).
 - Before landing: `scripts/worker-gate.sh [--tests <filter>]... [--profiles <list>]` runs the land queue's gate on HEAD.
 - Full non-coverage server gate: `cd server && npm run check && npm run test:bun`. Coverage thresholds (no CI runs them): `cd server && npm run test:gate:ci-coverage` (`check` plus `test:coverage`; thresholds in `server/vitest.config.ts`) and `clients/apple/scripts/check-coverage.sh`. Release cuts: [`scripts/release/README.md`](../../scripts/release/README.md).
 - Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, Release compile, full E2E) on a spare machine; usage in its header.

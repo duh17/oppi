@@ -103,3 +103,9 @@ if grep -qE '^clients/apple/scripts/.*\.ts$|^clients/apple/scripts/tsconfig\.jso
   server_deps_ready
   run_without_git_local_env tsc --noEmit -p clients/apple/scripts/tsconfig.json || blocked "clients/apple/scripts/ does not typecheck."
 fi
+# The push gate's changelog check (bullet length, links), on the paths scripts/pre-push-plan.ts
+# routes to it. It takes well under a second, and a red gate on it costs a requeue.
+if grep -qE '^changelog/|^CHANGELOG\.md$|^docs/|^scripts/release/changelog\.ts$' <<< "$STAGED"; then
+  echo "pre-commit: checking changelog fragments"
+  run_without_git_local_env bun scripts/release/changelog.ts check || blocked "the changelog check failed; see the list above."
+fi
