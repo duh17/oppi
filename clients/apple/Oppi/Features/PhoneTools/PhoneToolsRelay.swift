@@ -97,7 +97,7 @@ final class PhoneToolsRelay {
         let frame = providerFrame
         if frame.enabled {
             if sessions[serverId] == nil {
-                sessions[serverId] = PhoneToolsMCPSession(serverId: serverId, serverName: serverName(serverId), service: service) { [weak self] data in
+                sessions[serverId] = PhoneToolsMCPSession(peer: .server(id: serverId, name: serverName(serverId)), service: service) { [weak self] data in
                     await self?.send(data, to: serverId) ?? false
                 }
             }

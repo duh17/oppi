@@ -92,6 +92,7 @@ import {
 } from "./phone-tools.js";
 import type { PhoneToolsCaller } from "./types.js";
 import { elicitationOf } from "./mcp-config.js";
+import { mcpErrorCode, mcpReplay, mcpScriptSchema, mcpScriptValue } from "./mcp-tool-mapping.js";
 import {
   McpServerElicitation,
   withdrawStaleQuestions,
@@ -298,52 +299,6 @@ function snapshotOf(connection: McpServerConnection): McpServerSnapshot {
   };
 }
 
-/** `readOnly`: only a read-only tool reruns (the `phone` server's rule). */
-function replayOf(definition: ToolDefinition, readOnly = false): "safe" | "unsafe" {
-  const hints = definition.annotations;
-  return hints?.readOnlyHint === true || (!readOnly && hints?.idempotentHint === true)
-    ? "safe"
-    : "unsafe";
-}
-
-/** A failure's `structuredContent`, which every MCP tool with an `outputSchema` may return. */
-const MCP_ERROR_SCHEMA = {
-  type: "object",
-  properties: {
-    error: {
-      type: "object",
-      properties: { code: { type: "string" }, message: { type: "string" } },
-      required: ["code", "message"],
-    },
-  },
-  required: ["error"],
-} as const;
-
-function isMcpError(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || !("error" in value)) return false;
-  const error = (value as { error: unknown }).error;
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    typeof (error as { code?: unknown }).code === "string" &&
-    typeof (error as { message?: unknown }).message === "string"
-  );
-}
-
-/**
- * What a script's call resolves to: the tool's `structuredContent`, or a failure's
- * `{ error: { code, message } }`. The output schema's definitions stay at the root, so its local
- * `#/$defs/…` references still resolve.
- */
-function scriptSchemaOf(outputSchema: Record<string, unknown>): object {
-  const { $defs, definitions, $schema: _schema, $id: _id, ...value } = outputSchema;
-  return {
-    ...($defs !== undefined ? { $defs } : {}),
-    ...(definitions !== undefined ? { definitions } : {}),
-    anyOf: [value, MCP_ERROR_SCHEMA],
-  };
-}
-
 function firstLine(text: string): string {
   return text.split("\n", 1)[0] ?? "";
 }
@@ -420,8 +375,8 @@ function durableTool(
     description: definition.description,
     // MCP input schemas are JSON Schema; pi-durable validates them with pi-schema, through pi-ai.
     parameters: definition.parameters,
-    ...(outputSchema ? { structuredOutputSchema: scriptSchemaOf(outputSchema) } : {}),
-    replay: replayOf(definition, replayReadOnly),
+    ...(outputSchema ? { structuredOutputSchema: mcpScriptSchema(outputSchema) } : {}),
+    replay: mcpReplay(definition.annotations, replayReadOnly),
     ...(exposure === "direct" ? {} : { deferred: true }),
     async execute(args, api, context) {
       await beforeExecute?.(context.abortSignal);
@@ -452,14 +407,9 @@ function durableTool(
           ? (result as { structuredContent?: { structuredContent?: unknown } }).structuredContent
               ?.structuredContent
           : undefined;
-        // A failure gives scripts only the error shape; anything else would break the schema.
-        const value = structured !== undefined && (!isError || isMcpError(structured));
+        const value = mcpScriptValue(structured, isError);
         const details = JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue;
-        // A failure's code (`phone_offline`) reaches clients, which show the call by it.
-        const errorCode =
-          isError && isMcpError(structured)
-            ? (structured as { error: { code: string } }).error.code
-            : undefined;
+        const errorCode = mcpErrorCode(structured, isError);
         return {
           output: result.content,
           details:
@@ -469,7 +419,7 @@ function durableTool(
             !Array.isArray(details)
               ? { ...details, errorCode }
               : details,
-          ...(value ? { structuredOutput: structured as JsonValue } : {}),
+          ...(value !== undefined ? { structuredOutput: value } : {}),
           ...(isError ? { isError } : {}),
         };
       } finally {

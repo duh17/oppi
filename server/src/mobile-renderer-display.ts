@@ -21,29 +21,24 @@ const NAMESPACE_ICONS: Readonly<Record<string, string>> = {
   background_job: "gearshape.2",
 };
 /**
- * The app's phone tools (its `PhoneTool.symbol`): reached as the built-in MCP server `phone`
- * (`mcp__phone__<tool>`) from a server, and by their own names on This iPhone, the one host where
- * those names are the phone's (`phoneToolPrefix: ""`). `protocol/phone-tools.json` (`icons`) keeps
- * it equal to `PhoneTool.symbol`.
+ * The app's phone tools (its `PhoneTool.symbol`): reached as the MCP server `phone`
+ * (`mcp__phone__<tool>`) from a server and on This iPhone alike. `protocol/phone-tools.json`
+ * (`icons`) keeps it equal to `PhoneTool.symbol`.
  */
 export const PHONE_TOOL_ICONS: Readonly<Record<string, string>> = {
   calendar_list: "calendar",
   calendar_events: "calendar",
   calendar_create_event: "calendar.badge.plus",
 };
-/** How a server names the phone's tools. */
-const SERVER_PHONE_TOOL_PREFIX = "mcp__phone__";
+/** How a host names the phone's tools. */
+const PHONE_TOOL_PREFIX = "mcp__phone__";
 /** A phone tool's call that failed because no iPhone with phone tools was open (`errorCode` in its details). */
 const PHONE_OFFLINE_ICON = "iphone.slash";
 
 /** The icon Oppi names for this tool itself: a phone tool's, a tool's own, or its namespace's. */
-function toolIcon(
-  name: string,
-  result: Record<string, unknown> | undefined,
-  phoneToolPrefix: string,
-): string | undefined {
-  const phone = name.startsWith(phoneToolPrefix)
-    ? PHONE_TOOL_ICONS[name.slice(phoneToolPrefix.length)]
+function toolIcon(name: string, result: Record<string, unknown> | undefined): string | undefined {
+  const phone = name.startsWith(PHONE_TOOL_PREFIX)
+    ? PHONE_TOOL_ICONS[name.slice(PHONE_TOOL_PREFIX.length)]
     : undefined;
   if (phone) return result?.errorCode === "phone_offline" ? PHONE_OFFLINE_ICON : phone;
   const separator = name.indexOf("__");
@@ -60,15 +55,12 @@ export function genericToolIcon(name: string): string | undefined {
 export interface ToolIconOptions {
   /** The icon when Oppi names none for the tool: its renderer's, else `genericToolIcon`. */
   fallback?: string;
-  /** What precedes a phone tool's own name here (`SERVER_PHONE_TOOL_PREFIX` by default). */
-  phoneToolPrefix?: string;
 }
 
 /** One producer-only name rule. Pi's public definitions drop raw MCP titles,
  * icons and serverInfo; do not guess titles from description or serverInfo.name.
  * See createMcpToolDefinition/createMcpToolName in Pi's MCP adapter.
- * `icons` scopes the phone's tool names and gives the icon to use when Oppi names none
- * (`MobileRendererRegistry.toolDisplay` passes both).
+ * `icons` gives the icon to use when Oppi names none (`MobileRendererRegistry.toolDisplay` passes it).
  */
 export function resolveToolDisplay(
   name: string,
@@ -104,8 +96,7 @@ export function resolveToolDisplay(
       title = name.slice(separator + 2);
     }
   }
-  const icon =
-    toolIcon(name, result, icons.phoneToolPrefix ?? SERVER_PHONE_TOOL_PREFIX) ?? icons.fallback;
+  const icon = toolIcon(name, result) ?? icons.fallback;
   const named = !!title?.trim() && !(title === name && !group);
   if (!named && !icon) return undefined;
   return {

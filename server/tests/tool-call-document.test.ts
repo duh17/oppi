@@ -76,19 +76,13 @@ describe("tool call document producer", () => {
     expect(server.toolDisplay("mcp__phone__calendar_events", undefined, offline)?.icon).toBe(
       "iphone.slash",
     );
-    // Only the phone's tools are offline phones, and on a server only `mcp__phone__` names them.
+    // Only the phone's tools are offline phones, and only `mcp__phone__` names them.
     expect(server.toolDisplay("mcp__other__calendar_events", undefined, offline)?.icon).toBe(
       "puzzlepiece",
     );
     expect(server.toolDisplay("calendar_events")).toBeUndefined();
     expect(server.toolDisplay("calendar_events", undefined, offline)).toBeUndefined();
-    // This iPhone offers its phone tools by their own names.
-    const device = new MobileRendererRegistry({ phoneToolPrefix: "" });
-    expect(device.toolDisplay("calendar_events")).toEqual({ icon: "calendar" });
-    expect(device.toolDisplay("calendar_events", undefined, offline)).toEqual({
-      icon: "iphone.slash",
-    });
-    expect(device.toolDisplay("codemode", undefined, offline)).toEqual({ icon: "function" });
+    expect(server.toolDisplay("codemode", undefined, offline)).toEqual({ icon: "function" });
     // A namespace no producer declares, and a malformed MCP name, keep no icon.
     expect(server.toolDisplay("notebook__todo")).toBeUndefined();
     expect(server.toolDisplay("mcp__incomplete")).toBeUndefined();

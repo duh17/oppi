@@ -1,7 +1,7 @@
 {
-	"sha256": "9d6a233db29747e3eae8577401bdefed7eb46fb77ec26973a41c14c749b24635",
-	"bytes": 1794732,
-	"unminifiedBytes": 4076221,
+	"sha256": "0fe53f7fd4469bd4a6690b7fbb691c48476753f09c5d6ea6ee935ff966353242",
+	"bytes": 1821354,
+	"unminifiedBytes": 4129452,
 	"catalogs": {
 		"anthropic": {
 			"sha256": "8dc1e4235c618e543aeee1e305177e6da7df11eb4a27c2769fea51b7a6f1654d",
@@ -33,6 +33,7 @@
 		"@earendil-works/pi-schema": "1.10.0",
 		"@earendil-works/chord": "1.10.0",
 		"@earendil-works/pi-codemode": "1.10.0",
+		"@earendil-works/pi-mcp": "1.10.0",
 		"quickjs-wasi": "3.6.2",
 		"@anthropic-ai/sdk": "0.129.0",
 		"openai": "7.59.0"

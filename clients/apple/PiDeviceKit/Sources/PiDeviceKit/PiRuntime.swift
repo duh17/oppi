@@ -43,8 +43,10 @@ public final class PiRuntime: @unchecked Sendable {
         public var networkInterfacesProvider: @Sendable () -> [PiNetworkInterfaceAddress]
         /// Codemode limits; nil leaves the `codemode` tool out of the session.
         public var codemode: CodemodeLimits?
-        /// The host app's own tools, offered beside the workspace tools; nil offers none.
-        public var hostTools: PiHostTools?
+        /// MCP servers the host app runs in process, whose tools scripts call beside code mode (`js/mcp.ts`).
+        public var mcpServers: [PiMCPServer]
+        /// The host's name for this session, read at each MCP tool call: servers learn it as the caller.
+        public var sessionName: (@Sendable () async -> String?)?
 
         public init(
             workspace: URL,
@@ -53,9 +55,11 @@ public final class PiRuntime: @unchecked Sendable {
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces,
             codemode: CodemodeLimits? = nil,
-            hostTools: PiHostTools? = nil
+            mcpServers: [PiMCPServer] = [],
+            sessionName: (@Sendable () async -> String?)? = nil
         ) {
-            self.hostTools = hostTools
+            self.mcpServers = mcpServers
+            self.sessionName = sessionName
             self.workspace = workspace
             self.store = store
             self.credentials = credentials
@@ -120,8 +124,8 @@ public final class PiRuntime: @unchecked Sendable {
     private var nextHTTPServer = 1
     private var httpRequests: [Int: NWConnection] = [:]
     private var nextHTTPRequest = 1
-    private var hostToolCalls: [Int: Task<Void, Never>] = [:]
-    private var nextHostToolCall = 1
+    private var mcpConnections: [Int: PiMCPServer.Connection] = [:]
+    private var nextMCPConnection = 1
 
     deinit {
         session?.invalidateAndCancel()
@@ -281,8 +285,8 @@ public final class PiRuntime: @unchecked Sendable {
                 self.httpServers.removeAll()
                 for connection in self.httpRequests.values { connection.cancel() }
                 self.httpRequests.removeAll()
-                for call in self.hostToolCalls.values { call.cancel() }
-                self.hostToolCalls.removeAll()
+                for connection in self.mcpConnections.values { connection.close() }
+                self.mcpConnections.removeAll()
                 self.context = nil
                 continuation.resume()
             }
@@ -333,7 +337,7 @@ public final class PiRuntime: @unchecked Sendable {
         installFiles(native, context: context)
         installCodemode(native, context: context)
         installLoopbackHTTP(native, context: context)
-        installHostTools(native)
+        installMCP(native)
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
 
         context.evaluateScript(source, withSourceURL: sourceURL)
@@ -1130,49 +1134,58 @@ public final class PiRuntime: @unchecked Sendable {
         } as @convention(block) (Int) -> Void)
     }
 
-    // MARK: Host tools
+    // MARK: MCP servers in process
 
-    private func installHostTools(_ native: JSValue) {
-        let hostTools = configuration.hostTools
-        define(native, "hostTools", {
-            guard let hostTools, !hostTools.tools.isEmpty else { return nil }
-            let tools: [[String: Any]] = hostTools.tools.map { tool in
-                var entry: [String: Any] = [
-                    "name": tool.name,
-                    "description": tool.description,
-                    "inputSchema": tool.inputSchemaJSON,
+    private func installMCP(_ native: JSValue) {
+        let servers = configuration.mcpServers
+        let sessionName = configuration.sessionName
+        define(native, "mcpServers", {
+            let list: [[String: Any]] = servers.map { server in
+                let timeout = server.requestTimeout.components
+                return [
+                    "name": server.name,
+                    "timeoutMs": timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000,
+                    "replayReadOnly": server.replayReadOnly,
                 ]
-                if let output = tool.outputSchemaJSON { entry["outputSchema"] = output }
-                return entry
             }
-            guard let data = try? JSONSerialization.data(withJSONObject: tools) else { return nil }
+            guard let data = try? JSONSerialization.data(withJSONObject: list) else { return "[]" }
             return String(decoding: data, as: UTF8.self)
-        } as @convention(block) () -> String?)
+        } as @convention(block) () -> String)
 
-        define(native, "hostToolCall", { [weak self] (name: String, argumentsJSON: String, callerJSON: String, callback: JSValue) -> Int in
-            guard let self, let hostTools else { return 0 }
-            let callback = Unchecked(value: callback)
-            let id = nextHostToolCall
-            nextHostToolCall += 1
-            let caller = (try? JSONDecoder().decode(PiHostTools.Caller.self, from: Data(callerJSON.utf8))) ?? PiHostTools.Caller()
-            hostToolCalls[id] = Task {
-                let result = await hostTools.handler(name, argumentsJSON, caller)
-                self.queue.async {
-                    guard self.hostToolCalls.removeValue(forKey: id) != nil, self.context != nil else { return }
-                    var answer: [String: Any] = ["text": result.text, "isError": result.isError]
-                    if let structured = result.structuredJSON { answer["structured"] = structured }
-                    let json = (try? JSONSerialization.data(withJSONObject: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-                    callback.value.call(withArguments: [json])
+        define(native, "mcpConnect", { [weak self] (name: String, onMessage: JSValue) -> Int in
+            guard let self, let server = servers.first(where: { $0.name == name }) else { return 0 }
+            let id = nextMCPConnection
+            nextMCPConnection += 1
+            let onMessage = Unchecked(value: onMessage)
+            mcpConnections[id] = server.connect { [weak self] message in
+                self?.queue.async {
+                    guard let self, self.mcpConnections[id] != nil, self.context != nil else { return }
+                    onMessage.value.call(withArguments: [message])
                     self.reportUncaught()
                 }
             }
             return id
-        } as @convention(block) (String, String, String, JSValue) -> Int)
+        } as @convention(block) (String, JSValue) -> Int)
 
-        // The call's callback never fires once cancelled.
-        define(native, "hostToolCancel", { [weak self] (id: Int) in
-            self?.hostToolCalls.removeValue(forKey: id)?.cancel()
+        define(native, "mcpSend", { [weak self] (id: Int, message: String) in
+            self?.mcpConnections[id]?.send(message)
+        } as @convention(block) (Int, String) -> Void)
+
+        define(native, "mcpClose", { [weak self] (id: Int) in
+            self?.mcpConnections.removeValue(forKey: id)?.close()
         } as @convention(block) (Int) -> Void)
+
+        define(native, "sessionName", { [weak self] (callback: JSValue) in
+            let callback = Unchecked(value: callback)
+            Task {
+                let name = await sessionName?()
+                self?.queue.async {
+                    guard let self, self.context != nil else { return }
+                    callback.value.call(withArguments: [name ?? NSNull()])
+                    self.reportUncaught()
+                }
+            }
+        } as @convention(block) (JSValue) -> Void)
     }
 
     // MARK: Bytes

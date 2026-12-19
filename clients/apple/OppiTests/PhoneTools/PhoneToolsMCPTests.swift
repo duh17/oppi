@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import Oppi
 
-/// The phone's `phone` MCP server as a paired server drives it: raw JSON-RPC in, raw JSON-RPC out, through the MCP
-/// SDK's `Server` over the app-event transport. Each call asks the owner, names the server from the app's own
-/// record, and a cancelled call takes its sheet away.
+/// The phone's `phone` MCP server as its peers drive it: raw JSON-RPC in, raw JSON-RPC out, through the MCP SDK's
+/// `Server`, for a paired server over the app-event transport and for This iPhone in process. Each call asks the
+/// owner, names the caller from the connection, never the payload, and a cancelled call takes its sheet away.
 @MainActor
 @Suite("Phone tools MCP server", .serialized)
 struct PhoneToolsMCPTests {
@@ -38,7 +38,7 @@ struct PhoneToolsMCPTests {
     func servesTheTools() async throws {
         let harness = PhoneToolsServiceTests.Harness()
         let outbox = Outbox()
-        let session = PhoneToolsMCPSession(serverId: "studio-id", serverName: "studio", service: harness.service) { data in
+        let session = PhoneToolsMCPSession(peer: .server(id: "studio-id", name: "studio"), service: harness.service) { data in
             outbox.append(data)
             return true
         }
@@ -96,11 +96,48 @@ struct PhoneToolsMCPTests {
         #expect(error?["code"] as? String == "invalid_args", "\(refused)")
     }
 
+    @Test("This iPhone's in-process connection serves the same tools and names this device, whatever the payload says")
+    func inProcessCallerIsThisIPhone() async throws {
+        let harness = PhoneToolsServiceTests.Harness()
+        let outbox = Outbox()
+        let server = try #require(harness.service.inProcessMCPServers().first)
+        #expect(server.name == "phone")
+        let connection = server.connect { message in outbox.append(Data(message.utf8)) }
+        defer { connection.close() }
+        func send(_ object: [String: Any]) throws {
+            connection.send(String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+        }
+        try send([
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": ["protocolVersion": "2025-11-25", "capabilities": [:], "clientInfo": ["name": "oppi-device", "version": "1"]],
+        ])
+        _ = try await Self.response(outbox, 1)
+        try send(["jsonrpc": "2.0", "method": "notifications/initialized"])
+        try send(["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]])
+        let tools = (try await Self.response(outbox, 2)["result"] as? [String: Any])?["tools"] as? [[String: Any]]
+        #expect(tools?.compactMap { $0["name"] as? String } == PhoneTool.allCases.map(\.name))
+        try send([
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": [
+                "name": "calendar_list", "arguments": [:],
+                "_meta": ["oppi/caller": ["sessionName": "Plan the week", "model": ["provider": "faux", "id": "faux-1"], "machine": "studio"]],
+            ],
+        ])
+        let request = try await harness.presented()
+        #expect(request.caller.kind == .thisIPhone)
+        #expect(request.caller.machine == DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel()))
+        #expect(request.caller.sessionName == "Plan the week" && request.caller.model == .init(provider: "faux", id: "faux-1"))
+        #expect(request.caller.serverId == nil)
+        harness.approvals.answer(request.id, .allowOnce)
+        let result = try #require(try await Self.response(outbox, 3)["result"] as? [String: Any])
+        #expect(((result["structuredContent"] as? [String: Any])?["calendars"] as? [Any])?.count == 2, "\(result)")
+    }
+
     @Test("notifications/cancelled takes the call's sheet away")
     func cancelledDismissesTheSheet() async throws {
         let harness = PhoneToolsServiceTests.Harness()
         let outbox = Outbox()
-        let session = PhoneToolsMCPSession(serverId: "studio-id", serverName: "studio", service: harness.service) { data in
+        let session = PhoneToolsMCPSession(peer: .server(id: "studio-id", name: "studio"), service: harness.service) { data in
             outbox.append(data)
             return true
         }
@@ -124,7 +161,7 @@ struct PhoneToolsMCPTests {
     func closedBeforeStartStaysClosed() async throws {
         let harness = PhoneToolsServiceTests.Harness()
         let outbox = Outbox()
-        let session = PhoneToolsMCPSession(serverId: "studio-id", serverName: "studio", service: harness.service) { data in
+        let session = PhoneToolsMCPSession(peer: .server(id: "studio-id", name: "studio"), service: harness.service) { data in
             outbox.append(data)
             return true
         }

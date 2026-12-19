@@ -185,46 +185,88 @@ final class Locked<Value>: @unchecked Sendable {
     func mutate(_ body: (inout Value) -> Void) { lock.withLock { body(&stored) } }
 }
 
-/// Two host tools: `phone_read` (structured `{ items }`, callable by scripts; `day: "refuse"` answers a typed
-/// error) and `phone_write` (text only). Records every call.
-struct HostToolsFixture {
+/// An in-process MCP server `phone` speaking raw JSON-RPC, as the app's `phone` server does: `read_day` (read-only,
+/// structured `{ items }`; day `refuse` answers a typed error result, day `bare` the same with `structuredContent`
+/// alone, day `hang` never answers) and `write_note` (text only; title `fail` answers an error with no content). Records connections, each call with its `_meta["oppi/caller"]` (JSON, sorted keys), and each
+/// `notifications/cancelled`.
+final class MCPStub: Sendable {
     struct Call: Sendable {
         let name: String
         let arguments: String
-        let caller: PiHostTools.Caller
+        let caller: String
     }
 
     let calls = Locked<[Call]>([])
-    var readDelay: Duration = .zero
+    let cancelled = Locked<[String]>([])
+    let connections = Locked(0)
+    let readDelay: Duration
 
-    var tools: PiHostTools {
-        let calls = calls
-        let delay = readDelay
-        let output = #"{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"]}}}"#
-        return PiHostTools(tools: [
-            .init(
-                name: "phone_read",
-                description: "Reads the phone. Second sentence.",
-                inputSchemaJSON: #"{"type":"object","properties":{"day":{"type":"string"}},"required":["day"]}"#,
-                outputSchemaJSON: output
-            ),
-            .init(
-                name: "phone_write",
-                description: "Writes the phone.",
-                inputSchemaJSON: #"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#
-            ),
-        ]) { name, arguments, caller in
-            calls.mutate { $0.append(Call(name: name, arguments: arguments, caller: caller)) }
-            if name == "phone_write" { return .init(text: "Wrote Lunch") }
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            if arguments.contains("refuse") {
-                return .init(
-                    text: "Refused on the phone.",
-                    structuredJSON: #"{"error":{"code":"permission_denied","message":"Refused on the phone."}}"#,
-                    isError: true
-                )
+    init(readDelay: Duration = .zero) {
+        self.readDelay = readDelay
+    }
+
+    var server: PiMCPServer {
+        PiMCPServer(name: "phone", requestTimeout: .seconds(30), replayReadOnly: true) { [self] receive in
+            connections.mutate { $0 += 1 }
+            return PiMCPServer.Connection(send: { [self] message in handle(message, receive) }, close: {})
+        }
+    }
+
+    private static let tools = #"""
+    {"tools":[
+      {"name":"read_day","description":"Reads the phone. Second sentence.",
+       "inputSchema":{"type":"object","properties":{"day":{"type":"string"}},"required":["day"]},
+       "outputSchema":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"]},
+       "annotations":{"readOnlyHint":true}},
+      {"name":"write_note","description":"Writes the phone.",
+       "inputSchema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}
+    ]}
+    """#
+
+    private static func text(_ value: Any) -> String {
+        (try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+
+    private func handle(_ message: String, _ receive: @escaping @Sendable (String) -> Void) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any],
+              let method = object["method"] as? String else { return }
+        let params = object["params"] as? [String: Any] ?? [:]
+        let id = object["id"].map(Self.text) ?? "null"
+        let answer: @Sendable (String) -> Void = { result in receive(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#) }
+        switch method {
+        case "initialize":
+            let version = Self.text(params["protocolVersion"] ?? "2025-11-25")
+            answer(#"{"protocolVersion":\#(version),"capabilities":{"tools":{}},"serverInfo":{"name":"phone","version":"1"},"instructions":"The test phone."}"#)
+        case "tools/list":
+            answer(Self.tools)
+        case "notifications/cancelled":
+            cancelled.mutate { $0.append(Self.text(params["requestId"] ?? NSNull())) }
+        case "tools/call":
+            let name = params["name"] as? String ?? ""
+            let arguments = params["arguments"] as? [String: Any] ?? [:]
+            let caller = Self.text((params["_meta"] as? [String: Any])?["oppi/caller"] ?? NSNull())
+            calls.mutate { $0.append(Call(name: name, arguments: Self.text(arguments), caller: caller)) }
+            if name == "write_note" {
+                if arguments["title"] as? String == "fail" { return answer(#"{"isError":true}"#) }
+                let wrote = Self.text("Wrote \(arguments["title"] as? String ?? "")")
+                return answer(#"{"content":[{"type":"text","text":\#(wrote)}]}"#)
             }
-            return .init(text: "1 item", structuredJSON: #"{"items":["2026-12-18"]}"#)
+            let day = arguments["day"] as? String ?? ""
+            if day == "hang" { return }
+            let delay = readDelay
+            Task {
+                if delay > .zero { try? await Task.sleep(for: delay) }
+                if day == "bare" {
+                    answer(#"{"structuredContent":{"error":{"code":"unavailable","message":"Not on the phone."}},"isError":true}"#)
+                } else if day == "refuse" {
+                    answer(#"{"content":[{"type":"text","text":"Refused on the phone."}],"structuredContent":{"error":{"code":"permission_denied","message":"Refused on the phone."}},"isError":true}"#)
+                } else {
+                    answer(#"{"content":[{"type":"text","text":"1 item"}],"structuredContent":{"items":[\#(Self.text(day))]}}"#)
+                }
+            }
+        default:
+            if object["id"] != nil { answer("{}") }
         }
     }
 }
@@ -1510,23 +1552,24 @@ struct PiDeviceKitTests {
         await runtime.tearDown()
     }
 
-    // MARK: 4d. Host tools
+    // MARK: 4d. MCP servers in process
 
-    /// The host's tools are script-only: the model is never offered them (a direct call fails, the tools section
-    /// leaves them out), code mode lists them, and a script's calls reach the host with their arguments and the
+    /// An in-process MCP server's tools are `mcp__<server>__<tool>` and script-only: the model is never offered them
+    /// (a direct call fails, the tools section leaves them out), code mode lists them under the server's namespace,
+    /// and a script's calls reach the server with their arguments and the caller: the session's name and the
     /// conversation's model.
-    @Test func hostToolsAreScriptOnly() async throws {
-        let fixture = HostToolsFixture()
+    @Test func mcpToolsAreScriptOnly() async throws {
+        let stub = MCPStub()
         let session = try await CodemodeSession(steps: [
-            toolCall("phone_read", ["day": "2026-12-18"], id: "host-direct"),
+            toolCall("mcp__phone__read_day", ["day": "2026-12-18"], id: "mcp-direct"),
             codemodeCall("""
-            const read = await tools.phone_read({ day: "2026-12-18" });
-            const wrote = await tools.phone_write({ title: "Lunch" });
-            const listed = ALL_TOOLS.filter((tool) => tool.name.startsWith("phone_")).map((tool) => tool.name).sort();
+            const read = await tools.mcp__phone__read_day({ day: "2026-12-18" });
+            const wrote = await tools.mcp__phone__write_note({ title: "Lunch" });
+            const listed = ALL_TOOLS.filter((tool) => tool.name.startsWith("mcp__phone__")).map((tool) => tool.name).sort();
             return JSON.stringify({ read, wrote, listed });
-            """, id: "host-script"),
+            """, id: "mcp-script"),
             ["type": "text", "text": "Done."],
-        ], hostTools: fixture.tools)
+        ], mcpServers: [stub.server], sessionName: "Plan the week")
         defer { Task { await session.close() } }
         let settled = try await session.turn("Use the phone")
         #expect(settled["status"] as? String == "done", "\(settled)")
@@ -1535,23 +1578,25 @@ struct PiDeviceKitTests {
         #expect(results[0].isError, "\(results[0].text)")
         let script = results[1].text
         #expect(!results[1].isError, "\(script)")
-        for part in [#"2026-12-18"#, "Wrote Lunch", #"phone_read"#, #"phone_write"#] {
+        for part in [#"2026-12-18"#, "Wrote Lunch", "mcp__phone__read_day", "mcp__phone__write_note"] {
             #expect(script.contains(part), "\(part): \(script)")
         }
 
-        let calls = fixture.calls.value
-        #expect(calls.map(\.name) == ["phone_read", "phone_write"], "\(calls)")
-        #expect(calls.first?.arguments.contains(#""day":"2026-12-18""#) == true, "\(calls)")
-        #expect(calls.allSatisfy { $0.caller.model == .init(provider: "faux", id: "faux-1") }, "\(calls)")
+        let calls = stub.calls.value
+        #expect(calls.map(\.name) == ["read_day", "write_note"], "\(calls)")
+        #expect(calls.first?.arguments == #"{"day":"2026-12-18"}"#, "\(calls)")
+        let caller = #"{"model":{"id":"faux-1","provider":"faux"},"sessionName":"Plan the week"}"#
+        #expect(calls.allSatisfy { $0.caller == caller }, "\(calls)")
+        #expect(stub.connections.value == 1)
 
         let tools = try await session.runtime.call("command", #"{"type":"get_prompt_section","key":"tools"}"#, "s")
-        #expect(tools.contains("- codemode:") && !tools.contains("phone_"), "\(tools)")
+        #expect(tools.contains("- codemode:") && !tools.contains("mcp__phone"), "\(tools)")
         let codemode = try await session.runtime.call("command", #"{"type":"get_prompt_section","key":"codemode"}"#, "s")
-        #expect(codemode.contains("phone_read") && codemode.contains("phone_write"), "\(codemode)")
+        #expect(codemode.contains("mcp__phone") && codemode.contains("The test phone."), "\(codemode)")
     }
 
     /// With code mode on, a request offers the model exactly the direct tools; a script still calls the workspace's
-    /// other tools and the host's (a calendar tool here) by name.
+    /// other tools and an in-process MCP server's by name.
     @Test func requestsOfferOnlyTheDirectToolsBesideCodemode() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
@@ -1560,8 +1605,8 @@ struct PiDeviceKitTests {
         const listing = await tools.ls({});
         const found = await tools.find({ pattern: "*.md" });
         const hits = await tools.grep({ pattern: "TODO" });
-        const calendars = await tools.calendar_list({});
-        return JSON.stringify({ listing, found, hits, calendar: calendars.calendars[0].title });
+        const day = await tools.mcp__phone__read_day({ day: "2026-12-18" });
+        return JSON.stringify({ listing, found, hits, day: day.items[0] });
         """
         let stub = try AnthropicStubServer(responses: [
             .sse(try AnthropicSSE.toolUse(
@@ -1573,21 +1618,11 @@ struct PiDeviceKitTests {
             .sse(try AnthropicSSE.text(messageId: "msg_direct_2", model: LiveAnthropicKey.sonnetModelId, chunks: ["Done."])),
         ])
         defer { stub.stop() }
-        let calls = Locked<[String]>([])
+        let phone = MCPStub()
         var config = sandbox.configuration
         config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-direct-key"]) }
         config.codemode = CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024, computeBudget: .seconds(10))
-        config.hostTools = PiHostTools(tools: [
-            .init(
-                name: "calendar_list",
-                description: "Lists the calendars on this phone.",
-                inputSchemaJSON: #"{"type":"object","properties":{}}"#,
-                outputSchemaJSON: #"{"type":"object","properties":{"calendars":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}"#
-            ),
-        ]) { name, _, _ in
-            calls.mutate { $0.append(name) }
-            return .init(text: "1 calendar", structuredJSON: #"{"calendars":[{"title":"Home"}]}"#)
-        }
+        config.mcpServers = [phone.server]
         let runtime = try await PiRuntime(configuration: config)
         _ = try await runtime.call("open", try jsonString([
             "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
@@ -1607,31 +1642,31 @@ struct PiDeviceKitTests {
             #expect(offered.sorted() == ["codemode", "edit", "read", "write"], "\(offered)")
         }
         let result = String(decoding: requests[1].body, as: UTF8.self)
-        for part in ["notes.md", "TODO: buy milk", #"calendar\":\"Home"#] {
+        for part in ["notes.md", "TODO: buy milk", #"day\":\"2026-12-18"#] {
             #expect(result.contains(part), "\(part): \(result)")
         }
-        #expect(calls.value == ["calendar_list"])
+        #expect(phone.calls.value.map(\.name) == ["read_day"])
         _ = try await runtime.call("close")
         await runtime.tearDown()
     }
 
-    /// Without code mode the host's tools are not installed at all.
-    @Test func hostToolsNeedCodemode() async throws {
+    /// Without code mode no MCP server is connected and none of its tools is installed.
+    @Test func mcpToolsNeedCodemode() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
-        let fixture = HostToolsFixture()
+        let stub = MCPStub()
         var configuration = sandbox.configuration
-        configuration.hostTools = fixture.tools
+        configuration.mcpServers = [stub.server]
         let runtime = try await PiRuntime(configuration: configuration)
         _ = try await runtime.call("open", fauxOpen([
-            toolCall("phone_read", ["day": "2026-12-18"], id: "host-direct"),
+            toolCall("mcp__phone__read_day", ["day": "2026-12-18"], id: "mcp-direct"),
             ["type": "text", "text": "Done."],
         ]))
         let submitted = try json(try await runtime.call("submit", "Hello", "none-1"))
         _ = try await runtime.call("wait", try #require(submitted["submissionId"] as? String))
         let tools = try await runtime.call("command", #"{"type":"get_prompt_section","key":"tools"}"#, "s")
-        #expect(tools.contains("- read:") && !tools.contains("phone_"), "\(tools)")
-        #expect(fixture.calls.value.isEmpty)
+        #expect(tools.contains("- read:") && !tools.contains("mcp__phone"), "\(tools)")
+        #expect(stub.connections.value == 0 && stub.calls.value.isEmpty)
         _ = try await runtime.call("close")
         await runtime.tearDown()
     }

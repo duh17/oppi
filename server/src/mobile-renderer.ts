@@ -50,11 +50,8 @@ export class MobileRendererRegistry {
   private readonly log = createLogger();
   private readonly invalidWarnings = new Set<string>();
   private renderers = new Map<string, MobileToolRenderer>();
-  private readonly phoneToolPrefix: string | undefined;
 
-  /** `phoneToolPrefix`: `""` on This iPhone, whose phone tools go by their own names. */
-  constructor(options: { phoneToolPrefix?: string } = {}) {
-    this.phoneToolPrefix = options.phoneToolPrefix;
+  constructor() {
     // Load built-in renderers
     for (const [name, renderer] of Object.entries(BUILTIN_RENDERERS)) {
       this.renderers.set(name, {
@@ -121,7 +118,6 @@ export class MobileRendererRegistry {
   ): ToolDisplay | undefined {
     return resolveToolDisplay(name, definition, details, configuredServerNames, {
       fallback: this.fallbackIcon(name),
-      phoneToolPrefix: this.phoneToolPrefix,
     });
   }
 

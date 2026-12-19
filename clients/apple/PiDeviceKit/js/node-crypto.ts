@@ -1,5 +1,6 @@
 // `node:crypto` for the bundled code that imports it: pi-ai's OAuth login flows (`randomBytes`, whose result they
-// turn into text) and the server's `durable-request-content.ts` (`createHash("sha256")` of text, as hex).
+// turn into text), the server's `durable-request-content.ts` and pi-mcp's tool naming (`naming.js`), both
+// `createHash("sha256")` of text, as hex.
 // build-bundle.ts maps those modules' imports here; nothing else in the bundle may use it.
 
 class RandomBytes extends Uint8Array {

@@ -508,9 +508,9 @@ final class DeviceHostTransport {
         }
         let codemodeLimits = DeviceCodemodeLifecycle.limits
         let deviceKind = DeviceHostIdentity.deviceKind(deviceModel: model)
-        // Phone tools, while their experiment is on when a session opens.
-        let hostTools: @Sendable (@escaping @Sendable () async -> String?) async -> PiHostTools? = { sessionName in
-            await PhoneToolsService.shared.hostTools(sessionName: sessionName)
+        // The `phone` MCP server, while the Phone Tools experiment is on when a session opens.
+        let mcpServers: @Sendable () async -> [PiMCPServer] = {
+            await PhoneToolsService.shared.inProcessMCPServers()
         }
         let runtime: any DeviceSessionRuntime
         #if DEBUG
@@ -520,7 +520,7 @@ final class DeviceHostTransport {
             codemodeLimits: codemodeLimits,
             fauxStepsJSON: Self.fauxStepsJSON(),
             deviceKind: deviceKind,
-            hostTools: hostTools
+            mcpServers: mcpServers
         ))
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
@@ -528,7 +528,7 @@ final class DeviceHostTransport {
             proxyRouteProvider: proxyProvider,
             codemodeLimits: codemodeLimits,
             deviceKind: deviceKind,
-            hostTools: hostTools
+            mcpServers: mcpServers
         ))
         #endif
         let server = DeviceHostServer(

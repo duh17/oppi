@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
-// (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers) and pi-schema at the versions
+// (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers), pi-schema and pi-mcp's client at the versions
 // server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth, the Context
 // panel's stats code, and the session socket's conversation stream, classic events and session protocol), and the
 // device runtime in ../js, as one classic script for JavaScriptCore. Also
@@ -35,6 +35,7 @@ const pinned = [
 	"@earendil-works/pi-schema",
 	"@earendil-works/chord",
 	"@earendil-works/pi-codemode",
+	"@earendil-works/pi-mcp",
 	"quickjs-wasi",
 	"@anthropic-ai/sdk",
 	"openai",
@@ -92,8 +93,11 @@ const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> 
 ];
 
 // pi-ai's ChatGPT sign-in imports `node:http` (its callback server) and `node:crypto` (`randomBytes`), and the
-// server's durable-request-content.ts imports `node:crypto` (`createHash`); the device supplies both from the host
-// (js/node-http.ts, js/node-crypto.ts). Only those modules' imports are mapped.
+// server's durable-request-content.ts and pi-mcp's tool naming import `node:crypto` (`createHash`); the device supplies
+// both from the host (js/node-http.ts, js/node-crypto.ts). Only those modules' imports are mapped. pi-mcp's stdio
+// transport, which the device never runs (it has no processes), imports `cross-spawn`: it resolves to a stub that
+// throws, and the transport is tree-shaken out. pi-mcp's modules that use Node's `Buffer` bare get js/node-buffer.ts's
+// as an import; the device has no global `Buffer`, and other bundled code must keep seeing none.
 const deviceNodeModules: Record<string, string> = {
 	"node:http": join(packageDir, "js", "node-http.ts"),
 	"node:crypto": join(packageDir, "js", "node-crypto.ts"),
@@ -101,7 +105,10 @@ const deviceNodeModules: Record<string, string> = {
 const deviceNodeImporters = [
 	join("auth", "oauth", "openai-chatgpt.js"),
 	join("server", "src", "durable-request-content.ts"),
+	join("pi-mcp", "dist", "naming.js"),
 ];
+const crossSpawnImporter = join("pi-mcp", "dist", "transports", "stdio.js");
+const bufferUsers = /[\\/]pi-mcp[\\/]dist[\\/](model-content|output-limit|protocol[\\/]http-headers)\.js$/;
 const deviceNodeShims: import("esbuild").Plugin = {
 	name: "device-node-shims",
 	setup(builder) {
@@ -110,6 +117,18 @@ const deviceNodeShims: import("esbuild").Plugin = {
 				? { path: deviceNodeModules[args.path] }
 				: undefined,
 		);
+		builder.onResolve({ filter: /^cross-spawn$/ }, (args) =>
+			args.importer.endsWith(crossSpawnImporter) ? { path: "cross-spawn", namespace: "device-stub" } : undefined,
+		);
+		builder.onLoad({ filter: /.*/, namespace: "device-stub" }, () => ({
+			contents: 'export default () => { throw new Error("This device runs no processes"); };',
+			loader: "js",
+		}));
+		builder.onLoad({ filter: bufferUsers }, (args) => ({
+			contents: `import { Buffer } from ${JSON.stringify(join(packageDir, "js", "node-buffer.ts"))};\n${readFileSync(args.path, "utf8")}`,
+			loader: "js",
+			resolveDir: dirname(args.path),
+		}));
 	},
 };
 

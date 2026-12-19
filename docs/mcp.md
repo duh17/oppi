@@ -12,7 +12,7 @@ A sandbox workspace loads only the global servers you pick for it ([MCP servers 
 
 A stdio server runs as a host process with your authority. Configure only servers you trust.
 
-The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json` or the MCP Servers screen, and an Agent gets it only when it lists `phone`.
+The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, This iPhone sessions and durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json` or the MCP Servers screen, and an Agent gets it only when it lists `phone`.
 
 ## The MCP Servers screen
 

@@ -67,7 +67,7 @@ import {
 	scriptOnlyTools,
 } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
-import { hostToolsExtension } from "./host-tools.ts";
+import { connectMcpServer, type DeviceMcpConnection, inProcessMcpServers } from "./mcp.ts";
 import { RUNTIME_RULES, runtimePreamble, runtimeTools } from "./prompt.ts";
 import { validateFetchURL } from "./runtime.ts";
 import { DeviceSessionStream } from "./session-stream.ts";
@@ -289,6 +289,8 @@ let workspacePrompt: string | undefined;
 // The workspace's AGENTS file, read again when the root opens and before each submit.
 let contextFiles: ContextFile[] = [];
 let codemodeLimits: CodemodeHostConfig | undefined;
+/** The session's connected MCP servers, closed with it. */
+let mcpConnections: DeviceMcpConnection[] = [];
 let codemodeState: CodemodeStatus = { available: false, reason: "PiDevice.open has not run" };
 
 /** Largest AGENTS file the prompt takes; a larger one is left out, as a server sandbox leaves it out. */
@@ -632,9 +634,10 @@ async function open(json: string): Promise<string> {
 		// With code mode, every tool but the direct ones is script-only; without it, every tool is offered directly.
 		registry.install(scriptOnlyTools(Workspace));
 		registry.install(deviceCodemodeExtension(codemodeLimits));
-		// The host app's tools exist only where code mode runs.
-		const hostTools = hostToolsExtension();
-		if (hostTools) registry.install(scriptOnlyTools(hostTools));
+		// MCP servers' tools exist only where code mode runs, and only scripts call them.
+		const connected = await Promise.all(inProcessMcpServers().map(connectMcpServer));
+		mcpConnections = connected.filter((connection) => connection !== undefined);
+		for (const connection of mcpConnections) registry.install(scriptOnlyTools(connection.extension));
 	} else {
 		registry.install(Workspace);
 	}
@@ -839,13 +842,16 @@ async function close(): Promise<string> {
 	workspacePrompt = undefined;
 	contextFiles = [];
 	codemodeLimits = undefined;
+	const connections = mcpConnections;
+	mcpConnections = [];
 	await active.close(context);
+	await Promise.all(connections.map((connection) => connection.client.close()));
 	return "{}";
 }
 
 // ── Session commands: the server's handlers for the ones this runtime runs ──
 
-/** What the server's Context panel code reads of a durable session; this device has no Agents, Skills or MCP. */
+/** What the server's Context panel code reads of a durable session; this device has no Agents or Skills, and its MCP tools are script-only. */
 function promptRowsTarget(session: Session) {
 	return {
 		harness: requireHarness(),

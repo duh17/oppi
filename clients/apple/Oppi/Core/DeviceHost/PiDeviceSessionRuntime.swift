@@ -36,9 +36,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         var fauxStepsJSON: String?
         /// What the system prompt calls this device: "iPhone" or "iPad" (`DeviceHostIdentity.deviceKind`).
         var deviceKind: String
-        /// The app's own tools for a session as it opens, given a reader of that session's name; nil offers
-        /// none (`PhoneToolsService.hostTools`).
-        var hostTools: (@Sendable (_ sessionName: @escaping @Sendable () async -> String?) async -> PiHostTools?)?
+        /// The MCP servers the app runs in process, read as each session opens; nil offers none
+        /// (`PhoneToolsService.inProcessMCPServers`).
+        var mcpServers: (@Sendable () async -> [PiMCPServer])?
 
         init(
             credentials: PiCredentialStore = .app,
@@ -50,9 +50,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             codemodeLimits: CodemodeLimits? = nil,
             fauxStepsJSON: String? = nil,
             deviceKind: String = "iPhone",
-            hostTools: (@Sendable (_ sessionName: @escaping @Sendable () async -> String?) async -> PiHostTools?)? = nil
+            mcpServers: (@Sendable () async -> [PiMCPServer])? = nil
         ) {
-            self.hostTools = hostTools
+            self.mcpServers = mcpServers
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
             self.proxyRouteProvider = proxyRouteProvider
@@ -831,7 +831,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         eventHub.finish()
     }
 
-    /// The session's name as the list shows it, for a host tool's caller: its name, else its first message.
+    /// The session's name as the list shows it, for an MCP call's `oppi/caller`: its name, else its first message.
     private func sessionName(_ sessionId: String) -> String? {
         guard let summary = summaries[sessionId] else { return nil }
         return summary.name ?? summary.firstMessage
@@ -874,7 +874,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let config = configuration
 
         let task = Task<OpenSessionHandle, Error> {
-            let hostTools = await config.hostTools? { [weak runtimeSelf = self] in await runtimeSelf?.sessionName(sessionId) }
+            let mcpServers = await config.mcpServers?() ?? []
             let fileManager = FileManager.default
             try fileManager.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -887,7 +887,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     credentials: config.credentials,
                     proxyRouteProvider: config.proxyRouteProvider,
                     codemode: config.codemodeLimits,
-                    hostTools: hostTools
+                    mcpServers: mcpServers,
+                    sessionName: { [weak runtimeSelf = self] in await runtimeSelf?.sessionName(sessionId) }
                 ),
                 onLog: Self.logHandler,
                 onEvent: { name, json in

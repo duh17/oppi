@@ -12,14 +12,14 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
 
     /// The script the faux model runs, as code mode receives it.
     static let script = """
-    const calendars = await tools.calendar_list({});
+    const calendars = await tools.mcp__phone__calendar_list({});
     if (calendars.error) return { failed: "calendar_list", ...calendars.error };
-    const week = await tools.calendar_events({ start: "2026-12-21", end: "2026-12-28" });
-    const created = await tools.calendar_create_event({
+    const week = await tools.mcp__phone__calendar_events({ start: "2026-12-21", end: "2026-12-28" });
+    const created = await tools.mcp__phone__calendar_create_event({
       title: "Lunch with Sam", start: "2026-12-23T12:30:00", end: "2026-12-23T13:30:00",
       location: "Tartine", notes: "Booked by the phone tools demo", idempotencyKey: "demo-lunch-sam"
     });
-    const day = await tools.calendar_events({ start: "2026-12-23", end: "2026-12-24" });
+    const day = await tools.mcp__phone__calendar_events({ start: "2026-12-23", end: "2026-12-24" });
     return {
       calendars: calendars.calendars.map((calendar) => calendar.title),
       nextWeek: week.events.length,
@@ -173,6 +173,8 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
             "-dev.chenda.Oppi.experiments.phoneTools", "<true/>",
             "-oppi.deviceHostFauxSteps", quoted,
         ]
+        // A pooled simulator keeps an earlier run's answer; iOS must ask again, as on a fresh install.
+        application.resetAuthorizationStatus(for: .calendar)
         application.launch()
         app = application
     }

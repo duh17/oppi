@@ -5,8 +5,8 @@ import Testing
 @testable import Oppi
 
 /// Phone tools on This iPhone end to end: a real Pi turn on the faux model runs a code mode script that reads the
-/// week and adds an event through the session's script-only host tools; each sheet names the session and its model,
-/// and the allowed calls return typed objects to the script.
+/// week and adds an event through the `phone` MCP server, reached in process as `mcp__phone__*`; each sheet names
+/// This iPhone, the session and its model, and the allowed calls return typed objects to the script.
 @Suite("Phone tools on This iPhone", .serialized)
 @MainActor
 struct PhoneToolsDeviceHostTests {
@@ -35,8 +35,8 @@ struct PhoneToolsDeviceHostTests {
             try? FileManager.default.removeItem(at: root)
         }
         let script = """
-        const week = await tools.calendar_events({ start: "2026-12-14T00:00:00-08:00", end: "2026-12-21T00:00:00-08:00" });
-        const created = await tools.calendar_create_event({ title: "Lunch with Sam", start: "2026-12-18T12:00:00-08:00", end: "2026-12-18T13:00:00-08:00", idempotencyKey: "lunch-sam" });
+        const week = await tools.mcp__phone__calendar_events({ start: "2026-12-14T00:00:00-08:00", end: "2026-12-21T00:00:00-08:00" });
+        const created = await tools.mcp__phone__calendar_create_event({ title: "Lunch with Sam", start: "2026-12-18T12:00:00-08:00", end: "2026-12-18T13:00:00-08:00", idempotencyKey: "lunch-sam" });
         return JSON.stringify({ count: week.events.length, id: created.event.id, duplicate: created.duplicate });
         """
         let steps = PhoneToolJSON.encode([
@@ -47,7 +47,7 @@ struct PhoneToolsDeviceHostTests {
             credentials: PiCredentialStore(backing: keychain),
             codemodeLimits: CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024),
             fauxStepsJSON: steps,
-            hostTools: { sessionName in await service.hostTools(sessionName: sessionName) }
+            mcpServers: { await service.inProcessMCPServers() }
         ))
         let server = DeviceHostServer(
             displayName: "This iPhone",
@@ -71,6 +71,7 @@ struct PhoneToolsDeviceHostTests {
         let read = try await harness.answer(.allowOnce)
         #expect(read.tool == .calendarEvents)
         #expect(read.caller.kind == .thisIPhone && read.caller.sessionName == "Plan the week")
+        #expect(read.caller.machine == DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel()))
         #expect(read.caller.model?.provider == "faux", "\(String(describing: read.caller.model))")
         let create = try await harness.answer(.allowOnce)
         #expect(create.tool == .calendarCreateEvent)

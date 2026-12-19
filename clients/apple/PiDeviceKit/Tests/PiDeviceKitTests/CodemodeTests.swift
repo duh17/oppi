@@ -35,14 +35,16 @@ final class CodemodeSession {
         steps: [[String: Any]],
         sandbox: Sandbox? = nil,
         waitForIdle: Bool = true,
-        hostTools: PiHostTools? = nil,
+        mcpServers: [PiMCPServer] = [],
+        sessionName: String? = nil,
         beforeOpen: ((PiRuntime) async throws -> Void)? = nil
     ) async throws {
         if waitForIdle { await waitForCodemodeIdle() }
         self.sandbox = try sandbox ?? Sandbox()
         var configuration = self.sandbox.configuration
         configuration.codemode = limits
-        configuration.hostTools = hostTools
+        configuration.mcpServers = mcpServers
+        configuration.sessionName = { sessionName }
         runtime = try await PiRuntime(configuration: configuration, onLog: recorder.onLog, onEvent: recorder.onEvent)
         try await beforeOpen?(runtime)
         _ = try await runtime.call("open", fauxOpen(steps))
@@ -221,12 +223,12 @@ struct CodemodeTests {
     @Test func scriptsReachNothingButTools() async throws {
         let outside = try Sandbox()
         defer { outside.remove() }
-        // The host's tools are on, so their native hook exists in the Pi context; scripts still never see it.
+        // An MCP server is on, so its native hooks exist in the Pi context; scripts still never see them.
         let session = try await CodemodeSession(steps: [
             codemodeCall("""
             const names = ["fetch", "setTimeout", "setInterval", "WebAssembly", "require", "process", "WeakRef",
               "FinalizationRegistry", "__native", "__codemodeHost", "__codemodeWorker", "PiDevice", "credentialRead",
-              "XMLHttpRequest", "WebSocket", "hostTools", "hostToolCall", "hostToolCancel"];
+              "XMLHttpRequest", "WebSocket", "mcpServers", "mcpConnect", "mcpSend", "mcpClose", "sessionName"];
             const seen = {};
             const global = Function("return this")();
             for (const name of names) seen[name] = typeof global[name];
@@ -246,7 +248,7 @@ struct CodemodeTests {
             """, id: "cm-escape"),
             codemodeCall(#"return "still healthy";"#, id: "cm-after"),
             ["type": "text", "text": "Done."],
-        ], hostTools: HostToolsFixture().tools)
+        ], mcpServers: [MCPStub().server])
         defer { Task { await session.close() } }
         try "top-secret\n".write(to: outside.outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
@@ -262,7 +264,8 @@ struct CodemodeTests {
         let globals = results[0].text
         for name in ["fetch", "setTimeout", "setInterval", "WebAssembly", "require", "process", "WeakRef",
                      "FinalizationRegistry", "__native", "__codemodeHost", "__codemodeWorker", "PiDevice",
-                     "credentialRead", "XMLHttpRequest", "WebSocket", "hostTools", "hostToolCall", "hostToolCancel"] {
+                     "credentialRead", "XMLHttpRequest", "WebSocket", "mcpServers", "mcpConnect", "mcpSend", "mcpClose",
+                     "sessionName"] {
             #expect(globals.contains("\\\"\(name)\\\":\\\"undefined\\\"") || globals.contains("\"\(name)\":\"undefined\""), "\(name): \(globals)")
         }
         #expect(globals.contains("ReferenceError") || globals.contains("\"escape\":\"undefined\""), "\(globals)")
@@ -278,40 +281,72 @@ struct CodemodeTests {
         #expect(results[3].text.contains("still healthy"))
     }
 
-    // MARK: 2b. Host tools
+    // MARK: 2b. MCP servers in process
 
-    /// A script gets a host tool's structured value as an object, and its typed error as a value it can branch on;
-    /// a tool without an output schema resolves to its text; a host tool's wait (an approval on screen) never
-    /// counts against the compute budget.
-    @Test func scriptsGetHostToolObjectsAndWaitPastTheComputeBudget() async throws {
-        let fixture = HostToolsFixture(readDelay: .milliseconds(1_500))
+    /// Through the in-process MCP hooks, a script gets a tool's structured value as an object, and an error result's
+    /// `{ error }` as a value it can branch on, also when the result has no content; a tool without an output schema
+    /// resolves to its text, and its contentless error fails with the server's fallback text; the server's
+    /// wait (an approval on screen) never counts against the compute budget.
+    @Test func scriptsGetMCPToolObjectsAndWaitPastTheComputeBudget() async throws {
+        let stub = MCPStub(readDelay: .milliseconds(1_500))
         let session = try await CodemodeSession(
             limits: CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024, computeBudget: .milliseconds(600)),
             steps: [
                 codemodeCall("""
-                const first = await tools.phone_read({ day: "2026-12-18" });
-                const refused = await tools.phone_read({ day: "refuse" });
-                const write = await tools.phone_write({ title: "Lunch" });
-                text(await api("phone_read"));
-                return JSON.stringify({ items: first.items, firstType: typeof first, code: refused.error?.code, write });
-                """, id: "cm-host"),
+                const first = await tools.mcp__phone__read_day({ day: "2026-12-18" });
+                const refused = await tools.mcp__phone__read_day({ day: "refuse" });
+                const bare = await tools.mcp__phone__read_day({ day: "bare" });
+                const write = await tools.mcp__phone__write_note({ title: "Lunch" });
+                let failed;
+                try { await tools.mcp__phone__write_note({ title: "fail" }); failed = "resolved"; } catch (error) { failed = String(error?.message ?? error); }
+                text(await api("mcp__phone__read_day"));
+                return JSON.stringify({ items: first.items, firstType: typeof first, refused, bare, write, failed });
+                """, id: "cm-mcp"),
                 ["type": "text", "text": "Done."],
             ],
-            hostTools: fixture.tools
+            mcpServers: [stub.server]
         )
         defer { Task { await session.close() } }
         let settled = try await session.turn()
         #expect(settled["status"] as? String == "done", "\(settled)")
         let results = try await session.results()
-        let text = try #require(results.first?.text)
+        let text = try #require(results.first?.text).replacingOccurrences(of: #"\""#, with: #"""#)
         #expect(results.first?.isError == false, "\(text)")
-        #expect(text.contains(#"\"items\":[\"2026-12-18\"]"#) || text.contains(#""items":["2026-12-18"]"#), "\(text)")
-        #expect(text.contains("object") && text.contains("permission_denied"), "\(text)")
-        #expect(text.contains("Wrote Lunch"), "\(text)")
-        #expect(fixture.calls.value.map(\.name) == ["phone_read", "phone_read", "phone_write"])
+        #expect(text.contains(#""items":["2026-12-18"]"#) && text.contains(#""firstType":"object""#), "\(text)")
+        #expect(text.contains(#""refused":{"error":{"code":"permission_denied","message":"Refused on the phone."}}"#), "\(text)")
+        #expect(text.contains(#""bare":{"error":{"code":"unavailable","message":"Not on the phone."}}"#), "\(text)")
+        #expect(text.contains(#""write":"Wrote Lunch""#), "\(text)")
+        #expect(text.contains("MCP tool phone/write_note returned an error"), "\(text)")
+        #expect(stub.calls.value.map(\.name) == ["read_day", "read_day", "read_day", "write_note", "write_note"])
 
         // api() gives the script the tool's declaration with its typed return, from the output schema.
         #expect(text.contains("string[]") && text.contains("Reads the phone."), "\(text)")
+    }
+
+    /// A stopped turn aborts a script's MCP call still waiting on the server: the client sends
+    /// `notifications/cancelled` for that request, so the app can take its sheet away.
+    @Test func stoppingATurnCancelsItsMCPCall() async throws {
+        let stub = MCPStub()
+        let session = try await CodemodeSession(
+            steps: [
+                codemodeCall(#"return await tools.mcp__phone__read_day({ day: "hang" });"#, id: "cm-mcp-hang"),
+                ["type": "text", "text": "Stopped."],
+            ],
+            mcpServers: [stub.server]
+        )
+        defer { Task { await session.close() } }
+        let submitted = try json(try await session.runtime.call("submit", "wait on the phone", "mcp-abort-1"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while stub.calls.value.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(stub.calls.value.map(\.name) == ["read_day"])
+        _ = try await session.runtime.call("abort")
+        _ = try await session.runtime.call("wait", try #require(submitted["submissionId"] as? String))
+        while stub.cancelled.value.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(stub.cancelled.value.count == 1, "\(stub.cancelled.value)")
     }
 
     @Test func lockdownModeLeavesCodemodeOutWithAReason() async throws {

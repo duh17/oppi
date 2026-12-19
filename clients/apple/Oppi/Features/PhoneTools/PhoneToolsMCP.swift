@@ -2,27 +2,41 @@ import Foundation
 import Logging
 import MCP
 
-/// The phone as an MCP server for one paired server: the MCP SDK's `Server` with the phone tools, over one
-/// app-event socket (`PhoneToolsMCPTransport`). The paired server opens the session (`initialize`), lists the tools
-/// and calls them; each call runs through `PhoneToolsService`, so it asks the owner like any other caller. The
-/// machine the sheet names is `serverName`, the app's own record of that server, never a name from the payload.
-@MainActor
-final class PhoneToolsMCPSession {
-    /// Sends one JSON-RPC message to the paired server (a `phone_mcp` client frame); false while the socket is down.
+/// The phone's `phone` MCP server for one caller: the MCP SDK's `Server` with the phone tools, over one connection
+/// (`PhoneToolsMCPTransport`). Its peer opens the session (`initialize`), lists the tools and calls them; each call
+/// runs through `PhoneToolsService`, so it asks the owner like any other caller. Two peers reach it the same way:
+///
+/// - **A paired server**, over its app-event socket (`PhoneToolsRelay`). The machine the sheet names is the app's
+///   own record of that server, never a name from the payload.
+/// - **This iPhone's sessions**, in process (`PhoneToolsService.inProcessMCPServers`): PiDeviceKit's MCP client, one
+///   connection per session. The sheet names this device.
+nonisolated final class PhoneToolsMCPSession: Sendable {
+    /// Sends one JSON-RPC message to the peer; false once the connection is down.
     typealias Send = @Sendable (_ message: Data) async -> Bool
+
+    /// Who the session's calls come from.
+    enum Peer: Sendable {
+        /// A paired server: its id, and its name as this app records it.
+        case server(id: String, name: String)
+        /// This iPhone's own sessions; `machine` is this device's name.
+        case thisIPhone(machine: String)
+    }
+
+    static let serverName = "phone"
 
     private let transport: PhoneToolsMCPTransport
     private let server: Server
-    private var run: Task<Void, Never>?
+    private let run: Task<Void, Never>
 
-    init(serverId: String, serverName: String, service: PhoneToolsService, send: @escaping Send) {
-        transport = PhoneToolsMCPTransport(send: send)
-        server = Server(name: "phone", version: "1", instructions: Self.instructions)
-        let server = server
-        run = Task {
+    init(peer: Peer, service: PhoneToolsService, send: @escaping Send) {
+        let transport = PhoneToolsMCPTransport(send: send)
+        let server = Server(name: Self.serverName, version: "1", instructions: Self.instructions)
+        self.transport = transport
+        self.server = server
+        run = Task { @MainActor in
             for tool in PhoneTool.allCases {
                 await server.addTool(Self.mcpTool(tool)) { arguments, context in
-                    let caller = PhoneToolsMCPCaller.read(context.meta, serverId: serverId, machine: serverName)
+                    let caller = PhoneToolsMCPCaller.read(context.meta, peer: peer)
                     let result = await service.call(tool.name, arguments: Self.json(.object(arguments)), caller: caller)
                     return CallTool.Result(
                         content: [.text(result.text)],
@@ -39,18 +53,17 @@ final class PhoneToolsMCPSession {
         }
     }
 
-    /// One JSON-RPC message from the paired server (a `phone_mcp` app event).
+    /// One JSON-RPC message from the peer, in the order they arrive.
     func receive(_ message: Data) {
         transport.deliver(message)
     }
 
-    /// The socket closed: the session ends, and a call still waiting is cancelled (its sheet goes away). The
-    /// transport closes first, so a `start` that has not run yet fails instead of serving a closed socket.
+    /// The connection closed: the session ends, and a call still waiting is cancelled (its sheet goes away). The
+    /// transport closes first, so a `start` that has not run yet fails instead of serving a closed connection.
     func close() {
         let server = server
         let transport = transport
-        run?.cancel()
-        run = nil
+        run.cancel()
         Task {
             await transport.disconnect()
             await server.stop()
@@ -88,16 +101,24 @@ final class PhoneToolsMCPSession {
 }
 
 /// Who calls, from a `tools/call`'s `_meta["oppi/caller"]`:
-/// `{ sessionId, sessionName?, workspaceId?, workspaceName?, agent?, model?: { provider, id } }`.
+/// `{ sessionId?, sessionName?, workspaceId?, workspaceName?, agent?, model?: { provider, id } }`. The kind of caller
+/// and its machine come from the connection, never from the payload.
 enum PhoneToolsMCPCaller {
-    nonisolated static func read(_ meta: Metadata?, serverId: String, machine: String) -> PhoneToolCaller {
+    nonisolated static func read(_ meta: Metadata?, peer: PhoneToolsMCPSession.Peer) -> PhoneToolCaller {
         let caller = meta?["oppi/caller"].map(PhoneToolsMCPSession.json)?.objectValue ?? [:]
         let model = caller["model"]?.objectValue.flatMap { model -> PhoneToolCaller.Model? in
             guard let provider = label(model["provider"]?.stringValue), let id = label(model["id"]?.stringValue) else { return nil }
             return PhoneToolCaller.Model(provider: provider, id: id)
         }
+        let kind: PhoneToolCallerKind
+        let machine: String
+        let serverId: String?
+        switch peer {
+        case let .server(id, name): (kind, machine, serverId) = (.server, name, id)
+        case let .thisIPhone(name): (kind, machine, serverId) = (.thisIPhone, name, nil)
+        }
         return PhoneToolCaller(
-            kind: .server,
+            kind: kind,
             machine: machine,
             sessionId: caller["sessionId"]?.stringValue,
             sessionName: label(caller["sessionName"]?.stringValue),
@@ -124,8 +145,9 @@ enum PhoneToolsMCPCaller {
     }
 }
 
-/// The MCP SDK's transport over one app-event socket: the server's messages arrive through `deliver`, the phone's
-/// leave through `send`. One connection; a closed one stays closed.
+/// The MCP SDK's transport over one connection: the peer's messages arrive through `deliver`, the phone's leave
+/// through `send` (an app-event frame to a paired server, or a message to This iPhone's session in process). One
+/// connection; a closed one stays closed.
 actor PhoneToolsMCPTransport: Transport {
     nonisolated let logger = Logger(label: "Oppi.PhoneTools.MCP")
     private let sendMessage: PhoneToolsMCPSession.Send

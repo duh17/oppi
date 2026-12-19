@@ -1,9 +1,9 @@
 import Foundation
 
-/// Phone tools: tools this app implements in Swift for agents, offered to This iPhone's sessions as ordinary tools
-/// (`PhoneToolsService.hostTools`) and to a paired server's sessions as the built-in MCP server `phone`. Each tool
-/// has this one definition, which both callers read: name, description, input and output JSON Schemas, and MCP
-/// annotations. Every call runs through `PhoneToolsService`, which asks the owner first.
+/// Phone tools: tools this app implements in Swift for agents, offered as the MCP server `phone`
+/// (`PhoneToolsMCPSession`) to a paired server's sessions over the relay and to This iPhone's sessions in process.
+/// Each tool has this one definition: name, description, input and output JSON Schemas, and MCP annotations. Every
+/// call runs through `PhoneToolsService`, which asks the owner first.
 enum PhoneTool: String, CaseIterable, Sendable, Codable {
     case calendarList = "calendar_list"
     case calendarEvents = "calendar_events"
@@ -230,8 +230,6 @@ struct PhoneToolResult: Equatable, Sendable {
     var errorCode: PhoneToolErrorCode? {
         structured.objectValue?["error"]?.objectValue?["code"]?.stringValue.flatMap(PhoneToolErrorCode.init(rawValue:))
     }
-
-    var structuredJSON: String { PhoneToolJSON.encode(structured) }
 }
 
 enum PhoneToolJSON {

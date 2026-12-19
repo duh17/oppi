@@ -5,7 +5,8 @@ import UIKit
 
 private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "PhoneTools")
 
-/// Runs phone tool calls for both callers (This iPhone's sessions and a paired server's), in one order:
+/// Runs phone tool calls for both callers (This iPhone's sessions and a paired server's, each through the `phone` MCP
+/// server, `PhoneToolsMCPSession`), in one order:
 ///
 /// 1. The Phone Tools experiment is on, the arguments are valid (`invalid_args`), and a repeated create with the
 ///    same idempotency key returns its first event at once; one whose key is still being created waits for that call
@@ -73,14 +74,6 @@ final class PhoneToolsService {
     }
 
     // MARK: - Calls
-
-    func call(_ name: String, argumentsJSON: String, caller: PhoneToolCaller) async -> PhoneToolResult {
-        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let arguments = trimmed.isEmpty ? .object([:]) : PhoneToolJSON.decode(trimmed) else {
-            return .failure(.invalidArgs, "The arguments are not JSON.")
-        }
-        return await call(name, arguments: arguments, caller: caller)
-    }
 
     func call(_ name: String, arguments: JSONValue, caller: PhoneToolCaller) async -> PhoneToolResult {
         guard let tool = PhoneTool(rawValue: name) else {
@@ -294,29 +287,24 @@ final class PhoneToolsService {
 // MARK: - This iPhone
 
 extension PhoneToolsService {
-    /// The phone tools This iPhone's session offers, with its own name for the sheet; nil while the experiment is
-    /// off, so a session opened then offers none.
-    func hostTools(sessionName: @escaping @Sendable () async -> String?) -> PiHostTools? {
-        guard environment.isEnabled() else { return nil }
+    /// The MCP servers This iPhone's sessions reach in process: the `phone` server, one MCP session per connection,
+    /// with this device as the caller. None while the experiment is off, so a session opened then offers none.
+    func inProcessMCPServers() -> [PiMCPServer] {
+        guard environment.isEnabled() else { return [] }
         let machine = DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
-        let tools = PhoneTool.allCases.map { tool in
-            PiHostTools.Tool(
-                name: tool.name,
-                description: tool.description,
-                inputSchemaJSON: PhoneToolJSON.encode(tool.inputSchema),
-                outputSchemaJSON: PhoneToolJSON.encode(tool.outputSchema)
+        // Past the sheet's own expiry, so a call waiting for approval ends with the sheet's answer.
+        let timeout = approvals.timeout + .seconds(30)
+        // Only a read-only tool reruns after a restart, as on a paired server: a write never repeats.
+        return [PiMCPServer(name: PhoneToolsMCPSession.serverName, requestTimeout: timeout, replayReadOnly: true) { [self] receive in
+            let session = PhoneToolsMCPSession(peer: .thisIPhone(machine: machine), service: self) { data in
+                receive(String(decoding: data, as: UTF8.self))
+                return true
+            }
+            return PiMCPServer.Connection(
+                send: { message in session.receive(Data(message.utf8)) },
+                close: { session.close() }
             )
-        }
-        return PiHostTools(tools: tools) { [weak self] name, argumentsJSON, caller in
-            let sessionName = PhoneToolsMCPCaller.label(await sessionName())
-            let model = caller.model.map { PhoneToolCaller.Model(provider: $0.provider, id: $0.id) }
-            let result = await self?.call(
-                name,
-                argumentsJSON: argumentsJSON,
-                caller: PhoneToolCaller(kind: .thisIPhone, machine: machine, sessionName: sessionName, model: model)
-            ) ?? .failure(.phoneOffline, "Phone tools stopped.")
-            return PiHostTools.Result(text: result.text, structuredJSON: result.structuredJSON, isError: result.isError)
-        }
+        }]
     }
 }
 

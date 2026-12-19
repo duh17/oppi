@@ -2,10 +2,10 @@
 
 Phone tools let an agent use your iPhone's or iPad's calendar: list your calendars, read events, and add an event. You approve every call on the device, unless you chose **Always Allow** for that tool.
 
-They work for two kinds of session:
+They come from the device's built-in MCP server `phone`, which two kinds of session reach the same way, from [code mode](mcp.md#exposure) scripts as `tools.mcp__phone__calendar_list` and so on:
 
-- **This iPhone** sessions (Pi running in the app) call them from [code mode](mcp.md#exposure) scripts as `tools.calendar_list` and so on.
-- **Durable sessions in a host workspace** on a paired server call them from code mode scripts through the built-in MCP server `phone`, as `tools.mcp__phone__calendar_list` and so on. The server reaches the device where Oppi is open. Sandbox workspaces and classic sessions do not get them, and a saved [Agent](agents.md) gets them only when it lists `phone` among its MCP servers.
+- **This iPhone** sessions (Pi running in the app) reach it inside the app.
+- **Durable sessions in a host workspace** on a paired server reach it through the server, which reaches the device where Oppi is open. Sandbox workspaces and classic sessions do not get them, and a saved [Agent](agents.md) gets them only when it lists `phone` among its MCP servers.
 
 The tools are never offered to the model directly: a script finds them with `api()` and calls them.
 
@@ -21,7 +21,7 @@ The tools are never offered to the model directly: a script finds them with `api
 | `calendar_events` | Reads events that overlap a date range of up to 366 days: id, title, start and end, all-day, location, notes, and calendar. Returns up to 100 events at a time (`limit`, at most 500), fewer when their notes are long, and a `nextCursor` for the next page. |
 | `calendar_create_event` | Adds one event: title, start, end, all-day, location, notes, and calendar (the default one unless named). An optional `idempotencyKey` makes a retry, or a second call with the same key while the first runs, return the first event instead of adding a second. |
 
-Dates are ISO 8601. Each result has a one-line text summary and a typed value (`structuredContent`) with the data. In a script, `await tools.calendar_events({...})` returns that value as an object. A failed call does not throw: it returns `{ error: { code, message } }`, so a script checks `result.error?.code`. One script works on both kinds of session, apart from the `mcp__phone__` prefix:
+Dates are ISO 8601. Each result has a one-line text summary and a typed value (`structuredContent`) with the data. In a script, `await tools.mcp__phone__calendar_events({...})` returns that value as an object. A failed call does not throw: it returns `{ error: { code, message } }`, so a script checks `result.error?.code`. One script works on both kinds of session:
 
 | Code | Meaning |
 |---|---|

@@ -110,18 +110,19 @@ interface PiDeviceNative {
 	/** Stops a VM; its callbacks fire no more. */
 	codemodeStop(id: number): void;
 
+	/** The MCP servers the host app runs in process, as JSON `[{ name, timeoutMs, replayReadOnly }]`. */
+	mcpServers(): string;
 	/**
-	 * The host app's own tools as JSON (`[{ name, description, inputSchema, outputSchema? }]`, the schemas
-	 * JSON text), or null when it offers none.
+	 * Opens a connection to the in-process MCP server `name`; `onMessage` gets each JSON-RPC message the server sends,
+	 * as JSON text. Returns the connection's id, 0 when no such server exists.
 	 */
-	hostTools(): string | null;
-	/**
-	 * Runs one host tool call with its arguments and caller (`{ model?: { provider, id } }`) as JSON; `callback` gets
-	 * `{ text, structured?, isError }` as JSON (`structured` JSON text). Returns the call's id for `hostToolCancel`.
-	 */
-	hostToolCall(name: string, argumentsJson: string, callerJson: string, callback: (resultJson: string) => void): number;
-	/** Cancels a call; its callback never fires. No-op once it answered. */
-	hostToolCancel(id: number): void;
+	mcpConnect(name: string, onMessage: (json: string) => void): number;
+	/** Sends one JSON-RPC message (JSON text) on a connection. */
+	mcpSend(id: number, json: string): void;
+	/** Closes a connection; its `onMessage` fires no more. */
+	mcpClose(id: number): void;
+	/** The host's name for this session, or null. */
+	sessionName(callback: (name: string | null) => void): void;
 }
 
 declare var __native: PiDeviceNative;
