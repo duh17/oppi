@@ -1,7 +1,7 @@
 import Testing
 @testable import Oppi
 
-/// The owner's fourth approved fix: keyword noise. `#+TITLE`/`#+AUTHOR`/
+/// The fourth fix: keyword noise. `#+TITLE`/`#+AUTHOR`/
 /// `#+DATE` already become a header and subtle metadata; `#+FILETAGS` now
 /// reuses the heading-tag capsule style instead of a code chip, and every
 /// other `#+KEY:` line is shown subtly instead of as a code chip.

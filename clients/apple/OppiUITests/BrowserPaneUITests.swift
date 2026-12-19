@@ -66,7 +66,7 @@ final class BrowserPaneUITests: XCTestCase, PreviewUITestCase {
         }
     }
 
-    /// The owner's report: a link tapped after panes changed did nothing. In
+    /// A reported bug: a link tapped after panes changed did nothing. In
     /// portrait, each tap leaves the page open on screen below the chat:
     /// after Close Pane, with the page's pane folded to its
     /// strip, and on the second line of a bare address that wraps.
@@ -227,7 +227,7 @@ final class BrowserPaneUITests: XCTestCase, PreviewUITestCase {
         XCTAssertFalse(state.exists && (state.value as? String) == "paused", "A tap loads the page")
     }
 
-    /// The owner's portrait report: Split Down, the lower pane dragged as
+    /// A reported bug in portrait: Split Down, the lower pane dragged as
     /// short as it goes. The launcher's choices sit apart, Web Page opens the
     /// browser with its address field focused (no alert), the pane rises over
     /// the chat while the keyboard is up, and the typed page loads there. The

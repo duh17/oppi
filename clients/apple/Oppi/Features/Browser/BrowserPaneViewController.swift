@@ -20,7 +20,7 @@ import WebKit
 ///   the page is not secure. The navigation policy below still refuses a
 ///   paired server's own origin, on either scheme.
 ///
-/// - Pages load at once, whoever opened them (owner decision D3). A pane a
+/// - Pages load at once, whoever opened them. A pane a
 ///   relaunch brought back opens paused and loads on a tap, so a relaunch
 ///   never starts every page it left open.
 /// - The page never gets Oppi's credentials: no script message handlers, no

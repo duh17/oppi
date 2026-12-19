@@ -1,7 +1,7 @@
 import Testing
 @testable import Oppi
 
-/// Content-hiding Org bugs the owner approved first: each one loses or
+/// Content-hiding Org bugs, fixed first: each one loses or
 /// misrenders content rather than merely showing it plainly. Every case here
 /// failed before the fix landed.
 @Suite("Org content-safety fixes")

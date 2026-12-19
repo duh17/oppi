@@ -10,7 +10,7 @@ import Testing
 @Suite("Wide image follow scroll")
 @MainActor
 struct WideImageFollowScrollTests {
-    /// iPad mini portrait, the owner's device: 744 × 1133 pt. The timeline
+    /// iPad mini portrait: 744 × 1133 pt. The timeline
     /// column is that minus its 16 pt side insets.
     private static let hostSize = CGSize(width: 744, height: 1_133)
 

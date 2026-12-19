@@ -28,7 +28,7 @@ import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-ru
  *    and the debug harness is UIKit too. The theme itself is UIKit-side
  *    (`ThemeColor` is `UIColor`), so no theme file imports SwiftUI:
  *    `providerIconTint` returns `ThemeColor`.
- *    Any other file fails, and a new entry needs the owner's approval.
+ *    Any other file fails, and a new entry needs review.
  *    `@_exported import` of any of them fails even in an allow-listed file.
  *
  *  - A hand-built `UICollectionLayoutListConfiguration(appearance: .insetGrouped)`
@@ -303,7 +303,7 @@ const mainPaneStackOwners = [
  * same dependency, so all three count as importing SwiftUI: the iOS app is UIKit
  * everywhere except the surfaces Apple requires in SwiftUI, and the files here
  * say which one and why. Every other file fails the guard, and a new entry needs
- * the owner's approval.
+ * review.
  */
 const swiftUIImporters: { file: string; reason: string }[] = [
   // The framework leaf: SwiftUI only because the framework is.
@@ -766,7 +766,7 @@ root host through PreviewHost.screenStack). SwiftUI survives only in the files
 (\`LiveActivityPresentation\`). See ${guide}.
 NavigationStack, NavigationSplitView, NavigationLink, .navigationDestination(,
 .sheet(, .fullScreenCover(, .popover(, .inspector(, UIHostingController(, and
-UIHostingController< (a subclass or stored type) have no baseline: an exception needs the owner's approval and a commented entry in
+UIHostingController< (a subclass or stored type) have no baseline: an exception needs review and a commented entry in
 the guard's allowed list. A new \`import SwiftUI\` fails too: the file needs
 approval and an entry in \`swiftUIImporters\`, with a reason. \`bun
 scripts/uikit-structure-guard.ts --update\` lowers the other ratchets after a

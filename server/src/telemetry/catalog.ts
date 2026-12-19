@@ -670,8 +670,8 @@ const EVENTS = {
         tm99: 350,
         label: "Dictation setup (ok)",
         where: { status: ["ok"] },
-        // Starting the audio engine on a Bluetooth headset microphone alone takes ~450 ms
-        // (owner decision 2026-11-23). Bluetooth input port types: HFP and LE audio.
+        // Starting the audio engine on a Bluetooth headset microphone alone takes ~450 ms.
+        // Bluetooth input port types: HFP and LE audio.
         split: {
           where: { audio_inputs: ["BluetoothHFP", "BluetoothLE"] },
           as: "bluetooth",

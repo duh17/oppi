@@ -52,7 +52,7 @@ struct LinkPinMenuTests {
 
     // MARK: Link kinds
 
-    /// The owner's ask: every link kind a pin names gets a Pin in its own
+    /// Every link kind a pin names gets a Pin in its own
     /// long-press menu, added where the menu is built for chat and readers
     /// alike; a link that names no place a pin saves gets no item at all.
     @Test func everyLinkKindThatAPinNamesOffersPin() async throws {
@@ -153,7 +153,7 @@ struct LinkPinMenuTests {
 
     // MARK: Targets and devices
 
-    /// The owner's report: a page in a chat offers Pin on the phone, where no
+    /// A reported bug: a page in a chat offers Pin on the phone, where no
     /// pane can hold it, and the same page on the iPad's wide window keeps its
     /// pane items beside the Pin.
     @Test func aWebLinkOffersPinOnThePhoneAndOnTheIPad() async throws {

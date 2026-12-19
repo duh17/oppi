@@ -347,7 +347,7 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(strip.waitUntilGone(timeout: 5), "A tap on the strip brought the chat back")
     }
 
-    /// The owner's report on the iPad mini in portrait: the sessions folded to
+    /// A reported bug on the iPad mini in portrait: the sessions folded to
     /// their strip under the status bar, so the file below fills the window.
     /// Close Pane on the file gives the sessions the window back, with no
     /// strip and no empty window left behind.

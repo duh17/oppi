@@ -90,7 +90,7 @@ struct SessionRowAgentPictureTests {
         #expect(picture.r > 180 && picture.b < 160, "the arriving picture replaces the fallback: \(picture)")
     }
 
-    /// The owner's report: rows showed the person symbol on a launch whose icon
+    /// A reported bug: rows showed the person symbol on a launch whose icon
     /// fetches could not reach the server, and kept it long after the network
     /// came back. A fetch that could not happen now is asked again, so a row
     /// heals itself instead of waiting for a relaunch.

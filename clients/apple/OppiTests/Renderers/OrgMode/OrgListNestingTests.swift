@@ -1,7 +1,7 @@
 import Testing
 @testable import Oppi
 
-/// The list gaps the owner approved second: nesting by indentation,
+/// The list gaps, fixed second: nesting by indentation,
 /// multi-line items, description lists, the `[-]` partial checkbox, and a
 /// list's kind coming from its first item rather than its last. Every case
 /// here failed before the fix landed.

@@ -104,7 +104,7 @@ struct IconAssetDiskCacheTests {
         #expect(requests.count == 1, "the device's copy answered the first draw")
     }
 
-    /// The owner's report: a row showed the fallback person symbol until the fetch
+    /// A reported bug: a row showed the fallback person symbol until the fetch
     /// finished. After a relaunch the row's first configure has nowhere to wait, so
     /// the icon has to come from the device.
     @Test func aRowsFirstConfigureShowsTheStoredArtworkNotTheFallbackSymbol() async throws {

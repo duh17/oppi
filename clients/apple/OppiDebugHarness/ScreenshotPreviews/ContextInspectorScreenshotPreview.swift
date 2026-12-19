@@ -11,7 +11,7 @@ import UIKit
 ///   provider rewrote the prompt without reporting it.
 ///
 /// The sizes are shaped like the ones a long Anthropic session reports, so the panel reads the way
-/// it does in use. `SCREENSHOT_COLOR_SCHEME=dark` draws it as the owner's theme does.
+/// it does in use. `SCREENSHOT_COLOR_SCHEME=dark` draws it in dark mode.
 final class ContextInspectorPreviewController: PreviewRootController {
     init(root: AppRootEnvironment) {
         let state = ProcessInfo.processInfo.environment["SCREENSHOT_CONTEXT_PROMPT"] ?? "reported"
@@ -59,7 +59,7 @@ final class ContextInspectorPreviewController: PreviewRootController {
         let texts: [String: String]
     }
 
-    /// A durable Anthropic session as the owner's bridge sends it: Pi's prompt replaced by OMP's
+    /// A durable Anthropic session as an Anthropic bridge sends it: Pi's prompt replaced by OMP's
     /// base prompt, the user, project and Agent text after it, then the Skills and platform
     /// additions, then the runtime facts. Every size here is the panel's own measure of the text
     /// below it, so the card and the rows agree the way they do in use.

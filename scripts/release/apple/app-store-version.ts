@@ -23,7 +23,7 @@
  *
  * `submit` sends a PREPARE_FOR_SUBMISSION version with its attached build to App
  * Review through the reviewSubmissions API. It runs only via `submit --apply`,
- * which runs only on the owner's explicit go; never run any `--apply` yourself.
+ * which runs only with explicit approval; never run any `--apply` yourself.
  * Before submitting it sets the version's release option to "after approval, no
  * earlier than" (releaseType SCHEDULED) the next Tuesday 09:00 America/Los_Angeles,
  * or `--release-at`; `--release-after-approval` instead releases it as soon as App Review
@@ -720,7 +720,7 @@ const HELP = `Usage:
   bun scripts/release/apple/app-store-version.ts hold-release --version <v> [--apply]
 
 Print the requests and write nothing unless --apply is passed. Never run --apply
-yourself: dry runs only; submit --apply waits for the owner's explicit go.`;
+yourself: dry runs only; submit --apply waits for explicit approval.`;
 
 async function main(): Promise<void> {
   const { positionals, options } = parseArgs(process.argv.slice(2));

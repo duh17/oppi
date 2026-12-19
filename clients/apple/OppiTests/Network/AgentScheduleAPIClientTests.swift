@@ -1164,7 +1164,7 @@ struct IconAssetCacheTests {
         }
     }
 
-    /// The owner's report: a row kept the person symbol for hours because one
+    /// A reported bug: a row kept the person symbol for hours because one
     /// fetch never reached the server. The server's own "no such icon" is final,
     /// because the bytes are content-addressed and a later ask cannot draw it;
     /// every other failure (no route, a timeout, a restart, an expired token)

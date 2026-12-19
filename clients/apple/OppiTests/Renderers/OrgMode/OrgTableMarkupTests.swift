@@ -1,7 +1,7 @@
 import Testing
 @testable import Oppi
 
-/// The owner's fifth approved fix: Org markup inside table cells.
+/// The fifth fix: Org markup inside table cells.
 @Suite("Org table cell markup")
 struct OrgTableMarkupTests {
     let parser = OrgParser()

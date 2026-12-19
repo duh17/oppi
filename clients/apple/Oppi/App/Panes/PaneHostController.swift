@@ -827,7 +827,7 @@ final class PaneHostController: UIViewController {
         }
     }
 
-    /// The companion takes focus, as a touch in it does: its owner asked
+    /// The companion takes focus, as a touch in it does, when asked to
     /// (a tap on the pill of the panel it shows).
     func focusCompanion() {
         focus(.companion)

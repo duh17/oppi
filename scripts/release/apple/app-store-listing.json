@@ -45,7 +45,7 @@
     "koreaAgeRatingOverride": "NONE"
   },
   "appStoreVersion": {
-    "$comment": "No releaseType here: `app-store-version.ts submit` sets each version to release after approval, no earlier than the next Tuesday 09:00 Pacific (SCHEDULED with earliestReleaseDate), and `hold-release` switches an unapproved version to MANUAL at the Wednesday 18:00 cutoff (owner, 2026-12-12). Phased release stays off.",
+    "$comment": "No releaseType here: `app-store-version.ts submit` sets each version to release after approval, no earlier than the next Tuesday 09:00 Pacific (SCHEDULED with earliestReleaseDate), and `hold-release` switches an unapproved version to MANUAL at the Wednesday 18:00 cutoff. Phased release stays off.",
     "copyright": "2026 Chaos Donkey"
   },
   "appStoreVersionLocalization": {

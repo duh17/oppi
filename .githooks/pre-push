@@ -7,7 +7,7 @@
 #
 # The gate runs only for a push to GitHub, and for a direct call (the land queue and batch-gate.ts
 # run `.githooks/pre-push origin`). A push to any other remote, such as dotfiles' sync-mini.sh
-# copying a branch to the owner's Mac mini, prints one line and exits 0: see gate_skip_reason.
+# copying a branch to a second Mac, prints one line and exits 0: see gate_skip_reason.
 #
 # Bypass: git push --no-verify
 

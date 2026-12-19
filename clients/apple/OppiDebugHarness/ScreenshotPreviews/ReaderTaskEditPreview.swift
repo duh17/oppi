@@ -161,8 +161,8 @@ enum ReaderTaskEditFixture {
 
     static let flatSeed = "Just prose, with no headings at all.\n\nA second paragraph.\n"
 
-    /// A command's output as the reader shows it (the owner's report of the
-    /// bar's Edit listing actions plain text has none of): four lines, no
+    /// A command's output as the reader shows it (a reported bug: the
+    /// bar's Edit listed actions plain text has none of): four lines, no
     /// headings for an Outline, and no source to switch to.
     static let commandOutputSeed = """
     hd60__metal-1 rc=0 pipeline=00:19 wall=21.79s size=58551KB load1=6.26

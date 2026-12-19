@@ -1,7 +1,7 @@
 import Testing
 @testable import Oppi
 
-/// The owner's third approved fix: one parser path for every
+/// The third fix: one parser path for every
 /// `#+begin_NAME … #+end_NAME` block, case-insensitive, covering `src` (with
 /// a language), `example`, `quote`, `verse`, `center`, `export`, `comment`,
 /// and names Org does not define.

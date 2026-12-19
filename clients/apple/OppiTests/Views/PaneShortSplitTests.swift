@@ -79,7 +79,7 @@ struct PaneShortSplitTests {
 
     // MARK: Launcher
 
-    /// The owner's report: in a short lower pane the choices drew over each
+    /// A reported bug: in a short lower pane the choices drew over each
     /// other. Wide, they go two by two; narrow, one column that scrolls.
     @Test(arguments: [744, 420] as [CGFloat])
     func aShortLaunchersChoicesNeverOverlap(width: CGFloat) throws {

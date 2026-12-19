@@ -15,7 +15,7 @@ final class BookReaderHarnessUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// The journey the owner asked for: table of contents → chapter three → turn
+    /// The reading journey: table of contents → chapter three → turn
     /// pages → leave → come back on the same page, and again after a text-size
     /// change.
     func testPagedReadingKeepsThePageAcrossReopenAndTextSize() throws {

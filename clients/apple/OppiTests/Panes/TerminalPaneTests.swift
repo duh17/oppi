@@ -116,7 +116,7 @@ struct TerminalPaneTests {
     }
 
     /// A Rex pane dragged until it fills the window is sized for the whole
-    /// pane: the owner's iPad mini in portrait, the Rex pane and the chat one
+    /// pane: an iPad mini in portrait, the Rex pane and the chat one
     /// above the other. On the way the divider stops at the chat's minimum
     /// while the finger goes on to fold the chat away, so the drag rests
     /// (`PaneResizeHold.pauseDelay`) and the rest settles the panes beside it.

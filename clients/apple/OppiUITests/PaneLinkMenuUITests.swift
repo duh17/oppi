@@ -26,7 +26,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
     }
 
 
-    /// The owner's ask: a file link in the chat opens in a pane of its own
+    /// A file link in the chat opens in a pane of its own
     /// beside the chat, and a second link replaces what that pane shows.
     func testAChatFileLinkOpensInANewPaneAndAnotherLinkReplacesIt() throws {
         try openChat()
@@ -62,7 +62,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         attachScreenCapture("link-in-pane")
     }
 
-    /// The owner's ask: a tapped file, folder and web link each open beside
+    /// A tapped file, folder and web link each open beside
     /// the chat, with the chat still in reach once the file closes.
     func testTappedLinksOpenBesideTheChatInLandscape() throws {
         try tapLinksOpenBesideTheChat(.landscapeLeft)
@@ -215,7 +215,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(paneItems.count, 0, "No pane items on a compact window")
     }
 
-    /// The owner's report: the page in a chat could not be pinned on the
+    /// A reported bug: the page in a chat could not be pinned on the
     /// phone, which has no pane to pin it from. A web link and a file link
     /// both offer Pin in their own menu there, and Pinned lists both.
     func testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus() throws {
@@ -318,7 +318,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
     }
 
-    /// The owner's ask on the iPad mini: a file link's hold menu holds Pin
+    /// On the iPad mini, a file link's hold menu holds Pin
     /// beside Open Here and the two New Pane items, and Pin puts the file in
     /// Pinned.
     func testOnAnIPadAFileLinkPinsFromItsMenuAndPinnedListsIt() throws {
