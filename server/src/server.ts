@@ -140,6 +140,7 @@ import {
 import { AuthModule, type AuthGateRequest } from "./auth-module.js";
 import { DevicePairing } from "./device-pairing.js";
 import { RenderPreviewBroker } from "./render-preview.js";
+import { PhoneTools } from "./phone-tools.js";
 import {
   getPackageInfo,
   removeRetiredRuntimeStatusFile,
@@ -644,6 +645,7 @@ export class Server {
       dataDir,
       devices: () => this.storage.listDevices(),
     });
+    this.sessions.phoneTools = new PhoneTools(storage, Server.VERSION);
     // Create global app, split session, and audio stream muxes.
     this.appEventStreamMux = new AppEventStreamMux({
       storage: this.storage,
@@ -655,6 +657,7 @@ export class Server {
       metrics: this.opsMetrics,
       renewAccess,
       renderProviders: this.renderPreview,
+      phoneTools: this.sessions.phoneTools,
     });
     this.pairing = new DevicePairing({
       storage: this.storage,

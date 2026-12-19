@@ -15,6 +15,7 @@ import {
   type RenewStreamAccess,
 } from "./stream-auth-renewal.js";
 import type { RenderProviderPort } from "./render-preview.js";
+import { MAX_PHONE_MCP_FRAME_BYTES, type PhoneToolsPort } from "./phone-tools.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { Storage } from "./storage.js";
 import type { PairingApprovalEvents } from "./device-pairing.js";
@@ -103,6 +104,7 @@ export const APP_EVENT_CONNECTION_TYPES = [
 export const APP_EVENT_TARGETED_TYPES = [
   "render_requested",
   "render_settled",
+  "phone_mcp",
 ] as const satisfies readonly AppEventMessage["type"][];
 
 export const APP_EVENT_FORBIDDEN_SERVER_MESSAGE_TYPES = [
@@ -163,6 +165,11 @@ export interface AppEventStreamContext {
    * `render_provider` frames (the other client frame) and sends it targeted events.
    */
   renderProviders?: RenderProviderPort;
+  /**
+   * Phone tools: given every paired device's socket, it reads `phone_tools_provider` and
+   * `phone_mcp` frames and sends that socket its `phone_mcp` events.
+   */
+  phoneTools?: PhoneToolsPort | null;
 }
 
 export interface AppEventEmitter {
@@ -313,12 +320,14 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     // reach, never registers a provider.
     const provider =
       deviceId !== undefined ? this.ctx.renderProviders?.attach(deviceId, send) : undefined;
+    const phone = deviceId !== undefined ? this.ctx.phoneTools?.attach(deviceId, send) : undefined;
 
     const cleanup = (code: number, reason?: Buffer): void => {
       if (connectionClosed) return;
       connectionClosed = true;
       this.subscribers.delete(subscriber);
       provider?.closed();
+      phone?.closed();
       stopPing();
       this.ctx.untrackConnection(ws);
       metrics?.record(
@@ -351,12 +360,30 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
         );
         return;
       }
-      // The stream reads two client frames, `auth_renew` and `render_provider`, both small:
-      // a larger frame is never parsed.
+      // `auth_renew`, `render_provider` and `phone_tools_provider` are small: a larger frame is
+      // parsed only on a socket serving phone tools, and is then read only as `phone_mcp`.
+      const bytes = toBuffer(data).byteLength;
+      const large = bytes > MAX_AUTH_RENEW_FRAME_BYTES;
       const decoded =
-        toBuffer(data).byteLength <= MAX_AUTH_RENEW_FRAME_BYTES
-          ? parseIncomingJsonRecord(data)
-          : undefined;
+        !large || phone?.readsLargeFrames() ? parseIncomingJsonRecord(data) : undefined;
+      if (phone && decoded?.ok && decoded.record.type === "phone_mcp") {
+        if (bytes > MAX_PHONE_MCP_FRAME_BYTES) phone.oversized(decoded.record);
+        else phone.frame(decoded.record);
+        metrics?.record(
+          "server.ws_message_received",
+          { messages: 1, binary_bytes: 0 },
+          { stream: "app_events", message_type: "phone_mcp" },
+        );
+        return;
+      }
+      if (large) {
+        metrics?.record(
+          "server.ws_message_received",
+          { messages: 1, binary_bytes: 0 },
+          { stream: "app_events", message_type: "client_frame_ignored" },
+        );
+        return;
+      }
       const renewToken = incomingAuthRenewToken(decoded);
       if (renewToken !== undefined) {
         answerAuthRenew(this.ctx.renewAccess, ws, renewToken, "app_events", send);
@@ -368,6 +395,15 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
           "server.ws_message_received",
           { messages: 1, binary_bytes: 0 },
           { stream: "app_events", message_type: "render_provider" },
+        );
+        return;
+      }
+      if (phone && decoded?.ok && decoded.record.type === "phone_tools_provider") {
+        phone.frame(decoded.record);
+        metrics?.record(
+          "server.ws_message_received",
+          { messages: 1, binary_bytes: 0 },
+          { stream: "app_events", message_type: "phone_tools_provider" },
         );
         return;
       }

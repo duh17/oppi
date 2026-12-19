@@ -169,3 +169,107 @@ final class EventKitCalendarStore: DeviceCalendarStore {
         }
     }
 }
+
+// MARK: - Phone tools
+
+/// Phone tools read and write this device's calendar through the same event store.
+extension EventKitCalendarStore: PhoneCalendarStore {
+    var authorization: PhoneCalendarAuthorization {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: .full
+        case .writeOnly: .writeOnly
+        case .notDetermined: .notDetermined
+        default: .denied
+        }
+    }
+
+    func requestFullAccess() async {
+        _ = await requestAccess()
+    }
+
+    func phoneCalendars() -> [PhoneCalendarInfo] {
+        let defaultId = store.defaultCalendarForNewEvents?.calendarIdentifier
+        return store.calendars(for: .event).map { calendar in
+            PhoneCalendarInfo(
+                id: calendar.calendarIdentifier,
+                title: calendar.title,
+                source: calendar.source?.title ?? "",
+                color: Self.hex(calendar.cgColor),
+                writable: calendar.allowsContentModifications,
+                isDefault: calendar.calendarIdentifier == defaultId
+            )
+        }
+    }
+
+    func phoneEvents(in interval: DateInterval, calendarIds: Set<String>?) -> [PhoneCalendarEvent] {
+        let calendars = store.calendars(for: .event).filter { calendarIds?.contains($0.calendarIdentifier) ?? true }
+        guard !calendars.isEmpty else { return [] }
+        let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: calendars)
+        return store.events(matching: predicate).compactMap { event in
+            guard event.status != .canceled else { return nil }
+            return Self.phoneEvent(event)
+        }
+    }
+
+    func createEvent(_ draft: PhoneEventDraft) throws -> PhoneCalendarEvent {
+        let calendar: EKCalendar
+        if let id = draft.calendarId {
+            guard let found = store.calendar(withIdentifier: id), found.allowedEntityTypes.contains(.event) else {
+                throw PhoneCalendarError.unknownCalendar(id)
+            }
+            calendar = found
+        } else {
+            guard let found = store.defaultCalendarForNewEvents else { throw PhoneCalendarError.noDefaultCalendar }
+            calendar = found
+        }
+        guard calendar.allowsContentModifications else { throw PhoneCalendarError.readOnlyCalendar(calendar.title) }
+        let event = EKEvent(eventStore: store)
+        event.calendar = calendar
+        event.title = draft.title
+        event.isAllDay = draft.allDay
+        event.startDate = draft.start
+        // EventKit ends an all-day event on its last day.
+        event.endDate = draft.allDay ? max(draft.start, draft.end.addingTimeInterval(-1)) : draft.end
+        event.location = draft.location
+        event.notes = draft.notes
+        do {
+            try store.save(event, span: .thisEvent, commit: true)
+        } catch {
+            throw PhoneCalendarError.saveFailed(error.localizedDescription)
+        }
+        return Self.phoneEvent(event) ?? PhoneCalendarEvent(
+            id: PhoneCalendarEvent.occurrenceId(itemId: event.calendarItemIdentifier, start: draft.start),
+            title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay,
+            location: draft.location, notes: draft.notes,
+            calendarId: calendar.calendarIdentifier, calendarTitle: calendar.title
+        )
+    }
+
+    private static func phoneEvent(_ event: EKEvent) -> PhoneCalendarEvent? {
+        guard let start = event.startDate, var end = event.endDate else { return nil }
+        if event.isAllDay {
+            // The midnight after the last day, whatever time EventKit keeps.
+            let calendar = Calendar.current
+            end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? end
+        }
+        return PhoneCalendarEvent(
+            id: PhoneCalendarEvent.occurrenceId(itemId: event.calendarItemIdentifier, start: start),
+            title: event.title ?? "",
+            start: start,
+            end: end,
+            allDay: event.isAllDay,
+            location: event.location?.managementNilIfBlank,
+            notes: event.notes?.managementNilIfBlank,
+            calendarId: event.calendar?.calendarIdentifier ?? "",
+            calendarTitle: event.calendar?.title ?? ""
+        )
+    }
+
+    private static func hex(_ color: CGColor?) -> String {
+        guard let color, let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let rgb = color.converted(to: sRGB, intent: .defaultIntent, options: nil),
+              let components = rgb.components, components.count >= 3 else { return "#000000" }
+        let channel = { (value: CGFloat) in Int((min(max(value, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", channel(components[0]), channel(components[1]), channel(components[2]))
+    }
+}

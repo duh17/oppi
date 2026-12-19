@@ -39,6 +39,10 @@ final class AppRootViewController: UIViewController {
     private lazy var pairingApprovals = PairingApprovalPresentation(
         controller: .shared, root: root, anchor: self
     )
+    /// The phone tools approval sheet, over whatever the window shows.
+    private lazy var phoneToolsApprovals = PhoneToolsApprovalPresentation(
+        approvals: .shared, root: root, anchor: self
+    )
 
 #if DEBUG
     /// What the app-wide dialog slot holds, for an E2E's failure message.
@@ -87,6 +91,7 @@ final class AppRootViewController: UIViewController {
         super.viewDidAppear(animated)
         // A request that came in before the window was up presents now.
         pairingApprovals.anchorDidAppear()
+        phoneToolsApprovals.anchorDidAppear()
         workspaceCreation.anchorDidAppear()
         modals.anchorDidAppear()
     }
@@ -115,6 +120,7 @@ final class AppRootViewController: UIViewController {
         content?.view.accessibilityElementsHidden = showsQuickSession
 
         pairingApprovals.update()
+        phoneToolsApprovals.update()
 
         // A Quick Session parked during launch/onboarding can run now that the
         // root shows the shell.

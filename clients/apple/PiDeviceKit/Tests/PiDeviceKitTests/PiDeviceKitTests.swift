@@ -176,6 +176,59 @@ func systemText(_ request: AnthropicStubServer.RecordedRequest?) -> String {
     }
 }
 
+/// A value several tasks write and a test reads.
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value { lock.withLock { stored } }
+    func mutate(_ body: (inout Value) -> Void) { lock.withLock { body(&stored) } }
+}
+
+/// Two host tools: `phone_read` (structured `{ items }`, callable by scripts; `day: "refuse"` answers a typed
+/// error) and `phone_write` (text only). Records every call.
+struct HostToolsFixture {
+    struct Call: Sendable {
+        let name: String
+        let arguments: String
+        let caller: PiHostTools.Caller
+    }
+
+    let calls = Locked<[Call]>([])
+    var readDelay: Duration = .zero
+
+    var tools: PiHostTools {
+        let calls = calls
+        let delay = readDelay
+        let output = #"{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"]}}}"#
+        return PiHostTools(tools: [
+            .init(
+                name: "phone_read",
+                description: "Reads the phone. Second sentence.",
+                inputSchemaJSON: #"{"type":"object","properties":{"day":{"type":"string"}},"required":["day"]}"#,
+                outputSchemaJSON: output
+            ),
+            .init(
+                name: "phone_write",
+                description: "Writes the phone.",
+                inputSchemaJSON: #"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#
+            ),
+        ]) { name, arguments, caller in
+            calls.mutate { $0.append(Call(name: name, arguments: arguments, caller: caller)) }
+            if name == "phone_write" { return .init(text: "Wrote Lunch") }
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            if arguments.contains("refuse") {
+                return .init(
+                    text: "Refused on the phone.",
+                    structuredJSON: #"{"error":{"code":"permission_denied","message":"Refused on the phone."}}"#,
+                    isError: true
+                )
+            }
+            return .init(text: "1 item", structuredJSON: #"{"items":["2026-12-18"]}"#)
+        }
+    }
+}
+
 func fauxOpen(_ steps: [[String: Any]]) throws -> String {
     try jsonString(["model": ["provider": "faux", "modelId": "faux-1"], "faux": steps])
 }
@@ -1449,6 +1502,67 @@ struct PiDeviceKitTests {
         let second = String(decoding: try #require(stub.requests.last).body, as: UTF8.self)
         #expect(second.contains(#"Updated system prompt section \"project_context\":"#), "\(second)")
         #expect(second.contains("Reply in limericks."), "\(second)")
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
+    }
+
+    // MARK: 4d. Host tools
+
+    /// The host's tools are script-only: the model is never offered them (a direct call fails, the tools section
+    /// leaves them out), code mode lists them, and a script's calls reach the host with their arguments and the
+    /// conversation's model.
+    @Test func hostToolsAreScriptOnly() async throws {
+        let fixture = HostToolsFixture()
+        let session = try await CodemodeSession(steps: [
+            toolCall("phone_read", ["day": "2026-12-18"], id: "host-direct"),
+            codemodeCall("""
+            const read = await tools.phone_read({ day: "2026-12-18" });
+            const wrote = await tools.phone_write({ title: "Lunch" });
+            const listed = ALL_TOOLS.filter((tool) => tool.name.startsWith("phone_")).map((tool) => tool.name).sort();
+            return JSON.stringify({ read, wrote, listed });
+            """, id: "host-script"),
+            ["type": "text", "text": "Done."],
+        ], hostTools: fixture.tools)
+        defer { Task { await session.close() } }
+        let settled = try await session.turn("Use the phone")
+        #expect(settled["status"] as? String == "done", "\(settled)")
+        let results = try await session.results()
+        try #require(results.count == 2, "\(results)")
+        #expect(results[0].isError, "\(results[0].text)")
+        let script = results[1].text
+        #expect(!results[1].isError, "\(script)")
+        for part in [#"2026-12-18"#, "Wrote Lunch", #"phone_read"#, #"phone_write"#] {
+            #expect(script.contains(part), "\(part): \(script)")
+        }
+
+        let calls = fixture.calls.value
+        #expect(calls.map(\.name) == ["phone_read", "phone_write"], "\(calls)")
+        #expect(calls.first?.arguments.contains(#""day":"2026-12-18""#) == true, "\(calls)")
+        #expect(calls.allSatisfy { $0.caller.model == .init(provider: "faux", id: "faux-1") }, "\(calls)")
+
+        let tools = try await session.runtime.call("command", #"{"type":"get_prompt_section","key":"tools"}"#, "s")
+        #expect(tools.contains("- codemode:") && !tools.contains("phone_"), "\(tools)")
+        let codemode = try await session.runtime.call("command", #"{"type":"get_prompt_section","key":"codemode"}"#, "s")
+        #expect(codemode.contains("phone_read") && codemode.contains("phone_write"), "\(codemode)")
+    }
+
+    /// Without code mode the host's tools are not installed at all.
+    @Test func hostToolsNeedCodemode() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let fixture = HostToolsFixture()
+        var configuration = sandbox.configuration
+        configuration.hostTools = fixture.tools
+        let runtime = try await PiRuntime(configuration: configuration)
+        _ = try await runtime.call("open", fauxOpen([
+            toolCall("phone_read", ["day": "2026-12-18"], id: "host-direct"),
+            ["type": "text", "text": "Done."],
+        ]))
+        let submitted = try json(try await runtime.call("submit", "Hello", "none-1"))
+        _ = try await runtime.call("wait", try #require(submitted["submissionId"] as? String))
+        let tools = try await runtime.call("command", #"{"type":"get_prompt_section","key":"tools"}"#, "s")
+        #expect(tools.contains("- read:") && !tools.contains("phone_"), "\(tools)")
+        #expect(fixture.calls.value.isEmpty)
         _ = try await runtime.call("close")
         await runtime.tearDown()
     }

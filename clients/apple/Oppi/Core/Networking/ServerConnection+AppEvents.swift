@@ -27,6 +27,7 @@ extension ServerConnection {
             // A new socket has declared nothing yet: the server asks only an app that did.
             if let currentServerId {
                 RenderPreviewController.shared.streamConnected(serverId: currentServerId)
+                PhoneToolsRelay.shared.streamConnected(serverId: currentServerId)
             }
 
         case .sessionCreated(_, let workspaceId, _, let summary),
@@ -127,6 +128,12 @@ extension ServerConnection {
         case .renderSettled(let requestId, _, _):
             if let currentServerId {
                 RenderPreviewController.shared.settled(serverId: currentServerId, requestId: requestId)
+            }
+
+        case .phoneMCP(let message, _):
+            // One JSON-RPC message for this socket's phone tools MCP session.
+            if let currentServerId {
+                PhoneToolsRelay.shared.received(serverId: currentServerId, message: message)
             }
 
         case .ignored:

@@ -1,0 +1,1 @@
+- **Client:** [Phone tools](docs/phone-tools.md) (**Settings → Experiments → Phone Tools**, iPhone and iPad) let code mode scripts list your calendars, read events, and add an event: in This iPhone's sessions, and in a server's durable host-workspace sessions through the built-in `phone` MCP server. Each call asks you on the device first.

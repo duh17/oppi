@@ -50,6 +50,10 @@ import {
   serializeRenderPreviewFixture,
 } from "../tests/render-preview-fixtures.js";
 import {
+  PHONE_TOOLS_SNAPSHOT_FILE,
+  serializePhoneToolsFixture,
+} from "../tests/phone-tools-fixtures.js";
+import {
   APP_EVENT_MESSAGES_FIXTURE_DESCRIPTION,
   APP_EVENT_MESSAGES_SNAPSHOT_FILE,
   buildCanonicalAppEventMessages,
@@ -106,6 +110,8 @@ const fixtures = [
   { path: LIVE_DOCUMENTS_SNAPSHOT_FILE, content: await serializeLiveDocumentsFixture() },
   // What `oppi render --json` prints, from the real checker, and what a device uploads.
   { path: RENDER_PREVIEW_SNAPSHOT_FILE, content: await serializeRenderPreviewFixture() },
+  // Phone tools' frames, events, tool list and typed failures.
+  { path: PHONE_TOOLS_SNAPSHOT_FILE, content: serializePhoneToolsFixture() },
 ];
 
 for (const fixture of fixtures) {

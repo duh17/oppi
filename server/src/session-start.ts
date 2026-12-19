@@ -24,6 +24,7 @@ import {
 } from "./session-runtime-state.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
+import type { PhoneTools } from "./phone-tools.js";
 import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import { applyLifecycle, isStopping } from "./session-lifecycle-state.js";
 import { viewSessionBound } from "./plugin-views.js";
@@ -58,6 +59,8 @@ export interface SessionStartCoordinatorDeps {
    */
   getBuiltinPluginFacts?: () => Promise<readonly AgentBuiltinPluginFact[] | null>;
   getNotifyPort: () => SessionNotifyPort | null;
+  /** Phone tools: the built-in `phone` MCP server of durable host sessions. */
+  getPhoneTools?: () => PhoneTools | null;
   onPiEvent: (key: string, event: SessionBackendEvent) => void;
   /** A durable run's start or settle, which session status follows. */
   onRunState: (key: string, state: BackendRunState) => void;
@@ -329,6 +332,7 @@ export class SessionStartCoordinator {
     workspace: Workspace | undefined,
   ): Promise<DurableBackendType> {
     const { DurableBackend } = await import("./durable-backend.js");
+    const phoneTools = this.deps.getPhoneTools?.();
     return DurableBackend.create({
       ...(await host.open()),
       host,
@@ -353,6 +357,7 @@ export class SessionStartCoordinator {
       getPromptHints: () => this.deps.storage.getConfig(),
       getMobileOutputGuideSettings: () => this.deps.storage.getMobileOutputGuideSettings(),
       mcpEnabled: () => featureOn(this.deps.storage.getConfig(), "mcp"),
+      ...(phoneTools ? { phoneTools } : {}),
       navigation: {
         lock: (fn) =>
           this.deps.runtimeManager.withWorkspaceLock(

@@ -18,6 +18,7 @@ Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI
 
 - [Agents and schedules](agents.md): saved roles with their own tools, model, and instructions, and runs on a timer
 - [MCP servers](mcp.md): connect outside tools
+- [Phone tools](phone-tools.md): let agents read and add calendar events on your iPhone, with your approval
 - [Sandbox workspaces](sandbox.md): run a session's tools in a VM
 - [Panes and keyboard](panes.md): files, Git, web pages, and terminals beside a chat on iPad
 - [Viewers and the editor](viewers.md): files, tables, math, diagrams, maps, books, and editing

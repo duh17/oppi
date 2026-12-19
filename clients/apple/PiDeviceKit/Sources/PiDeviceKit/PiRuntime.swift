@@ -43,6 +43,8 @@ public final class PiRuntime: @unchecked Sendable {
         public var networkInterfacesProvider: @Sendable () -> [PiNetworkInterfaceAddress]
         /// Codemode limits; nil leaves the `codemode` tool out of the session.
         public var codemode: CodemodeLimits?
+        /// The host app's own tools, offered beside the workspace tools; nil offers none.
+        public var hostTools: PiHostTools?
 
         public init(
             workspace: URL,
@@ -50,8 +52,10 @@ public final class PiRuntime: @unchecked Sendable {
             credentials: PiCredentialStore = PiCredentialStore(backing: PiMemoryCredentialBacking()),
             proxyRouteProvider: (@Sendable (_ host: String) -> PiRuntimeProxyRoute?)? = nil,
             networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces,
-            codemode: CodemodeLimits? = nil
+            codemode: CodemodeLimits? = nil,
+            hostTools: PiHostTools? = nil
         ) {
+            self.hostTools = hostTools
             self.workspace = workspace
             self.store = store
             self.credentials = credentials
@@ -116,6 +120,8 @@ public final class PiRuntime: @unchecked Sendable {
     private var nextHTTPServer = 1
     private var httpRequests: [Int: NWConnection] = [:]
     private var nextHTTPRequest = 1
+    private var hostToolCalls: [Int: Task<Void, Never>] = [:]
+    private var nextHostToolCall = 1
 
     deinit {
         session?.invalidateAndCancel()
@@ -275,6 +281,8 @@ public final class PiRuntime: @unchecked Sendable {
                 self.httpServers.removeAll()
                 for connection in self.httpRequests.values { connection.cancel() }
                 self.httpRequests.removeAll()
+                for call in self.hostToolCalls.values { call.cancel() }
+                self.hostToolCalls.removeAll()
                 self.context = nil
                 continuation.resume()
             }
@@ -325,6 +333,7 @@ public final class PiRuntime: @unchecked Sendable {
         installFiles(native, context: context)
         installCodemode(native, context: context)
         installLoopbackHTTP(native, context: context)
+        installHostTools(native)
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
 
         context.evaluateScript(source, withSourceURL: sourceURL)
@@ -1118,6 +1127,51 @@ public final class PiRuntime: @unchecked Sendable {
 
         define(native, "codemodeStop", { [weak self] (id: Int) in
             self?.codemodeWorkers.removeValue(forKey: id)?.stop()
+        } as @convention(block) (Int) -> Void)
+    }
+
+    // MARK: Host tools
+
+    private func installHostTools(_ native: JSValue) {
+        let hostTools = configuration.hostTools
+        define(native, "hostTools", {
+            guard let hostTools, !hostTools.tools.isEmpty else { return nil }
+            let tools: [[String: Any]] = hostTools.tools.map { tool in
+                var entry: [String: Any] = [
+                    "name": tool.name,
+                    "description": tool.description,
+                    "inputSchema": tool.inputSchemaJSON,
+                ]
+                if let output = tool.outputSchemaJSON { entry["outputSchema"] = output }
+                return entry
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: tools) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        } as @convention(block) () -> String?)
+
+        define(native, "hostToolCall", { [weak self] (name: String, argumentsJSON: String, callerJSON: String, callback: JSValue) -> Int in
+            guard let self, let hostTools else { return 0 }
+            let callback = Unchecked(value: callback)
+            let id = nextHostToolCall
+            nextHostToolCall += 1
+            let caller = (try? JSONDecoder().decode(PiHostTools.Caller.self, from: Data(callerJSON.utf8))) ?? PiHostTools.Caller()
+            hostToolCalls[id] = Task {
+                let result = await hostTools.handler(name, argumentsJSON, caller)
+                self.queue.async {
+                    guard self.hostToolCalls.removeValue(forKey: id) != nil, self.context != nil else { return }
+                    var answer: [String: Any] = ["text": result.text, "isError": result.isError]
+                    if let structured = result.structuredJSON { answer["structured"] = structured }
+                    let json = (try? JSONSerialization.data(withJSONObject: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    callback.value.call(withArguments: [json])
+                    self.reportUncaught()
+                }
+            }
+            return id
+        } as @convention(block) (String, String, String, JSValue) -> Int)
+
+        // The call's callback never fires once cancelled.
+        define(native, "hostToolCancel", { [weak self] (id: Int) in
+            self?.hostToolCalls.removeValue(forKey: id)?.cancel()
         } as @convention(block) (Int) -> Void)
     }
 

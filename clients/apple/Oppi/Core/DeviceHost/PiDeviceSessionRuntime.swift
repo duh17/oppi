@@ -36,6 +36,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         var fauxStepsJSON: String?
         /// What the system prompt calls this device: "iPhone" or "iPad" (`DeviceHostIdentity.deviceKind`).
         var deviceKind: String
+        /// The app's own tools for a session as it opens, given a reader of that session's name; nil offers
+        /// none (`PhoneToolsService.hostTools`).
+        var hostTools: (@Sendable (_ sessionName: @escaping @Sendable () async -> String?) async -> PiHostTools?)?
 
         init(
             credentials: PiCredentialStore = .app,
@@ -46,8 +49,10 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             beforeRuntimeCallForTesting: (@Sendable (_ sessionId: String, _ call: String) async -> Void)? = nil,
             codemodeLimits: CodemodeLimits? = nil,
             fauxStepsJSON: String? = nil,
-            deviceKind: String = "iPhone"
+            deviceKind: String = "iPhone",
+            hostTools: (@Sendable (_ sessionName: @escaping @Sendable () async -> String?) async -> PiHostTools?)? = nil
         ) {
+            self.hostTools = hostTools
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
             self.proxyRouteProvider = proxyRouteProvider
@@ -826,6 +831,12 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         eventHub.finish()
     }
 
+    /// The session's name as the list shows it, for a host tool's caller: its name, else its first message.
+    private func sessionName(_ sessionId: String) -> String? {
+        guard let summary = summaries[sessionId] else { return nil }
+        return summary.name ?? summary.firstMessage
+    }
+
     // MARK: - Lazy per-session runtime lifecycle
 
     private func pinOperation(sessionId: String) {
@@ -863,6 +874,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         let config = configuration
 
         let task = Task<OpenSessionHandle, Error> {
+            let hostTools = await config.hostTools? { [weak runtimeSelf = self] in await runtimeSelf?.sessionName(sessionId) }
             let fileManager = FileManager.default
             try fileManager.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -874,7 +886,8 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     store: storeURL,
                     credentials: config.credentials,
                     proxyRouteProvider: config.proxyRouteProvider,
-                    codemode: config.codemodeLimits
+                    codemode: config.codemodeLimits,
+                    hostTools: hostTools
                 ),
                 onLog: Self.logHandler,
                 onEvent: { name, json in

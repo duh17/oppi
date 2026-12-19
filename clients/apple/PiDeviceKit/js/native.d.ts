@@ -109,6 +109,19 @@ interface PiDeviceNative {
 	codemodePost(id: number, json: string): void;
 	/** Stops a VM; its callbacks fire no more. */
 	codemodeStop(id: number): void;
+
+	/**
+	 * The host app's own tools as JSON (`[{ name, description, inputSchema, outputSchema? }]`, the schemas
+	 * JSON text), or null when it offers none.
+	 */
+	hostTools(): string | null;
+	/**
+	 * Runs one host tool call with its arguments and caller (`{ model?: { provider, id } }`) as JSON; `callback` gets
+	 * `{ text, structured?, isError }` as JSON (`structured` JSON text). Returns the call's id for `hostToolCancel`.
+	 */
+	hostToolCall(name: string, argumentsJson: string, callerJson: string, callback: (resultJson: string) => void): number;
+	/** Cancels a call; its callback never fires. No-op once it answered. */
+	hostToolCancel(id: number): void;
 }
 
 declare var __native: PiDeviceNative;

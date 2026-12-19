@@ -1086,6 +1086,37 @@ export const RENDER_PREVIEW_APP_EVENTS = {
   },
 } as const satisfies Record<string, AppEventMessage>;
 
+/**
+ * Phone tools' event, sent to one phone's socket alone: one JSON-RPC message of the server's MCP
+ * client, here a forwarded `tools/call` with its caller. `phone-tools.json`'s `events` section
+ * shows the same one.
+ */
+export const PHONE_TOOLS_APP_EVENTS = {
+  phone_mcp: {
+    type: "phone_mcp",
+    emittedAt: 1_764_400_000_000,
+    message: {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "calendar_events",
+        arguments: { from: "2026-12-18T00:00:00Z", to: "2026-12-25T00:00:00Z" },
+        _meta: {
+          "oppi/caller": {
+            sessionId: "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
+            sessionName: "Plan the week",
+            workspaceId: "ws-kypu",
+            workspaceName: "kypu",
+            agent: "Coach",
+            model: { provider: "anthropic", id: "claude-opus-4-5" },
+          },
+        },
+      },
+    },
+  },
+} as const satisfies Record<string, AppEventMessage>;
+
 const APP_EVENT_CANONICAL_EXAMPLES = {
   app_events_connected: {
     type: "app_events_connected",
@@ -1248,6 +1279,7 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     outcome: "approved",
   },
   ...RENDER_PREVIEW_APP_EVENTS,
+  ...PHONE_TOOLS_APP_EVENTS,
 } satisfies Record<string, AppEventMessage>;
 
 type TypedCanonicalAppEventMessageType =
@@ -1346,6 +1378,7 @@ const APP_EVENT_MESSAGE_ORDER = [
   "pairing_approval_settled",
   "render_requested",
   "render_settled",
+  "phone_mcp",
 ] as const satisfies readonly (
   keyof typeof APP_EVENT_CANONICAL_EXAMPLES | keyof typeof APP_EVENT_COMPATIBILITY_EXAMPLES
 )[];

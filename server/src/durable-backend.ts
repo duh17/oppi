@@ -141,6 +141,7 @@ import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
 import { DurableMcp } from "./durable-mcp.js";
 import { selectBoundExtensions, selectedPackageExtensions } from "./durable-extension-selection.js";
 import { McpToolCache, mcpToolCachePath } from "./mcp-tool-cache.js";
+import type { PhoneTools } from "./phone-tools.js";
 import { sandboxMcpForWorkspace } from "./sandbox-mcp.js";
 import { expandSkillCommand, loadDurableProjectResources } from "./durable-project-resources.js";
 import { expandPluginCommand, listPluginCommands } from "./plugin-commands.js";
@@ -222,6 +223,8 @@ interface DurableBackendOptions {
   getMobileOutputGuideSettings?: () => RevisionedEnabled;
   /** The server's MCP switch (`features.mcp`), read at each attach: off opens no MCP servers. */
   mcpEnabled?: () => boolean;
+  /** Phone tools: the built-in `phone` MCP server of host sessions. */
+  phoneTools?: PhoneTools;
   /** What `navigateTree` needs from the session's owner; without it the session cannot. */
   navigation?: DurableNavigation;
   /**
@@ -584,6 +587,23 @@ export class DurableBackend implements AgentBackend {
               install: (extension) => host.runtime.installExtension(extension),
               uninstall: (extension) => host.runtime.uninstallExtension(extension),
               metrics: options.metrics,
+              ...(options.phoneTools
+                ? {
+                    phone: {
+                      tools: options.phoneTools,
+                      // Read at each call: a rename reaches the next one.
+                      caller: () => ({
+                        sessionId: session.id,
+                        ...(session.name ? { sessionName: session.name } : {}),
+                        ...(workspace ? { workspaceId: workspace.id } : {}),
+                        ...(workspace?.name ? { workspaceName: workspace.name } : {}),
+                        ...(options.agentDefinition?.name
+                          ? { agent: options.agentDefinition.name }
+                          : {}),
+                      }),
+                    },
+                  }
+                : {}),
             });
           });
     try {

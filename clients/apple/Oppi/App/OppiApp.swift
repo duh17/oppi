@@ -288,6 +288,7 @@ final class OppiApp {
         observeAppEvents()
         observeNavigation()
         RenderPreviewController.shared.start(coordinator: coordinator)
+        PhoneToolsRelay.shared.start(coordinator: coordinator)
         recordDiagnosticContext(lifecycleEvent: "root", lifecycleStep: "appear")
         Task {
             await startApp()
@@ -324,6 +325,9 @@ final class OppiApp {
         case .background: .background
         }
         RenderPreviewController.shared.scenePhaseChanged(renderPhase)
+        // Nobody can answer a phone tool's sheet from the background; servers hear the phase.
+        if phase == .background { PhoneToolsApprovals.shared.appEnteredBackground() }
+        PhoneToolsRelay.shared.scenePhaseChanged(PhoneToolsProviderFrame.Phase(rawValue: renderPhase.rawValue) ?? .inactive)
     }
 
     // MARK: - App-wide events

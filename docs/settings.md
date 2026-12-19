@@ -30,7 +30,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
-| **Experiments** | **Live Voice**, **Live Activity**, **Calendar Events**, **This iPhone** (Pi on this device with no server; iPhone and iPad) (all off by default). After **Continue Without a Computer**, only **This iPhone** shows; turned on, **Use This iPhone** on the dictation screen opens it |
+| **Experiments** | **Live Voice**, **Live Activity**, **Calendar Events**, **This iPhone** (Pi on this device with no server; iPhone and iPad), **Phone Tools** (calendar tools for agents; its **Phone Tools** page lists approvals and calendar access; iPhone and iPad; see [Phone tools](phone-tools.md)) (all off by default). After **Continue Without a Computer**, only **This iPhone** and **Phone Tools** show; turned on, **Use This iPhone** on the dictation screen opens it |
 | **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 
 ### Chat

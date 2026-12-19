@@ -6,6 +6,7 @@ import type { BackendRunState } from "./agent-backend.js";
 import type { SessionBackendEvent } from "./pi-events.js";
 import type { ProgramStatusChangeListener } from "./program-status.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
+import type { PhoneTools } from "./phone-tools.js";
 import type { SessionStartCoordinatorDeps } from "./session-start.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
@@ -72,6 +73,8 @@ export interface SessionCoordinatorBundleDeps {
   getSkillPathResolver: () => ((skillNames: string[]) => Promise<string[]>) | null;
   getBuiltinPluginFacts: NonNullable<SessionStartCoordinatorDeps["getBuiltinPluginFacts"]>;
   getNotifyPort: () => SessionNotifyPort | null;
+  /** Phone tools, set by the server once it built them. */
+  getPhoneTools?: () => PhoneTools | null;
   emitSessionEvent: (payload: SessionBroadcastEvent) => void;
   onProgramStatusChange?: ProgramStatusChangeListener;
   onPiEvent: (key: string, event: SessionBackendEvent) => void;
@@ -170,6 +173,7 @@ export function createSessionCoordinatorBundle(
     getSkillPathResolver: () => deps.getSkillPathResolver(),
     getBuiltinPluginFacts: deps.getBuiltinPluginFacts,
     getNotifyPort: () => deps.getNotifyPort(),
+    getPhoneTools: () => deps.getPhoneTools?.() ?? null,
     onPiEvent: (key, event) => deps.onPiEvent(key, event),
     onRunState: (key, state) => deps.onRunState(key, state),
     onSessionEnd: (key, reason) => deps.onSessionEnd(key, reason),

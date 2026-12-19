@@ -38,6 +38,14 @@
  *   loading, transports, and the log, so the classic sandbox boundary applies unchanged.
  * - A server whose entry turns elicitation on (`oppi.elicitation`) may ask the person questions
  *   while its tool calls run (`durable-mcp-elicitation.ts`); any other server is never told it may.
+ * - A tool with an `outputSchema` gives codemode scripts its `structuredContent`, not its text: a
+ *   call resolves to that object, and a failure that carries `{ error: { code, message } }` resolves
+ *   to it too, so a script can branch on the code. Other failures reject with their text.
+ * - Host sessions also get the built-in `phone` server (`phone-tools.ts`) while a paired iPhone
+ *   has phone tools on, under the same naming, exposure (`codemode`), Agent allow-list and tool
+ *   policy as any server. A `phone` server in `mcp.json` takes its place. Its tools are script-only
+ *   (`tool_search` never loads them for the model) and rerun after a crash only when read-only: a
+ *   write never repeats, whatever else it is marked.
  */
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
@@ -73,6 +81,14 @@ import {
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { AgentMcpSelection, AgentMcpServerFact } from "./agent-definition.js";
 import type { SandboxMcpOptions } from "./sandbox-mcp.js";
+import {
+  cachedPhoneToolNames,
+  PHONE_CALL_TIMEOUT_MS,
+  PHONE_TOOLS_SERVER,
+  runAsPhoneCaller,
+  type PhoneTools,
+} from "./phone-tools.js";
+import type { PhoneToolsCaller } from "./types.js";
 import { elicitationOf } from "./mcp-config.js";
 import {
   McpServerElicitation,
@@ -88,6 +104,8 @@ export const DURABLE_TOOL_SEARCH_NAME = "tool_search";
 
 interface Server {
   entry: McpServerEntry;
+  /** The built-in `phone` server, reached in process (`PhoneTools.sessionTransport`). */
+  phone?: true;
   /** Its tools and codemode namespace; none when every configured exposure is `hidden`. */
   extension?: Extension;
   /** The `McpToolCache` key of this entry's config. */
@@ -121,6 +139,8 @@ interface Server {
 interface Registered {
   tool: ToolRegistration;
   exposure: McpExposure;
+  /** Reached only by scripts: `tool_search` never loads it for the model (the `phone` server). */
+  scriptOnly?: true;
   discovery: DiscoveryTool;
   namespace?: DiscoveryNamespace;
 }
@@ -169,6 +189,12 @@ export interface DurableMcpOptions {
   install: (extension: Extension) => void;
   uninstall: (extension: Extension) => void;
   metrics?: ServerTelemetry;
+  /** Phone tools, for a host session; the `phone` server is offered while a phone has a record. */
+  phone?: {
+    tools: PhoneTools;
+    /** Who is calling, read at each call; the call's model is added from its agent. */
+    caller: () => Omit<PhoneToolsCaller, "model">;
+  };
 }
 
 /**
@@ -199,7 +225,7 @@ export async function mcpServerFacts(input: {
     ? new McpToolCache(mcpToolCachePath(input.dataDir), input.toolScope ?? "host")
     : undefined;
   const cached = cache?.load();
-  return loaded.servers.map((entry) => {
+  const facts = loaded.servers.map((entry) => {
     const snapshot = cache && cached ? cached.get(cache.key(entry)) : undefined;
     return {
       name: entry.name,
@@ -208,6 +234,42 @@ export async function mcpServerFacts(input: {
       tools: (snapshot?.tools ?? []).map((tool) => tool.name),
     };
   });
+  // The built-in `phone` server, as a host session would load it.
+  const phone =
+    input.dataDir && !input.sandbox && !configuresPhone(internals, loaded.servers)
+      ? cachedPhoneToolNames(input.dataDir)
+      : undefined;
+  if (phone)
+    facts.push({
+      name: PHONE_TOOLS_SERVER,
+      enabled: true,
+      exposures: [exposureOf(phoneEntry())],
+      tools: phone,
+    });
+  return facts;
+}
+
+/** The user's own `mcp.json` names a `phone` server, which takes the built-in's place. */
+function configuresPhone(internals: PiMcpInternals, entries: readonly McpServerEntry[]): boolean {
+  return entries.some((entry) => internals.mcpNamespace(entry.name) === PHONE_TOOLS_SERVER);
+}
+
+/** The built-in `phone` server's entry; its transport is in process, so `command` never runs. */
+function phoneEntry(): McpServerEntry {
+  return {
+    name: PHONE_TOOLS_SERVER,
+    config: {
+      command: "oppi-phone-tools",
+      description: "Tools on the owner's iPhone, run in the Oppi app after the owner approves.",
+      // Script-only, whatever the default: scripts get each tool's structured result and wait
+      // in place for the owner's approval.
+      exposure: "codemode",
+      // Past the phone's own bound, so a call that waits for approval ends with its `timeout`.
+      timeout: PHONE_CALL_TIMEOUT_MS / 1000 + 10,
+    },
+    source: "oppi:phone-tools",
+    scope: "extension",
+  };
 }
 
 function exposureOf(entry: McpServerEntry): McpExposure {
@@ -234,9 +296,50 @@ function snapshotOf(connection: McpServerConnection): McpServerSnapshot {
   };
 }
 
-function replayOf(definition: ToolDefinition): "safe" | "unsafe" {
+/** `readOnly`: only a read-only tool reruns (the `phone` server's rule). */
+function replayOf(definition: ToolDefinition, readOnly = false): "safe" | "unsafe" {
   const hints = definition.annotations;
-  return hints?.readOnlyHint === true || hints?.idempotentHint === true ? "safe" : "unsafe";
+  return hints?.readOnlyHint === true || (!readOnly && hints?.idempotentHint === true)
+    ? "safe"
+    : "unsafe";
+}
+
+/** A failure's `structuredContent`, which every MCP tool with an `outputSchema` may return. */
+const MCP_ERROR_SCHEMA = {
+  type: "object",
+  properties: {
+    error: {
+      type: "object",
+      properties: { code: { type: "string" }, message: { type: "string" } },
+      required: ["code", "message"],
+    },
+  },
+  required: ["error"],
+} as const;
+
+function isMcpError(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || !("error" in value)) return false;
+  const error = (value as { error: unknown }).error;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { code?: unknown }).code === "string" &&
+    typeof (error as { message?: unknown }).message === "string"
+  );
+}
+
+/**
+ * What a script's call resolves to: the tool's `structuredContent`, or a failure's
+ * `{ error: { code, message } }`. The output schema's definitions stay at the root, so its local
+ * `#/$defs/…` references still resolve.
+ */
+function scriptSchemaOf(outputSchema: Record<string, unknown>): object {
+  const { $defs, definitions, $schema: _schema, $id: _id, ...value } = outputSchema;
+  return {
+    ...($defs !== undefined ? { $defs } : {}),
+    ...(definitions !== undefined ? { definitions } : {}),
+    anyOf: [value, MCP_ERROR_SCHEMA],
+  };
 }
 
 function firstLine(text: string): string {
@@ -284,6 +387,23 @@ type OpenCall = (
 /** Runs before a tool's own work; the resource tools use it to wait for the servers they reach. */
 type BeforeExecute = (signal: AbortSignal | undefined) => Promise<void>;
 
+/** Runs a tool's work in a scope of its own; the `phone` server's tools name their caller. */
+type CallScope = <T>(
+  api: Parameters<ToolRegistration["execute"]>[1],
+  context: Context,
+  run: () => Promise<T>,
+) => Promise<T>;
+
+interface DurableToolOptions {
+  openCall?: OpenCall;
+  beforeExecute?: BeforeExecute;
+  /** The MCP tool's `outputSchema`: scripts get its `structuredContent`. */
+  outputSchema?: Record<string, unknown>;
+  scope?: CallScope;
+  /** Rerun after a crash only when read-only. */
+  replayReadOnly?: boolean;
+}
+
 /**
  * A classic Pi tool definition as a pi-durable tool. MCP definitions use only signal and
  * onUpdate. Only a `direct` tool is offered to the model before `tool_search` loads it.
@@ -291,41 +411,51 @@ type BeforeExecute = (signal: AbortSignal | undefined) => Promise<void>;
 function durableTool(
   definition: ToolDefinition,
   exposure: McpExposure,
-  openCall?: OpenCall,
-  beforeExecute?: BeforeExecute,
+  { openCall, beforeExecute, outputSchema, scope, replayReadOnly }: DurableToolOptions = {},
 ): ToolRegistration {
   return {
     name: definition.name,
     description: definition.description,
     // MCP input schemas are JSON Schema; pi-durable validates them with pi-schema, through pi-ai.
     parameters: definition.parameters,
-    replay: replayOf(definition),
+    ...(outputSchema ? { structuredOutputSchema: scriptSchemaOf(outputSchema) } : {}),
+    replay: replayOf(definition, replayReadOnly),
     ...(exposure === "direct" ? {} : { deferred: true }),
     async execute(args, api, context) {
       await beforeExecute?.(context.abortSignal);
       // A question the server asks during the call shows until the call ends, Stop included.
       const end = openCall?.(api, context);
       try {
-        const result = await untilAborted(
-          definition.execute(
-            api.callId,
-            args,
+        const run = (): Promise<Awaited<ReturnType<ToolDefinition["execute"]>>> =>
+          untilAborted(
+            definition.execute(
+              api.callId,
+              args,
+              context.abortSignal,
+              (partial) => {
+                const text = partial.content
+                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                  .join("");
+                if (text) api.output(`${text}\n`);
+              },
+              // Pi's MCP tool and resource definitions never read the extension context.
+              undefined as never,
+            ),
             context.abortSignal,
-            (partial) => {
-              const text = partial.content
-                .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                .join("");
-              if (text) api.output(`${text}\n`);
-            },
-            // Pi's MCP tool and resource definitions never read the extension context.
-            undefined as never,
-          ),
-          context.abortSignal,
-        );
+          );
+        const result = await (scope ? scope(api, context, run) : run());
         const isError = (result as { isError?: boolean }).isError === true;
+        // Pi's script value is the whole `CallToolResult`; a script reads its `structuredContent`.
+        const structured = outputSchema
+          ? (result as { structuredContent?: { structuredContent?: unknown } }).structuredContent
+              ?.structuredContent
+          : undefined;
+        // A failure gives scripts only the error shape; anything else would break the schema.
+        const value = structured !== undefined && (!isError || isMcpError(structured));
         return {
           output: result.content,
           details: JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue,
+          ...(value ? { structuredOutput: structured as JsonValue } : {}),
           ...(isError ? { isError } : {}),
         };
       } finally {
@@ -416,6 +546,18 @@ function liveResourceServers(live: LiveCell): () => McpServerConnection[] {
 
 function liveResourceWait(live: LiveCell): BeforeExecute {
   return (signal) => live.mcp?.waitForResources(signal) ?? Promise.resolve();
+}
+
+/** A `phone` tool's call names its caller: the session's names, and the model making the call. */
+function phoneCallScope(caller: () => Omit<PhoneToolsCaller, "model">): CallScope {
+  return async (api, context, run) => {
+    // Read per call: after a model switch the call names the new model.
+    const model = (await api.agent(context)).model;
+    return runAsPhoneCaller(
+      { ...caller(), ...(model ? { model: { provider: model.provider, id: model.modelId } } : {}) },
+      run,
+    );
+  };
 }
 
 function liveCalls(live: LiveCell, server: string): OpenCall {
@@ -513,6 +655,13 @@ export class DurableMcp {
         entry.config.enabled !== false &&
         (admitted === undefined || admitted.has(internals.mcpNamespace(entry.name))),
     );
+    // The built-in `phone` server: host sessions only, while a phone has a record.
+    const phone =
+      !options.sandbox &&
+      options.phone?.tools.available() === true &&
+      !configuresPhone(internals, loaded.servers) &&
+      (admitted === undefined || admitted.has(PHONE_TOOLS_SERVER));
+    if (phone) entries.push(phoneEntry());
     if (!entries.length && !loaded.errors.length) return undefined;
     const mcp = new DurableMcp(
       internals,
@@ -552,7 +701,9 @@ export class DurableMcp {
       : new Map<string, McpServerSnapshot>();
     this.servers = entries.map((entry) => {
       const key = options.toolCache.key(entry);
-      const cacheable = reachedOnlyByCodemode(entry);
+      const phone = entry.source === phoneEntry().source;
+      // The phone's list is kept by `PhoneTools`, and its in-process connect is instant.
+      const cacheable = !phone && reachedOnlyByCodemode(entry);
       const snapshot = cacheable ? cached.get(key) : undefined;
       // Matched by namespace, as `servers` is: `chrome-devtools` and `chrome_devtools` are one.
       const namespace = internals.mcpNamespace(entry.name);
@@ -561,6 +712,7 @@ export class DurableMcp {
       )?.[1];
       return {
         entry,
+        ...(phone ? { phone: true as const } : {}),
         key,
         cacheable,
         connectRecorded: false,
@@ -633,9 +785,13 @@ export class DurableMcp {
     this.offerTools(this.discoveryTools);
     const lazy = this.servers.filter((server) => server.snapshot);
     const readies: Promise<void>[] = [];
-    const createTransport =
+    const defaultTransport =
       this.options.sandbox?.createTransport ?? this.internals.createDefaultTransport;
+    const phone = this.options.phone?.tools;
+    const sessionId = this.options.sessionId;
     for (const server of this.servers) {
+      const createTransport: typeof defaultTransport =
+        server.phone && phone ? () => phone.sessionTransport(sessionId) : defaultTransport;
       const elicitation = elicitationOf(server.entry.config);
       const ask =
         elicitation !== "off"
@@ -890,10 +1046,12 @@ export class DurableMcp {
     this.offerTools(this.enabledToolNames());
   }
 
-  private setTools({ entry, connection, snapshot, tools, elicitation }: Server): void {
+  private setTools({ entry, connection, snapshot, tools, elicitation, phone }: Server): void {
     if (!connection || !snapshot) return;
     const server = entry.name;
     const openCall = elicitation ? liveCalls(this.live, server) : undefined;
+    const caller = this.options.phone?.caller;
+    const scope = phone && caller ? phoneCallScope(caller) : undefined;
     const description = entry.config.description?.trim();
     const namespace = {
       name: this.internals.mcpNamespace(server),
@@ -935,8 +1093,13 @@ export class DurableMcp {
         ...liveToolClient(this.live, server),
       });
       current.set(name, {
-        tool: durableTool(definition, exposure, openCall),
+        tool: durableTool(definition, exposure, {
+          ...(openCall ? { openCall } : {}),
+          ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+          ...(scope ? { scope, replayReadOnly: true } : {}),
+        }),
         exposure,
+        ...(phone ? { scriptOnly: true as const } : {}),
         discovery: {
           name: definition.name,
           description: definition.description,
@@ -992,7 +1155,7 @@ export class DurableMcp {
     this.resourceTools = this.internals
       .createMcpResourceToolDefinitions({ exposure, servers: liveResourceServers(this.live) })
       .map((definition) => ({
-        tool: durableTool(definition, exposure, undefined, liveResourceWait(this.live)),
+        tool: durableTool(definition, exposure, { beforeExecute: liveResourceWait(this.live) }),
         exposure,
         discovery: {
           name: definition.name,
@@ -1124,6 +1287,7 @@ export class DurableMcp {
     const candidates = this.registered().filter(
       (item) =>
         item.exposure !== "direct" &&
+        !item.scriptOnly &&
         !offered.has(item.tool.name) &&
         this.permitted(item.tool.name, item.exposure),
     );

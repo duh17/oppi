@@ -61,6 +61,7 @@ import {
 import { promptSectionText } from "../../../../server/src/prompt-sections.ts";
 import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
+import { hostToolsExtension } from "./host-tools.ts";
 import { RUNTIME_RULES, runtimePreamble, runtimeTools } from "./prompt.ts";
 import { validateFetchURL } from "./runtime.ts";
 import { DeviceSessionStream } from "./session-stream.ts";
@@ -623,6 +624,9 @@ async function open(json: string): Promise<string> {
 	codemodeState = codemodeStatus(codemodeConfig);
 	codemodeLimits = codemodeState.available && codemodeConfig ? codemodeConfig : undefined;
 	if (codemodeLimits) registry.install(deviceCodemodeExtension(codemodeLimits));
+	// The host app's tools are script-only: they exist only where code mode runs.
+	const hostTools = codemodeLimits ? hostToolsExtension() : undefined;
+	if (hostTools) registry.install(hostTools);
 	const openedStorage = await SqliteStorage.open(new NativeSqliteDatabase());
 	const opened = await Harness.open(
 		openedStorage,

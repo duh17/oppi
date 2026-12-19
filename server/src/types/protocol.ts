@@ -640,7 +640,10 @@ export type AppEventMessage =
       type: "render_settled";
       requestId: string;
       outcome: RenderSettledOutcome;
-    });
+    })
+  // Phone tools: one JSON-RPC 2.0 message from the server's MCP client to the phone's MCP server,
+  // sent to that phone's socket alone, never broadcast (`types/phone-tools.ts`).
+  | (AppEventBase & { type: "phone_mcp"; message: Record<string, unknown> });
 
 export type AssistantMessageContentPart =
   | { kind: "text" | "thinking"; content: string; contentIndex: number; id?: string }

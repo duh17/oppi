@@ -28,4 +28,5 @@ export type * from "./types/pins.js";
 export type * from "./types/live-streams.js";
 export type * from "./types/sources.js";
 export type * from "./types/render-preview.js";
+export type * from "./types/phone-tools.js";
 export * from "./types/vault.js";

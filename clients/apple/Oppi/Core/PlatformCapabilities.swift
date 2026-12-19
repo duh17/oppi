@@ -49,6 +49,17 @@ enum PlatformCapabilities {
         deviceHostAvailable && AppPreferenceStore.Experiments.deviceHostEnabled
     }
 
+    /// Phone tools (calendar tools for This iPhone's sessions and paired servers) can be offered: iOS and
+    /// iPadOS only. A Mac app is always in front, so a server would choose it over the phone the owner holds.
+    static let phoneToolsAvailable = !isMacCatalyst
+
+    /// Phone tools are on: the build offers them and their experiment is on
+    /// (`SettingsCatalog.experimentPhoneTools`, off by default). Off, no session gets them and no server hears
+    /// of them.
+    static var phoneTools: Bool {
+        phoneToolsAvailable && AppPreferenceStore.Experiments.phoneToolsEnabled
+    }
+
     /// Where a link the person consented to open in an Ask card goes. iOS shows
     /// Safari's own sheet over the app, which cannot read the page; a Mac opens
     /// the default browser, because that is where a Mac opens a page and its

@@ -624,6 +624,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // An app may declare itself a render provider (`render_provider` on the app-event
         // stream) and answer `render_requested` (`/render/requests`, protocol/render-preview.json).
         renderPreview: { version: 1 },
+        // An app may serve phone tools: `phone_tools_provider` and `phone_mcp` on the app-event
+        // stream (`phone-tools.ts`, protocol/phone-tools.json). An app announces itself only to
+        // a server that says so.
+        phoneTools: { version: 1 },
         // A `/files/current` or git blob read with `pageRoot` is an HTML page's read of its own
         // folder: only files inside it by name and after symlinks, no dot paths, no credentials,
         // nothing from a broad folder (`page-folder-read.ts`). An app reads a page's folder only

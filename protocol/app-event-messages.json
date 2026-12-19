@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical AppEventMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 36
+    "messageCount": 37
   },
   "messages": {
     "app_events_connected": {
@@ -740,6 +740,35 @@
       "emittedAt": 1764400009000,
       "requestId": "rr_8f2cK1x0aQ9b",
       "outcome": "cancelled"
+    },
+    "phone_mcp": {
+      "type": "phone_mcp",
+      "emittedAt": 1764400000000,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+          "name": "calendar_events",
+          "arguments": {
+            "from": "2026-12-18T00:00:00Z",
+            "to": "2026-12-25T00:00:00Z"
+          },
+          "_meta": {
+            "oppi/caller": {
+              "sessionId": "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
+              "sessionName": "Plan the week",
+              "workspaceId": "ws-kypu",
+              "workspaceName": "kypu",
+              "agent": "Coach",
+              "model": {
+                "provider": "anthropic",
+                "id": "claude-opus-4-5"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

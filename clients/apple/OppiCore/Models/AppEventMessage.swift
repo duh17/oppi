@@ -45,6 +45,12 @@ enum AppEventMessage: Sendable, Equatable {
     /// The server ended or moved the render request this device holds.
     case renderSettled(requestId: String, outcome: RenderPreviewSettledOutcome, emittedAt: Int64)
 
+    /// Phone tools: one JSON-RPC 2.0 message from the server's MCP client to this
+    /// app's MCP server (`protocol/phone-tools.json`). Opaque here: the app's MCP
+    /// server reads it. Sent to this socket alone, and only after it said
+    /// `phone_tools_provider { enabled: true }`.
+    case phoneMCP(message: JSONValue, emittedAt: Int64)
+
     /// Unknown or explicitly focused-stream-only frame types are decoded but ignored.
     case ignored(type: String)
 }
@@ -58,6 +64,10 @@ extension AppEventMessage: Decodable {
         case approval, approvalId, outcome
         case revision
         case requestId
+    }
+
+    private enum PhoneMCPKeys: String, CodingKey {
+        case message
     }
 
     private static let focusedStreamOnlyTypes: Set<String> = [
@@ -225,6 +235,12 @@ extension AppEventMessage: Decodable {
             self = .renderSettled(
                 requestId: try c.decode(String.self, forKey: .requestId),
                 outcome: try c.decode(RenderPreviewSettledOutcome.self, forKey: .outcome),
+                emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
+            )
+
+        case "phone_mcp":
+            self = .phoneMCP(
+                message: try decoder.container(keyedBy: PhoneMCPKeys.self).decode(JSONValue.self, forKey: .message),
                 emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
             )
 

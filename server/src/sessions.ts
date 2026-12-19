@@ -70,6 +70,7 @@ import { notifySandboxWorkspaceActivity } from "./workspace-sandbox-lifecycle.js
 import { StartingRegistry } from "./session-starting.js";
 import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
+import type { PhoneTools } from "./phone-tools.js";
 import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
 
@@ -146,6 +147,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
 
   /** Injected by the server: who is offered the agent `notify` tool, and its send. */
   notifyPort: SessionNotifyPort | null = null;
+
+  /** Injected by the server: phone tools, the built-in `phone` MCP server of durable sessions; closed with these sessions. */
+  phoneTools: PhoneTools | null = null;
 
   /** Injected by the server: names a Session for durable extensions (the auto-name extension). */
   sessionNaming: DurableSessionNaming | null = null;
@@ -283,6 +287,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       getSkillPathResolver: () => this.skillPathResolver,
       getBuiltinPluginFacts: builtinPluginFacts,
       getNotifyPort: () => this.notifyPort,
+      getPhoneTools: () => this.phoneTools,
       emitSessionEvent: (payload) => this.emit("session_event", payload),
       onProgramStatusChange: (session, change) =>
         this.emit("program_status_change", session, change),
@@ -1046,6 +1051,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
    */
   async close(): Promise<void> {
     this.closed = true;
+    this.phoneTools?.dispose();
     // A Harness that never loaded has nothing to close; do not load one to close it.
     const runtime = await this.durableHarnessLoad;
     if (runtime) runtime.shuttingDown = true;

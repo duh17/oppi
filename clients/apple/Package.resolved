@@ -1,5 +1,5 @@
 {
-  "originHash" : "b4385bfff695f26d6028ca81618158dcb5b77c7badc3c2f355374c5c3df60bbf",
+  "originHash" : "72d741661af2d18af11ebe9146d400b6e02e30e4c85c897404ec6b7c5bc6edf2",
   "pins" : [
     {
       "identity" : "swift-asn1",
@@ -46,6 +46,15 @@
       }
     },
     {
+      "identity" : "swift-log",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-log",
+      "state" : {
+        "revision" : "a8e21d20ba39cdcbd148faf0ea78c7c28206449c",
+        "version" : "1.18.0"
+      }
+    },
+    {
       "identity" : "swift-nio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio",
@@ -61,6 +70,15 @@
       "state" : {
         "revision" : "787f7de9f6b952338cb4af7378fe12ad111c1804",
         "version" : "0.15.4"
+      }
+    },
+    {
+      "identity" : "swift-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/modelcontextprotocol/swift-sdk",
+      "state" : {
+        "revision" : "b91d1f08f156dafb5028e59f652b02a2ead029fa",
+        "version" : "1.0.0"
       }
     },
     {
@@ -213,6 +231,15 @@
       "state" : {
         "revision" : "97aeee7747afafebe36ee86ae682ea0971684592",
         "version" : "0.7.2-oppi.1"
+      }
+    },
+    {
+      "identity" : "yams",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jpsim/Yams.git",
+      "state" : {
+        "revision" : "ec58c1dfc0eed69642d2a68458449e72edcdcabf",
+        "version" : "6.4.1"
       }
     },
     {

@@ -221,6 +221,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `render_provider` on the app-event stream and the `/render/requests` routes: the server
         /// can ask this app to draw a preview (`RenderPreviewController`). Below v1 the app sends nothing.
         var renderPreview: CapabilityVersion? = nil
+        /// `phone_tools_provider` and `phone_mcp` on the app-event stream: the server calls this
+        /// app's phone tools (`PhoneToolsWire.swift`). Below v1 the app sends nothing.
+        var phoneTools: CapabilityVersion? = nil
         /// A current-file or git blob read with `pageRoot` serves only files inside that HTML
         /// page's folder. Missing means the server does not hold a page to its folder, so the
         /// app reads none: the page loads alone.

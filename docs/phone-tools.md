@@ -1,0 +1,58 @@
+# Phone tools
+
+Phone tools let an agent use your iPhone's or iPad's calendar: list your calendars, read events, and add an event. You approve every call on the device, unless you chose **Always Allow** for that tool.
+
+They work for two kinds of session:
+
+- **This iPhone** sessions (Pi running in the app) call them from [code mode](mcp.md#exposure) scripts as `tools.calendar_list` and so on.
+- **Durable sessions in a host workspace** on a paired server call them from code mode scripts through the built-in MCP server `phone`, as `tools.mcp__phone__calendar_list` and so on. The server reaches the device where Oppi is open. Sandbox workspaces and classic sessions do not get them, and a saved [Agent](agents.md) gets them only when it lists `phone` among its MCP servers.
+
+The tools are never offered to the model directly: a script finds them with `api()` and calls them.
+
+## Turn them on
+
+**Settings → Experiments → Phone Tools** (off by default, iPhone and iPad only). While it is off, no session gets the tools and no server is told the device offers them. A This iPhone session opened before you flip the switch picks the change up the next time it opens.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `calendar_list` | Lists your calendars: id, title, account, color, whether events can be added, and which one is the default. |
+| `calendar_events` | Reads events that overlap a date range of up to 366 days: id, title, start and end, all-day, location, notes, and calendar. Returns up to 100 events at a time (`limit`, at most 500), fewer when their notes are long, and a `nextCursor` for the next page. |
+| `calendar_create_event` | Adds one event: title, start, end, all-day, location, notes, and calendar (the default one unless named). An optional `idempotencyKey` makes a retry, or a second call with the same key while the first runs, return the first event instead of adding a second. |
+
+Dates are ISO 8601. Each result has a one-line text summary and a typed value (`structuredContent`) with the data. In a script, `await tools.calendar_events({...})` returns that value as an object. A failed call does not throw: it returns `{ error: { code, message } }`, so a script checks `result.error?.code`. One script works on both kinds of session, apart from the `mcp__phone__` prefix:
+
+| Code | Meaning |
+|---|---|
+| `not_approved` | You tapped **Deny**, nobody answered within 2 minutes, or Oppi went to the background. |
+| `permission_denied` | iOS calendar access is off, or allows only adding events and the call reads. |
+| `invalid_args` | The call's arguments are wrong: a bad date, a range over 366 days, an unknown calendar. |
+| `phone_offline` | Oppi is not open on the device, or left the screen before it answered. |
+| `timeout` | From a server: the device did not answer within 150 seconds. |
+
+Each call shows its own sheet, a script's too, unless you chose **Always Allow**. A script that adds events should pass an `idempotencyKey`, so running it again returns the event it added instead of adding another. A call that adds an event is never repeated after a crash.
+
+## Approving a call
+
+Each call shows a sheet on the device with what is asked ("Add an event to your calendar?"), who asks (the machine, the session, its Agent, and its model), and exactly what will be read or added. The machine is **This iPhone** or the name you gave the server in Oppi.
+
+- **Allow Once** runs this call.
+- **Always Allow from Servers** (or **Always Allow on This iPhone**) runs it and stops asking for that tool from that kind of caller: every session on every paired server, or every This iPhone chat. An Always Allow for reads covers neither adding events nor the other kind of caller.
+- **Deny** refuses it.
+
+Sheets come one at a time. A sheet not answered within 2 minutes is refused, and so is every sheet waiting when Oppi goes to the background: the sheet says so. iOS's own alerts, such as the calendar access prompt, do not end a call. A call that arrives while Oppi is not open fails at once with "Open Oppi on the iPhone and try again."
+
+To take back an Always Allow, open **Settings → Experiments → Phone Tools**, open the **Phone Tools** page, and swipe the tool away.
+
+## Calendar access
+
+Oppi asks iOS for calendar access the first time you allow a calendar tool, not when you turn the experiment on. If access is off, the call fails and says where to turn it on: **iOS Settings → Apps → Oppi → Calendars**. Reading events needs **Full Access**; adding events works with **Add Events Only** too. The **Phone Tools** page shows the current access and opens Oppi's page in iOS Settings.
+
+## Several phones
+
+When more than one device has Phone Tools on, a server uses the one where Oppi is open and most recently came to the foreground. The Mac app does not offer phone tools.
+
+## Privacy
+
+What a call reads goes to the session that asked, and from there to its model provider. Nothing is read or sent without a call you allowed. Your Always Allow choices and the keys of events added with an `idempotencyKey` (kept 30 days, separately for This iPhone and each server) stay on the device. See [Privacy](privacy.md#calendar).

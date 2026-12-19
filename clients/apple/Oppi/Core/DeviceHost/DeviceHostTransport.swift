@@ -508,6 +508,10 @@ final class DeviceHostTransport {
         }
         let codemodeLimits = DeviceCodemodeLifecycle.limits
         let deviceKind = DeviceHostIdentity.deviceKind(deviceModel: model)
+        // Phone tools, while their experiment is on when a session opens.
+        let hostTools: @Sendable (@escaping @Sendable () async -> String?) async -> PiHostTools? = { sessionName in
+            await PhoneToolsService.shared.hostTools(sessionName: sessionName)
+        }
         let runtime: any DeviceSessionRuntime
         #if DEBUG
         runtime = PiDeviceSessionRuntime(configuration: .init(
@@ -515,14 +519,16 @@ final class DeviceHostTransport {
             proxyRouteProvider: proxyProvider,
             codemodeLimits: codemodeLimits,
             fauxStepsJSON: Self.fauxStepsJSON(),
-            deviceKind: deviceKind
+            deviceKind: deviceKind,
+            hostTools: hostTools
         ))
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
             customEndpointsProvider: { endpointStore.list() },
             proxyRouteProvider: proxyProvider,
             codemodeLimits: codemodeLimits,
-            deviceKind: deviceKind
+            deviceKind: deviceKind,
+            hostTools: hostTools
         ))
         #endif
         let server = DeviceHostServer(
