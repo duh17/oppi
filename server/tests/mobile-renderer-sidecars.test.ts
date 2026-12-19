@@ -127,6 +127,33 @@ describe("loadRenderer", () => {
     );
     expect(reg.outputPresentation("functions.run_thing")).toBeUndefined();
   });
+  it("names a tool's icon from its sidecar only where Oppi declares none", async () => {
+    const filePath = join(tempDir, "icons.ts");
+    writeFileSync(
+      filePath,
+      `const row = { renderCall() { return []; }, renderResult() { return []; } };
+      export default {
+        web_search: { ...row, icon: " globe " },
+        codemode: { ...row, icon: "globe" },
+        mcp__coros__getActivityDetail: { ...row, icon: "figure.run" },
+        mcp__phone__calendar_events: { ...row, icon: "globe" },
+        blank: { ...row, icon: "" },
+      };`,
+    );
+    const reg = new MobileRendererRegistry();
+    await reg.loadRenderer(filePath);
+    expect(reg.toolDisplay("web_search")).toEqual({ icon: "globe" });
+    // Only a phone tool's failure shows an offline phone.
+    expect(reg.toolDisplay("web_search", undefined, { errorCode: "phone_offline" })).toEqual({
+      icon: "globe",
+    });
+    // A renderer's icon beats the generic MCP one, never one Oppi names for the tool.
+    expect(reg.toolDisplay("mcp__coros__getActivityDetail")?.icon).toBe("figure.run");
+    expect(reg.toolDisplay("mcp__coros__other")?.icon).toBe("puzzlepiece");
+    expect(reg.toolDisplay("mcp__phone__calendar_events")?.icon).toBe("calendar");
+    expect(reg.toolDisplay("codemode")).toEqual({ icon: "function" });
+    expect(reg.toolDisplay("blank")).toBeUndefined();
+  });
   it("loads a valid .ts renderer with typed renderers", async () => {
     const filePath = join(tempDir, "test.ts");
     writeFileSync(

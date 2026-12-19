@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { PHONE_TOOL_ICONS } from "../src/mobile-renderer-display.js";
 import { phoneToolsError } from "../src/phone-tools.js";
 import type { PhoneMcpClientFrame, PhoneToolsProviderFrame } from "../src/types.js";
 import { PHONE_TOOLS_APP_EVENTS, PROTOCOL_DIR } from "./protocol-fixtures.js";
@@ -16,6 +17,8 @@ import { PHONE_TOOLS_APP_EVENTS, PROTOCOL_DIR } from "./protocol-fixtures.js";
  *   and a refusal.
  * - `errors`: the `CallToolResult` of every typed failure; `phone_offline` and `timeout` are the
  *   server's own (`phoneToolsError`), the rest the phone's.
+ * - `icons`: the SF Symbol the server names in each phone tool's `ToolDisplay.icon`, which the
+ *   app's `PhoneTool.symbol` must match.
  *
  * Only this serializer defines the bytes. `phone-tools-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
@@ -148,14 +151,16 @@ export function buildPhoneToolsFixture(): Record<string, unknown> {
   return {
     _meta: {
       description:
-        "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream. events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"]). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
-      source: "server/src/phone-tools.ts, server/src/types/phone-tools.ts",
+        "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream. events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"]). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
+      source:
+        "server/src/phone-tools.ts, server/src/types/phone-tools.ts, server/src/mobile-renderer-display.ts",
     },
     capability: { version: 1 },
     provider: PHONE_PROVIDER_FRAME,
     events: PHONE_TOOLS_APP_EVENTS,
     clientFrames: CLIENT_FRAMES,
     errors: PHONE_ERRORS,
+    icons: PHONE_TOOL_ICONS,
   };
 }
 

@@ -27,9 +27,10 @@ import { userInputData } from "./prompt-context.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
 import { formatCacheMissNotice, type CacheMissNotice } from "./cache-miss.js";
-import { resolveToolDisplay, type MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { resolveToolArguments } from "./tool-call-arguments.js";
-import { durableNestedCalls, liveNestedCalls } from "./tool-nested-calls.js";
+import { durableNestedCalls } from "./tool-nested-calls.js";
+import { liveNestedCallsWith, type NestedCallDisplay } from "./tool-nested-calls-core.js";
 import type {
   ConversationEntryCard,
   ConversationEntryView,
@@ -39,6 +40,7 @@ import type {
   ConversationToolResultView,
   MessageQueueItem,
   NestedToolCalls,
+  ToolDisplay,
 } from "./types.js";
 import { sanitizeToolResultDetails } from "./visual-schema.js";
 import { asRecord } from "./json-shape.js";
@@ -82,6 +84,8 @@ export interface DocPresenter extends ToolPresenter {
    * a nested call's live record shows it as `startedAt`.
    */
   taskStartedAt(taskId: number): number | undefined;
+  /** How a nested call to tool `name` is named and drawn, from its `details` when it has them. */
+  nestedCallDisplay(name: string, details: unknown): ToolDisplay | undefined;
 }
 
 /** A client document with its value type erased, for iteration. */
@@ -144,7 +148,7 @@ export function renderToolCall(
   args: unknown,
 ): ConversationToolCallView {
   const callSegments = renderers.renderCall(name, argsRecord(args));
-  const display = resolveToolDisplay(name);
+  const display = renderers.toolDisplay(name);
   const inputPresentation = renderers.inputPresentation(name);
   const outputPresentation = renderers.outputPresentation(name);
   return {
@@ -170,8 +174,10 @@ function renderToolResult(
     output,
   );
   const outputPresentation = renderers.outputPresentation(message.toolName, rawDetails);
-  const display = resolveToolDisplay(message.toolName, undefined, rawDetails);
-  const nestedCalls = durableNestedCalls(message.toolCallId, rawDetails);
+  const display = renderers.toolDisplay(message.toolName, undefined, rawDetails);
+  const nestedCalls = durableNestedCalls(message.toolCallId, rawDetails, (name, callDetails) =>
+    renderers.toolDisplay(name, undefined, callDetails),
+  );
   return {
     ...(resultSegments ? { resultSegments } : {}),
     ...(outputPresentation ? { outputPresentation } : {}),
@@ -367,10 +373,13 @@ class LiveProjection {
    * toward its model-issued ancestor, as classic Pi records them. Slot IDs are the IDs the
    * committed result lists, so a landing restates each call in place.
    */
-  nestedCalls(slots: readonly NestedToolSlot[]): Record<string, NestedToolCalls> {
+  nestedCalls(
+    slots: readonly NestedToolSlot[],
+    displayFor: NestedCallDisplay,
+  ): Record<string, NestedToolCalls> {
     const cached = this.nested.get(slots);
     if (cached) return cached;
-    const view = liveNestedCalls(slots);
+    const view = liveNestedCallsWith(slots, displayFor);
     this.nested.set(slots, view);
     return view;
   }
@@ -551,7 +560,9 @@ function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): 
   if (value.nestedTools) {
     const { nestedTools: _slots, ...rest } = projected as LiveState;
     const nestedCalls = withStartedAt(
-      live.nestedCalls(value.nestedTools),
+      live.nestedCalls(value.nestedTools, (name, details) =>
+        tools.nestedCallDisplay(name, details),
+      ),
       value.nestedTools,
       tools,
     );

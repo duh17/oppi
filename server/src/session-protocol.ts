@@ -21,7 +21,7 @@ import type {
   ToolOutputAvailability,
 } from "./types.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
-import { resolveToolDisplay, type MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { validatedNestedCalls } from "./tool-nested-calls.js";
 import type { PiMessage } from "./pi-events.js";
 import { sanitizeToolResultDetails } from "./visual-schema.js";
@@ -1013,7 +1013,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
           if (inputPresentation) toolCallUpdate.inputPresentation = inputPresentation;
           const outputPresentation = ctx.mobileRenderers.outputPresentation(toolCallUpdate.tool);
           if (outputPresentation) toolCallUpdate.outputPresentation = outputPresentation;
-          const display = resolveToolDisplay(
+          const display = ctx.mobileRenderers.toolDisplay(
             toolCallUpdate.tool,
             ctx.getToolDefinition?.(toolCallUpdate.tool),
           );
@@ -1034,7 +1034,10 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
       const callSegments = ctx.mobileRenderers.renderCall(event.toolName, event.args || {});
       const inputPresentation = ctx.mobileRenderers.inputPresentation(event.toolName);
       const outputPresentation = ctx.mobileRenderers.outputPresentation(event.toolName);
-      const display = resolveToolDisplay(event.toolName, ctx.getToolDefinition?.(event.toolName));
+      const display = ctx.mobileRenderers.toolDisplay(
+        event.toolName,
+        ctx.getToolDefinition?.(event.toolName),
+      );
       // Track tool name and terminal-stream ownership for subsequent updates.
       if (toolCallId) {
         ctx.toolNames.set(toolCallId, event.toolName);
@@ -1078,7 +1081,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
         const args = asRecord(asRecord(event)?.args) ?? ctx.toolArgs?.get(key) ?? {};
         const inputPresentation = ctx.mobileRenderers.inputPresentation(toolName);
         const outputPresentation = ctx.mobileRenderers.outputPresentation(toolName, updateDetails);
-        const display = resolveToolDisplay(
+        const display = ctx.mobileRenderers.toolDisplay(
           toolName,
           ctx.getToolDefinition?.(toolName),
           updateDetails,
@@ -1294,8 +1297,12 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
       }
 
       const definition = ctx.getToolDefinition?.(event.toolName);
-      const display = resolveToolDisplay(event.toolName, definition, event.result?.details);
-      const startDisplay = resolveToolDisplay(event.toolName, definition);
+      const display = ctx.mobileRenderers.toolDisplay(
+        event.toolName,
+        definition,
+        event.result?.details,
+      );
+      const startDisplay = ctx.mobileRenderers.toolDisplay(event.toolName, definition);
       const args = ctx.toolArgs?.get(key);
       if (display && args && JSON.stringify(display) !== JSON.stringify(startDisplay)) {
         // A result can restore a sanitized/truncated MCP name when the live
@@ -1333,8 +1340,10 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
           Array.isArray(resultContents) ? extractAttachmentMedia(resultContents) : [],
         ),
       );
-      const nestedCalls = validatedNestedCalls(asRecord(event.result)?.nestedCalls, (name) =>
-        resolveToolDisplay(name, ctx.getToolDefinition?.(name)),
+      const nestedCalls = validatedNestedCalls(
+        asRecord(event.result)?.nestedCalls,
+        (name, callDetails) =>
+          ctx.mobileRenderers.toolDisplay(name, ctx.getToolDefinition?.(name), callDetails),
       );
       const resultSegments = ctx.mobileRenderers.renderResult(
         event.toolName,
@@ -1412,8 +1421,10 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
       // Pi attaches nestedCalls to the result message, not tool_execution_end.
       // A metadata-only end enriches the already-completed row without replaying output.
       if (message.role === "toolResult") {
-        const nestedCalls = validatedNestedCalls(asRecord(message)?.nestedCalls, (name) =>
-          resolveToolDisplay(name, ctx.getToolDefinition?.(name)),
+        const nestedCalls = validatedNestedCalls(
+          asRecord(message)?.nestedCalls,
+          (name, callDetails) =>
+            ctx.mobileRenderers.toolDisplay(name, ctx.getToolDefinition?.(name), callDetails),
         );
         if (nestedCalls)
           return [

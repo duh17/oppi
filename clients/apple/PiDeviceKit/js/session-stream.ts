@@ -115,7 +115,8 @@ function messageText(entry: EntryRecord): { role?: string; text: string } {
 
 /** One session's sockets over its root conversation, for one Harness. */
 export class DeviceSessionStream {
-	private readonly renderers = new MobileRendererRegistry();
+	/** This iPhone's phone tools go by their own names. */
+	private readonly renderers = new MobileRendererRegistry({ phoneToolPrefix: "" });
 	private readonly sockets = new Map<string, SocketStream>();
 	private readonly shownRunErrors = new ShownRunErrors();
 	private readonly translation: TranslationContext;

@@ -79,6 +79,7 @@ A sidecar is a default-exported object keyed by the exact Pi tool name:
 ```typescript
 export default {
   run_thing: {
+    icon: "hammer",
     inputPresentation: { fields: { command: { role: "command", language: "shell" } } },
     outputPresentation: { kind: "terminal" },
     renderCall(args) {
@@ -93,6 +94,7 @@ export default {
 
 | Field | Values |
 |---|---|
+| `icon` | An SF Symbol name the tool's rows lead with, in script calls and where a row shows no glyph of its own. Oppi's own icon for a tool it knows wins; yours replaces the generic MCP icon. |
 | `inputPresentation.fields.<name>.role` | `code` (with `language`), `command`, `filePath`, `fileContent`, `edits` (an array of `{ oldText, newText }`) |
 | `outputPresentation.kind` | `terminal`, `fileContent`, `diffOfEdits`, `interactive` |
 | `outputPresentation.provenance` | `requested` (the input's content) or `result` (the tool result's), for the file kinds |

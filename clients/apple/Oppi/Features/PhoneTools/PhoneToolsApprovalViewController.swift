@@ -181,9 +181,11 @@ final class PhoneToolsApprovalViewController: ListScreenController<PhoneToolsApp
 
 // MARK: - Header
 
-/// Who asks, centered on the page (no card): the session's name (the machine's when it has none), the Agent and
-/// model on which machine, and the countdown.
+/// Who asks, centered on the page (no card) under the tool's icon: the session's name (the machine's when it has
+/// none), the Agent and model on which machine, and the countdown.
 final class PhoneToolsApprovalHeaderCell: UICollectionViewListCell {
+    /// Decorative: the sheet's title already names what the tool does.
+    private let toolIcon = UIImageView()
     private let sessionLabel = UILabel()
     private let callerLabel = UILabel()
     private let expiryLabel = UILabel()
@@ -202,10 +204,13 @@ final class PhoneToolsApprovalHeaderCell: UICollectionViewListCell {
         sessionLabel.accessibilityIdentifier = "phoneTools.approval.header.session"
         callerLabel.accessibilityIdentifier = "phoneTools.approval.header.caller"
         expiryLabel.accessibilityIdentifier = "phoneTools.approval.expires"
-        let stack = UIStackView(arrangedSubviews: [sessionLabel, callerLabel, expiryLabel])
+        toolIcon.contentMode = .center
+        toolIcon.isAccessibilityElement = false
+        let stack = UIStackView(arrangedSubviews: [toolIcon, sessionLabel, callerLabel, expiryLabel])
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 2
+        stack.setCustomSpacing(10, after: toolIcon)
         stack.setCustomSpacing(6, after: callerLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
@@ -223,6 +228,14 @@ final class PhoneToolsApprovalHeaderCell: UICollectionViewListCell {
     func configure(request: PhoneToolsApprovalRequest, now: Date) {
         let palette = ThemeRuntimeState.currentPalette()
         let caller = request.caller
+        // Scales with Large Title type, capped so accessibility sizes keep the details near the top.
+        // A fixed point size: a text-style or scaled-font configuration re-scales past any cap as it draws.
+        let iconSize = min(UIFontMetrics(forTextStyle: .largeTitle).scaledValue(for: 34, compatibleWith: traitCollection), 44)
+        toolIcon.image = ToolIcon.image(
+            request.tool.symbol,
+            configuration: UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular, scale: .large)
+        )
+        toolIcon.tintColor = palette.ui.blue
         sessionLabel.text = caller.sessionName ?? caller.machine
         sessionLabel.textColor = palette.ui.fg
         callerLabel.text = PhoneToolsApprovalViewController.callerLine(caller)

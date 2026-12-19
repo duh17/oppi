@@ -617,6 +617,100 @@ struct NotebookCellPresentationTests {
         #expect(mark?.image != nil, "the running call did not draw the working mark")
     }
 
+    /// At accessibility text sizes caption type outgrows the code line: the leading working mark stays in its slot,
+    /// clear of the name, and the trailing one takes the code line's height.
+    @Test @MainActor func theWorkingMarkFitsItsSlotAtAccessibilitySizes() throws {
+        let config = expanded(
+            tool: "codemode",
+            args: ["code": .string("await tools.subagent__wait({})")],
+            output: "",
+            hints: codeHints(),
+            calls: NestedToolCalls(calls: [
+                .init(id: "1", name: "other", status: "running"),
+                .init(id: "2", name: "subagent__wait", display: .init(title: "", icon: "person.2"), status: "running"),
+            ], complete: false)
+        )
+        guard case .notebook(let plan) = config.expandedContent else {
+            Issue.record("A code-role call paints a notebook cell")
+            return
+        }
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 340, height: 600))
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let view = NotebookCellView()
+        window.addSubview(view)
+        view.apply(plan)
+        view.frame = window.bounds
+        view.layoutIfNeeded()
+        let rows = views(in: view, id: "tool.notebook.call").compactMap { $0 as? UIStackView }
+        #expect(rows.count == 2)
+        let slot = try #require(rows.first?.arrangedSubviews.first)
+        let lead = try #require(slot.subviews.first as? WorkingMarkView)
+        #expect(lead.intrinsicContentSize.width > slot.bounds.width, "the size does not outgrow the slot")
+        #expect(lead.frame.width <= slot.bounds.width + 0.5 && lead.frame.height <= slot.bounds.height + 0.5,
+                "the leading mark \(lead.frame) overflows its slot \(slot.bounds)")
+        let name = try #require(rows.first?.arrangedSubviews.dropFirst().first)
+        #expect(slot.convert(lead.frame, to: rows[0]).maxX <= name.frame.minX, "the leading mark overlaps the name")
+        let trailing = try #require(rows.last?.arrangedSubviews.first(where: { $0 is WorkingMarkView }))
+        // Auto Layout sizes a symbol's alignment rect, not its frame.
+        let trailingHeight = trailing.alignmentRect(forFrame: trailing.frame).height
+        #expect(abs(trailingHeight - slot.bounds.height) < 0.5, "the trailing mark is \(trailingHeight), not one code line tall")
+    }
+
+    /// A call whose producer names an icon leads with it in the slot every row shares; running or unsuccessful, it
+    /// also shows its working mark or status symbol after its text, so the outcome never rests on colour alone.
+    @Test @MainActor func aCallLeadsWithItsProducersIcon() throws {
+        let person = ToolDisplay(title: "", icon: "person.2")
+        let config = expanded(
+            tool: "codemode",
+            args: ["code": .string("await tools.subagent__wait({})")],
+            output: "",
+            hints: codeHints(),
+            calls: NestedToolCalls(calls: [
+                .init(id: "1", name: "subagent__wait", display: person, status: "running"),
+                .init(id: "2", name: "plain", status: "ok", durationMs: 4),
+                .init(id: "3", name: "subagent__send", display: person, status: "error", durationMs: 4),
+                .init(id: "4", name: "subagent__spawn", display: person, status: "ok", durationMs: 4),
+                .init(id: "5", name: "other", status: "running"),
+            ], complete: false)
+        )
+        guard case .notebook(let plan) = config.expandedContent else {
+            Issue.record("A code-role call paints a notebook cell")
+            return
+        }
+        #expect(plan.calls.map(\.icon) == ["person.2", nil, "person.2", "person.2", nil])
+        let view = NotebookCellView()
+        view.apply(plan)
+        view.frame = CGRect(x: 0, y: 0, width: 340, height: 600)
+        view.layoutIfNeeded()
+        let rows = views(in: view, id: "tool.notebook.call").compactMap { $0 as? UIStackView }
+        #expect(rows.count == 5)
+        let leads = rows.compactMap { $0.arrangedSubviews.first }
+        #expect(Set(leads.map(\.frame.width)).count == 1, "rows lead with slots of different widths")
+        let nameStarts = rows.compactMap { $0.arrangedSubviews.dropFirst().first?.frame.minX }
+        #expect((nameStarts.max() ?? 0) - (nameStarts.min() ?? 0) < 0.5, "names misalign: \(nameStarts)")
+        let glyphs = leads.compactMap(\.subviews.first)
+        #expect(glyphs.count == 5)
+        #expect(zip(glyphs, leads).allSatisfy { abs($0.center.x - $1.bounds.midX) < 0.5 }, "a glyph is off centre")
+        let iconRows = [0, 2, 3]
+        for index in iconRows {
+            let lead = try #require(glyphs[index] as? UIImageView)
+            #expect(!(lead is WorkingMarkView) && lead.image != nil, "call \(index + 1) did not lead with its icon")
+        }
+        let trailing = rows.map { Array($0.arrangedSubviews.dropFirst(2)) }
+        #expect(trailing[0].contains { $0 is WorkingMarkView }, "the working mark is not after the text")
+        #expect(trailing[2].contains { ($0 as? UIImageView)?.image != nil }, "a failed icon row shows no status symbol")
+        #expect(!trailing[3].contains { $0 is UIImageView }, "an ok icon row shows a status symbol")
+        #expect(glyphs[1] is UIImageView && !(glyphs[1] is WorkingMarkView))
+        #expect(glyphs[4] is WorkingMarkView)
+
+        // A top-level row's glyph is the producer's icon, else the one its facts imply.
+        let named = expanded(tool: "lookup", args: [:], output: "", display: .init(title: "", icon: "puzzlepiece"))
+        #expect(named.glyph == "puzzlepiece")
+        #expect(expanded(tool: "lookup", args: [:], output: "").glyph == nil)
+    }
+
     private func allLabels(in view: UIView) -> [UILabel] {
         var found: [UILabel] = (view as? UILabel).map { [$0] } ?? []
         for subview in view.subviews { found.append(contentsOf: allLabels(in: subview)) }

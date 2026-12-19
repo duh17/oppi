@@ -84,6 +84,7 @@ struct ProtocolSnapshotTests {
         #expect(raw == "mcp__coros__getActivityDetail")
         #expect(startDisplay == updateDisplay)
         #expect(startDisplay?.label(fallback: raw) == "coros · Get activity detail")
+        #expect(startDisplay?.icon == "puzzlepiece")
         #expect(nested?.calls.first?.display == startDisplay)
     }
 

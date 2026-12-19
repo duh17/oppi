@@ -1249,7 +1249,8 @@
       "toolCallId": "tc-display-001",
       "display": {
         "title": "getActivityDetail",
-        "group": "coros"
+        "group": "coros",
+        "icon": "puzzlepiece"
       }
     },
     "tool_start_with_segments": {
@@ -1325,7 +1326,8 @@
       "toolCallId": "tc-display-001",
       "display": {
         "title": "getActivityDetail",
-        "group": "coros"
+        "group": "coros",
+        "icon": "puzzlepiece"
       }
     },
     "tool_output": {
@@ -1358,7 +1360,8 @@
             "name": "mcp__coros__getActivityDetail",
             "display": {
               "title": "getActivityDetail",
-              "group": "coros"
+              "group": "coros",
+              "icon": "puzzlepiece"
             },
             "arguments": {
               "query": "notes"

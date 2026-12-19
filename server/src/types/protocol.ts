@@ -35,10 +35,16 @@ export type MessageOrigin =
 
 /** Producer-resolved identity; raw tool names remain separate. */
 export interface ToolDisplay {
-  title: string;
+  /** Absent when only `icon` is known: clients name the call from its raw tool name. */
+  title?: string;
   group?: string;
   /** Preserve an actual provider title verbatim rather than humanizing a name. */
   verbatim?: boolean;
+  /**
+   * The SF Symbol naming what the tool is (`"calendar"`, `"person.2"`), declared by the producer
+   * that owns the tool. The app may draw its own art for a symbol it knows.
+   */
+  icon?: string;
 }
 
 export interface NestedToolCallRecord extends Omit<PiNestedToolCallRecord, "status"> {

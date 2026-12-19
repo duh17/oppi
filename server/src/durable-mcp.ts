@@ -454,9 +454,21 @@ function durableTool(
           : undefined;
         // A failure gives scripts only the error shape; anything else would break the schema.
         const value = structured !== undefined && (!isError || isMcpError(structured));
+        const details = JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue;
+        // A failure's code (`phone_offline`) reaches clients, which show the call by it.
+        const errorCode =
+          isError && isMcpError(structured)
+            ? (structured as { error: { code: string } }).error.code
+            : undefined;
         return {
           output: result.content,
-          details: JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue,
+          details:
+            errorCode !== undefined &&
+            details &&
+            typeof details === "object" &&
+            !Array.isArray(details)
+              ? { ...details, errorCode }
+              : details,
           ...(value ? { structuredOutput: structured as JsonValue } : {}),
           ...(isError ? { isError } : {}),
         };

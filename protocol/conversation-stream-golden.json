@@ -716,6 +716,9 @@
                   "style": "accent"
                 }
               ],
+              "display": {
+                "icon": "doc.text"
+              },
               "inputPresentation": {
                 "fields": {
                   "path": {
@@ -746,6 +749,9 @@
             },
             "outputAvailability": {
               "complete": true
+            },
+            "display": {
+              "icon": "doc.text"
             }
           },
           "model": [
@@ -2109,6 +2115,9 @@
                   "style": "accent"
                 }
               ],
+              "display": {
+                "icon": "doc.text"
+              },
               "inputPresentation": {
                 "fields": {
                   "path": {
@@ -2139,6 +2148,9 @@
             },
             "outputAvailability": {
               "complete": true
+            },
+            "display": {
+              "icon": "doc.text"
             }
           },
           "model": [
@@ -2545,6 +2557,9 @@
       "outputPresentation": {
         "kind": "fileContent",
         "provenance": "result"
+      },
+      "display": {
+        "icon": "doc.text"
       }
     },
     {

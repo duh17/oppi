@@ -3,7 +3,7 @@ import { createReadStream, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { performance } from "node:perf_hooks";
 import { projectCustomEntry, type LiveEntryRendererSet, type SessionEntry } from "./trace.js";
-import { resolveToolDisplay, type MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { projectAssistantTimelineBlocks } from "./session-protocol.js";
 import { resolveToolArguments } from "./tool-call-arguments.js";
 import type { ToolInputPresentation, ToolOutputPresentation, ToolDisplay } from "./types.js";
@@ -588,7 +588,7 @@ function projectMessageEntry(
           entry.resultHints,
         );
         row.details = asRecord(message.details);
-        row.display = resolveToolDisplay(row.tool ?? "", undefined, entry.resultHints);
+        row.display = mobileRenderers.toolDisplay(row.tool ?? "", undefined, entry.resultHints);
       }
       return;
     }
@@ -668,7 +668,7 @@ function projectAssistantEntry(
               (summarizeArgs(args ?? {}) ? `${tool}: ${summarizeArgs(args ?? {})}` : tool),
           ) ?? "",
         args: outlineArguments(tool, args, mobileRenderers, metadataBudget),
-        display: resolveToolDisplay(tool),
+        display: mobileRenderers.toolDisplay(tool),
         inputPresentation: mobileRenderers.inputPresentation(tool),
         outputPresentation: mobileRenderers.outputPresentation(tool),
         timestamp,

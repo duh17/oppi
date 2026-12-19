@@ -26,6 +26,7 @@ import { Server } from "../src/server.js";
 import type { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
 import type { ServerMessage, Workspace } from "../src/types.js";
+import { durableNestedCalls } from "../src/tool-nested-calls.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { PHONE_EVENTS_RESULT, PHONE_PROVIDER_FRAME, PHONE_TOOLS } from "./phone-tools-fixtures.js";
@@ -505,6 +506,15 @@ describe("phone tools on a real server", { timeout: 60_000 }, () => {
       structuredContent: { error: { code: "phone_offline" } },
     });
     expect((await toolResults(sessionId))[0]?.text).toContain("disconnected before it answered");
+    // The script's call shows as an offline phone, from its failure's code.
+    const history = (await sessions.runCommand(sessionId, { type: "get_messages" })) as {
+      role: string;
+      toolCallId?: string;
+      details?: unknown;
+    }[];
+    const scriptResult = history.find((message) => message.role === "toolResult");
+    const nested = durableNestedCalls(scriptResult?.toolCallId ?? "", scriptResult?.details);
+    expect(nested?.calls[0]?.display?.icon).toBe("iphone.slash");
   });
 
   it("fails a call at once and cancels it on the phone when the phone leaves the foreground", async () => {

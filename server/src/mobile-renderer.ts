@@ -18,6 +18,7 @@
 import { createLogger } from "./logger.js";
 import type {
   StyledSegment,
+  ToolDisplay,
   ToolInputPresentation,
   ToolOutputPresentation,
   ToolOutputAvailability,
@@ -32,9 +33,12 @@ import {
 } from "./mobile-renderer-facts.js";
 import { outputAvailability } from "./mobile-renderer-availability.js";
 import { asRecord } from "./json-shape.js";
-export { resolveToolDisplay } from "./mobile-renderer-display.js";
+import { genericToolIcon, resolveToolDisplay } from "./mobile-renderer-display.js";
+export { resolveToolDisplay };
 export type { StyledSegment } from "./types.js";
 export interface MobileToolRenderer {
+  /** SF Symbol name the tool's rows lead with when Oppi declares none for it (`ToolDisplay.icon`). */
+  icon?: string;
   inputPresentation?: ToolInputPresentation;
   outputPresentation?: ToolOutputPresentation;
   renderCall(args: Record<string, unknown>): StyledSegment[];
@@ -46,8 +50,11 @@ export class MobileRendererRegistry {
   private readonly log = createLogger();
   private readonly invalidWarnings = new Set<string>();
   private renderers = new Map<string, MobileToolRenderer>();
+  private readonly phoneToolPrefix: string | undefined;
 
-  constructor() {
+  /** `phoneToolPrefix`: `""` on This iPhone, whose phone tools go by their own names. */
+  constructor(options: { phoneToolPrefix?: string } = {}) {
+    this.phoneToolPrefix = options.phoneToolPrefix;
     // Load built-in renderers
     for (const [name, renderer] of Object.entries(BUILTIN_RENDERERS)) {
       this.renderers.set(name, {
@@ -103,6 +110,24 @@ export class MobileRendererRegistry {
    */
   outputPresentationOverride(details: unknown): ToolOutputPresentation | undefined {
     return resolveOutputPresentation(undefined, details);
+  }
+
+  /** `resolveToolDisplay`, with `fallbackIcon` when Oppi names no icon for the tool. */
+  toolDisplay(
+    name: string,
+    definition?: { label?: string; namespace?: { name: string } },
+    details?: unknown,
+    configuredServerNames?: readonly string[],
+  ): ToolDisplay | undefined {
+    return resolveToolDisplay(name, definition, details, configuredServerNames, {
+      fallback: this.fallbackIcon(name),
+      phoneToolPrefix: this.phoneToolPrefix,
+    });
+  }
+
+  /** The icon a tool's rows lead with when Oppi names none for it: its renderer's, else MCP's. */
+  fallbackIcon(name: string): string | undefined {
+    return this.renderers.get(name)?.icon ?? genericToolIcon(name);
   }
 
   /** Shared live/history projection of Pi result availability. Never expose a path. */
@@ -178,7 +203,7 @@ export class MobileRendererRegistry {
    * Renderer modules export a default object keyed by tool name:
    * ```ts
    * export default {
-   *   remember: { renderCall(args) {...}, renderResult(details, isError) {...} },
+   *   remember: { icon: "brain", renderCall(args) {...}, renderResult(details, isError) {...} },
    *   recall:   { renderCall(args) {...}, renderResult(details, isError) {...} },
    * }
    * ```
@@ -204,7 +229,9 @@ export class MobileRendererRegistry {
         const renderResult = candidate?.renderResult;
 
         if (typeof renderCall === "function" && typeof renderResult === "function") {
+          const icon = typeof candidate?.icon === "string" ? candidate.icon.trim() : "";
           this.renderers.set(toolName, {
+            ...(icon ? { icon } : {}),
             renderCall: (args) => renderCall(args) as StyledSegment[],
             renderResult: (details, isError, output) =>
               renderResult(details, isError, output) as StyledSegment[],

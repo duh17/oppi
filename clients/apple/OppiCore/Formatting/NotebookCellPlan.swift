@@ -27,6 +27,8 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
         var duration: String?
         var arguments: String?
         var error: String?
+        /// The SF Symbol its producer names for the tool (`ToolDisplay.icon`); the row leads with it.
+        var icon: String? = nil
     }
 
     /// The calls an inline cell shows when it cannot show them all, in script order: running
@@ -225,7 +227,8 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
             status: record.status,
             duration: record.durationText(now: now),
             arguments: arguments,
-            error: record.errorLine
+            error: record.errorLine,
+            icon: record.display?.icon
         )
     }
 

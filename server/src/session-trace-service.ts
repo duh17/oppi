@@ -9,7 +9,7 @@ import {
   computeLineDiffStatsFromLines,
   reconstructBaselineFromCurrent,
 } from "./diff-core.js";
-import { type MobileRendererRegistry, resolveToolDisplay } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { hasUrlScheme } from "./tool-mutations.js";
@@ -572,24 +572,27 @@ export function withMobileRenderSegments(
       .filter((e) => e.type === "toolResult" && e.toolCallId)
       .map((e) => [e.toolCallId, e.details]),
   );
-  const nestedDetails = new Map(
-    trace.filter((e) => e.type === "toolResult" && e.toolName).map((e) => [e.toolName, e.details]),
-  );
   return trace.map((original) => {
+    // A script call's title and icon were resolved from its own full details where the trace was
+    // read. `call.details` is a size-capped copy, so its re-read adds only the configured server
+    // spelling of the group; the renderers add only the icon Oppi names none for.
     const event = original.nestedCalls
       ? {
           ...original,
           nestedCalls: {
             ...original.nestedCalls,
             calls: original.nestedCalls.calls.map((call) => {
-              const display =
-                resolveToolDisplay(
-                  call.name,
-                  undefined,
-                  nestedDetails.get(call.name),
-                  serverNames,
-                ) ?? call.display;
-              return { ...call, ...(display ? { display } : {}) };
+              const { icon: _, ...named } =
+                renderers.toolDisplay(call.name, undefined, call.details, serverNames) ?? {};
+              const icon = call.display?.icon ?? renderers.fallbackIcon(call.name);
+              const group =
+                named.group &&
+                named.group !== call.display?.group &&
+                serverNames.includes(named.group)
+                  ? { group: named.group }
+                  : {};
+              const display = { ...named, ...call.display, ...group, ...(icon ? { icon } : {}) };
+              return Object.keys(display).length > 0 ? { ...call, display } : call;
             }),
           },
         }
@@ -604,7 +607,7 @@ export function withMobileRenderSegments(
       const outputPresentation = renderers.outputPresentation(tool, resultDetails.get(event.id));
       const display =
         event.display ??
-        resolveToolDisplay(tool, undefined, resultDetails.get(event.id), serverNames);
+        renderers.toolDisplay(tool, undefined, resultDetails.get(event.id), serverNames);
       return {
         ...event,
         ...(callSegments ? { callSegments } : {}),

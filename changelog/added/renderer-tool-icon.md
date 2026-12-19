@@ -1,0 +1,1 @@
+- **Server:** A [mobile renderer sidecar](docs/extensions/index.md#collapsed-rows) can name its tool's icon with `icon`, an SF Symbol name such as `globe`, which the tool's rows and code mode calls lead with.

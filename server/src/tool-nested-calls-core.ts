@@ -1,7 +1,8 @@
 /**
  * Nested tool calls as the protocol shows them, with no Node or server imports: the server
  * (`tool-nested-calls.ts`, `durable-conversation-view.ts`) and the on-device runtime
- * (`clients/apple/PiDeviceKit/js/pi.ts`) both project through these functions, so a codemode
+ * (`clients/apple/PiDeviceKit/js/session-stream.ts`, through `durable-conversation-stream.ts`
+ * into `durable-conversation-view.ts`) both project through these functions, so a codemode
  * script's calls look the same on either host. Callers pass how a tool name is displayed.
  */
 import type { NestedToolSlot } from "@earendil-works/pi-durable";
@@ -14,7 +15,8 @@ const MAX_CALL_DETAILS_BYTES = 8 * 1024;
 /** All calls' details together, at most. */
 const MAX_DETAILS_BYTES = 32 * 1024;
 
-export type NestedCallDisplay = (name: string) => ToolDisplay | undefined;
+/** How a call is displayed, from its tool name and its own result details (a failure's `errorCode`). */
+export type NestedCallDisplay = (name: string, details?: unknown) => ToolDisplay | undefined;
 
 // Mirror Pi's recorder limits. The boundary also handles imported, untrusted JSONL.
 export function validatedNestedCallsWith(
@@ -43,7 +45,7 @@ export function validatedNestedCallsWith(
       name: c.name,
       status: c.status,
     };
-    const display = displayFor(call.name);
+    const display = displayFor(call.name, c.details);
     if (display) call.display = display;
     if (c.arguments && typeof c.arguments === "object" && !Array.isArray(c.arguments)) {
       try {

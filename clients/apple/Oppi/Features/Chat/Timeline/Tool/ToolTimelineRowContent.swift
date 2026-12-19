@@ -2553,7 +2553,9 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
 
     private func applyToolIcon(toolNamePrefix: String?, toolNameColor: UIColor) {
         guard let symbolName = toolNamePrefix,
-              let baseImage = UIImage(systemName: symbolName) else {
+              let configuredImage = ToolIcon.image(
+                  symbolName, configuration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+              ) else {
             toolImageView.image = nil
             toolImageView.isHidden = true
             toolLeadingConstraint?.constant = 0
@@ -2562,10 +2564,6 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
             titleLeadingToStatusConstraint?.isActive = true
             return
         }
-
-        let configuredImage = baseImage.applyingSymbolConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        )
 
         toolImageView.image = configuredImage
         toolImageView.tintColor = toolNameColor

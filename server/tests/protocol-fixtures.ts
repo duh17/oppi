@@ -371,14 +371,14 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
     tool: "mcp__coros__getActivityDetail",
     args: { labelId: "123" },
     toolCallId: "tc-display-001",
-    display: { title: "getActivityDetail", group: "coros" },
+    display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
   },
   tool_update_with_display: {
     type: "tool_update",
     tool: "mcp__coros__getActivityDetail",
     args: { labelId: "123" },
     toolCallId: "tc-display-001",
-    display: { title: "getActivityDetail", group: "coros" },
+    display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
   },
   tool_start_with_segments: {
     type: "tool_start",
@@ -445,7 +445,7 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
         {
           id: "tc-ext-001/1",
           name: "mcp__coros__getActivityDetail",
-          display: { title: "getActivityDetail", group: "coros" },
+          display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
           arguments: { query: "notes" },
           status: "ok",
           durationMs: 1528,

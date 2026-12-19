@@ -71,6 +71,7 @@ import type {
   ConversationStreamServerMessage,
   ConversationToolCallView,
   MessageQueueItem,
+  ToolDisplay,
 } from "./types.js";
 
 const log = createLogger({ base: { component: "durable-conversation-stream" } });
@@ -719,6 +720,10 @@ class ConversationRoom implements DocPresenter {
 
   committedCall(callId: string): { name: string; args: unknown } | undefined {
     return this.calls.get(callId);
+  }
+
+  nestedCallDisplay(name: string, details: unknown): ToolDisplay | undefined {
+    return this.renderers.toolDisplay(name, undefined, details);
   }
 
   join(subscriber: ConversationStreamSubscription): void {

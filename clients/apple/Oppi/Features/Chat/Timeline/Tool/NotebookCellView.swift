@@ -639,27 +639,51 @@ final class NotebookCellView: UIView {
         row.accessibilityIdentifier = "tool.notebook.call"
 
         let lineHeight = codeFont.lineHeight
-        let icon: UIImageView
-        if call.status == "running" {
-            // The app's static working icon; it sizes itself to caption type.
-            let mark = WorkingMarkView(textStyle: .caption2)
-            mark.apply(palette: palette)
-            // Centred on the first code line's height below, like the symbols.
-            mark.setContentHuggingPriority(.defaultHigh, for: .vertical)
-            mark.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
-            icon = mark
+        // One leading slot for every row, so names line up whatever leads them: the tool's icon,
+        // tinted by status, else the working mark or the status symbol. An icon row shows a running
+        // or unsuccessful outcome beside its elapsed time too, so it never rests on colour alone.
+        let glyph: UIView
+        var trailingMark: UIView?
+        if let toolImage = call.icon.flatMap({
+            ToolIcon.image($0, configuration: UIImage.SymbolConfiguration(font: codeFont, scale: .medium)
+                .applying(UIImage.SymbolConfiguration(weight: .semibold)))
+        }) {
+            let image = UIImageView(image: toolImage)
+            image.tintColor = statusColor(call.status, palette: palette)
+            glyph = image
+            switch call.status {
+            case "ok": break
+            case "running": trailingMark = workingMark(palette: palette)
+            default: trailingMark = statusMark(call.status, palette: palette)
+            }
+        } else if call.status == "running" {
+            glyph = workingMark(palette: palette)
         } else {
-            icon = UIImageView(image: UIImage(systemName: statusSymbol(call.status))?.applyingSymbolConfiguration(
-                UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            ))
-            icon.tintColor = statusColor(call.status, palette: palette)
-            icon.widthAnchor.constraint(equalToConstant: 12).isActive = true
+            glyph = statusMark(call.status, palette: palette)
         }
-        icon.contentMode = .center
+        let icon = UIView()
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.heightAnchor.constraint(equalToConstant: lineHeight).isActive = true
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        icon.isAccessibilityElement = false
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        icon.addSubview(glyph)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: ceil(lineHeight * 1.15)),
+            icon.heightAnchor.constraint(equalToConstant: lineHeight),
+            glyph.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
+            glyph.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+        ])
+        if glyph is WorkingMarkView {
+            // Caption type outgrows the code line at accessibility sizes; the mark stays in its slot.
+            NSLayoutConstraint.activate([
+                glyph.widthAnchor.constraint(lessThanOrEqualTo: icon.widthAnchor),
+                glyph.heightAnchor.constraint(lessThanOrEqualTo: icon.heightAnchor),
+            ])
+        }
+        if let trailingMark {
+            // Centred on the first code line, like the leading glyph.
+            trailingMark.translatesAutoresizingMaskIntoConstraints = false
+            trailingMark.heightAnchor.constraint(equalToConstant: lineHeight).isActive = true
+            trailingMark.setContentHuggingPriority(.required, for: .horizontal)
+        }
 
         // Name and subject share one label so they wrap together in the
         // reader and truncate together inline. Without a subject the
@@ -703,6 +727,7 @@ final class NotebookCellView: UIView {
         }
         row.addArrangedSubview(icon)
         row.addArrangedSubview(column)
+        if let trailingMark { row.addArrangedSubview(trailingMark) }
         if let duration = call.duration {
             let time = UILabel()
             time.font = scaled(AppFont.monoSmall)
@@ -788,6 +813,29 @@ final class NotebookCellView: UIView {
         label.numberOfLines = 0
         label.text = text
         return label
+    }
+
+    /// The app's static working icon; it sizes itself to caption type, but gives way to the
+    /// first code line's height and the leading slot, scaling to fit.
+    private func workingMark(palette: ThemePalette) -> UIView {
+        let mark = WorkingMarkView(textStyle: .caption2)
+        mark.apply(palette: palette)
+        mark.isAccessibilityElement = false
+        mark.contentMode = .scaleAspectFit
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            mark.setContentHuggingPriority(.defaultHigh, for: axis)
+            mark.setContentCompressionResistancePriority(.defaultHigh, for: axis)
+        }
+        return mark
+    }
+
+    private func statusMark(_ status: String, palette: ThemePalette) -> UIView {
+        let mark = UIImageView(image: UIImage(systemName: statusSymbol(status))?.applyingSymbolConfiguration(
+            UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        ))
+        mark.tintColor = statusColor(status, palette: palette)
+        mark.contentMode = .center
+        return mark
     }
 
     private func statusSymbol(_ status: String) -> String {

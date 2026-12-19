@@ -1,0 +1,1 @@
+- **Client:** Code mode calls lead with hand-drawn icons for calendar, subagents, ask, background jobs, code mode, files, MCP and an offline iPhone, with a status symbol beside a failed or unfinished call. The phone tools approval sheet shows the tool's icon. Top-level tool rows keep their own glyphs.

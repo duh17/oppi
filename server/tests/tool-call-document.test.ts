@@ -60,6 +60,39 @@ describe("tool call document producer", () => {
       ]),
     ).toEqual({ title: "getActivityDetail", group: "dev_radius" });
   });
+  it("names each tool's icon by its owner's declaration, MCP namespace, or failure code", () => {
+    const server = new MobileRendererRegistry();
+    expect(server.toolDisplay("codemode")).toEqual({ icon: "function" });
+    expect(server.toolDisplay("read")).toEqual({ icon: "doc.text" });
+    expect(server.toolDisplay("subagent__spawn")).toEqual({ icon: "person.2" });
+    expect(server.toolDisplay("background_job__cancel")).toEqual({ icon: "gearshape.2" });
+    expect(server.toolDisplay("mcp__coros__getActivityDetail")?.icon).toBe("puzzlepiece");
+    expect(server.toolDisplay("mcp__phone__calendar_create_event")).toEqual({
+      title: "calendar_create_event",
+      group: "phone",
+      icon: "calendar.badge.plus",
+    });
+    const offline = { errorCode: "phone_offline" };
+    expect(server.toolDisplay("mcp__phone__calendar_events", undefined, offline)?.icon).toBe(
+      "iphone.slash",
+    );
+    // Only the phone's tools are offline phones, and on a server only `mcp__phone__` names them.
+    expect(server.toolDisplay("mcp__other__calendar_events", undefined, offline)?.icon).toBe(
+      "puzzlepiece",
+    );
+    expect(server.toolDisplay("calendar_events")).toBeUndefined();
+    expect(server.toolDisplay("calendar_events", undefined, offline)).toBeUndefined();
+    // This iPhone offers its phone tools by their own names.
+    const device = new MobileRendererRegistry({ phoneToolPrefix: "" });
+    expect(device.toolDisplay("calendar_events")).toEqual({ icon: "calendar" });
+    expect(device.toolDisplay("calendar_events", undefined, offline)).toEqual({
+      icon: "iphone.slash",
+    });
+    expect(device.toolDisplay("codemode", undefined, offline)).toEqual({ icon: "function" });
+    // A namespace no producer declares, and a malformed MCP name, keep no icon.
+    expect(server.toolDisplay("notebook__todo")).toBeUndefined();
+    expect(server.toolDisplay("mcp__incomplete")).toBeUndefined();
+  });
   it("emits matching display facts on live, streamed and nested calls without changing raw names", () => {
     const ctx = context();
     ctx.getToolDefinition = () => ({
@@ -67,7 +100,7 @@ describe("tool call document producer", () => {
       namespace: { name: "mcp__coros" },
     });
     const name = "mcp__coros__getActivityDetail";
-    const display = { title: "getActivityDetail", group: "coros" };
+    const display = { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" };
     expect(
       translate(
         { type: "tool_execution_start", toolCallId: "d", toolName: name, args: { labelId: "123" } },
@@ -133,7 +166,7 @@ describe("tool call document producer", () => {
       tool: name,
       toolCallId: "d",
       args: { id: 42 },
-      display: { title: "get-activity", group: "dev-tools" },
+      display: { title: "get-activity", group: "dev-tools", icon: "puzzlepiece" },
     });
     expect(messages[1]).toMatchObject({ type: "tool_end", toolCallId: "d" });
   });
@@ -418,7 +451,7 @@ describe("tool call document producer", () => {
           live.type === "tool_end" ? live.nestedCalls : undefined,
         );
         expect(trace.find((e) => e.id === "direct")?.display).toEqual(
-          resolveToolDisplay("mcp__coros__getActivityDetail", {
+          new MobileRendererRegistry().toolDisplay("mcp__coros__getActivityDetail", {
             label: "coros/getActivityDetail",
             namespace: { name: "mcp__coros" },
           }),

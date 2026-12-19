@@ -6,18 +6,22 @@ struct ToolDisplay: Codable, Equatable, Sendable {
     var title: String
     var group: String?
     var verbatim: Bool
+    /// The SF Symbol the producer names for what the tool is (`ToolIcon` draws it).
+    var icon: String?
 
-    init(title: String, group: String? = nil, verbatim: Bool = false) {
+    init(title: String, group: String? = nil, verbatim: Bool = false, icon: String? = nil) {
         self.title = title
         self.group = group
         self.verbatim = verbatim
+        self.icon = icon
     }
-    private enum CodingKeys: String, CodingKey { case title, group, verbatim }
+    private enum CodingKeys: String, CodingKey { case title, group, verbatim, icon }
     init(from decoder: Decoder) throws {
         let c = try? decoder.container(keyedBy: CodingKeys.self)
         title = (try? c?.decode(String.self, forKey: .title)) ?? ""
         group = try? c?.decodeIfPresent(String.self, forKey: .group)
         verbatim = (try? c?.decode(Bool.self, forKey: .verbatim)) ?? false
+        icon = (try? c?.decodeIfPresent(String.self, forKey: .icon)).flatMap { $0.isEmpty ? nil : $0 }
     }
     func label(fallback: String) -> String {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }

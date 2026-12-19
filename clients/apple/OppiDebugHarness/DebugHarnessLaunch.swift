@@ -122,6 +122,8 @@ enum DebugHarnessLaunch {
         case "tool-args-stream": return ToolArgsStreamPreviewController(root: root)
         // Code mode scripts whose calls are nested: one finished with a failure, one waiting on an ask.
         case "codemode-calls": return CodemodeCallsPreviewController(root: root)
+        // The phone tools approval sheet for a server session's calendar_create_event call.
+        case "phone-tools-approval": return PhoneToolsApprovalPreviewController(root: root)
         case "markdown-tables": return MarkdownTablesPreviewController(root: root)
         // Tables whose headers sort by what their columns hold: sizes, durations,
         // month names, versions, percentages, ticks, words — and one table whose

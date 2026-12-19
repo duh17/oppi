@@ -571,6 +571,7 @@ describe("conversation live view", () => {
     queuedInput: () => undefined,
     rowStream: () => undefined,
     taskStartedAt: () => undefined,
+    nestedCallDisplay: () => undefined,
   };
   const project = (value: object) => live.project(value as JsonObject, presenter);
 

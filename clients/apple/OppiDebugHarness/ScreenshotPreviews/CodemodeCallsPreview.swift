@@ -5,11 +5,16 @@ import UIKit
 
 /// `SCREENSHOT_SCREEN=codemode-calls`: two code mode scripts in the chat
 /// timeline, through the real reducer, as a durable session shows them once
-/// almost every tool is a nested call. The first script has finished with
-/// nine calls, one failed (reads, a web search and fetch, an MCP search, a
-/// subagent spawn and wait, a background job start and cancel). The second is
-/// still running: it messaged the subagent, added a todo, and has waited on an
-/// ask for 2m 12s.
+/// almost every tool is a nested call, each with the display (and icon) a
+/// server resolves for it. Between them, a top-level read and edit keep the
+/// glyphs their facts infer, though the server names the files icon for both.
+/// The first script has finished with thirteen calls,
+/// three failed and one left unfinished (reads, a web search and fetch, a phone
+/// calendar read with no iPhone open, an MCP search, a subagent spawn and wait,
+/// a background job start and cancel, a notebook todo with no icon, and a
+/// second wait the script ended before). The second is still running: it messaged the subagent,
+/// added a todo, read and added calendar events, and has waited on an ask for
+/// 2m 12s.
 ///
 /// `SCREENSHOT_CODEMODE_EXPANDED`: `done`, `running`, or `all` expands those
 /// rows; any other value leaves both collapsed.
@@ -97,6 +102,8 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
             isError: false
         )))
         reducer.process(.toolEnd(sessionId: Self.sessionID, toolEventId: Self.doneID, nestedCalls: Self.doneCalls))
+        topLevel("top-read", tool: "read", path: "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift", output: "import UIKit\n")
+        topLevel("top-edit", tool: "edit", path: "clients/apple/Oppi/Features/Chat/Timeline/Tool/NotebookCellView.swift", output: "Applied 1 edit.")
         startScript(Self.runningID, code: Self.runningCode)
         reducer.toolDetailsStore.setNestedCalls(Self.runningCalls, for: Self.runningID)
     }
@@ -108,10 +115,40 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
             tool: "codemode",
             args: ["code": .string(code)],
             inputPresentation: .init(fields: ["code": .init(role: "code", language: "javascript")]),
-            display: .init(title: "Code mode"),
+            display: .init(title: "Code mode", icon: "function"),
             outputPresentation: .init(kind: "structured")
         ))
     }
+
+    /// A finished top-level Pi file tool as a server sends it: its renderer's segments, its facts, and the files icon.
+    private func topLevel(_ id: String, tool: String, path: String, output: String) {
+        let isEdit = tool == "edit"
+        reducer.process(.toolStart(
+            sessionId: Self.sessionID,
+            toolEventId: id,
+            tool: tool,
+            args: isEdit
+                ? ["path": .string(path), "edits": [["oldText": "let row = 0", "newText": "let row = 1"]]]
+                : ["path": .string(path)],
+            callSegments: [.init(text: "\(tool) ", style: .bold), .init(text: path.split(separator: "/").suffix(2).joined(separator: "/"), style: .accent)],
+            inputPresentation: .init(fields: isEdit
+                ? ["path": .init(role: "filePath"), "edits": .init(role: "edits")]
+                : ["path": .init(role: "filePath")]),
+            display: Self.icon("doc.text"),
+            outputPresentation: .init(kind: isEdit ? "diffOfEdits" : "fileContent", provenance: "result")
+        ))
+        reducer.process(.toolOutput(ToolOutputEventPayload(sessionId: Self.sessionID, toolEventId: id, output: output, isError: false)))
+        reducer.process(.toolEnd(
+            sessionId: Self.sessionID,
+            toolEventId: id,
+            resultSegments: isEdit ? [.init(text: "applied :12", style: .success)] : nil
+        ))
+    }
+
+    /// A call's display as a server resolves it: only the icon, so the row names the call by its tool name.
+    private static func icon(_ symbol: String) -> ToolDisplay { .init(title: "", icon: symbol) }
+    /// A phone tool's display as a server resolves it (`mcp__phone__<tool>`).
+    private static func phone(_ title: String, icon: String) -> ToolDisplay { .init(title: title, group: "phone", icon: icon) }
 
     private static let doneCode = """
     // Read the match, check upstream and Cloudflare, then hand the titles to a worker.
@@ -121,35 +158,50 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
     ]);
     const hits = await tools.web_search({ query: "pi coding-agent \\"Read image file\\" path" });
     await tools.web_fetch({ url: hits[0].url }).catch((error) => console.log(error.message));
-    await tools.mcp__cloudflare_api__search({ code: "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))" });
+    await tools.mcp__phone__calendar_events({ start: "2026-12-19", end: "2026-12-20" }).catch((error) => console.log(error.message));
     await tools.subagent__spawn({ name: "toolcull-app", task: brief, model: "anthropic/claude-sonnet-5-5" });
     const job = await tools.background_job__start({ command: testCommand, timeout: 1800 });
+    await tools.mcp__cloudflare_api__search({ code: "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))" });
     await tools.subagent__wait({ names: ["toolcull-app"] });
     await tools.background_job__cancel({ job_id: job.jobId });
+    await tools.read({ path: "clients/apple/Oppi/Features/Chat/Timeline/Tool/NotebookCellView.swift" });
+    await tools.notebook_todo({ text: "Re-capture the call rows" }).catch((error) => console.log(error.message));
+    tools.subagent__wait({ names: ["toolcull-app"] });
     """
 
     private static let doneCalls = NestedToolCalls(calls: [
-        .init(id: "d1", name: "read", arguments: ["path": "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift"], status: "ok", durationMs: 14),
-        .init(id: "d2", name: "read", arguments: ["path": "packages/coding-agent/src/core/tools/read.ts"], status: "ok", durationMs: 9),
-        .init(id: "d3", name: "web_search", arguments: ["query": "pi coding-agent \"Read image file\" path", "limit": 5], status: "ok", durationMs: 1_840),
-        .init(id: "d4", name: "web_fetch", arguments: ["url": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/read.ts"], status: "error", durationMs: 3_120, error: "HTTP 404: Not Found"),
-        .init(id: "d5", name: "mcp__cloudflare_api__search", display: .init(title: "search", group: "cloudflare_api"), arguments: ["code": "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))"], status: "ok", durationMs: 640),
-        .init(id: "d6", name: "subagent__spawn", arguments: ["name": "toolcull-app", "task": "Make nested calls read well in the iOS timeline.\nAdd tests.", "model": "anthropic/claude-sonnet-5-5"], status: "ok", durationMs: 1_420),
-        .init(id: "d7", name: "background_job__start", arguments: ["command": "clients/apple/scripts/sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme Oppi test -only-testing:OppiTests/ToolCallDocumentTests", "timeout": 1800], status: "ok", durationMs: 88),
-        .init(id: "d8", name: "subagent__wait", arguments: ["names": ["toolcull-app"]], status: "ok", durationMs: 252_400),
-        .init(id: "d9", name: "background_job__cancel", arguments: ["job_id": "job-3"], status: "ok", durationMs: 41),
+        .init(id: "d1", name: "read", display: icon("doc.text"), arguments: ["path": "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift"], status: "ok", durationMs: 14),
+        .init(id: "d2", name: "read", display: icon("doc.text"), arguments: ["path": "packages/coding-agent/src/core/tools/read.ts"], status: "ok", durationMs: 9),
+        // The web tools' icon as their mobile renderer sidecar declares it (`icon: "globe"`).
+        .init(id: "d3", name: "web_search", display: icon("globe"), arguments: ["query": "pi coding-agent \"Read image file\" path", "limit": 5], status: "ok", durationMs: 1_840),
+        .init(id: "d4", name: "web_fetch", display: icon("globe"), arguments: ["url": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/read.ts"], status: "error", durationMs: 3_120, error: "HTTP 404: Not Found"),
+        .init(id: "d5", name: "mcp__phone__calendar_events", display: phone("calendar_events", icon: "iphone.slash"), arguments: ["start": "2026-12-19", "end": "2026-12-20"], status: "error", durationMs: 15, error: "No iPhone with phone tools is open. Open Oppi on the iPhone and try again.", details: ["server": "phone", "tool": "calendar_events", "errorCode": "phone_offline"]),
+        .init(id: "d6", name: "subagent__spawn", display: icon("person.2"), arguments: ["name": "toolcull-app", "task": "Make nested calls read well in the iOS timeline.\nAdd tests.", "model": "anthropic/claude-sonnet-5-5"], status: "ok", durationMs: 1_420),
+        .init(id: "d7", name: "background_job__start", display: icon("gearshape.2"), arguments: ["command": "clients/apple/scripts/sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme Oppi test -only-testing:OppiTests/ToolCallDocumentTests", "timeout": 1800], status: "ok", durationMs: 88),
+        .init(id: "d8", name: "mcp__cloudflare_api__search", display: .init(title: "search", group: "cloudflare_api", icon: "puzzlepiece"), arguments: ["code": "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))"], status: "ok", durationMs: 640),
+        .init(id: "d9", name: "subagent__wait", display: icon("person.2"), arguments: ["names": ["toolcull-app"]], status: "ok", durationMs: 252_400),
+        .init(id: "d10", name: "background_job__cancel", display: icon("gearshape.2"), arguments: ["job_id": "job-3"], status: "ok", durationMs: 41),
+        .init(id: "d11", name: "read", display: icon("doc.text"), arguments: ["path": "clients/apple/Oppi/Features/Chat/Timeline/Tool/NotebookCellView.swift"], status: "ok", durationMs: 11),
+        // A tool no producer names an icon for: the status symbol leads.
+        .init(id: "d12", name: "notebook_todo", arguments: ["text": "Re-capture the call rows"], status: "error", durationMs: 22, error: "Notebook is locked by another session."),
+        // Still running when the script ended.
+        .init(id: "d13", name: "subagent__wait", display: icon("person.2"), arguments: ["names": ["toolcull-app"]], status: "unfinished", durationMs: 30),
     ], complete: true)
 
     private static let runningCode = """
     await tools.subagent__send({ name: "toolcull-app", message: "Also cover the video read text." });
     await tools.notebook_todo({ text: "Check nested call titles on the iPhone" });
+    const busy = await tools.mcp__phone__calendar_events({ start: tomorrow, end: dayAfter });
+    await tools.mcp__phone__calendar_create_event({ title: "Vet checkup", start: tomorrowAt("09:30"), end: tomorrowAt("10:00") });
     const answer = await tools.ask({ questions: [landing, followUp] });
     """
 
     private static let runningCalls = NestedToolCalls(calls: [
-        .init(id: "r1", name: "subagent__send", arguments: ["name": "toolcull-app", "message": "Also cover the video read text."], status: "ok", durationMs: 210),
+        .init(id: "r1", name: "subagent__send", display: icon("person.2"), arguments: ["name": "toolcull-app", "message": "Also cover the video read text."], status: "ok", durationMs: 210),
         .init(id: "r2", name: "notebook_todo", arguments: ["text": "Check nested call titles on the iPhone"], status: "ok", durationMs: 35),
-        .init(id: "r3", name: "ask", arguments: [
+        .init(id: "r3", name: "mcp__phone__calendar_events", display: phone("calendar_events", icon: "calendar"), arguments: ["start": "2026-12-19T00:00:00-08:00", "end": "2026-12-20T00:00:00-08:00"], status: "ok", durationMs: 4_210),
+        .init(id: "r4", name: "mcp__phone__calendar_create_event", display: phone("calendar_create_event", icon: "calendar.badge.plus"), arguments: ["title": "Vet checkup", "start": "2026-12-19T09:30:00-08:00", "end": "2026-12-19T10:00:00-08:00", "calendarId": "Family"], status: "ok", durationMs: 9_870),
+        .init(id: "r5", name: "ask", display: icon("questionmark.bubble"), arguments: [
             "questions": [
                 ["id": "landing", "question": "Land the worker's branch now?", "options": [["value": "yes", "label": "Land it"], ["value": "later", "label": "Later"]]],
                 ["id": "followUp", "question": "Cover iPad too?", "options": [["value": "no", "label": "No"]]],

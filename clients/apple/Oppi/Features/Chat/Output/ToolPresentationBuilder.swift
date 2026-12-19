@@ -233,7 +233,8 @@ enum ToolPresentationBuilder {
             segmentAttributedTrailing: segmentAttributedTrailing
         )
         configuration.isInteractive = isInteractive
-        configuration.glyph = inspection.glyph
+        // The glyph inferred from the call's facts says what it did; the producer's icon fills in without one.
+        configuration.glyph = inspection.glyph ?? inspection.display?.icon
         configuration.inspectionSupplement = inspection.supplement?.text
         configuration.rawMarkdownText = expanded.rawMarkdownText
         configuration.rawMarkdownOutputPrefix = expanded.rawMarkdownOutputPrefix

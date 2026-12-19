@@ -883,6 +883,7 @@ describe("translatePiEvent", () => {
         inputPresentation: () => undefined,
         outputPresentation: () => undefined,
         outputAvailability: () => ({ complete: true }),
+        toolDisplay: () => undefined,
         renderCall: (tool: string, args: Record<string, unknown>) =>
           mockRenderer.renderCall(tool, args),
         renderResult: () => undefined,

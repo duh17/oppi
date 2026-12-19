@@ -112,6 +112,9 @@ describe("plugin images", () => {
     const f = await fixture();
     const first = pngFixture({ width: 4, height: 4 });
     writeFileSync(join(f.plugin, "mark.png"), first);
+    // Boot the durable runtime, which loads the plugin, before the app watches: under load that
+    // boot outlasts a `waitFor`, and it is not what the waits below check.
+    await f.manager.pluginViews();
 
     // Loading the plugin stores its image; the row on the page names it.
     f.app.send({

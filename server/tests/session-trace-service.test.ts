@@ -6,8 +6,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { materializeToolMediaContentBlocks } from "../src/session-attachments.js";
-import { SessionTraceService, type SessionTraceServiceDeps } from "../src/session-trace-service.js";
-import type { LiveEntryRendererSet } from "../src/trace.js";
+import {
+  SessionTraceService,
+  withMobileRenderSegments,
+  type SessionTraceServiceDeps,
+} from "../src/session-trace-service.js";
+import type { LiveEntryRendererSet, TraceEvent } from "../src/trace.js";
 import type { Session, Workspace } from "../src/types.js";
 
 /**
@@ -178,6 +182,61 @@ describe("SessionTraceService", () => {
       );
     },
   );
+
+  it("keeps each script call's own display and adds only the icon Oppi names none for", () => {
+    const renderers = new MobileRendererRegistry();
+    renderers.register("mcp__coros__activity", {
+      icon: "figure.run",
+      renderCall: () => [],
+      renderResult: () => [],
+    });
+    const phone = { title: "calendar_events", group: "phone" };
+    const calls = [
+      { id: "s/c1", name: "mcp__phone__calendar_events", status: "error" },
+      { id: "s/c2", name: "mcp__phone__calendar_events", status: "ok" },
+      { id: "s/c3", name: "mcp__coros__activity", status: "ok" },
+      { id: "s/c4", name: "notebook__todo", status: "ok" },
+      // Its details were too large to keep: the title read from them stays, and only the
+      // configured server spelling of the group is restored.
+      { id: "s/c5", name: "mcp__my_srv__get_activity", status: "ok" },
+    ];
+    const trace: TraceEvent[] = [
+      // A top-level call to the same tool that failed offline names no script call's icon.
+      {
+        id: "top",
+        type: "toolResult",
+        timestamp: "t",
+        toolCallId: "top",
+        toolName: "mcp__phone__calendar_events",
+        details: { errorCode: "phone_offline" },
+      },
+      {
+        id: "script",
+        type: "toolResult",
+        timestamp: "t",
+        toolCallId: "s",
+        toolName: "codemode",
+        nestedCalls: {
+          complete: true,
+          calls: [
+            { ...calls[0], display: { ...phone, icon: "iphone.slash" } },
+            { ...calls[1], display: { ...phone, icon: "calendar" } },
+            { ...calls[2], display: { title: "activity", group: "coros" } },
+            calls[3],
+            { ...calls[4], display: { title: "get-activity", group: "my_srv" } },
+          ],
+        },
+      },
+    ];
+    const projected = withMobileRenderSegments(trace, renderers, false, ["my-srv"]);
+    expect(projected[1]?.nestedCalls?.calls.map((call) => call.display)).toEqual([
+      { ...phone, icon: "iphone.slash" },
+      { ...phone, icon: "calendar" },
+      { title: "activity", group: "coros", icon: "figure.run" },
+      undefined,
+      { title: "get-activity", group: "my-srv", icon: "puzzlepiece" },
+    ]);
+  });
 
   it.each(["read", "write", "edit", "put_file"])(
     "reloads %s with the same file facts as live projection",
