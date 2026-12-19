@@ -417,10 +417,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         let tone = Self.runTone(run.status, palette: palette)
         let opensSession = run.sessionId != nil
         cell.contentConfiguration = ControlViewContent { [palette] in
-            let icon = UIImageView(image: UIImage(
-                systemName: Self.runIconName(run.status),
-                withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3)
-            ))
+            let icon = UIImageView(image: .icon(Self.runIcon(run.status), UIImage.SymbolConfiguration(textStyle: .title3)))
             icon.tintColor = tone
             icon.contentMode = .center
             icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
@@ -479,12 +476,12 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         }
     }
 
-    private static func runIconName(_ status: AgentScheduleRunStatus) -> String {
+    private static func runIcon(_ status: AgentScheduleRunStatus) -> IconRole {
         switch status {
-        case .completed: "checkmark.circle.fill"
-        case .running: WorkingMarkView.symbolName
-        case .claimed, .pending: "clock.fill"
-        case .failed: "exclamationmark.triangle.fill"
+        case .completed: .statusDone
+        case .running: .statusRunning
+        case .claimed, .pending: .statusQueued
+        case .failed: .statusError
         }
     }
 

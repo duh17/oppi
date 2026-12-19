@@ -98,6 +98,10 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 - Search bars outlive their modal unless ended: `Router.endSearch` runs on `finish()`, swipe-down, and attached-leaf removal. A screen that searches installs `ScreenSearchController` on its own navigation item.
 - A preview nothing launches is deleted, not converted; a root preview uses `PreviewHost.screenStack`. `scripts/screenshot-screen-guard.ts` fails when a test launches a screen no preview case serves.
 
+### Icons
+
+`Shared/Icons` owns icons as the theme owns colours. A call site names an `IconRole` (`UIImage.icon(.statusDone, configuration)`); `IconCatalog.swift` maps each role to its SF Symbol in one exhaustive switch, and `IconSet.swift`, the one static set, lays the Sketch symbols (`tool-*` assets) over SF Symbols by symbol name. One edit there swaps an icon or the set. A model carries `IconRef`: a role, or `.symbol(name)` for a server or plugin name (`ToolDisplay.icon`), resolved through the same set; the app never picks an icon by tool name. `scripts/icon-registry-guard.ts` ratchets raw symbol names outside `Shared/Icons` against `scripts/icon-registry-baseline.json` (`--update` lowers it after a migration).
+
 ### Structure guard
 
 `scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` (comments/strings stripped). It forbids SwiftUI navigation/presentation, unallowed `UIHostingController`, and stack writes outside `SceneNavigation`, and ratchets settings theming/writes, alerts, load states, entity artwork, page loads, raw idiom/size-class checks, and stray pushes against `scripts/uikit-structure-baseline.json` (new files start at 0; lower with `--update`).

@@ -142,7 +142,7 @@ final class ServerVersionPromptView: UIView, UIContentView {
         applied = configuration
         let colors = SessionRowStyle.for(configuration.themeID).colors
         titleLabel.attributedText = SessionRowText.symbolAndText(
-            "arrow.down.app", ServerUpdatePresentation.minimumVersionNoticeTitle,
+            .symbol("arrow.down.app"), ServerUpdatePresentation.minimumVersionNoticeTitle,
             style: .headline, symbolWeight: .semibold, textWeight: .semibold, spacing: 6, color: colors.fg
         )
         messageLabel.textColor = colors.comment

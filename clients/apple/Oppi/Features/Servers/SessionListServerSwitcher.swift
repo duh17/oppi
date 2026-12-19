@@ -66,12 +66,12 @@ final class SessionListServerSwitcher {
                 let connection = model.connection
                 let connectionRow = UIAction(
                     title: connection.title,
-                    image: EntityIcon.menuMark(connection.systemImage)
+                    image: EntityIcon.menuMark(.role(connection.icon))
                 ) { _ in
                     model.retryConnection()
                 }
                 let destinations: [UIMenuElement] = model.destinations.map { item in
-                    let action = UIAction(title: item.menuTitle, image: EntityIcon.menuMark(item.systemImage)) { _ in
+                    let action = UIAction(title: item.menuTitle, image: EntityIcon.menuMark(.symbol(item.systemImage))) { _ in
                         model.open(item)
                     }
                     action.accessibilityIdentifier = item.accessibilityIdentifier

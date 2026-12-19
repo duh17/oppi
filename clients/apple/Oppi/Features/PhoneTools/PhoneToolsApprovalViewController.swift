@@ -231,9 +231,8 @@ final class PhoneToolsApprovalHeaderCell: UICollectionViewListCell {
         // Scales with Large Title type, capped so accessibility sizes keep the details near the top.
         // A fixed point size: a text-style or scaled-font configuration re-scales past any cap as it draws.
         let iconSize = min(UIFontMetrics(forTextStyle: .largeTitle).scaledValue(for: 34, compatibleWith: traitCollection), 44)
-        toolIcon.image = ToolIcon.image(
-            request.tool.symbol,
-            configuration: UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular, scale: .large)
+        toolIcon.image = .icon(
+            request.tool.icon, UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular, scale: .large)
         )
         toolIcon.tintColor = palette.ui.blue
         sessionLabel.text = caller.sessionName ?? caller.machine

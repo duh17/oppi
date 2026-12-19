@@ -8,7 +8,7 @@ import UIKit
 /// `WorkingSpinnerUIView`. Session rows, pinned or not, say "Working" in words
 /// instead.
 ///
-/// One SF Symbol, `play.circle.fill`, in the theme's accent blue: the icon a
+/// The `statusRunning` icon role, in the theme's accent blue: the icon a
 /// running activity row drew before surfaces shared a working mark. It never
 /// animates, so Reduce Motion needs nothing more.
 ///
@@ -19,9 +19,6 @@ import UIKit
 final class WorkingMarkView: UIImageView {
     /// What VoiceOver says for a working agent wherever this mark shows.
     static let spokenLabel = String(localized: "Working")
-    /// The symbol drawn for working.
-    nonisolated static let symbolName = "play.circle.fill"
-
     /// The text style whose line height the mark matches.
     var textStyle: UIFont.TextStyle {
         didSet {
@@ -38,7 +35,7 @@ final class WorkingMarkView: UIImageView {
 
     init(textStyle: UIFont.TextStyle) {
         self.textStyle = textStyle
-        super.init(image: UIImage(systemName: Self.symbolName))
+        super.init(image: .icon(.statusRunning))
         preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: textStyle)
         isUserInteractionEnabled = false
         isAccessibilityElement = false

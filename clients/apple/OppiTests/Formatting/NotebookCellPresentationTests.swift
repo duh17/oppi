@@ -342,7 +342,7 @@ struct NotebookCellPresentationTests {
             outputPreview: "", isError: false, isDone: false, context: directiveContext
         )
         #expect(directive.title == "// Find release tags")
-        #expect(config.glyph == "function")
+        #expect(config.glyph == .role(.toolScript))
         #expect(config.expandedContent == nil)
     }
 
@@ -707,7 +707,7 @@ struct NotebookCellPresentationTests {
 
         // A top-level row's glyph is the producer's icon, else the one its facts imply.
         let named = expanded(tool: "lookup", args: [:], output: "", display: .init(title: "", icon: "puzzlepiece"))
-        #expect(named.glyph == "puzzlepiece")
+        #expect(named.glyph == .symbol("puzzlepiece"))
         #expect(expanded(tool: "lookup", args: [:], output: "").glyph == nil)
     }
 

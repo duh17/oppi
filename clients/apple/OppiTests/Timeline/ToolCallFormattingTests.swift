@@ -22,11 +22,11 @@ struct ToolCallFormattingTests {
         #expect(ToolCallFormatting.formatBytes(1048576) == "1.0 MB")
     }
     @Test func glyphsUseTranslatedSemanticsNotFileToolNames() {
-        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "fileContent"), details: nil) == "magnifyingglass")
-        #expect(ToolContentDescriptorBuilder.glyph(input: .init(fields: ["bytes": .init(role: "fileContent")]), output: .init(kind: "fileContent"), details: nil) == "pencil")
-        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "diffOfEdits"), details: nil) == "arrow.left.arrow.right")
+        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "fileContent"), details: nil) == .role(.toolRead))
+        #expect(ToolContentDescriptorBuilder.glyph(input: .init(fields: ["bytes": .init(role: "fileContent")]), output: .init(kind: "fileContent"), details: nil) == .role(.toolWrite))
+        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "diffOfEdits"), details: nil) == .role(.toolDiff))
         #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: nil, details: nil) == nil)
-        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "interactive"), details: nil) == "questionmark")
+        #expect(ToolContentDescriptorBuilder.glyph(input: nil, output: .init(kind: "interactive"), details: nil) == .role(.toolInteractive))
     }
     @Test func askCollapsedTitleUsesQuestionCountOnly() {
         let args: [String: JSONValue] = ["questions": .array([

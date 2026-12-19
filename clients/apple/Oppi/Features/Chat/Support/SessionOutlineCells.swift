@@ -96,7 +96,7 @@ final class SessionOutlineEntryCell: UICollectionViewListCell {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ entry: OutlineEntry, palette: ThemePalette, onActivate: @escaping () -> Void) {
-        iconView.image = UIImage(systemName: Self.iconName(for: entry))
+        iconView.image = UIImage.icon(Self.icon(for: entry))
         iconView.tintColor = Self.iconColor(for: entry, palette: palette)
         summaryLabel.attributedText = Self.summaryText(
             entry.summary,
@@ -169,19 +169,19 @@ final class SessionOutlineEntryCell: UICollectionViewListCell {
         return parts.joined(separator: ", ")
     }
 
-    private static func iconName(for entry: OutlineEntry) -> String {
+    private static func icon(for entry: OutlineEntry) -> IconRef {
         if entry.isCompaction {
-            return "arrow.trianglehead.2.clockwise.rotate.90"
+            return .symbol("arrow.trianglehead.2.clockwise.rotate.90")
         }
         switch entry.kind {
-        case .user: return "person.fill"
-        case .assistant: return entry.isAudioClip ? "waveform" : "cpu"
-        case .thinking: return "sparkle"
-        case .tool: return entry.glyph ?? "wrench"
-        case .system: return "info.circle"
-        case .compaction: return "arrow.trianglehead.2.clockwise.rotate.90"
-        case .custom: return "info.circle.fill"
-        case .error: return "exclamationmark.triangle"
+        case .user: return .symbol("person.fill")
+        case .assistant: return .symbol(entry.isAudioClip ? "waveform" : "cpu")
+        case .thinking: return .symbol("sparkle")
+        case .tool: return entry.glyph ?? .symbol("wrench")
+        case .system: return .symbol("info.circle")
+        case .compaction: return .symbol("arrow.trianglehead.2.clockwise.rotate.90")
+        case .custom: return .symbol("info.circle.fill")
+        case .error: return .symbol("exclamationmark.triangle")
         }
     }
 

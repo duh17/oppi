@@ -123,7 +123,7 @@ struct TerminalInspectionTests {
         }
         for config in configs {
             #expect(config.toolNamePrefix == "$")
-            #expect(config.glyph == "dollarsign")
+            #expect(config.glyph == .role(.toolShell))
             #expect(config.segmentAttributedTitle?.string == "Server summary")
             guard case .bash(let command, let output, let unwrapped) = config.expandedContent else { Issue.record("Expected terminal painter"); return }
             #expect(command == "'quoted'\nnext")

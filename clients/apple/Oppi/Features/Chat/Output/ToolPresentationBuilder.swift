@@ -234,7 +234,7 @@ enum ToolPresentationBuilder {
         )
         configuration.isInteractive = isInteractive
         // The glyph inferred from the call's facts says what it did; the producer's icon fills in without one.
-        configuration.glyph = inspection.glyph ?? inspection.display?.icon
+        configuration.glyph = inspection.glyph ?? inspection.display?.icon.map(IconRef.symbol)
         configuration.inspectionSupplement = inspection.supplement?.text
         configuration.rawMarkdownText = expanded.rawMarkdownText
         configuration.rawMarkdownOutputPrefix = expanded.rawMarkdownOutputPrefix

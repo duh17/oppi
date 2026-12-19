@@ -6,7 +6,7 @@ struct ToolDisplay: Codable, Equatable, Sendable {
     var title: String
     var group: String?
     var verbatim: Bool
-    /// The SF Symbol the producer names for what the tool is (`ToolIcon` draws it).
+    /// The SF Symbol the producer names for what the tool is (`Icons` draws it).
     var icon: String?
 
     init(title: String, group: String? = nil, verbatim: Bool = false, icon: String? = nil) {

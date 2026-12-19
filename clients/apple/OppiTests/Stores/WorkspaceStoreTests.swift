@@ -460,7 +460,7 @@ struct ServerBadgeConnectionStateTests {
 
         let state = ServerBadgeConnectionState(presentation, availability: .connected)
         #expect(state == .connected)
-        #expect(state.systemImage == "checkmark.circle.fill")
+        #expect(state.icon == .statusConnected)
     }
 
     @Test func syncingPresentationWithConnectedAvailabilityStaysConnected() {

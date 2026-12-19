@@ -75,14 +75,14 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         }
     }
 
-    var systemImage: String {
+    var icon: IconRole {
         switch self {
-        case .connected: return "checkmark.circle.fill"
-        case .connecting: return "ellipsis.circle.fill"
-        case .recovering: return "arrow.triangle.2.circlepath.circle.fill"
-        case .disconnected: return "wifi.slash"
-        case .unpaired: return "key.slash"
-        case .syncFailed: return "exclamationmark.triangle.fill"
+        case .connected: return .statusConnected
+        case .connecting: return .statusConnecting
+        case .recovering: return .statusRecovering
+        case .disconnected: return .statusOffline
+        case .unpaired: return .statusUnpaired
+        case .syncFailed: return .statusError
         }
     }
 
@@ -417,7 +417,7 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
         for metric in metrics {
             if result.length > 0 { result.append(SessionRowText.gap(itemSpacing, font: .scaled(.caption2, weight))) }
             result.append(SessionRowText.symbolAndText(
-                metric.symbol, metric.text, style: .caption2, symbolWeight: weight, textWeight: weight,
+                .symbol(metric.symbol), metric.text, style: .caption2, symbolWeight: weight, textWeight: weight,
                 symbolScale: metric.small ? .small : .medium, monospacedDigits: true, spacing: glyphSpacing, color: metric.color
             ))
         }

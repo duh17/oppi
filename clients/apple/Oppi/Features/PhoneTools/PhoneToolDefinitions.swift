@@ -24,13 +24,13 @@ enum PhoneTool: String, CaseIterable, Sendable, Codable {
     /// idempotency key keeps a retried or replayed script from adding twice.
     var isWrite: Bool { self == .calendarCreateEvent }
 
-    /// The SF Symbol for what the tool does, on top of its approval sheet (`ToolIcon` draws it). A server names the
-    /// same symbol in the call's `ToolDisplay.icon` (`server/src/mobile-renderer-display.ts`, `PHONE_TOOL_ICONS`);
+    /// What the tool does, on top of its approval sheet. A server names the role's SF Symbol in the call's
+    /// `ToolDisplay.icon` (`server/src/mobile-renderer-display.ts`, `PHONE_TOOL_ICONS`), so both draw the same art;
     /// `PhoneToolsWireTests` checks both against `protocol/phone-tools.json`.
-    var symbol: String {
+    var icon: IconRole {
         switch self {
-        case .calendarList, .calendarEvents: "calendar"
-        case .calendarCreateEvent: "calendar.badge.plus"
+        case .calendarList, .calendarEvents: .toolCalendar
+        case .calendarCreateEvent: .toolCalendarAdd
         }
     }
 

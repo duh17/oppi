@@ -516,7 +516,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         case .waking:
             configureNotice(
                 cell, text: ConnectionAvailability.wakingTitle(serverName: model.server?.name ?? ""),
-                symbol: WorkingMarkView.symbolName, color: palette.ui.comment, margins: 8,
+                symbol: IconRole.statusRunning.appleName, color: palette.ui.comment, margins: 8,
                 symbolColor: palette.ui.blue
             )
             cell.accessibilityIdentifier = "workspace.sidebar.waking"

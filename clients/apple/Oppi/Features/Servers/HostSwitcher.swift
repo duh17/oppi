@@ -110,10 +110,10 @@ struct HostSwitcherModel {
     /// The Connection row: the current server's lane, and a retry when it is not connected.
     /// A server whose pairing it refused offers Pair Again instead: retrying would be
     /// refused the same way.
-    var connection: (title: String, systemImage: String, state: ServerBadgeConnectionState) {
+    var connection: (title: String, icon: IconRole, state: ServerBadgeConnectionState) {
         let state = badgeState(for: current)
         if state == .unpaired {
-            return (String(localized: "Pair Again"), state.systemImage, state)
+            return (String(localized: "Pair Again"), state.icon, state)
         }
         let title = ServerConnectionLanePresentation.title(
             server: current,
@@ -121,7 +121,7 @@ struct HostSwitcherModel {
             state: state,
             isPreparing: coordinator.preparingServerIds.contains(current.id)
         )
-        return (title, state.systemImage, state)
+        return (title, state.icon, state)
     }
 
     func retryConnection() {
@@ -255,8 +255,8 @@ struct ServerSwitchMenu {
         // lock instead of its badge.
         let gate = locks.badge(.server(server.id))
         switch gate {
-        case .locked: action.image = EntityIcon.menuMark("lock.fill")
-        case .unlocked: action.image = EntityIcon.menuMark("lock.open.fill")
+        case .locked: action.image = EntityIcon.menuMark(.symbol("lock.fill"))
+        case .unlocked: action.image = EntityIcon.menuMark(.symbol("lock.open.fill"))
         case .none: break
         }
         action.accessibilityValue = switch gate {

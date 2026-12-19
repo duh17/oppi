@@ -556,15 +556,15 @@ enum ScheduleCalendarRowViews {
         let words = context.isAccessibilitySize
         let text = NSMutableAttributedString()
         let font = UIFont.scaled(.subheadline)
-        func attachment(_ symbol: String, _ color: UIColor) {
-            guard let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))?
+        func attachment(_ icon: IconRef, _ color: UIColor) {
+            guard let image = UIImage.icon(icon, UIImage.SymbolConfiguration(font: font))?
                 .withTintColor(color, renderingMode: .alwaysOriginal) else { return }
             text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
         }
-        func count(_ value: Int, _ symbol: String, _ color: UIColor, _ word: String, spelled: Bool = false) {
+        func count(_ value: Int, _ icon: IconRef, _ color: UIColor, _ word: String, spelled: Bool = false) {
             guard value > 0 else { return }
             if text.length > 0 { text.append(NSAttributedString(string: words ? "   " : " ", attributes: [.font: font])) }
-            attachment(symbol, color)
+            attachment(icon, color)
             // No-break spaces keep a glyph, its number, and its word on one line.
             let group = words || spelled
                 ? "\u{00A0}\(value)\u{00A0}\(word.replacingOccurrences(of: " ", with: "\u{00A0}"))"
@@ -575,12 +575,12 @@ enum ScheduleCalendarRowViews {
             text.append(NSAttributedString(string: dayTitle, attributes: [.font: UIFont.scaled(.subheadline, .bold), .foregroundColor: palette.ui.fg]))
             text.append(NSAttributedString(string: " ", attributes: [.font: font]))
         }
-        count(summary.done, "checkmark.circle.fill", palette.ui.green, String(localized: "done"))
-        count(summary.running, WorkingMarkView.symbolName, palette.ui.blue, String(localized: "running"))
-        count(summary.failed, "exclamationmark.triangle.fill", palette.ui.red, String(localized: "failed"))
-        count(summary.needsYou, "questionmark.bubble.fill", palette.ui.orange, String(localized: "needs you"))
+        count(summary.done, .role(.statusDone), palette.ui.green, String(localized: "done"))
+        count(summary.running, .role(.statusRunning), palette.ui.blue, String(localized: "running"))
+        count(summary.failed, .role(.statusError), palette.ui.red, String(localized: "failed"))
+        count(summary.needsYou, .symbol("questionmark.bubble.fill"), palette.ui.orange, String(localized: "needs you"))
         if !summary.hasRuns {
-            count(summary.upcoming, "circle.dashed", palette.ui.comment, String(localized: "upcoming"), spelled: true)
+            count(summary.upcoming, .symbol("circle.dashed"), palette.ui.comment, String(localized: "upcoming"), spelled: true)
         }
 
         let label = UILabel()

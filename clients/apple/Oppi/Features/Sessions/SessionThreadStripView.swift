@@ -120,7 +120,7 @@ final class SessionThreadStripView: UIControl {
         if let blocked = blockedMember {
             let status = content.classification(blocked).status
             headline.attributedText = SessionRowText.symbolAndText(
-                status.badgeSymbol, "\(status.label) · \(blocked.displayTitle)", style: .footnote,
+                .role(status.badgeIcon), "\(status.label) · \(blocked.displayTitle)", style: .footnote,
                 symbolWeight: .semibold, textWeight: .semibold, spacing: 5, color: style.tint(status)
             )
             headline.lineBreakMode = .byTruncatingTail

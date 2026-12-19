@@ -121,7 +121,7 @@ struct ToolInspection: Equatable, Sendable {
     enum ActivityKind: Equatable, Sendable { case terminal, fileContent, fileMutation, fileDiff, interactive, media, generic }
     var display: ToolDisplay? = nil
     var title: String = ""
-    var glyph: String? = nil
+    var glyph: IconRef? = nil
     var isInteractive = false
     var mediaOutput = false
     var audioOutput = false

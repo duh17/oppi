@@ -863,7 +863,7 @@ final class SessionInboxViewController: UIViewController {
             cell.accessibilityIdentifier = "workspace.sessionList.cachedWarning"
         case .waking(let serverName):
             var content = UIListContentConfiguration.cell()
-            content.image = UIImage(systemName: WorkingMarkView.symbolName)
+            content.image = .icon(.statusRunning)
             content.imageProperties.tintColor = palette.ui.blue
             content.text = ConnectionAvailability.wakingTitle(serverName: serverName)
             content.textProperties.font = .preferredFont(forTextStyle: .subheadline)
@@ -906,7 +906,7 @@ final class SessionInboxViewController: UIViewController {
         case .waking(let serverName):
             return .empty(
                 title: ConnectionAvailability.wakingTitle(serverName: serverName),
-                systemImage: WorkingMarkView.symbolName
+                systemImage: IconRole.statusRunning.appleName
             )
         case .unavailable(let serverName, let afterRetry):
             return .failed(

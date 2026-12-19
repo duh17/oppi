@@ -259,7 +259,7 @@ final class SessionRowView: UIView {
         titleLabel.textColor = colors.fg
         SessionRowText.setLockBadge(content.lockBadge, on: lockLabel, color: colors.comment, key: session.id)
         durableLabel.setHiddenIfChanged(!content.isDurable)
-        durableLabel.attributedText = SessionRowText.symbol("infinity", style: .caption2, weight: .semibold, color: colors.comment)
+        durableLabel.attributedText = SessionRowText.symbol(.symbol("infinity"), style: .caption2, weight: .semibold, color: colors.comment)
         durableLabel.accessibilityIdentifier = "session.durableMarker.\(session.id)"
         applyCallBadge(content.callBadge, sessionId: session.id)
         if layout == .pinned {
@@ -385,7 +385,7 @@ final class SessionRowView: UIView {
         compactionLabel.setHiddenIfChanged(compactions == 0)
         if compactions > 0 {
             compactionLabel.attributedText = SessionRowText.symbolAndText(
-                "arrow.triangle.2.circlepath", "\(compactions)", style: .caption2, symbolWeight: .semibold,
+                .symbol("arrow.triangle.2.circlepath"), "\(compactions)", style: .caption2, symbolWeight: .semibold,
                 textWeight: .regular, monospacedDigits: true, color: colors.comment
             )
             compactionLabel.accessibilityLabel = SessionRowMetricsFormatting.compactionAccessibilityLabel(compactions)
@@ -457,7 +457,7 @@ final class SessionRowView: UIView {
         filesLabel.setHiddenIfChanged(files == 0)
         guard files > 0 else { return }
         filesLabel.attributedText = SessionRowText.symbolAndText(
-            "doc", "\(files)", style: .caption2, textStyle: .caption1, symbolWeight: .semibold,
+            .symbol("doc"), "\(files)", style: .caption2, textStyle: .caption1, symbolWeight: .semibold,
             textWeight: .regular, monospacedDigits: true, color: Self.changeColor(files, colors: style.colors)
         )
         // A main-checkout session shares its checkout: its count is the
@@ -473,7 +473,7 @@ final class SessionRowView: UIView {
         let tint = style.tint(status)
         blockedBadge.setHiddenIfChanged(!status.isBlocked)
         if status.isBlocked {
-            blockedBadge.image = UIImage.scaledSymbol(status.badgeSymbol, style: .caption1, weight: .regular)
+            blockedBadge.image = .icon(status.badgeIcon, UIImage.SymbolConfiguration(font: .scaled(.caption1, .regular)))
             blockedBadge.tintColor = tint
             blockedBadge.accessibilityIdentifier = content.map { "session.attentionBadge.\($0.presentation.session.id)" }
         }
@@ -494,7 +494,7 @@ final class SessionRowView: UIView {
         case .live: ("phone.fill", .systemGreen)
         case .muted: ("mic.slash.fill", .systemOrange)
         }
-        callLabel.attributedText = SessionRowText.symbol(symbol, style: .caption2, weight: .semibold, color: color)
+        callLabel.attributedText = SessionRowText.symbol(.symbol(symbol), style: .caption2, weight: .semibold, color: color)
         callLabel.accessibilityLabel = badge.accessibilityLabel
         callLabel.accessibilityIdentifier = "session.callBadge.\(sessionId)"
     }
@@ -504,7 +504,7 @@ final class SessionRowView: UIView {
         guard !incognitoBadge.isHidden else { return }
         let purple = style.colors.purple
         incognitoBadge.attributedText = SessionRowText.symbolAndText(
-            "eye.slash.fill", "Incognito", style: .caption2, symbolWeight: .medium, textWeight: .medium,
+            .symbol("eye.slash.fill"), "Incognito", style: .caption2, symbolWeight: .medium, textWeight: .medium,
             spacing: 4, color: purple
         )
         incognitoBadge.backgroundColor = purple.withAlphaComponent(0.14)

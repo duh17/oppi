@@ -169,7 +169,12 @@ export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
 
     // The guard reads iOS app sources and runs with the architecture check.
     // duplication-scan.ts holds the Apple UI guardrails the Apple lane runs (--guardrails-only).
-    if (path === "scripts/document-edit-guard.ts" || path === "scripts/duplication-scan.ts") {
+    if (
+      path === "scripts/document-edit-guard.ts"
+      || path === "scripts/duplication-scan.ts"
+      || path === "scripts/icon-registry-guard.ts"
+      || path === "scripts/icon-registry-baseline.json"
+    ) {
       apple = strongerApple(apple, "unit");
       continue;
     }

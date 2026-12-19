@@ -16,6 +16,7 @@ describe("pre-push gate planning", () => {
     ["iOS E2E", ["clients/apple/OppiE2ETests/ReleaseGateE2ETests.swift"], ["none", "all", false, false]],
     ["accessibility id guard", ["scripts/ax-id-guard.ts", "scripts/ax-id-baseline.json"], ["none", "unit", false, false]],
     ["document edit guard", ["scripts/document-edit-guard.ts"], ["none", "unit", false, false]],
+    ["icon registry guard", ["scripts/icon-registry-guard.ts", "scripts/icon-registry-baseline.json"], ["none", "unit", false, false]],
     ["Apple UI guardrails", ["scripts/duplication-scan.ts"], ["none", "unit", false, false]],
     ["protocol", ["protocol/server-messages.json"], ["full", "unit", false, false]],
     ["server protocol model", ["server/src/types/protocol.ts"], ["full", "unit", false, false]],

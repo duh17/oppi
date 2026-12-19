@@ -650,7 +650,7 @@ struct ToolTimelineRowContentViewTests {
             trailing: nil,
             isExpanded: false
         )
-        config.glyph = "dollarsign"
+        config.glyph = .role(.toolShell)
         let view = ToolTimelineRowContentView(configuration: config)
 
         _ = fittedTimelineSize(for: view, width: 370)

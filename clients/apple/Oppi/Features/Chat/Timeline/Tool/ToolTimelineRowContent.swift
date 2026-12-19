@@ -19,7 +19,7 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     let copyCommandText: String?
     let copyOutputText: String?
     var isInteractive = false
-    var glyph: String? = nil
+    var glyph: IconRef? = nil
     var inspectionSupplement: String? = nil
     var rawMarkdownText: String? = nil
     var rawMarkdownOutputPrefix: String? = nil
@@ -1359,7 +1359,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
             titleLabel: titleLabel
         )
         applyToolIcon(
-            toolNamePrefix: configuration.glyph,
+            configuration.glyph,
             toolNameColor: configuration.toolNameColor
         )
 
@@ -2551,11 +2551,9 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         }
     }
 
-    private func applyToolIcon(toolNamePrefix: String?, toolNameColor: UIColor) {
-        guard let symbolName = toolNamePrefix,
-              let configuredImage = ToolIcon.image(
-                  symbolName, configuration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-              ) else {
+    private func applyToolIcon(_ icon: IconRef?, toolNameColor: UIColor) {
+        guard let icon,
+              let configuredImage = UIImage.icon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) else {
             toolImageView.image = nil
             toolImageView.isHidden = true
             toolLeadingConstraint?.constant = 0

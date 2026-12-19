@@ -316,18 +316,18 @@ enum ToolContentDescriptorBuilder {
     }
 
     /// Shared fact-to-glyph translation. A raw name/summary never chooses a glyph.
-    static func glyph(input: ToolInputPresentation?, output: ToolOutputPresentation?, details: JSONValue?) -> String? {
-        if output?.isInteractive == true { return "questionmark" }
-        if audioPresentation(from: details) != nil { return "speaker.wave.2.fill" }
-        if imageAttachment(from: details) != nil || !mediaAttachments(from: details).isEmpty { return "photo" }
+    static func glyph(input: ToolInputPresentation?, output: ToolOutputPresentation?, details: JSONValue?) -> IconRef? {
+        if output?.isInteractive == true { return .role(.toolInteractive) }
+        if audioPresentation(from: details) != nil { return .role(.toolAudio) }
+        if imageAttachment(from: details) != nil || !mediaAttachments(from: details).isEmpty { return .role(.toolMedia) }
         switch output?.kind {
-        case "terminal": return "dollarsign"
-        case "diffOfEdits": return "arrow.left.arrow.right"
+        case "terminal": return .role(.toolShell)
+        case "diffOfEdits": return .role(.toolDiff)
         case "fileContent":
-            return input?.fields.values.contains { $0.role == "fileContent" } == true ? "pencil" : "magnifyingglass"
+            return .role(input?.fields.values.contains { $0.role == "fileContent" } == true ? .toolWrite : .toolRead)
         default:
             if input?.fields.values.contains(where: { $0.role == "code" }) == true {
-                return "function"
+                return .role(.toolScript)
             }
             return nil
         }

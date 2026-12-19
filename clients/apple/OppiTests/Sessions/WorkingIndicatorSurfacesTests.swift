@@ -133,7 +133,7 @@ struct WorkingIndicatorSurfacesTests {
     @Test func theIconIsOneStaticSymbolInAccentBlueWhateverTheSpinnerStyle() throws {
         let saved = AppPreferenceStore.Appearance.spinnerStyle
         defer { AppPreferenceStore.Appearance.setSpinnerStyle(saved) }
-        let symbol = try #require(UIImage(systemName: WorkingMarkView.symbolName)?.pngData())
+        let symbol = try #require(UIImage.icon(.statusRunning).pngData())
         for style in SpinnerStyle.allCases {
             AppPreferenceStore.Appearance.setSpinnerStyle(style)
             for theme in [ThemeID.dark, .light] {

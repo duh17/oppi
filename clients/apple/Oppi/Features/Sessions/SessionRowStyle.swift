@@ -44,7 +44,7 @@ enum SessionRowText {
 
     /// A glyph at the text style's size and weight, in `color`, on the text's line.
     static func symbol(
-        _ name: String,
+        _ icon: IconRef,
         style: UIFont.TextStyle,
         weight: UIFont.Weight,
         scale: UIImage.SymbolScale = .default,
@@ -55,10 +55,10 @@ enum SessionRowText {
             glyphsCategory = category
             glyphs.removeAll()
         }
-        let key = "\(name)|\(style.rawValue)|\(weight.rawValue)|\(scale.rawValue)|\(color)"
+        let key = "\(icon)|\(style.rawValue)|\(weight.rawValue)|\(scale.rawValue)|\(color)"
         if let cached = glyphs[key] { return cached }
         let font = UIFont.scaled(style, weight)
-        guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: scale))?
+        guard let image = UIImage.icon(icon, UIImage.SymbolConfiguration(font: font, scale: scale))?
             .withTintColor(color, renderingMode: .alwaysOriginal) else { return NSAttributedString() }
         let glyph = NSMutableAttributedString(attachment: NSTextAttachment(image: image))
         // The glyph's line takes the text style's height, not the label's default font.
@@ -79,7 +79,7 @@ enum SessionRowText {
 
     /// A glyph, `spacing` points, then text, on one baseline.
     static func symbolAndText(
-        _ symbolName: String,
+        _ icon: IconRef,
         _ text: String,
         style: UIFont.TextStyle,
         textStyle: UIFont.TextStyle? = nil,
@@ -91,7 +91,7 @@ enum SessionRowText {
         color: UIColor
     ) -> NSAttributedString {
         let result = NSMutableAttributedString(
-            attributedString: symbol(symbolName, style: style, weight: symbolWeight, scale: symbolScale, color: color)
+            attributedString: symbol(icon, style: style, weight: symbolWeight, scale: symbolScale, color: color)
         )
         result.append(gap(spacing, font: .scaled(style, symbolWeight)))
         result.append(NSAttributedString(string: text, attributes: [
@@ -112,7 +112,7 @@ enum SessionRowText {
         case .locked, .unlocked:
             label.setHiddenIfChanged(false)
             let locked = state == .locked
-            label.attributedText = symbol(locked ? "lock.fill" : "lock.open.fill", style: .caption2, weight: .semibold, color: color)
+            label.attributedText = symbol(.symbol(locked ? "lock.fill" : "lock.open.fill"), style: .caption2, weight: .semibold, color: color)
             label.accessibilityLabel = locked ? "Locked" : "Unlocked"
             label.accessibilityIdentifier = "lockBadge.\(locked ? "locked" : "unlocked").\(key)"
         }

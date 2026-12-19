@@ -78,7 +78,7 @@ enum SSHTerminalSwitcher {
                 image = UIImage(systemName: "circle.fill")?
                     .withTintColor(themeID.palette.ui.green, renderingMode: .alwaysOriginal)
             case .blocked(let kind):
-                image = UIImage(systemName: kind.terminalSymbol)?
+                image = UIImage.icon(kind.terminalIcon)
                     .withTintColor(kind.tint(themeID.appTheme), renderingMode: .alwaysOriginal)
             }
             let action = UIAction(

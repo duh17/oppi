@@ -33,6 +33,8 @@ scripts/*
 !scripts/ax-id-guard.ts
 !scripts/ax-id-baseline.json
 !scripts/plugin-screen-guard.ts
+!scripts/icon-registry-guard.ts
+!scripts/icon-registry-baseline.json
 !scripts/file-line-budget-baseline.json
 !scripts/pre-push-plan.ts
 !scripts/pre-push-plan.test.ts

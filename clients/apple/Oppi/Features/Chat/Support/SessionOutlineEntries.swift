@@ -24,7 +24,7 @@ struct OutlineEntry: Identifiable {
     let timestamp: Date?
     let summary: String
     let diffStats: ToolCallFormatting.DiffStats?
-    let glyph: String?
+    let glyph: IconRef?
     let isAudioClip: Bool
     let isCompaction: Bool
     let isForkable: Bool

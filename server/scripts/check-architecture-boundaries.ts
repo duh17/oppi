@@ -139,6 +139,10 @@ function runPluginScreenGuard(repoRoot) {
   runRepoGuard(repoRoot, "plugin-screen-guard.ts");
 }
 
+function runIconRegistryGuard(repoRoot) {
+  runRepoGuard(repoRoot, "icon-registry-guard.ts");
+}
+
 function run(options) {
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(scriptDir, "../..");
@@ -204,6 +208,7 @@ function run(options) {
       runScreenshotScreenGuard(repoRoot);
       runAxIdGuard(repoRoot);
       runPluginScreenGuard(repoRoot);
+      runIconRegistryGuard(repoRoot);
     }
     console.log(`Architecture boundary checks passed (scope: ${options.scope}).`);
     return;

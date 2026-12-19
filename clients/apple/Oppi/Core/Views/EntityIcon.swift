@@ -103,14 +103,11 @@ enum EntityIcon {
     /// marks that are not an entity's own, in the same blue a menu's artwork
     /// carries (a menu draws a template image in its own gray).
     static func menuMark(
-        _ symbolName: String,
+        _ icon: IconRef,
         pointSize: CGFloat = 17,
         weight: UIImage.SymbolWeight = .medium
     ) -> UIImage? {
-        UIImage(
-            systemName: symbolName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        )?.withTintColor(ThemeRuntimeState.currentUIKitPalette().blue, renderingMode: .alwaysOriginal)
+        UIImage.icon(icon, UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight))?.withTintColor(ThemeRuntimeState.currentUIKitPalette().blue, renderingMode: .alwaysOriginal)
     }
 
     /// The entity's icon, drawn in a `size`-point frame. A sandbox workspace's

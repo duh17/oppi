@@ -375,7 +375,7 @@ struct ToolPresentationBuilderTests {
 
         #expect(config.title == "Voice message")
         #expect(config.toolNamePrefix == nil)
-        #expect(config.glyph == "speaker.wave.2.fill")
+        #expect(config.glyph == .role(.toolAudio))
         guard case .audioMessage(let text, let attachmentId, let mimeType, let durationSeconds, let delivery) = config.expandedContent else {
             Issue.record("Expected .audioMessage content")
             return
@@ -2515,7 +2515,7 @@ struct ToolPresentationBuilderTests {
 
         #expect(config.title == "2 questions")
         #expect(config.isInteractive)
-        #expect(config.glyph == "questionmark")
+        #expect(config.glyph == .role(.toolInteractive))
     }
 
     @Test("ask collapsed row ignores server segment question text")

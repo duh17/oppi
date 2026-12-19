@@ -58,7 +58,7 @@ struct PhoneToolsWireTests {
 
     @Test func everyToolSymbolIsTheIconTheServerNames() throws {
         let icons = try #require(try Self.json(Self.section("icons")).objectValue)
-        #expect(icons == Dictionary(uniqueKeysWithValues: PhoneTool.allCases.map { ($0.name, JSONValue.string($0.symbol)) }))
+        #expect(icons == Dictionary(uniqueKeysWithValues: PhoneTool.allCases.map { ($0.name, JSONValue.string($0.icon.appleName)) }))
     }
 
     @Test func serverInfoReadsTheCapability() throws {

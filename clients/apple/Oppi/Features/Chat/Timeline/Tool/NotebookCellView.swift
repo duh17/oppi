@@ -645,7 +645,7 @@ final class NotebookCellView: UIView {
         let glyph: UIView
         var trailingMark: UIView?
         if let toolImage = call.icon.flatMap({
-            ToolIcon.image($0, configuration: UIImage.SymbolConfiguration(font: codeFont, scale: .medium)
+            UIImage.icon(.symbol($0), UIImage.SymbolConfiguration(font: codeFont, scale: .medium)
                 .applying(UIImage.SymbolConfiguration(weight: .semibold)))
         }) {
             let image = UIImageView(image: toolImage)
@@ -830,19 +830,17 @@ final class NotebookCellView: UIView {
     }
 
     private func statusMark(_ status: String, palette: ThemePalette) -> UIView {
-        let mark = UIImageView(image: UIImage(systemName: statusSymbol(status))?.applyingSymbolConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-        ))
+        let mark = UIImageView(image: .icon(statusIcon(status), UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
         mark.tintColor = statusColor(status, palette: palette)
         mark.contentMode = .center
         return mark
     }
 
-    private func statusSymbol(_ status: String) -> String {
+    private func statusIcon(_ status: String) -> IconRole {
         switch status {
-        case "ok": return "checkmark.circle.fill"
-        case "error": return "xmark.circle.fill"
-        default: return "minus.circle.fill"
+        case "ok": return .statusDone
+        case "error": return .statusFailed
+        default: return .statusSkipped
         }
     }
 

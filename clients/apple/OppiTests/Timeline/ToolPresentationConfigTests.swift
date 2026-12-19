@@ -947,7 +947,7 @@ struct ToolPresentationConfigTests {
 
         let config = try #require(timelineToolRowConfiguration(from: harness.coordinator.toolRowConfiguration(itemID: item.id, item: item)))
         #expect(config.languageBadge == nil, "Compatibility facts must not infer a file language or attachment from summary/literal text")
-        #expect(config.glyph == "magnifyingglass")
+        #expect(config.glyph == .role(.toolRead))
     }
 
     @Test(arguments: [false, true])

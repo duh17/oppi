@@ -298,7 +298,7 @@ final class CollapsedToolTimelineRowContentView: UIView, UIContentView {
             titleLabel: titleLabel
         )
         applyToolIcon(
-            toolNamePrefix: chrome.glyph,
+            chrome.glyph,
             toolNameColor: chrome.toolNameColor
         )
         ToolTimelineRowDisplayState.applyLanguageBadge(
@@ -351,11 +351,9 @@ final class CollapsedToolTimelineRowContentView: UIView, UIContentView {
         refreshHeaderAccessibility()
     }
 
-    private func applyToolIcon(toolNamePrefix: String?, toolNameColor: UIColor) {
-        guard let symbolName = toolNamePrefix,
-              let configuredImage = ToolIcon.image(
-                  symbolName, configuration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-              ) else {
+    private func applyToolIcon(_ icon: IconRef?, toolNameColor: UIColor) {
+        guard let icon,
+              let configuredImage = UIImage.icon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) else {
             toolImageView.image = nil
             toolImageView.isHidden = true
             toolLeadingConstraint?.constant = 0

@@ -15,29 +15,29 @@ extension SessionStatusKind {
         }
     }
 
-    /// Row badge symbol for a blocked session; other statuses show none.
-    var badgeSymbol: String {
+    /// Row badge icon for a blocked session; other statuses show none.
+    var badgeIcon: IconRole {
         switch self {
-        case .needsApproval: "hand.raised.circle.fill"
-        case .signIn: "lock.circle.fill"
-        case .question, .working, .error, .done, .idle, .stopped: "questionmark.circle.fill"
+        case .needsApproval: .statusBlockedOnApproval
+        case .signIn: .statusBlockedOnSignIn
+        case .question, .working, .error, .done, .idle, .stopped: .statusBlockedOnQuestion
         }
     }
 
     /// Toolbar and terminal glyph. No border: the bar already contains it.
-    /// Session rows keep `badgeSymbol`. A working program draws the working
+    /// Session rows keep `badgeIcon`. A working program draws the working
     /// mark (`WorkingMarkView`), the same symbol named here for the Large
     /// Content Viewer.
-    var terminalSymbol: String {
+    var terminalIcon: IconRole {
         switch self {
-        case .working: WorkingMarkView.symbolName
-        case .needsApproval: "hand.raised.fill"
-        case .question: "questionmark.bubble.fill"
-        case .signIn: "lock.fill"
-        case .error: "exclamationmark.triangle.fill"
-        case .done: "checkmark"
-        case .idle: "circle.fill"
-        case .stopped: "stop.fill"
+        case .working: .statusRunning
+        case .needsApproval: .statusNeedsApproval
+        case .question: .statusQuestion
+        case .signIn: .statusSignIn
+        case .error: .statusError
+        case .done: .statusSessionDone
+        case .idle: .statusIdle
+        case .stopped: .statusStopped
         }
     }
 }

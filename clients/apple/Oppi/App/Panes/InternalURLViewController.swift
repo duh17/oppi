@@ -377,8 +377,7 @@ final class InternalURLHeaderView: UIView {
     func apply(_ view: InternalURLView, stopping: Bool) {
         tone = StatusTone(raw: view.status.tone)
         statusLabel.text = view.status.text
-        statusIcon.image = UIImage(systemName: Self.symbol(for: tone, live: view.status.live))?
-            .withConfiguration(UIImage.SymbolConfiguration(textStyle: .headline))
+        statusIcon.image = .icon(Self.icon(for: tone, live: view.status.live), UIImage.SymbolConfiguration(textStyle: .headline))
         stopButton.isHidden = !view.stoppable
         stopButton.isEnabled = !stopping
         stopButton.configuration?.title = stopping ? String(localized: "Stopping\u{2026}") : String(localized: "Stop")
@@ -449,13 +448,13 @@ final class InternalURLHeaderView: UIView {
             : date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    private static func symbol(for tone: StatusTone, live: Bool) -> String {
-        if live { return WorkingMarkView.symbolName }
+    private static func icon(for tone: StatusTone, live: Bool) -> IconRole {
+        if live { return .statusRunning }
         return switch tone {
-        case .success: "checkmark.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        case .danger: "xmark.circle.fill"
-        case .accent, .neutral: "circle.fill"
+        case .success: .statusDone
+        case .warning: .statusWarning
+        case .danger: .statusFailed
+        case .accent, .neutral: .statusIdle
         }
     }
 }

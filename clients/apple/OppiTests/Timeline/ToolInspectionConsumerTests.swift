@@ -12,7 +12,7 @@ struct ToolInspectionConsumerTests {
             inputPresentation: .init(fields: ["script": .init(role: "command", language: "shell")]),
             display: .init(title: "Execute command", verbatim: true), outputPresentation: .init(kind: "terminal")))
         let inspection = try #require(reducer.toolInspection(for: reducer.items[0]))
-        #expect(inspection.glyph == "dollarsign")
+        #expect(inspection.glyph == .role(.toolShell))
         #expect(inspection.outlineSummary(argsSummary: "ignored") == "$ echo hello")
         let projection = QuietTimelineProjection.make(items: reducer.items, isQuiet: true, isBusy: true,
             expandedTurnIDs: [], toolInspection: { reducer.toolInspection(for: $0) })
@@ -34,7 +34,7 @@ struct ToolInspectionConsumerTests {
         #expect(stats.added == (resultPatch ? 1 : 3))
         #expect(stats.removed == 1)
         #expect(inspection.file?.provenance == (resultPatch ? .result : .requested))
-        #expect(inspection.glyph == "arrow.left.arrow.right")
+        #expect(inspection.glyph == .role(.toolDiff))
         #expect(inspection.outlineSummary(argsSummary: "") == "Change document Sources/Example.swift")
         let projection = QuietTimelineProjection.make(items: reducer.items, isQuiet: true, isBusy: false,
             expandedTurnIDs: [], toolInspection: { reducer.toolInspection(for: $0) })

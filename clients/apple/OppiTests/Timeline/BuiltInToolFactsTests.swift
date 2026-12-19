@@ -10,7 +10,7 @@ struct BuiltInToolFactsTests {
         let inspection = ToolContentDescriptorBuilder.inspect(tool: "bash", outputPreview: "old-server",
             isDone: true, context: .init(args: args, outputAvailability: .init(complete: false, totalBytes: 20)))
         #expect(inspection.terminalOutput)
-        #expect(inspection.glyph == "dollarsign")
+        #expect(inspection.glyph == .role(.toolShell))
         #expect(inspection.commandText == "echo old-server")
         #expect(inspection.outlineSummary(argsSummary: "") == "$ echo old-server")
         #expect(inspection.availability?.complete == false)
@@ -18,7 +18,7 @@ struct BuiltInToolFactsTests {
         guard case .bash(let command, let output, _) = row.expandedContent else { Issue.record("Expected native terminal"); return }
         #expect(command == "echo old-server")
         #expect(output == "old-server")
-        #expect(row.glyph == "dollarsign")
+        #expect(row.glyph == .role(.toolShell))
         let reducer = TimelineReducer()
         reducer.process(.toolStart(sessionId: "s", toolEventId: "t", tool: "bash", args: args))
         let projection = QuietTimelineProjection.make(items: reducer.items, isQuiet: true, isBusy: true,
@@ -34,7 +34,7 @@ struct BuiltInToolFactsTests {
         #expect(language == .swift)
         #expect(startLine == 5)
         #expect(path == "Example.swift")
-        #expect(row.glyph == "magnifyingglass")
+        #expect(row.glyph == .role(.toolRead))
     }
 
     @Test func oldServerWriteKeepsRequestedBytesAndCurrentFileIntent() {
@@ -42,7 +42,7 @@ struct BuiltInToolFactsTests {
         guard case .code(let text, _, _, _) = row.expandedContent else { Issue.record("Expected requested code"); return }
         #expect(text == "let value = 1")
         #expect(row.trailing == nil)
-        #expect(row.glyph == "pencil")
+        #expect(row.glyph == .role(.toolWrite))
         #expect(row.currentFileOpenIntent?.path == "New.swift")
     }
 
@@ -52,7 +52,7 @@ struct BuiltInToolFactsTests {
         guard case .diff(let lines, let path) = row.expandedContent else { Issue.record("Expected native diff"); return }
         #expect(!lines.isEmpty)
         #expect(path == "Example.swift")
-        #expect(row.glyph == "arrow.left.arrow.right")
+        #expect(row.glyph == .role(.toolDiff))
         #expect(row.editAdded == 2)
         #expect(row.editRemoved == 1)
         #expect(row.trailing == nil)
@@ -74,7 +74,7 @@ struct BuiltInToolFactsTests {
         #expect(!reducer.expandedItemIDs.contains("q"))
         let inspection = try #require(reducer.toolInspection(for: reducer.items[0]))
         #expect(inspection.isInteractive)
-        #expect(inspection.glyph == "questionmark")
+        #expect(inspection.glyph == .role(.toolInteractive))
         #expect(makeRow(tool: "ask", args: args).isInteractive)
         let end = AgentEvent.toolEnd(sessionId: "s", toolEventId: "q", details: answers)
         reducer.process(end)

@@ -154,7 +154,7 @@ final class SSHTerminalStatusMarkView: UIView {
         imageView.removeAllSymbolEffects()
 
         if drawsCheck {
-            imageView.image = UIImage(systemName: SessionStatusKind.done.terminalSymbol)
+            imageView.image = .icon(SessionStatusKind.done.terminalIcon)
             imageView.addSymbolEffect(.drawOn, options: .nonRepeating, animated: !checkDrawn)
             checkTask?.cancel()
             if !checkDrawn {
@@ -168,7 +168,7 @@ final class SSHTerminalStatusMarkView: UIView {
         } else {
             checkDrawn = false
             checkTask?.cancel()
-            imageView.image = shown == .working ? nil : UIImage(systemName: shown.terminalSymbol)
+            imageView.image = shown == .working ? nil : .icon(shown.terminalIcon)
             if style == .banner && !reduceMotion {
                 imageView.addSymbolEffect(.wiggle, options: .repeat(.periodic(delay: 3)), animated: true)
             }
@@ -247,7 +247,7 @@ final class SSHTerminalStatusGlyphButton: UIButton {
         progress: SSHTerminalProgressReport?
     ) {
         mark.apply(status: status, themeID: themeID, reduceMotion: reduceMotion, root: root, progress: progress)
-        largeContentImage = UIImage(systemName: status?.terminalSymbol ?? "progress.indicator")
+        largeContentImage = status.map { UIImage.icon($0.terminalIcon) } ?? UIImage(systemName: "progress.indicator")
         let statusText = status.map { summary.isEmpty ? $0.label : "\($0.label), \(summary)" }
         accessibilityValue = [statusText, progress?.spokenValue].compactMap { $0 }.joined(separator: ", ")
         isUserInteractionEnabled = status != nil

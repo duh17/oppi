@@ -127,7 +127,7 @@ final class PushDiscoveryCardView: UIView, UIContentView {
         applied = configuration
         let colors = SessionRowStyle.for(configuration.themeID).colors
         titleLabel.attributedText = SessionRowText.symbolAndText(
-            "bell.badge", PushDiscoveryCardConfiguration.title,
+            .symbol("bell.badge"), PushDiscoveryCardConfiguration.title,
             style: .headline, symbolWeight: .semibold, textWeight: .semibold, spacing: 6, color: colors.fg
         )
         messageLabel.textColor = colors.comment

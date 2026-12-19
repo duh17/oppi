@@ -502,7 +502,7 @@ struct DevicePairingRejectionTests {
 
         #expect(HostSwitcherBadgeState.make(for: server, coordinator: root.coordinator) == .unpaired)
         #expect(ServerBadgeConnectionState.unpaired.title == "Not Paired")
-        #expect(ServerBadgeConnectionState.unpaired.systemImage == "key.slash")
+        #expect(ServerBadgeConnectionState.unpaired.icon == .statusUnpaired)
     }
 
     /// An iPad pane leaf on the unpaired server offers Pair Again, not Retry.

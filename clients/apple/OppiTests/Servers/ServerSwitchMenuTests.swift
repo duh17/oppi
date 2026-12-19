@@ -75,8 +75,8 @@ struct ServerSwitchMenuTests {
         ).elements())
 
         // Both gated servers wear the lock glyph in place of their badge.
-        #expect(png(rows[0].image) == png(EntityIcon.menuMark("lock.fill")))
-        #expect(png(rows[1].image) == png(EntityIcon.menuMark("lock.open.fill")))
+        #expect(png(rows[0].image) == png(EntityIcon.menuMark(.symbol("lock.fill"))))
+        #expect(png(rows[1].image) == png(EntityIcon.menuMark(.symbol("lock.open.fill"))))
         #expect(png(rows[0].image) != png(EntityIcon.image(.server(locked.id, .macStudio), size: 22)))
         #expect(png(rows[2].image) == png(EntityIcon.image(.server(free.id, .laptop), size: 22)))
         #expect(rows[0].accessibilityValue?.hasSuffix(", Locked") == true)
