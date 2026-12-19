@@ -13,8 +13,25 @@ fi
 # Optional machine-local step (outside the repo), which may edit the message.
 x="$HOME/.config/oppi-private/commit-msg.sh"
 if [ -x "$x" ]; then "$x" "$1" || exit 1; fi
-# Private guard (outside the repo); checks the final message, trailers included.
+# Private guard (outside the repo); checks the final message, trailers included, against its own
+# name list and against the private patterns file, as the pre-commit hook does for staged lines.
+# A hit is reported by line number only: the guard's own output quotes the match.
 g="$HOME/.config/oppi-private/name-guard.sh"
+patterns="$HOME/.config/oppi-private/private-patterns.txt"
 if [ ! -x "$g" ]; then echo "error: $g is missing; refusing to commit." >&2; exit 1; fi
-"$g" msg "$1" || exit 1
+if [ ! -r "$patterns" ]; then echo "error: $patterns is missing; refusing to commit." >&2; exit 1; fi
+guard_msg() {
+  what=$1
+  shift
+  if out=$("$@" 2>&1 >/dev/null); then return 0; fi
+  hit_lines=$(printf '%s\n' "$out" | sed -n 's/^COMMIT_MSG:\([0-9][0-9]*\): matched .*/\1/p' | sort -un | tr '\n' ' ')
+  if [ -n "$hit_lines" ]; then
+    echo "error: the commit message matches $what on line(s) ${hit_lines% }; refusing to commit." >&2
+  else
+    echo "error: checking the commit message against $what failed; refusing to commit." >&2
+  fi
+  exit 1
+}
+guard_msg "the private name list" env -u NAME_GUARD_FILE "$g" msg "$1"
+guard_msg "$patterns" env NAME_GUARD_FILE="$patterns" "$g" msg "$1"
 exit 0

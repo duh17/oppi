@@ -1,7 +1,92 @@
 title = "Oppi gitleaks config"
 
-[allowlist]
-description = "Test fixture dummy tokens"
+# gitleaks' built-in rules. The pre-commit hook passes this file with --config; the hygiene
+# workflow's gitleaks-action reads it through GITLEAKS_CONFIG.
+[extend]
+useDefault = true
+
+# Each exception names a rule and the files whose matches were checked by hand and are not
+# secrets. Add a file here only after checking its match; never a whole folder.
+
+[[allowlists]]
+description = "Session ids (UUIDs) in session-thread fixtures"
+targetRules = ["generic-api-key"]
 paths = [
-  '''tests/.*\.test\.ts$''',
+  '''^clients/apple/OppiE2ETests/Fixtures/session-threads-2026-09-29\.json$''',
+  '''^clients/apple/OppiE2ETests/SessionThreadsE2ETests\.swift$''',
 ]
+
+[[allowlists]]
+description = "The RFC 6455 sample Sec-WebSocket-Key nonce in handshake tests"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^clients/apple/OppiTests/Network/RexClientTests\.swift$''',
+  '''^server/tests/auth-module\.integration\.test\.ts$''',
+  '''^server/tests/malformed-host\.integration\.test\.ts$''',
+]
+
+[[allowlists]]
+description = "Swift key-type declarations and an error string, not literals (those lines only)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^clients/apple/Oppi(Core)?/''']
+regexes = ['''^\s*(private )?let \w+: P256\.Signing\.PrivateKey\s*$''', '''"The SSH server offered no supported algorithm\.''']
+
+[[allowlists]]
+description = "Hashes and public-key thumbprints in tests and protocol fixtures"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^clients/apple/OppiTests/FileBrowser/WorkspaceFileEditSessionTests\.swift$''',
+  '''^protocol/app-event-messages\.json$''',
+  '''^server/tests/protocol-fixtures\.ts$''',
+]
+
+[[allowlists]]
+description = "Test-only keys in push envelope vectors and the published HPKE X-Wing vector"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^protocol/push/vectors/cryptokit-hpke\.json$''',
+  '''^protocol/push/vectors/server-envelopes\.json$''',
+  '''^server/tests/fixtures/hpke-wg-xwing-hkdf-sha256\.json$''',
+]
+
+[[allowlists]]
+description = "Made-up tokens, ids and API keys in tests and fixtures"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^clients/apple/OppiTests/Protocol/VaultStatusTests\.swift$''',
+  '''^pi-extensions/live-blender/controller\.test\.ts$''',
+  '''^protocol/vault-status\.json$''',
+  '''^server/tests/cli-config-command\.test\.ts$''',
+  '''^server/tests/live-streams-fixtures\.ts$''',
+  '''^server/tests/logger-redaction\.test\.ts$''',
+  '''^server/tests/program-status\.test\.ts$''',
+  '''^server/tests/push-sender\.test\.ts$''',
+  '''^server/tests/server-integration\.test\.ts$''',
+  '''^server/tests/vault-mcp-cli\.test\.ts$''',
+  '''^server/tests/vault-placeholders\.test\.ts$''',
+  '''^server/tests/vault-runtime\.test\.ts$''',
+  '''^server/tests/vault-sign-in\.test\.ts$''',
+  '''^server/tests/vault-status-admin\.test\.ts$''',
+  '''^server/tests/vault-status-fixtures\.ts$''',
+  '''^server/tests/vault-store\.test\.ts$''',
+]
+
+[[allowlists]]
+description = "Dummy private-key headers in redaction and workspace tests"
+targetRules = ["private-key"]
+paths = [
+  '''^server/tests/logger-redaction\.test\.ts$''',
+  '''^server/tests/server-integration\.test\.ts$''',
+]
+
+[[allowlists]]
+description = "A made-up Stripe key in a redaction test"
+targetRules = ["stripe-access-token"]
+paths = ['''^server/tests/logger-redaction\.test\.ts$''']
+
+[[allowlists]]
+description = "A made-up bearer JWT in a sign-in error test"
+targetRules = ["jwt"]
+paths = ['''^server/tests/vault-sign-in\.test\.ts$''']

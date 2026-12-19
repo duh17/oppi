@@ -74,7 +74,7 @@ NAME_GUARD_FILE="$PRIVATE_PATTERNS" "$NAME_GUARD" staged \
 
 # --- Gitleaks (generic secret detection) ---
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks protect --staged --config .gitleaks.toml --no-banner --log-level warn \
+  gitleaks protect --staged --config .gitleaks.toml --no-banner --redact --log-level warn \
     || blocked "gitleaks detected secrets in staged changes." "Fix the files or use --no-verify to bypass."
 else
   echo "pre-commit: gitleaks is not installed; secret scan skipped." >&2
