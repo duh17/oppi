@@ -1258,7 +1258,7 @@ struct ConversationStreamSessionTests {
                 "nestedCalls": ["call-c": runningCalls],
             ],
         ])))
-        #expect(await waitForMainActorCondition { cellCalls() == ["read ok", "bash running"] })
+        #expect(await waitForMainActorCondition { cellCalls() == ["Read ok", "Bash running"] })
         #expect(harness.isDone("call-c") == false)
 
         var result = Wire.toolResult(3, callId: "call-c", output: "done")
@@ -1267,14 +1267,14 @@ struct ConversationStreamSessionTests {
             .delete([.key("run")]), .delete([.key("tools")]), .delete([.key("nestedCalls")]),
         ]])))
         #expect(await waitForMainActorCondition { harness.isDone("call-c") == true })
-        #expect(cellCalls() == ["read ok", "bash ok"])
+        #expect(cellCalls() == ["Read ok", "Bash ok"])
         #expect(reducer.items.map(\.id) == ["1", "call-c"])
 
         // A fresh snapshot (a reload) rebuilds the row with the result's calls.
         harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [Wire.user(1, "Script it"), call, result], docs: ["pi.live": [:]])))
         await harness.sync()
         #expect(reducer.items.map(\.id) == ["1", "call-c"])
-        #expect(cellCalls() == ["read ok", "bash ok"])
+        #expect(cellCalls() == ["Read ok", "Bash ok"])
         await harness.finish()
     }
 
@@ -1304,7 +1304,7 @@ struct ConversationStreamSessionTests {
                 "nestedCalls": ["call-s": try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(running))],
             ],
         ])))
-        #expect(await waitForMainActorCondition { cellCalls() == ["bash running"] })
+        #expect(await waitForMainActorCondition { cellCalls() == ["Bash running"] })
 
         // Like a landed script result, but without its calls.
         var result = Wire.toolResult(3, callId: "call-s", output: "aborted")
@@ -1313,7 +1313,7 @@ struct ConversationStreamSessionTests {
             .delete([.key("run")]), .delete([.key("tools")]), .delete([.key("nestedCalls")]),
         ]])))
         #expect(await waitForMainActorCondition { harness.isDone("call-s") == true })
-        #expect(cellCalls() == ["bash unfinished"])
+        #expect(cellCalls() == ["Bash unfinished"])
         await harness.finish()
     }
 

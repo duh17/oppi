@@ -255,7 +255,13 @@ struct ToolExpandedSurfaceHostTests {
         #expect(decoded)
     }
 
-    @Test func readMediaImageAttachmentHidesReadToolBoilerplate() async throws {
+    /// Pi's read result, before and since it names the file (a path may hold spaces and brackets).
+    @Test(arguments: [
+        "Read image file [image/png]",
+        "Read image file /tmp/generated.png [image/png]",
+        "Read image file shots/run [2] final.png [image/png]",
+    ])
+    func readMediaImageAttachmentHidesReadToolBoilerplate(boilerplate: String) async throws {
         let imageData = try #require(makeReadToolTestImage(size: CGSize(width: 120, height: 80)).pngData())
         let attachment = ToolPresentationBuilder.ToolMediaAttachment(
             kind: "image",
@@ -269,7 +275,7 @@ struct ToolExpandedSurfaceHostTests {
         let view = NativeExpandedReadMediaView()
         let filePath = "/tmp/generated.png"
         view.apply(
-            output: "Read image file [image/png]",
+            output: boilerplate,
             isError: false,
             filePath: filePath,
             startLine: 1,
@@ -295,7 +301,7 @@ struct ToolExpandedSurfaceHostTests {
             .filter { !$0.isEmpty }
 
         #expect(!visibleLabelText.contains(filePath))
-        #expect(!visibleLabelText.contains("Read image file [image/png]"))
+        #expect(!visibleLabelText.contains { $0.contains("Read image file") })
         #expect(!visibleLabelText.contains("Image"))
     }
 

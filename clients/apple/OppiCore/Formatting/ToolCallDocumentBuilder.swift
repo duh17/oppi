@@ -73,15 +73,24 @@ enum ToolCallDocumentBuilder {
         return blocks.joined(separator: "\n\n")
     }
 
-    /// A summary line, then one tight list item per call: status glyph, title, duration, with
+    /// A summary line, then one tight list item per call: status glyph, title, subject, duration, with
     /// arguments and a failure's error on following lines of the same paragraph (hard breaks),
     /// so a phone-width title never wraps around inline code and the error stays under its call.
     private static func calls(_ nested: NestedToolCalls) -> String {
         let items = nested.calls.prefix(NestedToolCalls.displayLimit).map { call in
-            let mark = call.status == "ok" ? "✓" : call.status == "error" ? "✗" : "…"
+            let mark = switch call.status {
+            case "ok": "✓"
+            case "error": "✗"
+            case "running": "…"
+            // Cancelled, unfinished, or a status this client does not know.
+            default: "–"
+            }
             let args = call.arguments.map { OrderedJSON.from(.object($0)).json() }
                 ?? call.argumentsBytes.map { "[\($0) bytes]" } ?? ""
             var head = "- \(mark) **\(inline(call.displayName))**"
+            if let subject = call.subject {
+                head += " · " + inline(subject)
+            }
             if let duration = call.durationText {
                 head += " · " + duration
             }

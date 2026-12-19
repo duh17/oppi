@@ -2,7 +2,8 @@ import Foundation
 
 /// A conversation a tool call's details name with `{ conversationId, sessionId }`, as the durable
 /// `subagent` tool's details do for the child it spawned or messaged. It is read from the
-/// details' keys, never from a tool name.
+/// details' keys, never from a tool name. A call a script made (a nested call) names its child
+/// for the script's own model-issued call: the tail goes under the script's row.
 ///
 /// While that call still runs, the parent waits on the child (a foreground spawn), so the
 /// timeline shows the child's live tail under the call's row. Once the call has returned (a
@@ -10,9 +11,11 @@ import Foundation
 struct ConversationChildReference: Equatable, Sendable {
     var conversationId: Int
     var sessionId: String
-    /// The newest tool call naming it: the row its tail goes under while that call runs.
+    /// The newest model-issued tool call naming it, itself or through a call its script made:
+    /// the row its tail goes under while that call runs.
     var toolCallId: String
-    /// The call is a started `pi.live.tools` slot, parked included: the parent is waiting on it.
+    /// The call is a started `pi.live.tools` slot, parked included, or a running call of its
+    /// script: the parent is waiting on it.
     var callIsRunning: Bool
 
     init(conversationId: Int, sessionId: String, toolCallId: String, callIsRunning: Bool = false) {
@@ -33,7 +36,8 @@ struct ConversationChildReference: Equatable, Sendable {
 }
 
 /// The child conversations a replica's tool calls name, kept as frames apply: committed tool
-/// results in entry order, then the calls of the running round in `pi.live`.
+/// results in entry order, then the calls of the running round in `pi.live`. Each call is
+/// followed by the calls its script made (`nestedCalls`), in script order.
 struct ConversationChildIndex: Equatable, Sendable {
     private var committed: [ConversationChildReference] = []
     private var live: [ConversationChildReference] = []
@@ -47,22 +51,49 @@ struct ConversationChildIndex: Equatable, Sendable {
         for entry in entries {
             guard let message = entry.model?.first?.objectValue,
                   message["role"]?.stringValue == "toolResult",
-                  let callId = message["toolCallId"]?.stringValue,
-                  let reference = ConversationChildReference(details: message["details"], toolCallId: callId)
+                  let callId = message["toolCallId"]?.stringValue
             else { continue }
-            committed.append(reference)
+            if let reference = ConversationChildReference(details: message["details"], toolCallId: callId) {
+                committed.append(reference)
+            }
+            for call in entry.toolResult?.nestedCalls?.calls ?? [] {
+                if let reference = ConversationChildReference(details: call.details, toolCallId: callId) {
+                    committed.append(reference)
+                }
+            }
         }
     }
 
     mutating func updateLive(_ document: JSONValue?) {
-        live = (document?.objectValue?["tools"]?.arrayValue ?? []).compactMap { slot in
-            guard let slot = slot.objectValue, let callId = slot["callId"]?.stringValue else { return nil }
-            return ConversationChildReference(
+        let live = document?.objectValue
+        var nested = live?["nestedCalls"]?.objectValue ?? [:]
+        var references: [ConversationChildReference] = []
+        func appendNested(root callId: String) {
+            guard let calls = nested.removeValue(forKey: callId)?.objectValue?["calls"]?.arrayValue else { return }
+            for call in calls {
+                guard let call = call.objectValue,
+                      let reference = ConversationChildReference(
+                          details: call["details"],
+                          toolCallId: callId,
+                          callIsRunning: call["status"]?.stringValue == "running"
+                      ) else { continue }
+                references.append(reference)
+            }
+        }
+        for slot in live?["tools"]?.arrayValue ?? [] {
+            guard let slot = slot.objectValue, let callId = slot["callId"]?.stringValue else { continue }
+            if let reference = ConversationChildReference(
                 details: slot["details"],
                 toolCallId: callId,
                 callIsRunning: TimelineLiveTail.Tool.hasStarted(slot)
-            )
+            ) {
+                references.append(reference)
+            }
+            appendNested(root: callId)
         }
+        // Calls of a script whose own slot is gone already.
+        for callId in nested.keys.sorted() { appendNested(root: callId) }
+        self.live = references
     }
 
     /// The newest `limit` children, oldest first, each with the newest call that names it.

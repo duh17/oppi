@@ -120,6 +120,8 @@ enum DebugHarnessLaunch {
         case "context-inspector": return ContextInspectorPreviewController(root: root)
         // One tool call whose long arguments stream in, for its full-screen reader.
         case "tool-args-stream": return ToolArgsStreamPreviewController(root: root)
+        // Code mode scripts whose calls are nested: one finished with a failure, one waiting on an ask.
+        case "codemode-calls": return CodemodeCallsPreviewController(root: root)
         case "markdown-tables": return MarkdownTablesPreviewController(root: root)
         // Tables whose headers sort by what their columns hold: sizes, durations,
         // month names, versions, percentages, ticks, words — and one table whose

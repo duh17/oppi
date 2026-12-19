@@ -20,10 +20,28 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
 
     struct Call: Equatable, Hashable, Sendable {
         var name: String
+        /// What the call acts on (`NestedToolCallRecord.subject`); the inline row shows it in
+        /// place of the arguments.
+        var subject: String? = nil
         var status: String
         var duration: String?
         var arguments: String?
         var error: String?
+    }
+
+    /// The calls an inline cell shows when it cannot show them all, in script order: running
+    /// calls first, then failed ones, then the latest, so a long script's live and failed
+    /// calls stay in view.
+    func inlineCalls(limit: Int) -> [Call] {
+        guard calls.count > limit else { return calls }
+        var picked = Set<Int>()
+        for status in ["running", "error"] {
+            for index in calls.indices where picked.count < limit && calls[index].status == status {
+                picked.insert(index)
+            }
+        }
+        for index in calls.indices.reversed() where picked.count < limit { picked.insert(index) }
+        return picked.sorted().map { calls[$0] }
     }
 
     enum Output: Equatable, Hashable, Sendable {
@@ -74,7 +92,8 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
         isError: Bool,
         previewOnly: Bool,
         totalBytes: Int?,
-        previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil
+        previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil,
+        now: Date = Date()
     ) -> NotebookCellPlan? {
         let codeSources = input.compactMap { field -> Source? in
             guard field.role == "code" else { return nil }
@@ -95,7 +114,7 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
             },
             inputIsCode: inputIsCode,
             metadata: inputIsCode ? metadata(input) : [],
-            calls: shown.map(call),
+            calls: shown.map { call($0, now: now) },
             omittedCalls: max(0, recorded.count - shown.count),
             callsIncomplete: calls?.complete == false,
             output: cellOutput(
@@ -191,7 +210,7 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
         return lines.filter { !$0.isEmpty }
     }
 
-    private static func call(_ record: NestedToolCallRecord) -> Call {
+    private static func call(_ record: NestedToolCallRecord, now: Date) -> Call {
         let arguments: String?
         if let args = record.arguments {
             arguments = argumentSummary(args).map { clip($0, 240) }
@@ -202,8 +221,9 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
         }
         return Call(
             name: record.displayName,
+            subject: record.subject,
             status: record.status,
-            duration: record.durationText,
+            duration: record.durationText(now: now),
             arguments: arguments,
             error: record.errorLine
         )

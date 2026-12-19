@@ -63,7 +63,7 @@ struct NotebookCellPresentationTests {
         #expect(plan.sources.first?.code == "const hits = await lookup()\nreturn hits[0]")
         #expect(plan.sources.first?.syntaxLanguage.displayName == "JavaScript")
         #expect(plan.metadata == ["limit 20"])
-        #expect(plan.calls.first?.name == "lookup")
+        #expect(plan.calls.first?.name == "Lookup")
         #expect(plan.calls.first?.duration == "84 ms")
         if case .stdout(let text) = plan.output {
             #expect(text == "3")
@@ -488,8 +488,9 @@ struct NotebookCellPresentationTests {
         inline.apply(plan)
         let inlineCode = scrollViews(in: inline).compactMap { $0 as? UITextView }
             .first { $0.accessibilityIdentifier == "tool.notebook.code" }
-        #expect(inlineCode?.text.hasSuffix("const line12 = 12") == true)
-        #expect(labels(in: inline).contains("+28 more lines"))
+        // A script with calls gives its source half the inline lines.
+        #expect(inlineCode?.text.hasSuffix("const line6 = 6") == true)
+        #expect(labels(in: inline).contains("+34 more lines"))
         #expect(labels(in: inline).contains("+3 more calls"))
         #expect(views(in: inline, id: "tool.notebook.call").count == 6)
 
@@ -499,6 +500,49 @@ struct NotebookCellPresentationTests {
             .first { $0.accessibilityIdentifier == "tool.notebook.code" }
         #expect(readerCode?.text == code)
         #expect(views(in: reader, id: "tool.notebook.call").count == 9)
+    }
+
+    /// A long script's inline cell keeps its running and failed calls in view, in script order,
+    /// and fills the rest with the latest calls.
+    @Test func inlineCallsKeepRunningAndFailedCallsInView() {
+        func call(_ index: Int, _ status: String) -> NotebookCellPlan.Call {
+            .init(name: "c\(index)", status: status, duration: nil, arguments: nil, error: nil)
+        }
+        var calls = (0..<20).map { call($0, "ok") }
+        calls[2] = call(2, "error")
+        calls[19] = call(19, "running")
+        let plan = NotebookCellPlan(sources: [], inputIsCode: true, metadata: [], calls: calls, omittedCalls: 0,
+            callsIncomplete: false, output: .none, availabilityNote: nil, running: true, failed: false)
+        #expect(plan.inlineCalls(limit: 6).map(\.name) == ["c2", "c15", "c16", "c17", "c18", "c19"])
+        #expect(plan.inlineCalls(limit: 30) == calls)
+    }
+
+    /// The inline row reads "title  subject"; the reader adds the arguments under it.
+    @Test @MainActor func callRowShowsSubjectInlineAndArgumentsInTheReader() throws {
+        let config = expanded(
+            tool: "script",
+            args: ["code": .string("await tools.subagent__spawn({ name: 'worker-x' })")],
+            output: "",
+            hints: codeHints(),
+            calls: NestedToolCalls(calls: [
+                .init(id: "1", name: "subagent__spawn", arguments: ["name": "worker-x", "task": "Fix the row"], status: "ok", durationMs: 1200),
+            ], complete: true)
+        )
+        guard case .notebook(let plan) = config.expandedContent else {
+            Issue.record("Code-role input paints a notebook cell")
+            return
+        }
+        let inline = NotebookCellView()
+        inline.apply(plan)
+        let row = try #require(views(in: inline, id: "tool.notebook.call").first)
+        #expect(row.accessibilityLabel == "subagent · Spawn, worker-x, ok, 1.2 s")
+        #expect(allLabels(in: row).contains { $0.text == "subagent · Spawn  worker-x" })
+        #expect(!allLabels(in: row).contains { $0.text?.contains("task") == true })
+
+        let reader = NotebookCellView(mode: .reader(.init()))
+        reader.apply(plan)
+        let readerRow = try #require(views(in: reader, id: "tool.notebook.call").first)
+        #expect(allLabels(in: readerRow).contains { $0.text == "name: worker-x  task: Fix the row" })
     }
 
     @Test @MainActor func cellNeitherStretchesNorSqueezesItsRows() throws {
@@ -535,7 +579,7 @@ struct NotebookCellPresentationTests {
         #expect(rowHeights(cellHeight: fit.height + 120) == natural)
         // A capped row clips; captions keep their height instead of collapsing.
         _ = rowHeights(cellHeight: fit.height - 60)
-        let caption = try #require(allLabels(in: view).first { $0.text == "+8 more lines" })
+        let caption = try #require(allLabels(in: view).first { $0.text == "+14 more lines" })
         #expect(caption.bounds.height > 8)
     }
 

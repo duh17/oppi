@@ -235,7 +235,18 @@ struct ConversationStreamTests {
         let running = try #require(live.tail(from: replica.docs["pi.live"]).nestedCalls["call-2"])
         #expect(running.calls.map(\.status) == ["ok", "running"])
         #expect(running.calls[0].arguments == ["path": "README.md"])
+        #expect(running.calls[1].startedAt == 1_791_650_007_100)
+        // A child the script spawned tails under the script's own row while it waits on it.
+        let spawned = ConversationChildReference(conversationId: 4, sessionId: "sess-scout", toolCallId: "call-2", callIsRunning: true)
+        var children = ConversationChildIndex()
+        children.updateLive(replica.docs["pi.live"])
+        #expect(children.children(limit: 4) == [spawned])
         try apply("update_script_landing")
+        // After a reload only the committed result names it, no longer waited on.
+        children = ConversationChildIndex()
+        children.reindex(replica.entries)
+        children.updateLive(replica.docs["pi.live"])
+        #expect(children.children(limit: 4) == [ConversationChildReference(conversationId: 4, sessionId: "sess-scout", toolCallId: "call-2")])
         #expect(live.tail(from: replica.docs["pi.live"]).nestedCalls.isEmpty)
         let landed = try #require(replica.entries.last?.toolResult?.nestedCalls)
         #expect(landed.calls.map(\.id) == running.calls.map(\.id))

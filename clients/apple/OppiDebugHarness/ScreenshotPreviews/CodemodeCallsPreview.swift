@@ -1,0 +1,193 @@
+#if DEBUG
+import UIKit
+
+// MARK: - Code Mode Calls Preview
+
+/// `SCREENSHOT_SCREEN=codemode-calls`: two code mode scripts in the chat
+/// timeline, through the real reducer, as a durable session shows them once
+/// almost every tool is a nested call. The first script has finished with
+/// nine calls, one failed (reads, a web search and fetch, an MCP search, a
+/// subagent spawn and wait, a background job start and cancel). The second is
+/// still running: it messaged the subagent, added a todo, and has waited on an
+/// ask for 2m 12s.
+///
+/// `SCREENSHOT_CODEMODE_EXPANDED`: `done`, `running`, or `all` expands those
+/// rows; any other value leaves both collapsed.
+final class CodemodeCallsPreviewController: PreviewRootController {
+    init(root: AppRootEnvironment) {
+        super.init(
+            root: root,
+            themeStore: root.themeStore,
+            content: PreviewHost.screenStack(root: root) { CodemodeCallsTimelineController(root: root) }
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+}
+
+private final class CodemodeCallsTimelineController: UIViewController, NavigationBarHiding {
+    private static let sessionID = "preview-codemode-calls"
+    private static let doneID = "script-done"
+    private static let runningID = "script-running"
+
+    var hidesNavigationBar: Bool { true }
+
+    private let root: AppRootEnvironment
+    private let connection = ServerConnection()
+    private let reducer = TimelineReducer()
+    private let scrollController = ChatScrollController()
+    private let timeline = ChatTimelineController()
+    private let payloadStore = ChatReaderPayloadStore()
+    private let navigation = SceneNavigation()
+    private var collectionView: UICollectionView?
+
+    init(root: AppRootEnvironment) {
+        self.root = root
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    isolated deinit {
+        if let collectionView {
+            timeline.dismantle(collectionView)
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .themeBg
+        seed()
+        switch ProcessInfo.processInfo.environment["SCREENSHOT_CODEMODE_EXPANDED"] {
+        case "done": reducer.expandedItemIDs.insert(Self.doneID)
+        case "running": reducer.expandedItemIDs.insert(Self.runningID)
+        case "all": reducer.expandedItemIDs.formUnion([Self.doneID, Self.runningID])
+        default: break
+        }
+
+        timeline.contentRoot = root
+        let collectionView = timeline.makeCollectionView(configuration: makeConfiguration(), contentRoot: root)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(collectionView)
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        self.collectionView = collectionView
+        timeline.update(configuration: makeConfiguration(), collectionView: collectionView)
+    }
+
+    // MARK: Fixture
+
+    private func seed() {
+        _ = reducer.appendUserMessage(
+            "Fix the image read match, check the Cloudflare docs, and get a worker on the nested call titles."
+        )
+        reducer.process(.agentStart(sessionId: Self.sessionID))
+        startScript(Self.doneID, code: Self.doneCode)
+        reducer.toolDetailsStore.setNestedCalls(Self.doneCalls, for: Self.doneID)
+        reducer.process(.toolOutput(ToolOutputEventPayload(
+            sessionId: Self.sessionID,
+            toolEventId: Self.doneID,
+            output: "Worker toolcull-app finished: tests pass (job-3 cancelled after).\n1 fetch failed: HTTP 404.",
+            isError: false
+        )))
+        reducer.process(.toolEnd(sessionId: Self.sessionID, toolEventId: Self.doneID, nestedCalls: Self.doneCalls))
+        startScript(Self.runningID, code: Self.runningCode)
+        reducer.toolDetailsStore.setNestedCalls(Self.runningCalls, for: Self.runningID)
+    }
+
+    private func startScript(_ id: String, code: String) {
+        reducer.process(.toolStart(
+            sessionId: Self.sessionID,
+            toolEventId: id,
+            tool: "codemode",
+            args: ["code": .string(code)],
+            inputPresentation: .init(fields: ["code": .init(role: "code", language: "javascript")]),
+            display: .init(title: "Code mode"),
+            outputPresentation: .init(kind: "structured")
+        ))
+    }
+
+    private static let doneCode = """
+    // Read the match, check upstream and Cloudflare, then hand the titles to a worker.
+    const [views, upstream] = await Promise.all([
+      tools.read({ path: "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift" }),
+      tools.read({ path: "packages/coding-agent/src/core/tools/read.ts" }),
+    ]);
+    const hits = await tools.web_search({ query: "pi coding-agent \\"Read image file\\" path" });
+    await tools.web_fetch({ url: hits[0].url }).catch((error) => console.log(error.message));
+    await tools.mcp__cloudflare_api__search({ code: "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))" });
+    await tools.subagent__spawn({ name: "toolcull-app", task: brief, model: "anthropic/claude-sonnet-5-5" });
+    const job = await tools.background_job__start({ command: testCommand, timeout: 1800 });
+    await tools.subagent__wait({ names: ["toolcull-app"] });
+    await tools.background_job__cancel({ job_id: job.jobId });
+    """
+
+    private static let doneCalls = NestedToolCalls(calls: [
+        .init(id: "d1", name: "read", arguments: ["path": "clients/apple/Oppi/Features/Chat/Timeline/Tool/NativeExpandedToolViews.swift"], status: "ok", durationMs: 14),
+        .init(id: "d2", name: "read", arguments: ["path": "packages/coding-agent/src/core/tools/read.ts"], status: "ok", durationMs: 9),
+        .init(id: "d3", name: "web_search", arguments: ["query": "pi coding-agent \"Read image file\" path", "limit": 5], status: "ok", durationMs: 1_840),
+        .init(id: "d4", name: "web_fetch", arguments: ["url": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/read.ts"], status: "error", durationMs: 3_120, error: "HTTP 404: Not Found"),
+        .init(id: "d5", name: "mcp__cloudflare_api__search", display: .init(title: "search", group: "cloudflare_api"), arguments: ["code": "async () => Object.keys(spec.paths).filter((p) => p.includes('/workers/'))"], status: "ok", durationMs: 640),
+        .init(id: "d6", name: "subagent__spawn", arguments: ["name": "toolcull-app", "task": "Make nested calls read well in the iOS timeline.\nAdd tests.", "model": "anthropic/claude-sonnet-5-5"], status: "ok", durationMs: 1_420),
+        .init(id: "d7", name: "background_job__start", arguments: ["command": "clients/apple/scripts/sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme Oppi test -only-testing:OppiTests/ToolCallDocumentTests", "timeout": 1800], status: "ok", durationMs: 88),
+        .init(id: "d8", name: "subagent__wait", arguments: ["names": ["toolcull-app"]], status: "ok", durationMs: 252_400),
+        .init(id: "d9", name: "background_job__cancel", arguments: ["job_id": "job-3"], status: "ok", durationMs: 41),
+    ], complete: true)
+
+    private static let runningCode = """
+    await tools.subagent__send({ name: "toolcull-app", message: "Also cover the video read text." });
+    await tools.notebook_todo({ text: "Check nested call titles on the iPhone" });
+    const answer = await tools.ask({ questions: [landing, followUp] });
+    """
+
+    private static let runningCalls = NestedToolCalls(calls: [
+        .init(id: "r1", name: "subagent__send", arguments: ["name": "toolcull-app", "message": "Also cover the video read text."], status: "ok", durationMs: 210),
+        .init(id: "r2", name: "notebook_todo", arguments: ["text": "Check nested call titles on the iPhone"], status: "ok", durationMs: 35),
+        .init(id: "r3", name: "ask", arguments: [
+            "questions": [
+                ["id": "landing", "question": "Land the worker's branch now?", "options": [["value": "yes", "label": "Land it"], ["value": "later", "label": "Later"]]],
+                ["id": "followUp", "question": "Cover iPad too?", "options": [["value": "no", "label": "No"]]],
+            ],
+            "allowCustom": true,
+        ], status: "running", startedAt: (Date().timeIntervalSince1970 - 132) * 1000),
+    ], complete: true)
+
+    // MARK: Timeline
+
+    private func makeConfiguration() -> ChatTimelineConfiguration {
+        ChatTimelineConfiguration(
+            items: reducer.items,
+            hiddenCount: 0,
+            renderWindowStep: 60,
+            streamingAssistantID: nil,
+            sessionId: Self.sessionID,
+            workspaceId: "preview-workspace",
+            onFork: { _ in },
+            onOpenChatReader: { [weak self] payload in self?.openReader(payload) },
+            onBackSwipe: {},
+            onShowEarlier: {},
+            scrollController: scrollController,
+            reducer: reducer,
+            toolOutputStore: reducer.toolOutputStore,
+            toolArgsStore: reducer.toolArgsStore,
+            toolSegmentStore: reducer.toolSegmentStore,
+            toolDetailsStore: reducer.toolDetailsStore,
+            sessionContent: connection.sessionContent,
+            iconAssetCache: connection.iconAssetCache,
+            audioPlayer: connection.audioPlayer
+        )
+    }
+
+    private func openReader(_ payload: ChatReaderPayload) {
+        payloadStore.removeAll()
+        let route = payloadStore.store(payload)
+        Router.push(ChatReaderViewController(target: route, store: payloadStore, navigation: navigation), from: self)
+    }
+}
+#endif

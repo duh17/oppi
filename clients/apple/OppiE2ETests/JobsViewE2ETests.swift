@@ -52,12 +52,12 @@ final class JobsViewE2ETests: E2ETestCase {
         waitForAckedSubscription(sessionId: sessionId, level: "full")
 
         // Three background jobs: a sleep, an HTTP server on a port the system picks, one that fails.
-        sendMessageAndWaitForResponse(#"faux:tool background_job {"action":"start","command":"sleep 300"}"#)
+        sendMessageAndWaitForResponse(#"faux:tool background_job__start {"command":"sleep 300"}"#)
         sendMessageAndWaitForResponse(
-            #"faux:tool background_job {"action":"start","command":"python3 -m http.server 0 --bind 127.0.0.1 & exec python3 -m http.server 0 --bind 0.0.0.0"}"#
+            #"faux:tool background_job__start {"command":"python3 -m http.server 0 --bind 127.0.0.1 & exec python3 -m http.server 0 --bind 0.0.0.0"}"#
         )
         sendMessageAndWaitForResponse(
-            #"faux:tool background_job {"action":"start","command":"echo building; echo 'error: no config' >&2; exit 1"}"#
+            #"faux:tool background_job__start {"command":"echo building; echo 'error: no config' >&2; exit 1"}"#
         )
 
         let pill = app.descendants(matching: .any)[Self.pill]
@@ -174,8 +174,8 @@ final class JobsViewE2ETests: E2ETestCase {
         let sessionId = try XCTUnwrap((session["session"] as? [String: Any])?["id"] as? String)
         openSessionDeepLink(id: sessionId)
         waitForAckedSubscription(sessionId: sessionId, level: "full")
-        sendMessageAndWaitForResponse(#"faux:tool background_job {"action":"start","command":"sleep 300"}"#)
-        sendMessageAndWaitForResponse(#"faux:tool background_job {"action":"start","command":"echo built"}"#)
+        sendMessageAndWaitForResponse(#"faux:tool background_job__start {"command":"sleep 300"}"#)
+        sendMessageAndWaitForResponse(#"faux:tool background_job__start {"command":"echo built"}"#)
 
         let pill = app.descendants(matching: .any)[Self.pill]
         XCTAssertTrue(pill.waitForExistence(timeout: 60), "The Jobs pill did not appear")

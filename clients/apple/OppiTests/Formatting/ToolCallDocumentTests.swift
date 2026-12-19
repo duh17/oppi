@@ -189,18 +189,64 @@ struct ToolCallDocumentTests {
             .init(id: "2", name: "second", argumentsBytes: 10000, status: "error", durationMs: 1528, error: "bad\ninput"),
             .init(id: "3", name: "third", status: "future-status")], complete: false)
         let text = try doc("ok", calls: calls).text
-        #expect(text.contains("✓ **first**")); #expect(text.contains("999 ms")); #expect(text.contains("1.5 s"))
-        #expect(text.contains("10000 bytes")); #expect(text.contains("bad")); #expect(text.contains("… **third**"))
+        #expect(text.contains("✓ **First**")); #expect(text.contains("999 ms")); #expect(text.contains("1.5 s"))
+        #expect(text.contains("10000 bytes")); #expect(text.contains("bad")); #expect(text.contains("– **Third**"))
         #expect(text.contains("Some calls not recorded."))
         #expect(text.contains("**3 calls · 1 failed**"))
         #expect(calls.summary == "3 calls · 1 failed")
         #expect(NestedToolCalls(calls: [.init(id: "1", name: "a", status: "running")], complete: true).summary == "1 call · 1 running")
+        let stopped = NestedToolCalls(calls: [
+            .init(id: "1", name: "a", status: "cancelled"), .init(id: "2", name: "b", status: "unfinished"),
+            .init(id: "3", name: "c", status: "error"), .init(id: "4", name: "d", status: "ok")], complete: true)
+        #expect(stopped.summary == "4 calls · 1 failed · 1 cancelled · 1 unfinished")
+        #expect(NestedToolCallRecord(id: "w", name: "wait", status: "ok", durationMs: 59_940).durationText == "59.9 s")
+        #expect(NestedToolCallRecord(id: "w", name: "wait", status: "ok", durationMs: 252_400).durationText == "4m 12s")
+        // A running call reads how long it has run; an ended one keeps its own duration.
+        let now = Date(timeIntervalSince1970: 1_000)
+        let asking = NestedToolCallRecord(id: "a", name: "ask", status: "running", startedAt: 748_000)
+        #expect(asking.durationText(now: now) == "4m 12s")
+        #expect(NestedToolCallRecord(id: "a", name: "ask", status: "running").durationText(now: now) == nil)
+        #expect(NestedToolCallRecord(id: "a", name: "ask", status: "ok", durationMs: 84, startedAt: 748_000)
+            .durationText(now: now) == "84 ms")
+        let plan = NotebookCellPlan.make(
+            input: [], calls: NestedToolCalls(calls: [asking], complete: true), output: "", details: nil,
+            isDone: false, isError: false, previewOnly: false, totalBytes: nil, now: now
+        )
+        #expect(plan?.calls.map(\.duration) == ["4m 12s"])
+    }
+    /// Titles come from the producer's display, else the name's `__` structure; subjects from
+    /// common argument fields. Neither depends on which tool it is.
+    @Test(arguments: [
+        ("subagent__spawn", ["name": "worker-x", "task": "Fix the row\nThen commit", "model": "a/b"] as [String: JSONValue], "subagent · Spawn", "worker-x"),
+        ("subagent__wait", ["names": ["worker-x", "worker-y"]], "subagent · Wait", "worker-x, worker-y"),
+        ("subagent__list", [:], "subagent · List", nil),
+        ("background_job__start", ["command": "npm test -- --watch=false", "timeout": 600], "background_job · Start", "npm test -- --watch=false"),
+        ("background_job__cancel", ["job_id": "job-7"], "background_job · Cancel", "job-7"),
+        ("ask", ["questions": [["id": "a", "question": "Ship?"], ["id": "b", "question": "When?"]], "allowCustom": true], "Ask", "2 questions"),
+        ("ask", ["questions": [["id": "a", "question": "Ship?"]]], "Ask", "1 question"),
+        ("web_search", ["query": "swift testing parameterized", "limit": 5], "Web search", "swift testing parameterized"),
+        ("web_fetch", ["url": "https://example.com/a"], "Web fetch", "https://example.com/a"),
+        ("notebook_todo", ["text": "Call the vet", "priority": 1], "Notebook todo", nil),
+        ("mcp__cloudflare_api__search", ["code": "async () => {\n  return spec.paths\n}"], "mcp__cloudflare_api · Search", "async () => {"),
+        ("__private", [:], "Private", nil),
+    ] as [(String, [String: JSONValue], String, String?)])
+    func nestedCallTitleAndSubject(name: String, arguments: [String: JSONValue], title: String, subject: String?) {
+        let call = NestedToolCallRecord(id: "c", name: name, arguments: arguments, status: "ok")
+        #expect(call.displayName == title)
+        #expect(call.subject == subject)
+    }
+    @Test func producerDisplayWinsOverTheNameAndArgumentsStillGiveTheSubject() throws {
+        let call = NestedToolCallRecord(id: "c", name: "mcp__cloudflare_api__search",
+            display: .init(title: "search", group: "cloudflare_api"), arguments: ["query": "workers routes"], status: "running")
+        #expect(call.displayName == "cloudflare_api · Search")
+        let text = try doc("", calls: .init(calls: [call], complete: true), done: false).text
+        #expect(text.contains("… **cloudflare\\_api · Search** · workers routes"))
     }
     @Test func longCallListsSayHowManyAreOmitted() throws {
         let many = (0..<300).map { NestedToolCallRecord(id: "\($0)", name: "c\($0)", status: "ok") }
         let text = try doc("ok", calls: .init(calls: many, complete: true)).text
         #expect(text.contains("**300 calls**")); #expect(text.contains("44 more calls"))
-        #expect(!text.contains("**c256**")); #expect(text.contains("**c255**"))
+        #expect(!text.contains("**C256**")); #expect(text.contains("**C255**"))
     }
     @Test @MainActor func collapsedRowSummarizesNestedCallsUnlessSomethingMoreSpecificOwnsTheTrailingText() {
         var context = ToolPresentationBuilder.Context(args: nil, expandedItemIDs: [], fullOutput: "ok", isLoadingOutput: false)
@@ -394,6 +440,6 @@ struct ToolCallDocumentTests {
         #expect(presentation(live) == presentation(history))
         #expect(presentation(live).copyOutputText == #"{"z":1,"a":2}"#)
         guard case .markdown(let d) = presentation(live).content else { Issue.record("document descriptor"); return }
-        #expect(d.text.contains("```javascript")); #expect(d.text.contains("… **nested**")); #expect(d.rawText != nil)
+        #expect(d.text.contains("```javascript")); #expect(d.text.contains("– **Nested**")); #expect(d.rawText != nil)
     }
 }

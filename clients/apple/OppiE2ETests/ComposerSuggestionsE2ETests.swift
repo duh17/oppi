@@ -32,7 +32,8 @@ final class ComposerSuggestionsE2ETests: E2ETestCase {
     }
 
     override func tearDownWithError() throws {
-        // The plugins outlive a case on the shared server; leave them off, as they ship.
+        // The plugins outlive a case on the shared server: turn off only those this case turned on.
+        // e2e.sh turns `ask` on for every durable case.
         for id in [pluginExtensionId, askExtensionId].compactMap(\.self) {
             _ = try? e2eLabAPIJSON(method: "PUT", path: "/server/resources/extensions/\(id)/enabled", body: ["enabled": false])
         }
@@ -160,6 +161,7 @@ final class ComposerSuggestionsE2ETests: E2ETestCase {
         let rows = try XCTUnwrap(listed["extensions"] as? [[String: Any]])
         let row = try XCTUnwrap(rows.first { $0["name"] as? String == name }, "No \(name) row")
         let id = try XCTUnwrap(row["id"] as? String)
+        if row["state"] as? String == "on" { return }
         slot = id
         _ = try e2eLabAPIJSON(method: "PUT", path: "/server/resources/extensions/\(id)/enabled", body: ["enabled": true])
     }

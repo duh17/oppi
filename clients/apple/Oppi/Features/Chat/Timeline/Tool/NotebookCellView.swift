@@ -37,6 +37,10 @@ final class NotebookCellView: UIView {
     private enum InlineLimit {
         static let codeLines = 12
         static let codeCharacters = 2_400
+        /// A script's calls are what it did; its source yields room to them.
+        /// The character budget also bounds lines that wrap on a phone.
+        static let codeLinesWithCalls = 6
+        static let codeCharactersWithCalls = 480
         static let calls = 6
         static let outputLines = 10
         static let outputCharacters = 1_600
@@ -167,7 +171,9 @@ final class NotebookCellView: UIView {
     ) -> Bool {
         let theme = ThemeRuntimeState.currentThemeID()
         guard plan != appliedPlan || theme != appliedTheme || pressure != appliedPressure else { return false }
+        // The first call shrinks the inline source budget.
         let sourceChanged = plan.sources != appliedPlan?.sources
+            || plan.calls.isEmpty != (appliedPlan?.calls.isEmpty ?? true)
             || plan.inputIsCode != appliedPlan?.inputIsCode
             || plan.metadata != appliedPlan?.metadata
             || plan.failed != appliedPlan?.failed
@@ -346,7 +352,9 @@ final class NotebookCellView: UIView {
             while code.last?.isNewline == true { code = code.dropLast() }
             let shown = isReader
                 ? Trimmed(text: String(code), hiddenLines: 0)
-                : Trimmed(String(code), lines: InlineLimit.codeLines, characters: InlineLimit.codeCharacters)
+                : plan.calls.isEmpty
+                ? Trimmed(String(code), lines: InlineLimit.codeLines, characters: InlineLimit.codeCharacters)
+                : Trimmed(String(code), lines: InlineLimit.codeLinesWithCalls, characters: InlineLimit.codeCharactersWithCalls)
             let view = textView()
             view.accessibilityIdentifier = "tool.notebook.code"
             if let deferred = paintCode(
@@ -558,7 +566,7 @@ final class NotebookCellView: UIView {
     private func callsSection(_ plan: NotebookCellPlan, palette: ThemePalette) -> UIView {
         let section = sectionStack()
         section.addArrangedSubview(sectionCaption("CALLS", color: palette.ui.comment))
-        let shown = isReader ? plan.calls[...] : plan.calls.prefix(InlineLimit.calls)
+        let shown = isReader ? plan.calls : plan.inlineCalls(limit: InlineLimit.calls)
         for call in shown {
             section.addArrangedSubview(callRow(call, palette: palette))
         }
@@ -653,16 +661,17 @@ final class NotebookCellView: UIView {
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.isAccessibilityElement = false
 
-        // Name and arguments share one label so they wrap together in the
-        // reader and truncate together inline.
+        // Name and subject share one label so they wrap together in the
+        // reader and truncate together inline. Without a subject the
+        // arguments stand in for it; with one, only the reader adds them.
         let text = NSMutableAttributedString(string: call.name, attributes: [
             .font: scaled(AppFont.monoMediumSemibold),
             .foregroundColor: palette.ui.fg,
         ])
-        if let arguments = call.arguments {
-            text.append(NSAttributedString(string: "  " + arguments, attributes: [
+        if let detail = call.subject ?? call.arguments {
+            text.append(NSAttributedString(string: "  " + detail, attributes: [
                 .font: codeFont,
-                .foregroundColor: palette.ui.fgDim,
+                .foregroundColor: call.subject == nil ? palette.ui.fgDim : palette.ui.fg,
             ]))
         }
         let label = UILabel()
@@ -675,6 +684,15 @@ final class NotebookCellView: UIView {
         let column = UIStackView(arrangedSubviews: [label])
         column.axis = .vertical
         column.spacing = 2
+        if isReader, call.subject != nil, let arguments = call.arguments {
+            let argumentsLabel = UILabel()
+            argumentsLabel.font = codeFont
+            argumentsLabel.textColor = palette.ui.fgDim
+            argumentsLabel.numberOfLines = 0
+            argumentsLabel.lineBreakMode = .byWordWrapping
+            argumentsLabel.text = arguments
+            column.addArrangedSubview(argumentsLabel)
+        }
         if let error = call.error {
             let errorLabel = UILabel()
             errorLabel.font = scaled(AppFont.monoSmall)
@@ -695,7 +713,7 @@ final class NotebookCellView: UIView {
             row.addArrangedSubview(time)
         }
         row.isAccessibilityElement = true
-        row.accessibilityLabel = [call.name, call.arguments, call.status, call.duration, call.error]
+        row.accessibilityLabel = [call.name, call.subject ?? call.arguments, call.status, call.duration, call.error]
             .compactMap { $0 }.joined(separator: ", ")
         return row
     }

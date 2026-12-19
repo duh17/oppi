@@ -57,7 +57,7 @@ final class SubagentsViewE2ETests: E2ETestCase {
         )
         waitForTurnToEnd(timeout: 180)
         sendMessage(
-            #"faux:tool subagent {"action":"spawn","name":"second-worker","task":"faux:bash sleep 300","agent":""#
+            #"faux:tool subagent__spawn {"name":"second-worker","task":"faux:bash sleep 300","agent":""#
                 + agentName + #""}"#
         )
         dismissTip()

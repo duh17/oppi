@@ -1569,18 +1569,23 @@ private enum NativeExpandedReadMediaParser {
     }
 
     private static func isImageReadBoilerplate(_ line: String) -> Bool {
-        isMediaReadBoilerplate(line, prefix: "Read image file [", mimePrefix: "image/")
+        isMediaReadBoilerplate(line, prefix: "Read image file ", mimePrefix: "image/")
     }
 
     private static func isVideoReadBoilerplate(_ line: String) -> Bool {
-        isMediaReadBoilerplate(line, prefix: "Read video file [", mimePrefix: "video/")
+        isMediaReadBoilerplate(line, prefix: "Read video file ", mimePrefix: "video/")
     }
 
+    /// `Read image file [image/png]`, or since Pi names the file,
+    /// `Read image file shots/a b.png [image/png]`: the MIME type is the last
+    /// bracket, after the prefix or a space.
     private static func isMediaReadBoilerplate(_ line: String, prefix: String, mimePrefix: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix(prefix), trimmed.hasSuffix("]") else { return false }
+        guard trimmed.hasPrefix(prefix), trimmed.hasSuffix("]"),
+              let open = trimmed.range(of: " [", options: .backwards),
+              open.lowerBound >= trimmed.index(trimmed.startIndex, offsetBy: prefix.count - 1) else { return false }
 
-        let mimeType = trimmed.dropFirst(prefix.count).dropLast()
+        let mimeType = trimmed[open.upperBound...].dropLast()
         return mimeType.lowercased().hasPrefix(mimePrefix)
     }
 }
