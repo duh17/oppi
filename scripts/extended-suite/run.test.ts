@@ -46,7 +46,7 @@ function env(extra: Record<string, string> = {}): Record<string, string> {
     OPENCODE_API_KEY: "test",
     OPPI_EXTENDED_SUITE_REPO: join(dir, "repo"),
     OPPI_EXTENDED_SUITE_STATE: join(dir, "state"),
-    OPPI_EXTENDED_SUITE_MIN_FREE_GB: "0",
+    OPPI_EXTENDED_SUITE_MARGIN_GB: "0",
     OPPI_EXTENDED_SUITE_LANES: "server-coverage e2e",
     ...extra,
   };
@@ -81,10 +81,10 @@ describe("extended-suite run.sh", () => {
     expect(runOnce({ FAKE_E2E_PASS_ON: "3" }).lanes.e2e).toMatchObject({ status: "fail", reason: "exit 1 on attempt 2" });
   });
 
-  test("below the disk floor every lane is skipped and the run is an error", () => {
-    const run = runOnce({ OPPI_EXTENDED_SUITE_MIN_FREE_GB: "99999999" });
+  test("without room for a step's growth plus the margin every lane is skipped and the run is an error", () => {
+    const run = runOnce({ OPPI_EXTENDED_SUITE_MARGIN_GB: "99999999" });
     expect(run).toMatchObject({ status: "error", lanes: { "server-coverage": { status: "skipped" }, e2e: { status: "skipped" } } });
-    expect(run.reason).toContain("keeps 99999999 GB free");
+    expect(run.reason).toContain("plus a 99999999 GB margin");
   });
 
   test("two starts at once: one run starts, the other exits 3, and the run is collected", async () => {

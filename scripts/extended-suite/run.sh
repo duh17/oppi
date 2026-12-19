@@ -25,11 +25,11 @@
 # "partial" when lanes passed and others were skipped (its reason names them); "error" when no lane
 # ran. The newest 10 run folders are kept.
 #
-# Disk: the machine keeps OPPI_EXTENDED_SUITE_MIN_FREE_GB (default 100) GB free. A lane, and the
-# checkout before them, runs only when free space minus its estimated growth stays above that.
+# Disk: a step (the checkout, then each lane) starts only when free space covers its estimated growth
+# plus a margin of OPPI_EXTENDED_SUITE_MARGIN_GB (default 2) GB. There is no other floor.
 #
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
-# <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MIN_FREE_GB, OPPI_EXTENDED_SUITE_LANES (default
+# <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
 # "server-coverage ios-release e2e").
 set -uo pipefail
 export PATH="/opt/homebrew/bin:$PATH"
@@ -37,7 +37,7 @@ export PATH="/opt/homebrew/bin:$PATH"
 REPO="${OPPI_EXTENDED_SUITE_REPO:-$HOME/workspace/oppi}"
 STATE="${OPPI_EXTENDED_SUITE_STATE:-$REPO/.pi/extended-suite}"
 WT="$STATE/worktree"
-MIN_FREE_GB="${OPPI_EXTENDED_SUITE_MIN_FREE_GB:-100}"
+MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-2}"
 LANES="${OPPI_EXTENDED_SUITE_LANES:-server-coverage ios-release e2e}"
 KEEP_RUNS=10
 
@@ -124,8 +124,8 @@ skip_lane() {
 disk_block() {
   local free
   free="$(free_gb)" && [[ "$free" =~ ^[0-9]+$ ]] || { echo "disk: could not read free space"; return; }
-  if (( free - $1 < MIN_FREE_GB )); then
-    echo "disk: ${free} GB free; this needs about $1 GB and this machine keeps ${MIN_FREE_GB} GB free"
+  if (( free < $1 + MARGIN_GB )); then
+    echo "disk: ${free} GB free; this step needs about $1 GB plus a ${MARGIN_GB} GB margin"
   fi
 }
 
