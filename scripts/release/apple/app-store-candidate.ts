@@ -14,7 +14,10 @@
  * from that exact build (`server/scripts/telemetry-review.ts --commit` on its
  * `testflight/<build>` source tag) has data from at least one device and no app SLO
  * over. No data is never a pass. Any miss holds the build, with the reasons.
- * It also prints the live and editable/in-review App Store versions.
+ * It also prints the live and editable/in-review App Store versions, and how many internal-mode
+ * uploads landed since the week's build, each with its What to Test summary when the main checkout
+ * has one (`.internal/release-notes/testflight-build-<N>-what-to-test.md`): each waits for an explicit
+ * per-build OK before a public rebuild of it.
  *
  * Read-only guarantee: this script only performs GET requests and reads local telemetry.
  *
@@ -201,17 +204,52 @@ function ageInDays(uploadedDate: string, now: Date): number | null {
 
 /**
  * The week's build among `builds` (newest upload first): the first the upload record allows to go public,
- * that is recorded `public` or exempt as build 65 or older. Null when none is.
+ * that is recorded `public` or exempt as build 65 or older; null when none is. `internal` lists the
+ * builds before it recorded in internal mode, newest first.
  */
-export function newestPublicBuild<T extends { attributes?: { version?: string } }>(
+export function scanUploads<T extends { attributes?: { version?: string } }>(
   builds: T[],
   telemetry: Map<number, TelemetryMode>,
-): T | null {
+): { week: T | null; internal: number[] } {
+  const internal: number[] = [];
   for (const build of builds) {
     const number = Number(build.attributes?.version);
-    if (Number.isInteger(number) && publicUseRefusal(number, telemetry.get(number) ?? null) === null) return build;
+    if (!Number.isInteger(number)) continue;
+    const mode = telemetry.get(number) ?? null;
+    if (publicUseRefusal(number, mode) === null) return { week: build, internal };
+    if (mode === "internal") internal.push(number);
   }
-  return null;
+  return { week: null, internal };
+}
+
+/** Internal-mode uploads since the week's build, oldest first, with each one's What to Test text (null when absent). */
+export type InternalSincePublic = { count: number; summaries: { build: number; whatToTest: string | null }[] };
+
+/** Reads `testflight-build-<N>-what-to-test.md` from `notesDir` for each build of `internalNewestFirst`. */
+export function internalSincePublic(internalNewestFirst: number[], notesDir: string): InternalSincePublic {
+  const summaries = internalNewestFirst
+    .toReversed()
+    .map((build) => {
+      const text = readFileOr(path.join(notesDir, `testflight-build-${build}-what-to-test.md`)).trim();
+      return { build, whatToTest: text || null };
+    });
+  return { count: summaries.length, summaries };
+}
+
+/** The human lines for `internalSincePublic`: the count, the per-build OK each waits for, and each summary. */
+export function internalSincePublicLines(pending: InternalSincePublic): string[] {
+  if (pending.count === 0) return [];
+  const lines = [
+    pending.count === 1
+      ? "1 internal build landed since the last public build; it waits for an explicit per-build OK before it goes public."
+      : `${pending.count} internal builds landed since the last public build; each waits for an explicit per-build OK before it goes public.`,
+    "What to Test, oldest first:",
+  ];
+  for (const { whatToTest } of pending.summaries) {
+    const [first, ...rest] = (whatToTest ?? "(no What to Test summary on file)").split("\n");
+    lines.push(`- ${first}`, ...rest.map((line) => (line ? `  ${line}` : "")));
+  }
+  return lines;
 }
 
 /** Marketing version of the week's build, against the live App Store version: is there anything to promote? */
@@ -265,16 +303,24 @@ async function listVersions(appId: string, platform: string): Promise<Json[]> {
   return versions.data;
 }
 
-/** The newest TestFlight upload `newestPublicBuild` picks, reading pages of uploads only until it finds one. */
-async function weekBuildId(appId: string, telemetry: Map<number, TelemetryMode>): Promise<string | null> {
+/**
+ * The TestFlight upload `scanUploads` picks and the internal-mode uploads after it (newest first),
+ * reading pages of uploads only until it finds one.
+ */
+async function weekUploads(
+  appId: string,
+  telemetry: Map<number, TelemetryMode>,
+): Promise<{ weekId: string | null; internal: number[] }> {
+  const internal: number[] = [];
   let next: string | null = `/v1/builds?filter[app]=${appId}&sort=-uploadedDate&limit=50&fields[builds]=version`;
   while (next) {
     const page = await ascGet(next);
-    const pick = newestPublicBuild(page.data ?? [], telemetry);
-    if (pick) return pick.id;
+    const scan = scanUploads(page.data ?? [], telemetry);
+    internal.push(...scan.internal);
+    if (scan.week) return { weekId: scan.week.id, internal };
     next = page.links?.next ?? null;
   }
-  return null;
+  return { weekId: null, internal };
 }
 
 /** One TestFlight build, with its pre-release version and beta detail. */
@@ -432,7 +478,9 @@ version. Ready: VALID, not expired, external IN_BETA_TESTING,
 uploaded at least --min-days ago, no TestFlight crashes or feedback, app
 telemetry from devices that ran exactly this build with no app SLO over (no data
 is not a pass), and recorded at upload as archived in public telemetry mode.
-Anything else holds it.
+Anything else holds it. It also counts the internal-mode uploads since the
+week's build, with each one's What to Test summary when the main checkout has
+it; each waits for an explicit per-build OK before it goes public.
 `);
 }
 
@@ -484,8 +532,10 @@ async function main(): Promise<void> {
   const liveVersionString = live ? String(live.attributes?.versionString ?? "") : null;
   const attention = versions.filter(needsAttention);
 
-  const telemetryRecord = recordedTelemetries(uploadRecordFile(REPO_ROOT));
-  const weekId = await weekBuildId(app.id, telemetryRecord);
+  const recordFile = uploadRecordFile(REPO_ROOT);
+  const telemetryRecord = recordedTelemetries(recordFile);
+  const { weekId, internal } = await weekUploads(app.id, telemetryRecord);
+  const pending = internalSincePublic(internal, path.dirname(recordFile));
   const week = weekId ? await buildWithDetail(weekId) : null;
   const raw = week?.data ?? null;
   const pre = (week?.included ?? []).find((r: Json) => r.type === "preReleaseVersions");
@@ -543,6 +593,7 @@ async function main(): Promise<void> {
           ready: build !== null && holds.length === 0,
           build: build ? buildJson(build) : null,
           holds,
+          internalSincePublic: pending,
         },
         null,
         2,
@@ -574,13 +625,14 @@ async function main(): Promise<void> {
         ? `Quiet week: the newest public-mode TestFlight build (${raw.attributes?.version}, version ${marketingVersion}) is not newer than the live version.`
         : "Quiet week: no TestFlight upload is recorded in public telemetry mode.",
     );
-    return;
+  } else {
+    console.log(
+      `Week's build: ${build.buildNumber} (version ${build.marketingVersion}), uploaded ${formatDate(build.uploadedDate)}, external ${build.externalBuildState}`,
+    );
+    console.log(feedbackLine(build.buildNumber, build.feedback));
+    console.log(holds.length ? `HOLD: ${holds.join("; ")}` : "READY for the App Store.");
   }
-  console.log(
-    `Week's build: ${build.buildNumber} (version ${build.marketingVersion}), uploaded ${formatDate(build.uploadedDate)}, external ${build.externalBuildState}`,
-  );
-  console.log(feedbackLine(build.buildNumber, build.feedback));
-  console.log(holds.length ? `HOLD: ${holds.join("; ")}` : "READY for the App Store.");
+  for (const line of internalSincePublicLines(pending)) console.log(line);
 }
 
 if (import.meta.main) {

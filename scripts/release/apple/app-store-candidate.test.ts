@@ -1,10 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import {
   appTelemetryFromReview,
   compareVersions,
   holdReasons,
+  internalSincePublic,
+  internalSincePublicLines,
   isQuietWeek,
-  newestPublicBuild,
+  scanUploads,
   type CandidateBuild,
 } from "./app-store-candidate";
 
@@ -63,11 +68,28 @@ describe("the week's App Store build", () => {
       [71, "internal"],
       [70, "public"],
     ] as const);
-    expect(newestPublicBuild(uploads, new Map(record))?.id).toBe("build-70");
-    expect(newestPublicBuild(uploads, new Map([[70, "internal"]] as const))?.id).toBe("build-65");
-    expect(newestPublicBuild(uploads.slice(0, 2), new Map([[73, "internal"]] as const))).toBeNull();
+    expect(scanUploads(uploads, new Map(record)).week?.id).toBe("build-70");
+    expect(scanUploads(uploads, new Map([[70, "internal"]] as const)).week?.id).toBe("build-65");
+    expect(scanUploads(uploads.slice(0, 2), new Map([[73, "internal"]] as const)).week).toBeNull();
   });
 
+  test("the internal uploads since the week's build are the internal-mode ones passed over, not unrecorded or older ones", () => {
+    const uploads = ["75", "74", "73", "72", "71", "70", "69"].map((version) => ({ attributes: { version } }));
+    const record = new Map([
+      [75, "internal"],
+      [73, "internal"],
+      [71, "internal"],
+      [70, "public"],
+      [69, "internal"],
+    ] as const);
+    expect(scanUploads(uploads, new Map(record)).internal).toEqual([75, 73, 71]);
+    expect(scanUploads(uploads.slice(5), new Map(record)).internal).toEqual([]);
+    // No public build at all: every internal upload counts.
+    expect(scanUploads(uploads.slice(0, 2), new Map([[75, "internal"], [74, "internal"]] as const))).toEqual({
+      week: null,
+      internal: [75, 74],
+    });
+  });
   test("no app telemetry from the build is never a pass", () => {
     expect(holds({ appTelemetry: { commit: "abc", clientEvents: 0, over: [] } }).join("; ")).toContain(
       "no data is not a pass",
@@ -89,5 +111,51 @@ describe("the week's App Store build", () => {
     const telemetry = appTelemetryFromReview("d3d74d73327d", review);
     expect(telemetry).toEqual({ commit: "d3d74d73327d", clientEvents: 900, over: ["app.timeline_apply.duration_ms"] });
     expect(holds({ appTelemetry: telemetry })).toEqual(["app SLO over on this build: app.timeline_apply.duration_ms"]);
+  });
+});
+
+describe("internal builds waiting since the last public build", () => {
+  const notesDir = fs.mkdtempSync(path.join(os.tmpdir(), "app-store-candidate-"));
+  afterAll(() => fs.rmSync(notesDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(notesDir, "testflight-build-71-what-to-test.md"), "Dictation keeps up.\n- Faster mic.\n");
+  fs.writeFileSync(path.join(notesDir, "testflight-build-75-what-to-test.md"), "Chats scroll to the end.\n");
+
+  test("none since the last public build: no line, an empty JSON entry", () => {
+    const pending = internalSincePublic([], notesDir);
+    expect(pending).toEqual({ count: 0, summaries: [] });
+    expect(internalSincePublicLines(pending)).toEqual([]);
+  });
+
+  test("one: says it waits for its own OK and shows its What to Test", () => {
+    const pending = internalSincePublic([71], notesDir);
+    expect(pending).toEqual({ count: 1, summaries: [{ build: 71, whatToTest: "Dictation keeps up.\n- Faster mic." }] });
+    expect(internalSincePublicLines(pending)).toEqual([
+      "1 internal build landed since the last public build; it waits for an explicit per-build OK before it goes public.",
+      "What to Test, oldest first:",
+      "- Dictation keeps up.",
+      "  - Faster mic.",
+    ]);
+  });
+
+  test("three, oldest first, with a missing summary said plainly and no build numbers in the text", () => {
+    const pending = internalSincePublic([75, 73, 71], notesDir);
+    expect(JSON.parse(JSON.stringify(pending))).toEqual({
+      count: 3,
+      summaries: [
+        { build: 71, whatToTest: "Dictation keeps up.\n- Faster mic." },
+        { build: 73, whatToTest: null },
+        { build: 75, whatToTest: "Chats scroll to the end." },
+      ],
+    });
+    const lines = internalSincePublicLines(pending);
+    expect(lines).toEqual([
+      "3 internal builds landed since the last public build; each waits for an explicit per-build OK before it goes public.",
+      "What to Test, oldest first:",
+      "- Dictation keeps up.",
+      "  - Faster mic.",
+      "- (no What to Test summary on file)",
+      "- Chats scroll to the end.",
+    ]);
+    expect(lines.join("\n")).not.toMatch(/7[135]/);
   });
 });
