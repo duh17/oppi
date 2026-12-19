@@ -278,6 +278,7 @@ extension APIClientEndpoint {
         },
         APIClientEndpoint("listModels") { _ = try? await $0.listModels() },
         APIClientEndpoint("listProviderAuthStatus") { _ = try? await $0.listProviderAuthStatus() },
+        APIClientEndpoint("providersPageStatus") { _ = try? await $0.providersPageStatus() },
         APIClientEndpoint("getVaultStatus") { _ = try? await $0.getVaultStatus() },
         APIClientEndpoint("getVaultBrokerKey") { _ = try? await $0.getVaultBrokerKey() },
         APIClientEndpoint("enrollVaultApproverCandidate") {

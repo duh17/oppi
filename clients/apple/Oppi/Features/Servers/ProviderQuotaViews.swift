@@ -280,6 +280,23 @@ extension ProviderConfiguredAuth {
     }
 }
 
+extension ModelDestination {
+    /// A Providers row's destination line: nil where it would only repeat the page, as a cloud service
+    /// named as its provider does, or the host inside the host's own section.
+    func providersRowLine(providerTitle: String, hostLabel: String, inHostSection: Bool) -> String? {
+        switch kind {
+        case .host where inHostSection:
+            return nil
+        case .cloud where forwardsTo != .modelHost
+            && name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(providerTitle.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame:
+            return nil
+        default:
+            return displayLabel(providerTitle: providerTitle, hostLabel: hostLabel)
+        }
+    }
+}
+
 /// What a provider row's trailing control does.
 enum ProviderRowAction {
     /// A sign-in, key save, or sign-out is running for this provider.
@@ -304,6 +321,8 @@ struct ProviderRowConfiguration: UIContentConfiguration {
     let themeID: ThemeID
     let now: Date
     let hostLabel: String
+    /// The row sits under the host's own machine ("On this Mac"), which already says where it runs.
+    let inHostSection: Bool
 
     init(
         provider: ProviderAuthProviderStatus,
@@ -311,7 +330,8 @@ struct ProviderRowConfiguration: UIContentConfiguration {
         action: ProviderRowAction,
         themeID: ThemeID,
         now: Date,
-        hostLabel: String = "This server"
+        hostLabel: String = "This server",
+        inHostSection: Bool = false
     ) {
         self.provider = provider
         self.usage = usage
@@ -319,6 +339,7 @@ struct ProviderRowConfiguration: UIContentConfiguration {
         self.themeID = themeID
         self.now = now
         self.hostLabel = hostLabel
+        self.inHostSection = inHostSection
     }
 
     func makeContentView() -> UIView & UIContentView {
@@ -332,8 +353,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
     private let icon = UIImageView()
     private let nameLabel = UILabel()
     private let credentialLabel = UILabel()
-    private let endpointLabel = UILabel()
     private let destinationLabel = UILabel()
+    private let tagsRow = ProviderCapabilityTagsView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let actionButton = UIButton(type: .system)
     private let quotaStack = UIStackView()
@@ -378,10 +399,6 @@ private final class ProviderRowContentView: UIView, UIContentView {
         credentialLabel.font = .preferredFont(forTextStyle: .caption1)
         credentialLabel.adjustsFontForContentSizeCategory = true
         credentialLabel.numberOfLines = 0
-        endpointLabel.font = .preferredFont(forTextStyle: .caption1)
-        endpointLabel.adjustsFontForContentSizeCategory = true
-        endpointLabel.numberOfLines = 0
-        endpointLabel.isHidden = true
         destinationLabel.font = .preferredFont(forTextStyle: .caption1)
         destinationLabel.adjustsFontForContentSizeCategory = true
         destinationLabel.numberOfLines = 0
@@ -395,7 +412,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameRow.axis = .horizontal
         nameRow.alignment = .center
         nameRow.spacing = 6
-        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel, endpointLabel, destinationLabel])
+        tagsRow.isHidden = true
+        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel, destinationLabel, tagsRow])
         text.axis = .vertical
         text.spacing = 2
 
@@ -491,22 +509,19 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
         nameLabel.text = provider.name
         nameLabel.textColor = palette.ui.fg
-        credentialLabel.text = Self.statusText(provider)
-        credentialLabel.textColor = provider.authenticated ? palette.green : palette.comment
-        let destinationText = provider.destination?.displayLabel(
-            providerTitle: provider.name,
-            hostLabel: configuration.hostLabel
-        )
+        let credentialText = Self.credentialLine(provider, palette: palette)
+        // A provider not connected (Add Provider) shows only its name and its button.
+        let destinationText = provider.authenticated
+            ? provider.destination?.providersRowLine(
+                providerTitle: provider.name,
+                hostLabel: configuration.hostLabel,
+                inHostSection: configuration.inHostSection
+            )
+            : nil
         UIView.performWithoutAnimation {
-            if let endpoint = provider.endpointStatus {
-                endpointLabel.attributedText = Self.endpointText(endpoint, palette: palette)
-                Self.setHidden(endpointLabel, false)
-                endpointLabel.accessibilityIdentifier = "server.modelProviders.\(provider.id).endpoint"
-            } else {
-                endpointLabel.attributedText = nil
-                Self.setHidden(endpointLabel, true)
-                endpointLabel.accessibilityIdentifier = nil
-            }
+            credentialLabel.attributedText = credentialText
+            Self.setHidden(credentialLabel, credentialText == nil)
+            credentialLabel.accessibilityIdentifier = credentialText == nil ? nil : "server.modelProviders.\(provider.id).credential"
             if let destinationText, !destinationText.isEmpty {
                 destinationLabel.text = destinationText
                 destinationLabel.textColor = palette.ui.comment
@@ -517,6 +532,17 @@ private final class ProviderRowContentView: UIView, UIContentView {
                 Self.setHidden(destinationLabel, true)
                 destinationLabel.accessibilityIdentifier = nil
             }
+            // A tag row sits under the last line above it, with room to breathe.
+            let lastLine = [destinationLabel, credentialLabel, nameRow].first { !$0.isHidden } ?? nameRow
+            for line in [nameRow, credentialLabel, destinationLabel] {
+                (line.superview as? UIStackView)?.setCustomSpacing(line === lastLine ? 6 : 2, after: line)
+            }
+            tagsRow.apply(
+                provider.capabilities ?? [],
+                palette: palette,
+                identifier: "server.modelProviders.\(provider.id).capabilities"
+            )
+            Self.setHidden(tagsRow, (provider.capabilities ?? []).isEmpty)
             applyAction(configuration.action, palette: palette, providerId: provider.id, name: provider.name)
         }
         applyUsage(configuration.usage, provider: provider, palette: palette, now: configuration.now)
@@ -675,8 +701,27 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
     }
 
-    static func statusText(_ provider: ProviderAuthProviderStatus) -> String {
-        guard provider.authenticated else { return "Not connected" }
+    /// The key's source, then the endpoint's live status: one line, green only for an endpoint that runs.
+    static func credentialLine(_ provider: ProviderAuthProviderStatus, palette: ThemePalette) -> NSAttributedString? {
+        guard let status = statusText(provider) else { return nil }
+        let line = NSMutableAttributedString(string: status, attributes: [.foregroundColor: palette.comment])
+        if provider.authenticated, let endpoint = provider.endpointStatus {
+            line.append(NSAttributedString(string: " · ", attributes: [.foregroundColor: palette.comment]))
+            line.append(endpointText(endpoint, palette: palette))
+        }
+        return line
+    }
+
+    static func statusText(_ provider: ProviderAuthProviderStatus) -> String? {
+        // Not connected: Add Provider lists it with its button, which says how it connects unless
+        // it is a Connect menu (or offers nothing).
+        guard provider.authenticated else {
+            switch (provider.oauth != nil, provider.supportsApiKey) {
+            case (true, true): return "Sign in or API key"
+            case (false, false): return "Not connected"
+            case (true, false), (false, true): return nil
+            }
+        }
         switch provider.credentialType {
         case .apiKey:
             return provider.maskedKey.map { "API key · \($0)" } ?? "API key connected"
@@ -730,6 +775,38 @@ private final class ProviderRowContentView: UIView, UIContentView {
             }
         }
         return choices(lhs) == choices(rhs)
+    }
+}
+
+/// What a provider or local service offers (`capabilities`): one quiet pill per tag, labelled as the
+/// host sends it, read by VoiceOver as one line.
+final class ProviderCapabilityTagsView: UIStackView {
+    init() {
+        super.init(frame: .zero)
+        axis = .horizontal
+        alignment = .center
+        spacing = 6
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func apply(_ tags: [ProviderCapabilityTag], palette: ThemePalette, identifier: String) {
+        for view in arrangedSubviews {
+            removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for tag in tags {
+            let pill = ControlStatusPill()
+            pill.apply(text: tag.label, tone: palette.ui.fg, emphasis: .quiet, palette: palette)
+            addArrangedSubview(pill)
+        }
+        // The pills hug the leading edge.
+        addArrangedSubview(ControlRowViews.spacer())
+        accessibilityLabel = tags.isEmpty ? nil : "Offers \(tags.map(\.label).formatted(.list(type: .and)))"
+        accessibilityIdentifier = tags.isEmpty ? nil : identifier
     }
 }
 

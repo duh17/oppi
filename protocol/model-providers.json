@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Canonical GET /models, GET /provider-auth/status, capabilities.customEndpoints, capabilities.credentialVault, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
+    "description": "Canonical GET /models, GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local), capabilities.customEndpoints, capabilities.credentialVault, GET /model-endpoints, and POST /model-endpoints/probe payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
     "source": "server/src/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
     "providerCount": 8,
@@ -76,7 +76,14 @@
       "destination": {
         "kind": "cloud",
         "name": "Anthropic"
-      }
+      },
+      "capabilities": [
+        {
+          "kind": "chat",
+          "label": "Chat"
+        }
+      ],
+      "suggested": true
     },
     {
       "id": "openai",
@@ -108,7 +115,26 @@
       "destination": {
         "kind": "cloud",
         "name": "OpenAI"
-      }
+      },
+      "capabilities": [
+        {
+          "kind": "chat",
+          "label": "Chat"
+        },
+        {
+          "kind": "image",
+          "label": "Image"
+        },
+        {
+          "kind": "classifier",
+          "label": "Classifier"
+        },
+        {
+          "kind": "voice",
+          "label": "Voice"
+        }
+      ],
+      "suggested": true
     },
     {
       "id": "openrouter",
@@ -119,7 +145,8 @@
         "kind": "cloud",
         "name": "OpenRouter",
         "forwardsTo": "modelHost"
-      }
+      },
+      "suggested": true
     },
     {
       "id": "omlx",
@@ -140,7 +167,13 @@
       "destination": {
         "kind": "host",
         "name": "This server"
-      }
+      },
+      "capabilities": [
+        {
+          "kind": "chat",
+          "label": "Chat"
+        }
+      ]
     },
     {
       "id": "studio-lan",
@@ -206,6 +239,42 @@
       }
     }
   ],
+  "local": {
+    "title": "On this Mac",
+    "services": [
+      {
+        "id": "http://127.0.0.1:7936",
+        "name": "Yuwp",
+        "state": "ready",
+        "serves": [
+          "Dictation",
+          "Read aloud",
+          "Live Voice"
+        ],
+        "capabilities": [
+          {
+            "kind": "voice",
+            "label": "Voice"
+          }
+        ]
+      },
+      {
+        "id": "http://127.0.0.1:7939",
+        "name": "Fish Realtime",
+        "state": "unreachable",
+        "serves": [
+          "Live Voice"
+        ],
+        "detail": "Fish Realtime is not running at http://127.0.0.1:7939 (connect ECONNREFUSED).",
+        "capabilities": [
+          {
+            "kind": "voice",
+            "label": "Voice"
+          }
+        ]
+      }
+    ]
+  },
   "customEndpointsCapability": {
     "version": 1,
     "apis": [

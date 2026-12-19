@@ -18,7 +18,7 @@ struct TurnRefusalNotice: Equatable, Sendable {
         switch code {
         case "model_provider_required":
             message = String(localized: "Connect a model provider to start chatting.")
-            actionTitle = String(localized: "Model Providers")
+            actionTitle = String(localized: "Providers")
             action = .modelProviders
         default:
             return nil

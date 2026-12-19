@@ -12,7 +12,7 @@ Oppi has three settings screens:
 
 The sidebar (drawer on iPhone) lists **All Sessions**, **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, **Rex**, your workspaces, and **App Settings**. **Schedules** and **MCP Servers** appear only when enabled on the server. Tap the **Workspaces** heading to fold or unfold your workspaces, and **Edit Sidebar** (sliders icon) to hide or reorder items on this device.
 
-The server switcher at the top changes servers and opens **Model Providers**, **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
+The server switcher at the top changes servers and opens **Providers**, **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
 
 ## App Settings
 
@@ -62,7 +62,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 
 | Row | Does |
 |---|---|
-| **Model Providers** | Sign in, set API keys, view [remaining quota](provider-quotas.md) |
+| **Providers** | Connected providers with what each offers (Chat, Image, Classifier, Voice) and [remaining quota](provider-quotas.md); what runs on the server's own machine; **Add Provider** to search every provider, sign in, set an API key, or add a custom endpoint. Each section folds, and stays folded on this device |
 | **Workspaces** | Opens each workspace's settings |
 | **Dictation Dictionary** | Server-wide names and terms for dictation (saves immediately) |
 | **Prompt Texts** | Read, edit, or reset the three optional prompt texts ([What an agent sees](agents.md#what-an-agent-sees)) |
@@ -86,7 +86,7 @@ Four switches in **Server Settings** toggle server features immediately for ever
 | **Schedules** | Off hides **Schedules** and pauses scheduled runs; back on resumes at the next slot |
 | **MCP Servers** | Off hides **MCP Servers** and stops new sessions from loading MCP servers |
 | **Live Streams** | Off on a new server; on allows local RTMP publishing ([Live streams](live-streams.md)) |
-| **Provider Sign-In** | Off hides **Connect** in **Model Providers**, and the server takes no new sign-in, API key, or sign-out; for a server whose providers are set up outside Oppi |
+| **Provider Sign-In** | Off hides **Connect** in **Providers**, and the server takes no new sign-in, API key, or sign-out; for a server whose providers are set up outside Oppi |
 
 Other sidebar places (Agents, Skills, Extensions, Terminal, Rex) are always available; hide them per device with **Edit Sidebar**. Terminal and Rex connect from this device to your own computers, so they work with any server. The **Sandbox** switch for a new workspace appears only when the server's host has QEMU ([Sandbox workspaces](sandbox.md)).
 

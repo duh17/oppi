@@ -95,7 +95,7 @@ final class ServerSettingsSwitchE2ETests: E2ETestCase {
         // switching there keeps it on screen (a provider sign-in would stay alive) and re-points
         // Server Settings underneath it.
         tap(app.buttons["server.modelProviders.open"], named: "Model Providers row", timeout: 10)
-        let providersBar = app.navigationBars["Model Providers"]
+        let providersBar = app.navigationBars["Providers"]
         XCTAssertTrue(providersBar.waitForExistence(timeout: 10), "Model Providers did not open")
         tap(first, named: "Model Providers switcher")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Offline E2E")).firstMatch, named: "second server in the Model Providers switcher")

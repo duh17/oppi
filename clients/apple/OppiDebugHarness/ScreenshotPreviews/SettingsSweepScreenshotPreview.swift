@@ -11,7 +11,9 @@ import UIKit
 /// request fails with nothing cached), `extensions-builtin-only`, `extension-detail`,
 /// `extension-detail-builtin` (a built-in plugin the runtime needs),
 /// `agents-pi`, `agent-detail-failed`, `workspace-create`, `workspace-create-configure`,
-/// `model-providers` (the connected and available groups over fixture usage),
+/// `model-providers` (Providers: Connected and On this Mac over fixture usage, then Add Provider),
+/// `model-providers-add` (the Add Provider sheet over it), `model-providers-add-search` (Add Provider
+/// with a search that matches nothing),
 /// `model-providers-failed` (the status request answers 404),
 /// `model-providers-vault-standard`, `model-providers-vault`, and
 /// `model-providers-vault-unavailable` (Credential Vault states); `schedules-failed`
@@ -264,22 +266,97 @@ final class SettingsSweepPreviewController: PreviewRootController {
         page == "extensions-builtin-only" ? extensions.filter { $0.kind == .builtIn } : extensions
     }
 
-    /// Model Providers' fixture: one provider connected with usage, one still
-    /// to connect, so both groups have a row.
-    static let providers: [ProviderAuthProviderStatus] = [
-        ProviderAuthProviderStatus(
-            id: "anthropic", name: "Anthropic", supportsApiKey: true,
-            oauth: ProviderAuthOAuthCapabilities(
-                flowType: .oauth, supportsServerBrowserLaunch: true, supportsPhoneBrowserLaunch: true,
-                supportsManualCodeInput: false, mayPromptForInput: false
+    /// Providers' fixture, as a Mac server answers it: cloud providers connected with their usage and
+    /// what each offers, a loopback provider and a voice service on the Mac itself, and providers still
+    /// to connect for Add Provider (a few suggested).
+    static let providers: [ProviderAuthProviderStatus] = {
+        let oauth = ProviderAuthOAuthCapabilities(
+            flowType: .oauth, supportsServerBrowserLaunch: true, supportsPhoneBrowserLaunch: true,
+            supportsManualCodeInput: false, mayPromptForInput: false
+        )
+        func tags(_ labels: String...) -> [ProviderCapabilityTag] {
+            labels.map { ProviderCapabilityTag(kind: $0.lowercased(), label: $0) }
+        }
+        func cloud(_ name: String) -> ModelDestination { ModelDestination(kind: .cloud, name: name) }
+        func notConnected(_ id: String, _ name: String, oauth: ProviderAuthOAuthCapabilities? = nil, suggested: Bool = false) -> ProviderAuthProviderStatus {
+            ProviderAuthProviderStatus(
+                id: id, name: name, supportsApiKey: true, oauth: oauth, authenticated: false,
+                credentialType: nil, expiresAt: nil, maskedKey: nil, destination: cloud(name),
+                suggested: suggested ? true : nil
+            )
+        }
+        return [
+            ProviderAuthProviderStatus(
+                id: "anthropic", name: "Anthropic", supportsApiKey: true, oauth: oauth,
+                authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: "sk-ant-…c4f2",
+                destination: cloud("Anthropic"), capabilities: tags("Chat"), suggested: true
             ),
-            authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: "sk-ant-…c4f2"
-        ),
-        ProviderAuthProviderStatus(
-            id: "openai", name: "OpenAI", supportsApiKey: true, oauth: nil,
-            authenticated: false, credentialType: nil, expiresAt: nil, maskedKey: nil
-        ),
-    ]
+            ProviderAuthProviderStatus(
+                id: "openrouter", name: "OpenRouter", supportsApiKey: true, oauth: nil,
+                authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: "sk-or-…8d1e",
+                destination: ModelDestination(kind: .cloud, name: "OpenRouter", forwardsTo: .modelHost),
+                capabilities: tags("Chat", "Image", "Voice"), suggested: true
+            ),
+            ProviderAuthProviderStatus(
+                id: "xai", name: "xAI", supportsApiKey: true, oauth: nil,
+                authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: "xai-…3b90",
+                destination: cloud("xAI"), capabilities: tags("Chat", "Voice")
+            ),
+            ProviderAuthProviderStatus(
+                id: "typesafe", name: "TypeSafe", supportsApiKey: true, oauth: nil,
+                authenticated: true, credentialType: nil, expiresAt: nil, maskedKey: nil,
+                destination: cloud("TypeSafe"),
+                configuredAuth: ProviderConfiguredAuth(source: "environment", label: "TYPESAFE_API_KEY"),
+                capabilities: tags("Classifier")
+            ),
+            ProviderAuthProviderStatus(
+                id: "omlx", name: "oMLX", supportsApiKey: true, oauth: nil,
+                authenticated: true, credentialType: nil, expiresAt: nil, maskedKey: nil,
+                destination: ModelDestination(kind: .host, name: "This server"),
+                configuredAuth: ProviderConfiguredAuth(source: "models_json", label: nil),
+                endpointStatus: ProviderEndpointStatus(
+                    state: "running", modelCount: 6, unlistedModelIds: nil, httpStatus: nil, checkedAt: 1_765_000_000_000
+                ),
+                capabilities: tags("Chat")
+            ),
+            // `providersEndpoint`'s own status: the page lists it once, as its endpoint.
+            ProviderAuthProviderStatus(
+                id: "studio-lan", name: "Studio LAN", supportsApiKey: true, oauth: nil,
+                authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: nil,
+                destination: ModelDestination(kind: .network, name: "studio.example.ts.net")
+            ),
+            notConnected("openai", "OpenAI", oauth: oauth, suggested: true),
+            notConnected("google", "Google", suggested: true),
+            notConnected("amazon-bedrock", "Amazon Bedrock"),
+            notConnected("cerebras", "Cerebras"),
+            notConnected("deepseek", "DeepSeek"),
+            notConnected("github-copilot", "GitHub Copilot", oauth: oauth),
+            notConnected("groq", "Groq"),
+            notConnected("mistral", "Mistral"),
+            notConnected("zai", "Z.ai"),
+        ]
+    }()
+
+    /// A custom endpoint on the owner's network.
+    static let providersEndpoint = ModelEndpoint(
+        id: "studio-lan", name: "Studio LAN", api: .openAICompletions,
+        baseUrl: "https://studio.example.ts.net:8444/v1",
+        models: [ModelEndpointModel(id: "qwen4-35b-a3b"), ModelEndpointModel(id: "gemma-4-27b")],
+        hasApiKey: true,
+        destination: ModelDestination(kind: .network, name: "studio.example.ts.net")
+    )
+
+    /// The Mac's own voice service, as the server names it.
+    static let providersLocal = ProviderLocalSection(
+        title: "On this Mac",
+        services: [
+            ProviderLocalService(
+                id: "http://127.0.0.1:7936", name: "Yuwp", state: "ready",
+                serves: ["Dictation", "Read aloud", "Live Voice"], detail: nil,
+                capabilities: [ProviderCapabilityTag(kind: "voice", label: "Voice")]
+            ),
+        ]
+    )
 
     static var providerQuotas: ProviderQuotasInfo {
         let now = Date()
@@ -387,7 +464,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
             coordinator = ConnectionCoordinator(serverStore: ServerStore())
             coordinator.serverStore.replaceServersForPreview([server])
         }
-        if ["model-providers", "model-providers-failed",
+        if ["model-providers", "model-providers-failed", "model-providers-add", "model-providers-add-search",
             "server-settings", "server-settings-warnings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
             .contains(page) || VaultStatusPreviewFixture.covers(page) || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
@@ -396,9 +473,12 @@ final class SettingsSweepPreviewController: PreviewRootController {
             let activated = coordinator.activatePreviewServer(
                 server,
                 apiClient: client,
+                // Providers offers its custom endpoint editor in Add Provider.
+                customEndpoints: page.hasPrefix("model-providers"),
                 credentialVault: VaultStatusPreviewFixture.covers(page)
             )
-            if VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage {
+            if (VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage)
+                || ["model-providers", "model-providers-add", "model-providers-add-search"].contains(page) {
                 // No event stream runs in the preview; a fresh catalog sync reads as online.
                 activated.workspaceStore.markSyncSucceeded()
             }
@@ -541,6 +621,22 @@ final class SettingsSweepPreviewController: PreviewRootController {
         case "model-providers", "model-providers-failed":
             // The status request answers 404 (`-failed`).
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
+        case "model-providers-add":
+            // Add Provider over the page, once its providers loaded.
+            return ModelProvidersModalPreviewHost(
+                base: ModelProvidersViewController(target: .init(serverId: server.id), root: root),
+                root: root
+            ) { page in page.presentAddProvider() }
+        case "model-providers-add-search":
+            // Add Provider with a search that matches no provider.
+            return ModelProvidersModalPreviewHost(
+                base: ModelProvidersViewController(target: .init(serverId: server.id), root: root),
+                root: root
+            ) { page in
+                page.presentAddProvider()
+                let sheet = (page.presentedViewController as? UINavigationController)?.topViewController
+                (sheet as? ModelProviderAddViewController)?.searchForPreview("zzz")
+            }
         case let vaultPage where VaultStatusPreviewFixture.covers(vaultPage):
             return VaultStatusPreviewFixture.makeController(
                 page: vaultPage,
@@ -990,7 +1086,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
         struct Schedules: Encodable { let schedules: [AgentScheduleSummary] }
         struct ScheduleBody: Encodable { let schedule: AgentSchedule }
         struct ScheduleSummaryBody: Encodable { let schedule: AgentScheduleSummary }
-        struct Providers: Encodable { let providers: [ProviderAuthProviderStatus] }
 
         let agentSummary = AgentDefinitionSummary(
             id: agent.id, name: agent.name, icon: agent.icon, description: agent.description,
@@ -1053,8 +1148,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // devices. `paired-devices-offline` and `about-failed` drop one.
             "/auth/devices": Data(#"{"devices":[{"id":"dev-iphone","name":"Alex's iPhone","scope":"device","createdAt":1770000000000,"lastUsedAt":1770000900000,"revokedAt":null,"keyEnrolled":true},{"id":"dev-ipad","name":"Alex's iPad","scope":"device","createdAt":1769000000000,"lastUsedAt":1769900000000,"revokedAt":null,"keyEnrolled":true}]}"#.utf8),
             // Model Providers: the statuses and the usage the page loads.
-            "/provider-auth/status": json(Providers(providers: providers)),
+            "/provider-auth/status": json(ProviderAuthStatusResponse(providers: providers, local: providersLocal)),
             "/server/provider-quotas": json(providerQuotas),
+            "/model-endpoints": json(ModelEndpointsListResponse(endpoints: [providersEndpoint])),
             "/server/resources/pi/system-prompt": json(systemPrompt),
             "/server/resources/pi/default-tools": json(PiDefaultToolsSnapshot(defaultTools: ["+codemode"])),
             "/server/resources/extensions": json(ServerExtensionCatalog(

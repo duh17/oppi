@@ -1,9 +1,9 @@
 import XCTest
 
-/// Model Providers and its API key sheet on the real UIKit controllers over the
-/// settings sweep fixture server (`SCREENSHOT_SCREEN=settings-sweep`): the
-/// connected and available groups, the usage footer, and a key typed into a
-/// sheet that opens from its row.
+/// Providers, Add Provider and the API key sheet on the real UIKit controllers over
+/// the settings sweep fixture server (`SCREENSHOT_SCREEN=settings-sweep`): the
+/// connected group, the usage footer, and a key typed into a sheet that opens from
+/// a provider's row in Add Provider.
 @MainActor
 final class ModelProvidersUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -16,17 +16,16 @@ final class ModelProvidersUITests: XCTestCase, PreviewUITestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    /// The page loads both groups from its server, says when the usage was read,
-    /// and opens the key sheet from the provider that still needs one.
+    /// The page loads its groups from its server, says when the usage was read,
+    /// and Add Provider opens the key sheet from a provider that still needs one.
     func testProvidersLoadTheirGroupsAndOpenTheKeySheet() {
         launchSettingsSweep(page: "model-providers", showsWrites: true)
         XCTAssertTrue(
             app.collectionViews["server.modelProviders.list"].waitUntilExists(timeout: 10),
             "The providers list did not appear"
         )
-        let connected = app.staticTexts["Connected"]
+        let connected = app.descendants(matching: .any)["server.modelProviders.section.connected"]
         XCTAssertTrue(connected.waitUntilExists(timeout: 10), "The connected group is missing")
-        XCTAssertTrue(app.staticTexts["Available"].exists, "The available group is missing")
         XCTAssertTrue(
             app.buttons["server.modelProviders.anthropic.manage"].exists,
             "The connected provider has no manage menu"
@@ -39,11 +38,28 @@ final class ModelProvidersUITests: XCTestCase, PreviewUITestCase {
         attachScreenshot("model-providers")
         assertRunning()
 
-        let setKey = app.buttons["server.modelProviders.openai.connect"]
+        let list = app.collectionViews["server.modelProviders.list"]
+        // The Mac's own group comes after Connected and Add Provider, past the first screen.
+        let local = app.descendants(matching: .any)["server.modelProviders.section.local"]
+        for _ in 0..<6 where !local.exists {
+            list.swipeUp()
+        }
+        XCTAssertTrue(local.waitUntilExists(timeout: 5), "The Mac's own group is missing")
+
+        let addProvider = app.buttons["server.modelProviders.addProvider"]
+        // Add Provider sits right under Connected, above the Mac's own group.
+        for _ in 0..<6 where !addProvider.isHittable {
+            list.swipeDown()
+        }
+        XCTAssertTrue(addProvider.waitUntilExists(timeout: 5), "The page has no Add Provider")
+        addProvider.tap()
+        XCTAssertTrue(app.navigationBars["Add Provider"].waitUntilExists(timeout: 5), "Add Provider did not open")
+        let setKey = app.buttons["server.modelProviders.amazon-bedrock.connect"]
         XCTAssertTrue(setKey.waitUntilExists(timeout: 5), "The unconnected provider has no connect button")
+        attachScreenshot("model-providers-add")
         setKey.tap()
         let sheet = app.navigationBars["Set API Key"]
-        XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "The key sheet did not open from its row")
+        XCTAssertTrue(sheet.waitUntilExists(timeout: 10), "The key sheet did not open from its row")
         // A key is a secure field, so XCUITest reports it as a secure text field.
         let field = app.secureTextFields["server.modelProviders.apiKey.field"]
         XCTAssertTrue(field.waitUntilExists(timeout: 5), "The key sheet has no field")
@@ -63,7 +79,7 @@ final class ModelProvidersUITests: XCTestCase, PreviewUITestCase {
         cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(sheet.waitUntilGone(timeout: 10), "Cancel must close the key sheet")
         hold()
-        XCTAssertTrue(app.staticTexts["Connected"].waitUntilExists(timeout: 5), "The list must still be there")
+        XCTAssertTrue(addProvider.waitUntilExists(timeout: 5), "The list must still be there")
         assertRunning()
     }
 }

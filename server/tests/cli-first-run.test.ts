@@ -267,7 +267,7 @@ describe("doctor model providers", () => {
   it("tells the user how to connect a provider when none has credentials", () => {
     const out = doctor({});
     expect(out).toContain("no built-in model provider credentials found");
-    expect(out).toContain("Model Providers");
+    expect(out).toContain("server menu \u2192 Providers");
     expect(out).not.toContain("pi auth");
   });
 

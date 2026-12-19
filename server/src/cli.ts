@@ -574,12 +574,12 @@ async function cmdDoctor(storage: CliConnectionConfig): Promise<void> {
     } else if (serviceInstalled) {
       checks.push({
         level: "warn",
-        message: `the background service sees no built-in model provider credentials (${unchecked}). Environment variables from your shell do not reach the service. Connect a provider in the Oppi app (server menu \u2192 Model Providers).`,
+        message: `the background service sees no built-in model provider credentials (${unchecked}). Environment variables from your shell do not reach the service. Connect a provider in the Oppi app (server menu \u2192 Providers).`,
       });
     } else {
       checks.push({
         level: "warn",
-        message: `no built-in model provider credentials found (${unchecked}). Connect one in the Oppi app (server menu \u2192 Model Providers), or set a provider API key such as ANTHROPIC_API_KEY in the environment of a foreground \`oppi serve\`.`,
+        message: `no built-in model provider credentials found (${unchecked}). Connect one in the Oppi app (server menu \u2192 Providers), or set a provider API key such as ANTHROPIC_API_KEY in the environment of a foreground \`oppi serve\`.`,
       });
     }
   } catch (err: unknown) {

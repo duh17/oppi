@@ -98,10 +98,10 @@ struct ServerSettingsRouteTests {
         return screen
     }
 
-    /// A screen the shell routed above Server Settings, as Model Providers is.
+    /// A screen the shell routed above Server Settings, as Providers is.
     private func pushRoutedScreen(in navigation: RoutedStack) -> UIViewController {
         let screen = UIViewController()
-        screen.title = "Model Providers"
+        screen.title = "Providers"
         navigation.pushViewController(screen, animated: false)
         navigation.routed.append(screen)
         return screen

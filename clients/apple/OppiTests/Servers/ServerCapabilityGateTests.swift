@@ -52,21 +52,6 @@ struct ServerCapabilityGateTests {
         #expect(places.map(\.place).contains(.utility(.rex)))
     }
 
-    @Test("With Provider Sign-In off, Model Providers lists the connected providers and says why there is no Connect")
-    func providerGroupsWithSignInOff() {
-        typealias Page = ModelProvidersViewController
-        let off = Page.providerGroups(connected: ["anthropic"], available: ["openai"], signInOn: false)
-        #expect(off.map { $0.section } == [.connected, .signInOff])
-        #expect(off.map { $0.items } == [[.provider("anthropic")], [.signInOff]])
-
-        let nothingConnected = Page.providerGroups(connected: [], available: ["openai"], signInOn: false)
-        #expect(nothingConnected.map { $0.section } == [.signInOff])
-
-        let on = Page.providerGroups(connected: [], available: ["openai"], signInOn: true)
-        #expect(on.map { $0.section } == [.connected, .available])
-        #expect(on.map { $0.items } == [[.onboarding], [.provider("openai")]])
-    }
-
     @Test("The Provider Sign-In switch reads on from a server that does not list it")
     func providerSignInDefaultsOn() throws {
         let older = try #require(Self.info(host: nil).appCapabilities)

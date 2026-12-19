@@ -253,7 +253,7 @@ struct ModelProvidersPageTests {
                 "the footer dates the oldest reading on screen, not the reply")
     }
 
-    @Test("provider rows render destination subtitles driven by protocol metadata")
+    @Test("provider rows say where text goes only when the name does not already say it")
     func providerRowsRenderDestinationSubtitles() async throws {
         let answers = ProviderHostAnswers(
             providers: [
@@ -266,7 +266,7 @@ struct ModelProvidersPageTests {
                 provider(
                     "openrouter",
                     name: "OpenRouter",
-                    authenticated: false,
+                    authenticated: true,
                     destination: ModelDestination(
                         kind: .cloud,
                         name: "OpenRouter",
@@ -276,7 +276,7 @@ struct ModelProvidersPageTests {
                 provider(
                     "gateway",
                     name: "Work Gateway",
-                    authenticated: false,
+                    authenticated: true,
                     destination: ModelDestination(kind: .cloud, name: "Acme AI")
                 ),
                 provider(
@@ -288,7 +288,7 @@ struct ModelProvidersPageTests {
                 provider(
                     "legacy",
                     name: "Legacy",
-                    authenticated: false,
+                    authenticated: true,
                     destination: nil
                 ),
             ]
@@ -308,11 +308,11 @@ struct ModelProvidersPageTests {
         }
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            destinationLabelText("anthropic") == "Cloud service"
-                && destinationLabelText("openrouter") == "Cloud service · forwards to the model's provider"
+            destinationLabelText("openrouter") == "Cloud service · forwards to the model's provider"
                 && destinationLabelText("gateway") == "Cloud service: Acme AI"
                 && destinationLabelText("omlx") == "Test"
-        }, "connected and available provider rows should display structured destination labels")
+        }, "provider rows should display structured destination labels")
+        #expect(destinationLabelText("anthropic") == nil, "a cloud service named as its provider says nothing new")
         #expect(destinationLabelText("legacy") == nil, "a provider without destination hides its subtitle")
 
         // An empty /server/provider-quotas payload (as This iPhone answers) renders the neutral
@@ -372,8 +372,8 @@ struct ModelProvidersPageTests {
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             page.view.layoutIfNeeded()
-            return (Self.view(withIdentifier: "server.modelProviders.lab.endpoint", in: page.view) as? UILabel)?
-                .text == "Checking endpoint…"
+            return (Self.view(withIdentifier: "server.modelProviders.lab.credential", in: page.view) as? UILabel)?
+                .text == "Configured in models.json · Checking endpoint…"
         })
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { answers.statusRequests >= 2 },
                 "a checking endpoint brings one reload for its result")
@@ -962,10 +962,10 @@ struct ModelProvidersPageTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { dismissCancelled })
     }
 
-    @Test("saving an API key clears the row spinner and reveals usage after moving the provider to Connected")
+    @Test("saving an API key from Add Provider shows the provider under Connected with its usage and no spinner")
     func savingAPIKeyClearsRowSpinnerAfterReload() async throws {
         // Test both an immediate save (like on-device host, where save completes mid-animation)
-        // and a held save (where the row enters `.busy` visibly before moving to Connected).
+        // and a held save (where the key sheet shows its spinner before the provider moves to Connected).
         for holdSave in [false, true] {
             let answers = ProviderHostAnswers(
                 providers: [
@@ -1000,13 +1000,11 @@ struct ModelProvidersPageTests {
 
             #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
                 page.view.layoutIfNeeded()
-                return Self.view(withIdentifier: "server.modelProviders.openrouter.connect", in: page.view) != nil
-                    && Self.view(withIdentifier: "provider.quota.anthropic.status", in: page.view) != nil
-            }, "OpenRouter appears under Available and Anthropic is Connected (holdSave=\(holdSave))")
+                return Self.view(withIdentifier: "provider.quota.anthropic.status", in: page.view) != nil
+            }, "Anthropic is Connected (holdSave=\(holdSave))")
+            #expect(!page.shownItems.contains(.provider("openrouter")), "a provider not connected is in Add Provider, not on the page")
 
-            let connectButton = try #require(
-                Self.view(withIdentifier: "server.modelProviders.openrouter.connect", in: page.view) as? UIButton
-            )
+            let connectButton = try await connectButtonInAddProvider("openrouter", on: page)
             connectButton.sendActions(for: .primaryActionTriggered)
 
             var presentedEditor: ProviderAPIKeyViewController?
@@ -1035,9 +1033,8 @@ struct ModelProvidersPageTests {
 
             if holdSave {
                 #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-                    page.view.layoutIfNeeded()
-                    return !Self.visibleSpinners(in: page.view).isEmpty
-                }, "row should show a visible spinner while API key save is in flight")
+                    editor.navigationItem.rightBarButtonItem?.customView is UIActivityIndicatorView
+                }, "the key sheet shows its spinner while the API key save is in flight")
                 answers.releaseAPIKeySave()
             }
 
@@ -1056,22 +1053,22 @@ struct ModelProvidersPageTests {
             }, "OpenRouter should move to Connected with visible usage line and no lingering spinner (holdSave=\(holdSave))")
 
             // Double-check after layout settles that no spinner remains visible on screen and that
-            // the destination label widened to match other Connected rows (not stuck at Connect width).
+            // the key line widened to match other Connected rows (not stuck at Connect width).
             try await Task.sleep(for: .milliseconds(250))
             page.view.layoutIfNeeded()
             let spinners = Self.visibleSpinners(in: page.view)
             let summary = spinners.map { Self.describeSpinner($0) }.joined(separator: "; ")
             #expect(spinners.isEmpty, "no visible spinner should remain after saving an API key (holdSave=\(holdSave)): \(summary)")
 
-            let anthropicDestLabel = try #require(
-                Self.view(withIdentifier: "server.modelProviders.anthropic.destination", in: page.view) as? UILabel
+            let anthropicKeyLabel = try #require(
+                Self.view(withIdentifier: "server.modelProviders.anthropic.credential", in: page.view) as? UILabel
             )
-            let openRouterDestLabel = try #require(
-                Self.view(withIdentifier: "server.modelProviders.openrouter.destination", in: page.view) as? UILabel
+            let openRouterKeyLabel = try #require(
+                Self.view(withIdentifier: "server.modelProviders.openrouter.credential", in: page.view) as? UILabel
             )
             #expect(
-                abs(openRouterDestLabel.bounds.width - anthropicDestLabel.bounds.width) <= 1.0,
-                "Moved provider row must match Connected destination width: openrouter=\(openRouterDestLabel.bounds.width) anthropic=\(anthropicDestLabel.bounds.width)"
+                abs(openRouterKeyLabel.bounds.width - anthropicKeyLabel.bounds.width) <= 1.0,
+                "Moved provider row must match Connected key line width: openrouter=\(openRouterKeyLabel.bounds.width) anthropic=\(anthropicKeyLabel.bounds.width)"
             )
         }
     }
@@ -1460,14 +1457,7 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
-        })
-
-        let connectButton = try #require(
-            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
-        )
+        let connectButton = try await connectButtonInAddProvider("anthropic", on: page)
         connectButton.sendActions(for: .primaryActionTriggered)
 
         var presentedEditor: ProviderAPIKeyViewController?
@@ -1570,14 +1560,7 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
-        })
-
-        let connectButton = try #require(
-            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
-        )
+        let connectButton = try await connectButtonInAddProvider("anthropic", on: page)
         connectButton.sendActions(for: .primaryActionTriggered)
 
         var presentedEditor: ProviderAPIKeyViewController?
@@ -1669,14 +1652,7 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
-        })
-
-        let connectButton = try #require(
-            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
-        )
+        let connectButton = try await connectButtonInAddProvider("anthropic", on: page)
         connectButton.sendActions(for: .primaryActionTriggered)
 
         var presentedEditor: ProviderAPIKeyViewController?
@@ -1785,14 +1761,7 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
-        })
-
-        let connectButton = try #require(
-            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
-        )
+        let connectButton = try await connectButtonInAddProvider("anthropic", on: page)
         connectButton.sendActions(for: .primaryActionTriggered)
 
         var presentedEditor: ProviderAPIKeyViewController?
@@ -1923,14 +1892,7 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) != nil
-        })
-
-        let connectButton = try #require(
-            Self.view(withIdentifier: "server.modelProviders.anthropic.connect", in: page.view) as? UIButton
-        )
+        let connectButton = try await connectButtonInAddProvider("anthropic", on: page)
         connectButton.sendActions(for: .primaryActionTriggered)
 
         var presentedEditor: ProviderAPIKeyViewController?
@@ -2339,6 +2301,26 @@ struct ModelProvidersPageTests {
         })
     }
 
+    /// Opens Add Provider over `page` once its providers loaded, and returns `providerId`'s Connect there.
+    private func connectButtonInAddProvider(
+        _ providerId: String,
+        on page: ModelProvidersViewController
+    ) async throws -> UIButton {
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.addProvider)
+        })
+        page.presentAddProvider()
+        var button: UIButton?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            let nav = page.presentedViewController as? UINavigationController
+            guard let sheet = nav?.topViewController as? ModelProviderAddViewController else { return false }
+            sheet.view.layoutIfNeeded()
+            button = Self.view(withIdentifier: "server.modelProviders.\(providerId).connect", in: sheet.view) as? UIButton
+            return button != nil
+        })
+        return try #require(button)
+    }
+
     private func show(_ screen: UIViewController) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -2391,7 +2373,7 @@ struct ModelProvidersPageTests {
         return result
     }
 
-    @Test("Add Endpoint shows only when host advertises capabilities.customEndpoints")
+    @Test("Add Provider offers a custom endpoint, and the page lists one as its endpoint, only when the host advertises capabilities.customEndpoints")
     func customEndpointsSectionFollowsHostCapability() async throws {
         let customEndpoint = ModelEndpoint(
             id: "mac-studio-omlx",
@@ -2417,20 +2399,30 @@ struct ModelProvidersPageTests {
         let routes = Self.useAnswers(["ready-server.test": answers])
         defer { routes.end() }
 
-        // Without capabilities.customEndpoints, Add Endpoint is absent and /model-endpoints is not called.
+        // Without capabilities.customEndpoints, the endpoint is a plain provider, Add Provider has no
+        // custom endpoint, and /model-endpoints is not called.
         let root = try await makeRoot()
         let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
         let window = try show(page)
         defer { hide(window) }
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("anthropic"))
+            page.shownItems.contains(.provider("mac-studio-omlx")) && page.shownItems.contains(.addProvider)
         })
-        #expect(!page.shownItems.contains(.addEndpoint))
+        #expect(!page.shownItems.contains(.provider("anthropic")), "a provider not connected waits in Add Provider")
         #expect(answers.endpointListRequests == 0)
+        page.presentAddProvider()
+        var sheet: ModelProviderAddViewController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            sheet = (page.presentedViewController as? UINavigationController)?.topViewController as? ModelProviderAddViewController
+            return sheet?.shownItems.contains(.provider("anthropic")) == true
+        })
+        #expect(sheet?.shownItems.contains(.customEndpoint) == false)
+        page.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.presentedViewController == nil })
 
-        // Advertising capabilities.customEndpoints reveals the section, lists the endpoint once
-        // (not duplicated in Connected), and shows its destination subtitle.
+        // Advertising capabilities.customEndpoints lists the endpoint once, as its endpoint row under
+        // Connected (not again as a provider), with its destination subtitle, and Add Provider offers one.
         let connection = try #require(root.coordinator.connection(for: serverId))
         connection.setSplitStreamCapabilitiesForTesting()
         connection.serverCapabilities?.customEndpoints = ServerInfo.CustomEndpointsCapability(
@@ -2440,7 +2432,7 @@ struct ModelProvidersPageTests {
         page.setNeedsUpdateProperties()
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.addEndpoint) && page.shownItems.contains(.customEndpoint("mac-studio-omlx"))
+            page.items(in: .connected).contains(.customEndpoint("mac-studio-omlx"))
         })
         #expect(!page.shownItems.contains(.provider("mac-studio-omlx")), "custom endpoint must not be duplicated in Connected")
         #expect(answers.endpointListRequests >= 1)
@@ -2448,6 +2440,12 @@ struct ModelProvidersPageTests {
         page.view.layoutIfNeeded()
         let destLabel = Self.view(withIdentifier: "server.modelProviders.mac-studio-omlx.destination", in: page.view) as? UILabel
         #expect(destLabel?.text == "Your network: mac-studio.example.ts.net")
+
+        page.presentAddProvider()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            sheet = (page.presentedViewController as? UINavigationController)?.topViewController as? ModelProviderAddViewController
+            return sheet?.shownItems.contains(.customEndpoint) == true
+        })
     }
 
     @Test("Custom endpoint editor validates URL host policy, probes models, and saves")

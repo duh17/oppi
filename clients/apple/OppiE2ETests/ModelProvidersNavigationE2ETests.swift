@@ -30,7 +30,7 @@ final class ModelProvidersNavigationE2ETests: E2ETestCase {
 
     private func assertModelProvidersVisible() {
         XCTAssertTrue(
-            app.navigationBars["Model Providers"].waitForExistence(timeout: 10),
+            app.navigationBars["Providers"].waitForExistence(timeout: 10),
             "Model Providers navigation title did not appear"
         )
         XCTAssertTrue(
@@ -38,7 +38,7 @@ final class ModelProvidersNavigationE2ETests: E2ETestCase {
             "Dedicated provider list did not appear"
         )
         XCTAssertTrue(
-            app.staticTexts["Connected"].exists || app.staticTexts["Available"].exists,
+            app.descendants(matching: .any)["server.modelProviders.section.connected"].exists || app.buttons["server.modelProviders.addProvider"].exists,
             "Provider sections did not render"
         )
     }

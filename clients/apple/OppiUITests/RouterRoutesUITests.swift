@@ -310,7 +310,7 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
             ("server.row.pairedDevices", "Paired Devices"),
             ("server.row.about", "About This Server"),
             ("server.row.badge", "Badge Icon"),
-            ("server.modelProviders.open", "Model Providers"),
+            ("server.modelProviders.open", "Providers"),
         ] {
             pushAndReturn(row: row, title: title, to: serverSettings)
         }

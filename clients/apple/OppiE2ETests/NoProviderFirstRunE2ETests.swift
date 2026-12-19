@@ -69,7 +69,7 @@ final class NoProviderFirstRunE2ETests: E2ETestCase {
             body: ["providerId": "oppi-e2e-faux", "key": "e2e-faux-key"]
         )
         tap(
-            app.navigationBars["Model Providers"].buttons.firstMatch,
+            app.navigationBars["Providers"].buttons.firstMatch,
             named: "back from Model Providers",
             timeout: 5
         )

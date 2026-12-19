@@ -93,6 +93,43 @@ struct ProviderEndpointStatus: Codable, Sendable, Equatable, Hashable {
     var isChecking: Bool { state == "checking" }
 }
 
+/// What a connected provider offers on its host (`capabilities`): `kind` is `chat`, `image`, `classifier`, or
+/// `voice`, and a newer host may send another; the app shows `label` as sent.
+struct ProviderCapabilityTag: Codable, Sendable, Equatable, Hashable {
+    let kind: String
+    let label: String
+}
+
+/// A voice service on the host's own machine (`local.services`), named and described by the host.
+/// `state` is a voice backend state (`ready`, `checking`, `unreachable`, `needs_credentials`,
+/// `not_configured`); `serves` lists the voice features it serves, as display labels.
+struct ProviderLocalService: Codable, Sendable, Equatable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let state: String
+    let serves: [String]
+    let detail: String?
+    let capabilities: [ProviderCapabilityTag]?
+}
+
+/// What runs on the host's own machine: the section's title ("On this Mac") and its voice services. Its
+/// loopback providers are the status rows whose destination is the host.
+struct ProviderLocalSection: Codable, Sendable, Equatable {
+    let title: String
+    let services: [ProviderLocalService]
+}
+
+/// `GET /provider-auth/status`. An older server and the on-device host send no `local`.
+struct ProviderAuthStatusResponse: Codable, Sendable, Equatable {
+    let providers: [ProviderAuthProviderStatus]
+    let local: ProviderLocalSection?
+
+    init(providers: [ProviderAuthProviderStatus], local: ProviderLocalSection? = nil) {
+        self.providers = providers
+        self.local = local
+    }
+}
+
 /// Provider-level auth status exposed by `/provider-auth/status`.
 struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let id: String
@@ -109,6 +146,10 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let configuredAuth: ProviderConfiguredAuth?
     /// Present for a configured provider with its own OpenAI-compatible endpoint.
     let endpointStatus: ProviderEndpointStatus?
+    /// What a connected provider offers on the host, in display order; absent from an older host.
+    let capabilities: [ProviderCapabilityTag]?
+    /// One of the few providers Add Provider suggests first.
+    let suggested: Bool?
 
     init(
         id: String,
@@ -121,7 +162,9 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         maskedKey: String?,
         destination: ModelDestination? = nil,
         configuredAuth: ProviderConfiguredAuth? = nil,
-        endpointStatus: ProviderEndpointStatus? = nil
+        endpointStatus: ProviderEndpointStatus? = nil,
+        capabilities: [ProviderCapabilityTag]? = nil,
+        suggested: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -134,6 +177,8 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         self.destination = destination
         self.configuredAuth = configuredAuth
         self.endpointStatus = endpointStatus
+        self.capabilities = capabilities
+        self.suggested = suggested
     }
 
     enum CredentialType: String, Codable, Sendable {

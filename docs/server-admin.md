@@ -38,7 +38,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `auth.module` | An [auth module](#auth-module) |
 | `providerQuotas.openaiUseCodexPlan` | [Provider quotas](provider-quotas.md#openai) |
 
-The full list is in [config-schema.md](../server/docs/config-schema.md). Do not put pairing secrets or provider credentials in the file: use `oppi pair` and the app's **Model Providers** screen.
+The full list is in [config-schema.md](../server/docs/config-schema.md). Do not put pairing secrets or provider credentials in the file: use `oppi pair` and the app's **Providers** screen.
 
 ## Restart
 

@@ -183,10 +183,13 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
     /// Anthropic key (never sent anywhere; the faux provider takes the requests) gives it the default model.
     private func setPlaceholderProviderKey() {
         let providers = app.buttons["workspace.providerSetup.open"]
-        XCTAssertTrue(providers.waitUntilExists(timeout: 10), "No Model Providers in This iPhone's shell")
+        XCTAssertTrue(providers.waitUntilExists(timeout: 10), "No Providers in This iPhone's shell")
         providers.tap()
+        let addProvider = app.buttons["server.modelProviders.addProvider"]
+        XCTAssertTrue(addProvider.waitUntilExists(timeout: 10), "Providers has no Add Provider")
+        addProvider.tap()
         let connect = app.buttons["server.modelProviders.anthropic.connect"]
-        XCTAssertTrue(connect.waitUntilExists(timeout: 10), "Model Providers has no Anthropic")
+        XCTAssertTrue(connect.waitUntilExists(timeout: 10), "Add Provider has no Anthropic")
         connect.tap()
         let field = app.secureTextFields["server.modelProviders.apiKey.field"]
         XCTAssertTrue(field.waitUntilExists(timeout: 5), "The key sheet did not open")

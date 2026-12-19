@@ -214,6 +214,7 @@ struct ModelInfoCodableTests {
         struct Fixture: Decodable {
             let models: [ModelInfo]
             let providers: [ProviderAuthProviderStatus]
+            let local: ProviderLocalSection
             let customEndpointsCapability: ServerInfo.CustomEndpointsCapability
             let credentialVaultCapability: ServerInfo.CapabilityVersion
             let endpoints: [ModelEndpoint]
@@ -262,6 +263,19 @@ struct ModelInfoCodableTests {
         #expect(command.endpointStatus == nil)
         #expect(fixture.providers.first { $0.id == "lab-box" }?.endpointStatus?.isChecking == true)
         #expect(fixture.providers.first { $0.id == "gateway" }?.endpointStatus?.httpStatus == 401)
+
+        // What each connected provider offers, the suggestions, and the host's own machine.
+        #expect(fixture.providers.first { $0.id == "openai" }?.capabilities?.map(\.label) == ["Chat", "Image", "Classifier", "Voice"])
+        #expect(omlxProvider.capabilities == [ProviderCapabilityTag(kind: "chat", label: "Chat")])
+        #expect(fixture.providers.first { $0.id == "studio-lan" }?.capabilities == nil)
+        #expect(Set(fixture.providers.filter { $0.suggested == true }.map(\.id)) == ["anthropic", "openai", "openrouter"])
+        #expect(fixture.local.title == "On this Mac")
+        let yuwp = try #require(fixture.local.services.first)
+        #expect(yuwp.name == "Yuwp")
+        #expect(yuwp.state == "ready")
+        #expect(yuwp.serves == ["Dictation", "Read aloud", "Live Voice"])
+        #expect(yuwp.detail == nil)
+        #expect(fixture.local.services.last?.detail?.hasPrefix("Fish Realtime is not running") == true)
 
         let modelKinds = Set(fixture.models.compactMap { $0.destination?.kind })
         let providerKinds = Set(fixture.providers.compactMap { $0.destination?.kind })

@@ -45,7 +45,7 @@ enum HostSwitcherDestination: Hashable {
     var title: String {
         switch self {
         case .inbox: "All Sessions"
-        case .modelProviders: "Model Providers"
+        case .modelProviders: "Providers"
         case .serverSettings: "Server Settings"
         case .view(let entry): entry.title
         }

@@ -108,7 +108,7 @@ enum VaultStatusPreviewFixture {
 
         switch page {
         case enrollmentPage:
-            return VaultModalPreviewHostController(
+            return ModelProvidersModalPreviewHost(
                 base: modelProviders,
                 root: root
             ) { presenter in
@@ -122,7 +122,7 @@ enum VaultStatusPreviewFixture {
                 Router.present(sheet, presentation: .sheet.inNavigation(), from: presenter)
             }
         case enrollmentConfirmedPage:
-            return VaultModalPreviewHostController(
+            return ModelProvidersModalPreviewHost(
                 base: modelProviders,
                 root: root
             ) { presenter in
@@ -173,14 +173,14 @@ enum VaultStatusPreviewFixture {
                 root: root
             )
         case sealedKeyPage:
-            return VaultModalPreviewHostController(
+            return ModelProvidersModalPreviewHost(
                 base: modelProviders,
                 root: root
             ) { presenter in
                 presenter.presentAPIKeyEditorForPreview(providerId: "anthropic")
             }
         case unsealedWarningPage:
-            return VaultModalPreviewHostController(
+            return ModelProvidersModalPreviewHost(
                 base: modelProviders,
                 root: root
             ) { presenter in
@@ -204,7 +204,7 @@ enum VaultStatusPreviewFixture {
         keyStore: VaultApproverKeyStore,
         root: AppRootEnvironment
     ) -> UIViewController {
-        VaultModalPreviewHostController(base: base, root: root) { presenter in
+        ModelProvidersModalPreviewHost(base: base, root: root) { presenter in
             let sheet = VaultApprovalDetailViewController(
                 serverId: serverId,
                 payloadB64: payloadB64,
@@ -684,9 +684,10 @@ private final class PreviewVaultApproverStorage: VaultApproverRecordStorage, Sen
 }
 
 /// Hosts `ModelProvidersViewController` inside a navigation stack, waits for its fixture load
-/// to populate providers, then runs `present` once to open a vault modal sheet or alert.
+/// to populate providers, then runs `present` once to open a sheet or alert over it (a vault
+/// modal, Add Provider).
 @MainActor
-private final class VaultModalPreviewHostController: UIViewController {
+final class ModelProvidersModalPreviewHost: UIViewController {
     private let base: ModelProvidersViewController
     private let root: AppRootEnvironment
     private let presentAction: @MainActor (ModelProvidersViewController) async -> Void

@@ -107,7 +107,7 @@ Plain Pi has no listener for these `pi.events` channels, so an emit there does n
 
 ### Provider quota
 
-A globally enabled extension can add a provider's quota to **Model Providers**, the model picker, `oppi quota`, and `oppi models`. Register the provider with Pi, then emit a declaration inside the extension factory:
+A globally enabled extension can add a provider's quota to **Providers**, the model picker, `oppi quota`, and `oppi models`. Register the provider with Pi, then emit a declaration inside the extension factory:
 
 ```typescript
 pi.events.emit("oppi:provider-quota:v1", {
@@ -139,7 +139,7 @@ pi.events.emit("oppi:provider-quota:v1", {
 - Declarations load only from global Pi resources, not project extensions. Two declarations for one ID are both ignored.
 - An extension that registers a provider ID replaces that ID's built-in quota adapter, so a custom token never reaches a built-in quota URL.
 
-An extension can also report quota for a provider it does not register when Pi already knows that provider (a built-in provider, a `models.json` provider, or one another extension registers). A quota-only source runs only when the provider is signed in, `getAuth()` resolves `undefined` so it never receives the provider's credentials, and it yields to the registering extension's source or a built-in quota adapter; it shows on the provider's existing row in **Model Providers**, the model picker, `oppi quota`, and `oppi models`. If an extension registers a provider ID that has a built-in quota adapter, that adapter is switched off and quota-only sources for that ID stay blocked.
+An extension can also report quota for a provider it does not register when Pi already knows that provider (a built-in provider, a `models.json` provider, or one another extension registers). A quota-only source runs only when the provider is signed in, `getAuth()` resolves `undefined` so it never receives the provider's credentials, and it yields to the registering extension's source or a built-in quota adapter; it shows on the provider's existing row in **Providers**, the model picker, `oppi quota`, and `oppi models`. If an extension registers a provider ID that has a built-in quota adapter, that adapter is switched off and quota-only sources for that ID stay blocked.
 
 ### Provider prompt
 

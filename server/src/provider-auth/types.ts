@@ -134,6 +134,49 @@ export interface ProviderEndpointStatus {
   checkedAt?: number;
 }
 
+/** What a connected provider offers on this server, as a tag the app shows as sent. */
+export type ProviderCapabilityKind = "chat" | "image" | "classifier" | "voice";
+
+export interface ProviderCapabilityTag {
+  kind: ProviderCapabilityKind;
+  /** Display label ("Chat", "Voice"). */
+  label: string;
+}
+
+/**
+ * A voice service on the server's own machine (Yuwp, Fish Realtime, a local OpenAI-compatible
+ * speech server), from voice backend health entries whose target is loopback. Display data only.
+ */
+export interface ProviderLocalService {
+  /** Stable key: the service's origin. */
+  id: string;
+  /** Display name ("Yuwp"). */
+  name: string;
+  /** Its worst feature's `VoiceBackendState` (`ready`, `checking`, `unreachable`, …). */
+  state: string;
+  /** Display labels of the voice features it serves ("Dictation", "Read aloud", "Live Voice"). */
+  serves: string[];
+  /** Why a feature it serves is not ready, or its last failed request. */
+  detail?: string;
+  capabilities: ProviderCapabilityTag[];
+}
+
+/** What runs on the server's own machine: loopback providers and local voice services. */
+export interface ProviderLocalSection {
+  /** Section title ("On this Mac"). */
+  title: string;
+  services: ProviderLocalService[];
+}
+
+/**
+ * `GET /provider-auth/status`. A server adds `local` and each provider's `capabilities` and
+ * `suggested`; older servers and the on-device host leave them out, and the app hides what is absent.
+ */
+export interface ProviderAuthStatusResponse {
+  providers: ProviderAuthProviderStatus[];
+  local?: ProviderLocalSection;
+}
+
 export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {
   authenticated: boolean;
   credentialType?: "oauth" | "api_key";
@@ -146,6 +189,10 @@ export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {
    * for endpoints and resolving the provider's key and headers runs no `!command`.
    */
   endpointStatus?: ProviderEndpointStatus;
+  /** What a connected provider offers here, in display order. Absent for one not connected. */
+  capabilities?: ProviderCapabilityTag[];
+  /** One of the few providers Add Provider suggests first. */
+  suggested?: boolean;
 }
 
 export function isTerminalProviderAuthStatus(status: ProviderAuthFlowStatus): boolean {

@@ -62,10 +62,14 @@ final class ServerCapabilityGatesUITests: XCTestCase, PreviewUITestCase {
             colorScheme: "dark"
         )
         XCTAssertTrue(app.collectionViews["server.modelProviders.list"].waitUntilExists(timeout: 10), "The providers list did not appear")
-        XCTAssertTrue(app.staticTexts["Connected"].waitUntilExists(timeout: 10), "The connected group is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["server.modelProviders.section.connected"].waitUntilExists(timeout: 10), "The connected group is missing")
         let reason = app.descendants(matching: .any)["server.modelProviders.signInOff"]
+        // The line sits right under Connected, which may run past the first screen.
+        for _ in 0..<6 where !reason.exists {
+            app.collectionViews["server.modelProviders.list"].swipeUp()
+        }
         XCTAssertTrue(reason.waitUntilExists(timeout: 10), "The page says why there is no Connect")
-        XCTAssertFalse(app.staticTexts["Available"].exists, "No Available group to connect from")
+        XCTAssertFalse(app.buttons["server.modelProviders.addProvider"].exists, "No Add Provider to connect from")
         XCTAssertFalse(app.buttons["server.modelProviders.openai.connect"].exists, "No Connect on an unconnected provider")
         XCTAssertFalse(app.buttons["server.modelProviders.anthropic.manage"].exists, "No sign-out menu on a connected one")
         attachScreenshot("model-providers-sign-in-off")

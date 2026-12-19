@@ -302,7 +302,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Doctor exits non-zero for critical failures.",
       "It fails when no address a phone can use exists (no host, no publicUrl, and no Tailscale HTTPS name) and names the exact steps, the same ones `oppi pair` gives.",
       "It inspects TLS files but does not generate missing certificate material.",
-      "It warns when no built-in model provider has credentials. Connect one in the app's Model Providers screen. A foreground 'oppi serve' also reads provider API key environment variables; an installed background service does not, so doctor counts only what the service can see.",
+      "It warns when no built-in model provider has credentials. Connect one in the app's Providers screen. A foreground 'oppi serve' also reads provider API key environment variables; an installed background service does not, so doctor counts only what the service can see.",
     ],
     examples: [{ command: "oppi doctor" }],
   },

@@ -4,7 +4,7 @@ Oppi shows how much of each model provider's usage window remains, and whether y
 
 ## Where to look
 
-- **App:** **Model Providers** (in the server switcher's menu and in Server Settings) shows every window, and a line for each connected provider whose usage is loading, missing, or failed. The model picker shows the tightest window: one behind pace first, otherwise the one with the least left.
+- **App:** **Providers** (in the server switcher's menu and in Server Settings) shows every window, and a line for each connected provider whose usage is loading, missing, or failed. The model picker shows the tightest window: one behind pace first, otherwise the one with the least left.
 - **CLI:** `oppi quota` and `oppi models`.
 
 A Pi extension can add a provider ([Provider quota](extensions/index.md#provider-quota)).

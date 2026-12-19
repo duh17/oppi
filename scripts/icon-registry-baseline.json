@@ -192,7 +192,7 @@
     "clients/apple/Oppi/Features/Servers/HostSwitcher.swift": 2,
     "clients/apple/Oppi/Features/Servers/ModelEndpointEditorViewController.swift": 10,
     "clients/apple/Oppi/Features/Servers/ModelProviderSheets.swift": 2,
-    "clients/apple/Oppi/Features/Servers/ModelProvidersViewController.swift": 9,
+    "clients/apple/Oppi/Features/Servers/ModelProvidersViewController.swift": 4,
     "clients/apple/Oppi/Features/Servers/ModelProviderVaultSection.swift": 4,
     "clients/apple/Oppi/Features/Servers/ProviderQuotaViews.swift": 1,
     "clients/apple/Oppi/Features/Servers/ProviderSetupPresentation.swift": 1,
