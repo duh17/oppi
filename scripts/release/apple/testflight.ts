@@ -3,9 +3,14 @@
 // testflight.ts — Archive/upload and perform explicit TestFlight distribution steps.
 //
 // Usage:
-//   bun testflight.ts --bump                          # bump build number, archive, upload
+//   bun testflight.ts --bump                          # next release build after origin/main's project.yml, archive, upload
 //   bun testflight.ts --build-number 25               # explicit build number
 //   bun testflight.ts --build-only                    # archive + export IPA only (no upload)
+//     [--marketing-version 1.2.2] [--telemetry-mode internal|public]
+//   The build number, marketing version and telemetry mode are passed to the archive as build
+//   settings and checked in the archived Info.plists; project.yml is never rewritten. Each upload's telemetry
+//   mode is recorded (upload-record.ts); add-external-groups and submit-beta-review refuse an internal or
+//   unrecorded build.
 //   bun testflight.ts list-builds                     # list recent builds from ASC
 //   bun testflight.ts build-usage [build]             # exact build aggregate from ASC (not period-scoped)
 //   bun testflight.ts build-usage-raw [build]         # raw JSON from /metrics/betaBuildUsages
@@ -42,6 +47,14 @@ import {
   nextIosReleaseBuild,
   readLastShippedIosBuild,
 } from "../next-ios-build.ts";
+import {
+  appendUploadRecord,
+  FIRST_RECORDED_BUILD,
+  publicUseRefusalFor,
+  TELEMETRY_MODES,
+  uploadRecordFile,
+  type TelemetryMode,
+} from "./upload-record.ts";
 
 // ── Constants ──
 
@@ -406,23 +419,72 @@ function loadWhatToTestText(
   return { absPath, whatsNew };
 }
 
-// ── Build number helpers ──
+// ── Build coordinates ──
 
-function readCurrentBuild(): number {
+function readProjectSetting(key: string): string {
   const content = fs.readFileSync(PROJECT_YML, "utf-8");
-  const match = content.match(/CURRENT_PROJECT_VERSION:\s*(\d+)/);
-  if (!match)
-    throw new Error("CURRENT_PROJECT_VERSION not found in project.yml");
-  return parseInt(match[1], 10);
+  const match = content.match(new RegExp(`${key}:\\s*"?([^"\\s]+)"?`));
+  if (!match) throw new Error(`${key} not found in project.yml`);
+  return match[1];
 }
 
-function updateBuildNumber(oldBuild: number, newBuild: number): void {
-  let content = fs.readFileSync(PROJECT_YML, "utf-8");
-  content = content.replaceAll(
-    `CURRENT_PROJECT_VERSION: ${oldBuild}`,
-    `CURRENT_PROJECT_VERSION: ${newBuild}`,
-  );
-  fs.writeFileSync(PROJECT_YML, content, "utf-8");
+/** What every bundle in the archive must carry; passed to xcodebuild as build settings. */
+export type ArchiveCoordinates = { build: number; version: string; telemetry: TelemetryMode };
+
+export function archiveBuildSettings(want: ArchiveCoordinates): string[] {
+  return [
+    `CURRENT_PROJECT_VERSION=${want.build}`,
+    `MARKETING_VERSION=${want.version}`,
+    `OPPI_TELEMETRY_MODE=${want.telemetry}`,
+  ];
+}
+
+/**
+ * Mismatches between the archived bundles' Info.plists and `want`: the app's telemetry mode,
+ * and every bundle's build number and marketing version (an extension that differs from its app
+ * is refused by App Store Connect).
+ */
+export function archivedInfoProblems(
+  bundles: { name: string; info: Record<string, unknown> }[],
+  want: ArchiveCoordinates,
+): string[] {
+  const problems: string[] = [];
+  const app = bundles.find((b) => b.name === "Oppi.app");
+  if (!app) return ["Oppi.app Info.plist missing from the archive"];
+  if (app.info.OPPITelemetryMode !== want.telemetry) {
+    problems.push(`Oppi.app OPPITelemetryMode = ${JSON.stringify(app.info.OPPITelemetryMode)}, expected "${want.telemetry}"`);
+  }
+  for (const { name, info } of bundles) {
+    if (info.CFBundleVersion !== String(want.build)) {
+      problems.push(`${name} CFBundleVersion = ${JSON.stringify(info.CFBundleVersion)}, expected "${want.build}"`);
+    }
+    if (info.CFBundleShortVersionString !== want.version) {
+      problems.push(
+        `${name} CFBundleShortVersionString = ${JSON.stringify(info.CFBundleShortVersionString)}, expected "${want.version}"`,
+      );
+    }
+  }
+  return problems;
+}
+
+function readPlist(file: string): Record<string, unknown> {
+  const r = spawnSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`plutil ${file}: ${(r.stderr || r.stdout).trim()}`);
+  return JSON.parse(r.stdout);
+}
+
+/** Oppi.app and every app extension inside it, with their Info.plists. */
+export function archivedBundles(archivePath: string): { name: string; info: Record<string, unknown> }[] {
+  const app = path.join(archivePath, "Products", "Applications", "Oppi.app");
+  const bundles = [{ name: "Oppi.app", info: readPlist(path.join(app, "Info.plist")) }];
+  for (const dir of ["PlugIns", "Extensions"]) {
+    const parent = path.join(app, dir);
+    if (!fs.existsSync(parent)) continue;
+    for (const name of fs.readdirSync(parent).filter((n) => n.endsWith(".appex"))) {
+      bundles.push({ name, info: readPlist(path.join(parent, name, "Info.plist")) });
+    }
+  }
+  return bundles;
 }
 
 // ── Utilities ──
@@ -712,6 +774,7 @@ async function cmdAddExternalGroups(
     die("add-external-groups requires at least one explicit group name.");
   if (groups.includes(INTERNAL_GROUP))
     die(`Use sync-internal for "${INTERNAL_GROUP}".`);
+  refuseNonPublicBuild(buildNumber);
 
   const appId = await findApp();
   const build = await resolveValidBuild(appId, buildNumber);
@@ -731,6 +794,7 @@ async function cmdAddExternalGroups(
 
 async function cmdSubmitBetaReview(buildNumber: string): Promise<void> {
   if (!buildNumber) die("submit-beta-review requires a build number.");
+  refuseNonPublicBuild(buildNumber);
   const appId = await findApp();
   const build = await resolveValidBuild(appId, buildNumber);
   await submitForBetaReview(build.id);
@@ -743,13 +807,20 @@ async function cmdSubmitBetaReview(buildNumber: string): Promise<void> {
  * the commit stamp-git-commit.sh bakes into Info.plist).
  * `localConfig` covers the one ignored build input, the optional Local.xcconfig.
  */
-export type ArchiveIdentity = { build: number; commit: string; xcode: string; localConfig: string };
+export type ArchiveIdentity = {
+  build: number;
+  version: string;
+  telemetry: TelemetryMode;
+  commit: string;
+  xcode: string;
+  localConfig: string;
+};
 
 const ARCHIVE_IDENTITY = "archive-identity.json";
 
 /**
  * The newest `testflight-*` build directory whose verified archive matches `want` exactly
- * (build number, source commit, Xcode, Local.xcconfig), or null. A retry after a failed upload, or an upload
+ * (build number, marketing version, telemetry mode, source commit, Xcode, Local.xcconfig), or null. A retry after a failed upload, or an upload
  * after `--build-only`, then skips the 4-5 minute archive and export.
  */
 export function findReusableArchive(buildRoot: string, want: ArchiveIdentity): string | null {
@@ -765,6 +836,8 @@ export function findReusableArchive(buildRoot: string, want: ArchiveIdentity): s
       const have = JSON.parse(fs.readFileSync(path.join(dir, ARCHIVE_IDENTITY), "utf8")) as ArchiveIdentity;
       if (
         have.build === want.build &&
+        have.version === want.version &&
+        have.telemetry === want.telemetry &&
         have.commit === want.commit &&
         have.xcode === want.xcode &&
         have.localConfig === want.localConfig &&
@@ -825,12 +898,27 @@ function tagUploadedSource(build: number, commit: string | null): void {
   else console.warn(`warning: could not tag testflight/${build}: ${tag.stderr.trim()}`);
 }
 
+/** External testers and Beta App Review get only a build recorded as archived in public telemetry mode. */
+function refuseNonPublicBuild(buildNumber: string): void {
+  const refusal = publicUseRefusalFor(REPO_ROOT, buildNumber);
+  if (refusal) die(`Refusing: ${refusal}.`);
+}
+
+/** Records an uploaded build's telemetry mode, which the external and App Store steps check. */
+function recordUpload(coordinates: ArchiveCoordinates, commit: string | null): void {
+  const file = uploadRecordFile(REPO_ROOT);
+  appendUploadRecord(file, { ...coordinates, commit, at: new Date().toISOString() });
+  console.log(`Recorded build ${coordinates.build} as telemetry ${coordinates.telemetry} in ${file}.`);
+}
+
 async function cmdBuild(opts: {
   bump: boolean;
   buildOnly: boolean;
   explicitBuild: string;
+  marketingVersion: string;
+  telemetry: TelemetryMode;
 }): Promise<void> {
-  const { bump, buildOnly, explicitBuild } = opts;
+  const { bump, buildOnly, explicitBuild, telemetry } = opts;
 
   // generate-project.sh would put that checkout in the archive, and -onlyUsePackageVersionsFromResolvedFile
   // does not check path packages.
@@ -844,33 +932,34 @@ async function cmdBuild(opts: {
   if (!fs.existsSync(credentialKeyPath))
     die(`API key not found at ${credentialKeyPath}`);
 
-  // Resolve before rewriting project.yml so a missing Xcode does not bump the build.
   const developerDir = useReleaseXcodeToolchain(process.env);
   const xcodeVersion = readXcodeVersion(process.env);
 
-  // Step 1: Determine build number
-  const currentBuild = readCurrentBuild();
+  // Step 1: Build coordinates, passed to the archive as build settings; project.yml stays as committed.
+  const projectBuild = Number(readProjectSetting("CURRENT_PROJECT_VERSION"));
   let newBuild: number;
   if (explicitBuild) {
     newBuild = parseInt(explicitBuild, 10);
     if (isNaN(newBuild)) die(`Invalid build number: ${explicitBuild}`);
   } else if (bump) {
-    newBuild = nextIosReleaseBuild(
-      currentBuild,
-      readLastShippedIosBuild(REPO_ROOT),
-    );
+    newBuild = nextIosReleaseBuild(projectBuild, readLastShippedIosBuild(REPO_ROOT));
   } else {
     die("Specify --bump or --build-number <N>");
     return; // unreachable but satisfies TS
   }
+  const coordinates: ArchiveCoordinates = {
+    build: newBuild,
+    version: opts.marketingVersion || readProjectSetting("MARKETING_VERSION"),
+    telemetry,
+  };
 
   const { keyPath, keyId, issuerId } = creds();
   ensurePrebuiltFrameworks();
-  const sourceCommit = newBuild === currentBuild ? cleanSourceCommit() : null;
+  const sourceCommit = cleanSourceCommit();
   const reusable =
     !buildOnly && sourceCommit
       ? findReusableArchive(path.join(APPLE_DIR, "build"), {
-          build: newBuild,
+          ...coordinates,
           commit: sourceCommit,
           xcode: xcodeVersion,
           localConfig: localConfigDigest(),
@@ -880,12 +969,13 @@ async function cmdBuild(opts: {
     console.log("=== Oppi TestFlight Upload (verified archive reused) ===");
     console.log(`Archive of build ${newBuild} at ${sourceCommit} with this Xcode: ${reusable}`);
     await uploadArchive(reusable, path.join(reusable, "Oppi.xcarchive"), { keyPath, keyId, issuerId });
+    recordUpload(coordinates, sourceCommit);
     tagUploadedSource(newBuild, sourceCommit);
     console.log(`=== TestFlight build ${newBuild} uploaded ===`);
     return;
   }
 
-  // Only an archive build needs them, and before the build number is bumped a failed install leaves project.yml alone.
+  // Only an archive build needs them.
   ensureServerDeps();
 
   const buildDir = path.join(APPLE_DIR, "build", `testflight-${timestamp()}`);
@@ -895,18 +985,10 @@ async function cmdBuild(opts: {
   console.log("=== Oppi TestFlight Build ===");
   console.log(xcodeVersion);
   console.log(`DEVELOPER_DIR: ${developerDir}`);
-  console.log(`Build number: ${currentBuild} -> ${newBuild}`);
+  console.log(`Build:        ${coordinates.version} (${newBuild}), project.yml has ${projectBuild}`);
+  console.log(`Telemetry:    ${telemetry}`);
   console.log(`Build dir:    ${buildDir}`);
   console.log();
-
-  // Step 2: Update build number in project.yml
-  if (newBuild !== currentBuild) {
-    console.log(`--- Step 2: Bumping build number to ${newBuild} ---`);
-    updateBuildNumber(currentBuild, newBuild);
-    console.log("Done.");
-  } else {
-    console.log(`--- Step 2: Build number unchanged (${currentBuild}) ---`);
-  }
 
   // Step 3: Generate Xcode project. DEVELOPER_DIR was set above; xcodegen inherits it.
   console.log("--- Step 3: Generating Xcode project ---");
@@ -946,7 +1028,7 @@ async function cmdBuild(opts: {
       creds().keyId,
       "-authenticationKeyIssuerID",
       credentialIssuerId,
-      `CURRENT_PROJECT_VERSION=${newBuild}`,
+      ...archiveBuildSettings(coordinates),
     ],
     path.join(buildDir, "archive.log"),
     20,
@@ -956,6 +1038,13 @@ async function cmdBuild(opts: {
     die(`Archive failed — ${archivePath} not found.`);
   }
   console.log("Archive created.");
+
+  // The build settings reached every bundle: no telemetry mode, build or version by accident.
+  const infoProblems = archivedInfoProblems(archivedBundles(archivePath), coordinates);
+  if (infoProblems.length > 0) die(`Archived Info.plist check failed:\n${infoProblems.join("\n")}`);
+  console.log(
+    `OK archived bundles carry ${coordinates.version} (${newBuild}); Oppi.app OPPITelemetryMode = ${telemetry}`,
+  );
 
   // Step 5: Export the IPA locally and assert its signed entitlements. The upload
   // path exports with destination=upload, which has no local IPA to inspect, so it
@@ -1029,7 +1118,7 @@ async function cmdBuild(opts: {
       : null;
   if (verifiedSource) {
     const identity: ArchiveIdentity = {
-      build: newBuild,
+      ...coordinates,
       commit: archiveSourceCommit,
       xcode: xcodeVersion,
       localConfig: archiveLocalConfig,
@@ -1039,6 +1128,7 @@ async function cmdBuild(opts: {
 
   if (!buildOnly) {
     await uploadArchive(buildDir, archivePath, { keyPath, keyId, issuerId });
+    recordUpload(coordinates, verifiedSource);
     tagUploadedSource(newBuild, verifiedSource);
   }
 
@@ -1617,9 +1707,15 @@ function printHelp(): void {
 Archives use Xcode 27.1 (/Applications/Xcode-27.1.app, or DEVELOPER_DIR) and log \`xcodebuild -version\`.
 
 Build commands:
-  bun testflight.ts --bump                            Bump build number, archive, upload
+  bun testflight.ts --bump                            Next release build after origin/main's project.yml, archive, upload
   bun testflight.ts --build-number 44                 Explicit build number, archive, upload
   bun testflight.ts --build-number 44 --build-only    Archive + export IPA only (no upload)
+    --marketing-version 1.2.2                         Version to archive (default: project.yml's)
+    --telemetry-mode internal|public                  OPPITelemetryMode to archive (default: public)
+  Build number, version and telemetry mode are archive build settings, checked in every archived
+  Info.plist; project.yml is not rewritten, so a clean checkout stays clean and is tagged testflight/<N>.
+  Each upload's telemetry mode is recorded in the main checkout's .internal/; add-external-groups and
+  submit-beta-review refuse a build recorded internal, or a build from ${FIRST_RECORDED_BUILD} on with no record.
 
 Distribution commands:
   bun testflight.ts sync-internal <build> [file] [locale]        Sync brief What to Test + Internal Testers only
@@ -1740,6 +1836,9 @@ async function main(): Promise<void> {
   let bump = false;
   let buildOnly = false;
   let explicitBuild = "";
+  let marketingVersion = "";
+  // Release's default, made explicit so every archive states and checks its mode.
+  let telemetry: TelemetryMode = "public";
 
   let i = 0;
   while (i < args.length) {
@@ -1756,6 +1855,20 @@ async function main(): Promise<void> {
         explicitBuild = args[i + 1] || die("--build-number requires a value");
         i += 2;
         break;
+      case "--marketing-version":
+        marketingVersion = args[i + 1] || die("--marketing-version requires a value");
+        if (!/^\d+(\.\d+){0,2}$/.test(marketingVersion)) die(`Invalid marketing version: ${marketingVersion}`);
+        i += 2;
+        break;
+      case "--telemetry-mode": {
+        const mode = args[i + 1];
+        if (!TELEMETRY_MODES.includes(mode as TelemetryMode)) {
+          die(`--telemetry-mode takes ${TELEMETRY_MODES.join(" or ")}`);
+        }
+        telemetry = mode as TelemetryMode;
+        i += 2;
+        break;
+      }
       case "--submit-external":
         die(
           "--submit-external was removed. Upload first, then use explicit distribution commands.",
@@ -1774,6 +1887,8 @@ async function main(): Promise<void> {
     bump,
     buildOnly,
     explicitBuild,
+    marketingVersion,
+    telemetry,
   });
 }
 

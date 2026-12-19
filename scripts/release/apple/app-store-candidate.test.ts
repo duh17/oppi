@@ -4,6 +4,7 @@ import {
   compareVersions,
   holdReasons,
   isQuietWeek,
+  newestPublicBuild,
   type CandidateBuild,
 } from "./app-store-candidate";
 
@@ -21,6 +22,7 @@ function build(overrides: Partial<CandidateBuild> = {}): CandidateBuild {
     crashCount: 0,
     feedback: { crashes: 0, screenshots: 0, total: 0 },
     appTelemetry: { commit: "d3d74d73327d", clientEvents: 1000, over: [] },
+    uploadTelemetry: "public",
     ...overrides,
   };
 }
@@ -45,6 +47,25 @@ describe("the week's App Store build", () => {
     expect(holds({ feedback: { unavailable: "403" } }).join("; ")).toContain("feedback unreadable");
     expect(holds({ externalBuildState: "WAITING_FOR_BETA_REVIEW" }).join("; ")).toContain("not IN_BETA_TESTING");
     expect(holds({ uploadedDate: "2026-12-14T08:00:00Z" }).join("; ")).toContain("needs at least 2");
+  });
+
+  test("an internal-mode build, or a recent one with no upload record, never goes to the App Store", () => {
+    expect(holds({ uploadTelemetry: "internal" })[0]).toContain("build 70 was archived with telemetry mode internal");
+    expect(holds({ uploadTelemetry: null })[0]).toContain("build 70 has no telemetry record");
+    // Builds before the record all used Release's public default.
+    expect(holds({ buildNumber: "65", uploadTelemetry: null })).toEqual([]);
+  });
+
+  test("the week's build is the newest public-mode upload, past newer internal and unrecorded ones", () => {
+    const uploads = ["73", "72", "71", "70", "65"].map((version) => ({ id: `build-${version}`, attributes: { version } }));
+    const record = new Map([
+      [73, "internal"],
+      [71, "internal"],
+      [70, "public"],
+    ] as const);
+    expect(newestPublicBuild(uploads, new Map(record))?.id).toBe("build-70");
+    expect(newestPublicBuild(uploads, new Map([[70, "internal"]] as const))?.id).toBe("build-65");
+    expect(newestPublicBuild(uploads.slice(0, 2), new Map([[73, "internal"]] as const))).toBeNull();
   });
 
   test("no app telemetry from the build is never a pass", () => {

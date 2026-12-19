@@ -33,6 +33,10 @@
  * has not approved yet is switched to manual release, so it cannot go out late in
  * the week; the owner releases it the next Tuesday. An approved version is left alone.
  *
+ * Every command that attaches `--build` first refuses a build the upload record
+ * (upload-record.ts) shows archived in internal telemetry mode, or a recent one with
+ * no record: only a public-mode build goes to the App Store.
+ *
  * Without `--apply` every command prints the requests it would send and writes
  * nothing. Version writes touch only a version in PREPARE_FOR_SUBMISSION, except
  * `hold-release`, which changes only the release option of a version awaiting review;
@@ -48,10 +52,13 @@
 
 import * as crypto from "crypto";
 import * as fs from "fs";
+import * as path from "path";
+import { publicUseRefusalFor } from "./upload-record.ts";
 
 const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
 const DEFAULT_BUNDLE_ID = "dev.chenda.Oppi";
 const DEFAULT_PLATFORM = "IOS";
+const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 
 /** The only state these commands write: a version nobody has submitted. */
 const EDITABLE_STATE = "PREPARE_FOR_SUBMISSION";
@@ -499,8 +506,10 @@ async function writeTarget(
   }
 }
 
-/** A build may be attached only when VALID and not held by another version. */
+/** A build may be attached only when recorded public, VALID and not held by another version. */
 async function checkBuild(appId: string, buildNumber: string, versionId: string): Promise<Json> {
+  const refusal = publicUseRefusalFor(REPO_ROOT, buildNumber);
+  if (refusal) die(`Refusing: ${refusal}.`);
   const build = await findBuild(appId, buildNumber);
   if (build.attributes?.processingState !== "VALID") {
     die(`Build ${buildNumber} is ${build.attributes?.processingState}; only a VALID build can be attached.`);
@@ -578,6 +587,8 @@ async function cmdCreate(bundleId: string, platform: string, options: Options, a
 async function cmdSubmit(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
   const versionString = opt(options, "version");
   const buildNumber = opt(options, "build");
+  const refusal = publicUseRefusalFor(REPO_ROOT, buildNumber);
+  if (refusal) die(`Refusing: ${refusal}.`);
   const app = await findApp(bundleId);
   const version = await findVersion(app.id, platform, versionString);
   if (!version) die(`No ${platform} App Store version ${versionString}.`);

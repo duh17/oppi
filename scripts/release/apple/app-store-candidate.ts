@@ -4,7 +4,9 @@
  *
  *   bun scripts/release/apple/app-store-candidate.ts [--min-days 2] [--json]
  *
- * The week's build is the newest TestFlight upload (Friday's). When its marketing
+ * The week's build is the newest TestFlight upload the upload record (upload-record.ts) shows
+ * archived in public telemetry mode, or the newest upload when that is build 65 or older (all
+ * public); internal nightlies uploaded after it are passed over. When its marketing
  * version is not newer than the live App Store version, the week is quiet. Otherwise
  * it is ready when it is VALID, not expired, externally IN_BETA_TESTING, uploaded at
  * least `--min-days` days ago (default 2: Friday morning to Monday morning), has no
@@ -26,6 +28,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { spawnSync } from "node:child_process";
+import { publicUseRefusal, recordedTelemetries, uploadRecordFile, type TelemetryMode } from "./upload-record.ts";
 
 const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
 const DEFAULT_BUNDLE_ID = process.env.ASC_BUNDLE_ID || "dev.chenda.Oppi";
@@ -137,6 +140,8 @@ export type CandidateBuild = {
   feedback: Feedback;
   /** App SLO verdicts from devices that ran exactly this build. */
   appTelemetry: AppTelemetry;
+  /** The telemetry mode testflight.ts recorded at upload, or null without a record. */
+  uploadTelemetry: TelemetryMode | null;
 };
 
 /** App SLO verdicts from the devices that ran exactly this build. */
@@ -194,7 +199,22 @@ function ageInDays(uploadedDate: string, now: Date): number | null {
   return (now.getTime() - uploaded) / 86_400_000;
 }
 
-/** Marketing version of the newest upload, against the live App Store version: is there anything to promote? */
+/**
+ * The week's build among `builds` (newest upload first): the first the upload record allows to go public,
+ * that is recorded `public` or exempt as build 65 or older. Null when none is.
+ */
+export function newestPublicBuild<T extends { attributes?: { version?: string } }>(
+  builds: T[],
+  telemetry: Map<number, TelemetryMode>,
+): T | null {
+  for (const build of builds) {
+    const number = Number(build.attributes?.version);
+    if (Number.isInteger(number) && publicUseRefusal(number, telemetry.get(number) ?? null) === null) return build;
+  }
+  return null;
+}
+
+/** Marketing version of the week's build, against the live App Store version: is there anything to promote? */
 export function isQuietWeek(marketingVersion: string | null, liveVersion: string | null): boolean {
   return !marketingVersion || (liveVersion !== null && compareVersions(marketingVersion, liveVersion) <= 0);
 }
@@ -202,6 +222,8 @@ export function isQuietWeek(marketingVersion: string | null, liveVersion: string
 /** Why the week's build cannot go to the App Store yet; empty when it can. */
 export function holdReasons(build: CandidateBuild, options: CandidateOptions): string[] {
   const reasons: string[] = [];
+  const refusal = publicUseRefusal(Number(build.buildNumber), build.uploadTelemetry);
+  if (refusal) reasons.push(refusal);
   if (build.processingState !== "VALID") reasons.push(`processing state ${build.processingState}`);
   if (build.expired) reasons.push("expired");
   if (build.externalBuildState !== "IN_BETA_TESTING") {
@@ -243,11 +265,22 @@ async function listVersions(appId: string, platform: string): Promise<Json[]> {
   return versions.data;
 }
 
-/** The newest TestFlight upload, with its pre-release version and beta detail. */
-async function newestBuild(appId: string): Promise<{ data: Json[]; included: Json[] }> {
+/** The newest TestFlight upload `newestPublicBuild` picks, reading pages of uploads only until it finds one. */
+async function weekBuildId(appId: string, telemetry: Map<number, TelemetryMode>): Promise<string | null> {
+  let next: string | null = `/v1/builds?filter[app]=${appId}&sort=-uploadedDate&limit=50&fields[builds]=version`;
+  while (next) {
+    const page = await ascGet(next);
+    const pick = newestPublicBuild(page.data ?? [], telemetry);
+    if (pick) return pick.id;
+    next = page.links?.next ?? null;
+  }
+  return null;
+}
+
+/** One TestFlight build, with its pre-release version and beta detail. */
+async function buildWithDetail(buildId: string): Promise<{ data: Json; included: Json[] }> {
   return ascGet(
-    `/v1/builds?filter[app]=${appId}&sort=-uploadedDate&limit=1` +
-      `&include=preReleaseVersion,buildBetaDetail` +
+    `/v1/builds/${buildId}?include=preReleaseVersion,buildBetaDetail` +
       `&fields[builds]=version,processingState,uploadedDate,expirationDate,expired,preReleaseVersion,buildBetaDetail` +
       `&fields[preReleaseVersions]=version,platform` +
       `&fields[buildBetaDetails]=internalBuildState,externalBuildState`,
@@ -355,6 +388,7 @@ function buildJson(build: CandidateBuild): Json {
     crashCount: build.crashCount,
     feedback: build.feedback,
     appTelemetry: build.appTelemetry,
+    uploadTelemetry: build.uploadTelemetry,
   };
 }
 
@@ -391,11 +425,14 @@ Options:
   --json             Print JSON output
   --help, -h         Show this help
 
-The week's build is the newest upload. Quiet: its version is not newer than the
-live App Store version. Ready: VALID, not expired, external IN_BETA_TESTING,
-uploaded at least --min-days ago, no TestFlight crashes or feedback, and app
+The week's build is the newest upload recorded at upload in public telemetry
+mode (or build 65 or older, all public); newer internal uploads are passed
+over. Quiet: there is none, or its version is not newer than the live App Store
+version. Ready: VALID, not expired, external IN_BETA_TESTING,
+uploaded at least --min-days ago, no TestFlight crashes or feedback, app
 telemetry from devices that ran exactly this build with no app SLO over (no data
-is not a pass). Anything else holds it.
+is not a pass), and recorded at upload as archived in public telemetry mode.
+Anything else holds it.
 `);
 }
 
@@ -447,10 +484,12 @@ async function main(): Promise<void> {
   const liveVersionString = live ? String(live.attributes?.versionString ?? "") : null;
   const attention = versions.filter(needsAttention);
 
-  const newest = await newestBuild(app.id);
-  const raw = newest.data[0] ?? null;
-  const pre = (newest.included ?? []).find((r: Json) => r.type === "preReleaseVersions");
-  const detail = (newest.included ?? []).find((r: Json) => r.type === "buildBetaDetails");
+  const telemetryRecord = recordedTelemetries(uploadRecordFile(REPO_ROOT));
+  const weekId = await weekBuildId(app.id, telemetryRecord);
+  const week = weekId ? await buildWithDetail(weekId) : null;
+  const raw = week?.data ?? null;
+  const pre = (week?.included ?? []).find((r: Json) => r.type === "preReleaseVersions");
+  const detail = (week?.included ?? []).find((r: Json) => r.type === "buildBetaDetails");
   const marketingVersion = pre ? String(pre.attributes?.version ?? "") : null;
   const quiet = !raw || isQuietWeek(marketingVersion, liveVersionString);
   const build: CandidateBuild | null =
@@ -469,6 +508,7 @@ async function main(): Promise<void> {
             { buildNumber: String(raw.attributes?.version ?? ""), uploadedDate: String(raw.attributes?.uploadedDate ?? "") },
             now,
           ),
+          uploadTelemetry: telemetryRecord.get(Number(raw.attributes?.version)) ?? null,
         }
       : null;
   const holds = build ? holdReasons(build, { minDays, now }) : [];
@@ -530,7 +570,9 @@ async function main(): Promise<void> {
   console.log("");
   if (!build) {
     console.log(
-      `Quiet week: the newest TestFlight build (${raw ? `${raw.attributes?.version}, version ${marketingVersion}` : "none"}) is not newer than the live version.`,
+      raw
+        ? `Quiet week: the newest public-mode TestFlight build (${raw.attributes?.version}, version ${marketingVersion}) is not newer than the live version.`
+        : "Quiet week: no TestFlight upload is recorded in public telemetry mode.",
     );
     return;
   }
