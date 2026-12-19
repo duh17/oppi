@@ -164,6 +164,7 @@ final class ProviderAuthFlowAttempt {
 
     private var pollTask: Task<Void, Never>?
     private var pollGeneration = 0
+    private let startedAt = Date()
 
     init(
         flow: ProviderAuthFlowSnapshot,
@@ -181,6 +182,24 @@ final class ProviderAuthFlowAttempt {
         self.providerName = providerName
         self.oauth = oauth
         self.sleep = sleep
+        logStep("started")
+    }
+
+    /// Records one sign-in step in the uploaded client log: step names, timings, statuses and the host's error
+    /// text (which carries the provider's HTTP status). Never the sign-in link, codes, pasted input or tokens.
+    func logStep(_ step: String, metadata extra: [String: String] = [:], warning: Bool = false, flush: Bool = false) {
+        var metadata = extra
+        metadata["provider"] = flow.providerId
+        metadata["host"] = serverId == DeviceHostIdentity.serverId ? "device" : "server"
+        metadata["launchMode"] = flow.launchMode.rawValue
+        metadata["status"] = flow.status.rawValue
+        metadata["elapsedMs"] = String(Int(Date().timeIntervalSince(startedAt) * 1000))
+        let message = "Sign-in \(step)"
+        if warning {
+            ClientLog.warning("ProviderAuth", message, metadata: metadata, flush: flush)
+        } else {
+            ClientLog.info("ProviderAuth", message, metadata: metadata, flush: flush)
+        }
     }
 
     /// Terminal on the server, or gone from it.
@@ -214,6 +233,7 @@ final class ProviderAuthFlowAttempt {
                     guard generation == self.pollGeneration else { return }
                     if Self.isNotFound(error) {
                         self.isGone = true
+                        self.logStep("gone from host", warning: true, flush: true)
                     } else {
                         failures += 1
                         self.refreshError = "Could not refresh sign-in status: \(error.localizedDescription). Retrying…"
@@ -263,6 +283,7 @@ final class ProviderAuthFlowAttempt {
         isSubmitting = true
         defer { isSubmitting = false }
         do {
+            logStep("manual code submitted")
             let snapshot = try await client.submitProviderAuthManualCode(flowId: flow.flowId, input: code)
             apply(snapshot)
             input = ""
@@ -280,6 +301,7 @@ final class ProviderAuthFlowAttempt {
         isCancelling = true
         actionError = nil
         defer { isCancelling = false }
+        logStep("cancel requested")
         do {
             let snapshot = try await client.cancelProviderAuthFlow(flowId: flow.flowId, reason: reason)
             stopPolling()
@@ -303,7 +325,16 @@ final class ProviderAuthFlowAttempt {
         guard snapshot.flowId == flow.flowId,
               !flow.status.isTerminal,
               snapshot.updatedAt >= flow.updatedAt else { return }
+        let previous = flow.status
         flow = snapshot
+        guard snapshot.status != previous else { return }
+        let failed = snapshot.status == .failed || snapshot.status == .expired
+        logStep(
+            "status \(snapshot.status.rawValue)",
+            metadata: failed ? ["error": snapshot.error ?? ""] : [:],
+            warning: failed,
+            flush: snapshot.status.isTerminal
+        )
     }
 
     private static func isNotFound(_ error: Error) -> Bool {

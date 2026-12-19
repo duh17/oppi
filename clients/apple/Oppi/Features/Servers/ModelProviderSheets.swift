@@ -337,17 +337,18 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
                 ControlRowViews.valueRow(title, value, palette: palette, style: .body)
             }
         case .openLink:
-            ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.open", label: "Open sign-in page on iPhone") { [weak self] in
+            let title = "Open sign-in page on \(PlatformCapabilities.deviceName)"
+            ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.open", label: title) { [weak self] in
                 self?.openSignInPage()
             }
-            cell.contentConfiguration = Self.actionContent("Open sign-in page on iPhone", systemImage: "safari", color: palette.ui.blue)
+            cell.contentConfiguration = Self.actionContent(title, systemImage: "safari", color: palette.ui.blue)
         case .input:
             // The text field row (`configureInput`).
             break
         case .linkUnavailable:
             ListScreen.staticRow(cell)
             cell.contentConfiguration = ControlViewContent {
-                ControlRowViews.label("This sign-in link cannot be opened on iPhone.", style: .footnote, color: palette.ui.comment)
+                ControlRowViews.label("This sign-in link cannot be opened on \(PlatformCapabilities.deviceName).", style: .footnote, color: palette.ui.comment)
             }
         case .instructions:
             ListScreen.staticRow(cell)
@@ -452,8 +453,10 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             phoneLoopbackCallback: attempt.oauth?.phoneLoopbackCallback == true
         ) {
         case .externalBrowser:
+            attempt.logStep("page opened", metadata: ["browser": "safari"])
             openExternalBrowser(url)
         case .webAuthenticationSession(let callbackScheme):
+            attempt.logStep("page opened", metadata: ["browser": "auth_session"])
             startWebAuthenticationSession(url: url, callbackScheme: callbackScheme)
         }
     }
@@ -521,6 +524,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         webAuthContextProvider = contextProvider
         webAuthSession = session
         if !session.start() {
+            attempt.logStep("auth session did not start", warning: true)
             if generation == webAuthGeneration {
                 webAuthSession = nil
                 webAuthContextProvider = nil
@@ -537,6 +541,10 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         error: (any Error)?
     ) {
         guard generation == webAuthGeneration else { return }
+        attempt.logStep(
+            "auth session ended",
+            metadata: ["callback": callbackURL == nil ? "0" : "1", "errorCode": (error as NSError?).map { String($0.code) } ?? ""]
+        )
         webAuthSession = nil
         webAuthContextProvider = nil
         #if DEBUG

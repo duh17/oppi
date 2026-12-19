@@ -83,6 +83,11 @@ enum PlatformCapabilities {
     /// (`arm64`). Uploads from the Mac then never mix with the iPad's.
     static let reportsAsMac = isMacCatalyst
 
+    /// This device as copy names it: "Mac", "iPad" or "iPhone".
+    @MainActor static var deviceName: String {
+        isMacCatalyst ? "Mac" : DeviceHostIdentity.deviceKind(deviceModel: DeviceHostIdentity.currentDeviceModel())
+    }
+
     /// Automatic same-Mac pairing and transport over the owner Unix socket
     /// (`~/.config/oppi/run/oppi.sock`). Mac Catalyst only; iOS stays HTTPS/WSS.
     static let localUnixSocketPairing = isMacCatalyst
