@@ -67,8 +67,8 @@ export const AGENT_PLIST_RELATIVE_PATH = `Contents/Library/LaunchAgents/${APP_AG
  * bun-darwin-aarch64.zip from the release's SHASUMS256.txt (two identical HTTPS fetches).
  * Update all three together.
  */
-export const PINNED_BUN_VERSION = "1.4.5";
-export const PINNED_BUN_SHA256 = "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10";
+export const PINNED_BUN_VERSION = "1.5.0";
+export const PINNED_BUN_SHA256 = "f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67";
 /** Hosts a release download may end on after GitHub's redirect. */
 export const BUN_DOWNLOAD_ORIGINS = [
   "https://github.com/",
