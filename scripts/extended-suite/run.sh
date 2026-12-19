@@ -26,7 +26,8 @@
 # ran. The newest 10 run folders are kept.
 #
 # Disk: a step (the checkout, then each lane) starts only when free space covers its estimated growth
-# plus a margin of OPPI_EXTENDED_SUITE_MARGIN_GB (default 2) GB. There is no other floor.
+# plus a margin of OPPI_EXTENDED_SUITE_MARGIN_GB (default 20) GB, so the machine keeps about that much
+# free. There is no other floor.
 #
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
 # <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
@@ -37,7 +38,7 @@ export PATH="/opt/homebrew/bin:$PATH"
 REPO="${OPPI_EXTENDED_SUITE_REPO:-$HOME/workspace/oppi}"
 STATE="${OPPI_EXTENDED_SUITE_STATE:-$REPO/.pi/extended-suite}"
 WT="$STATE/worktree"
-MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-2}"
+MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-20}"
 LANES="${OPPI_EXTENDED_SUITE_LANES:-server-coverage ios-release e2e}"
 KEEP_RUNS=10
 
