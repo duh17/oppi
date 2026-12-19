@@ -616,7 +616,7 @@ export class Storage {
     const failures: string[] = [];
     for (const bytes of images) {
       try {
-        held.add(this.iconAssetStore.put(bytes).assetId);
+        held.add(this.iconAssetStore.put(bytes, Date.now(), { held: true }).assetId);
       } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error));
       }

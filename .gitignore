@@ -40,6 +40,7 @@ scripts/*
 !scripts/vega-lite/**
 !scripts/heavy.sh
 !scripts/heavy.test.ts
+!scripts/pre-commit-server-tests.sh
 !scripts/batch-gate.ts
 !scripts/batch-gate.test.ts
 !scripts/batch-gate-health.test.ts

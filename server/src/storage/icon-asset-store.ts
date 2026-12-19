@@ -122,7 +122,13 @@ export class IconAssetStore {
     removeAbandonedTemporaryFiles(this.metadataDir);
   }
 
-  put(bytes: Buffer, now = Date.now()): IconAssetRecord {
+  /**
+   * Stores `bytes` once by content and refreshes an existing asset's lease (`lastUploadedAt`). An
+   * upload refreshes it every time. A `held` asset (a loaded plugin's image, re-held on every
+   * plugin load) refreshes it only once half the grace window has passed: often enough that a
+   * restart's cleanup, which runs before plugins load, keeps it, without a durable write per load.
+   */
+  put(bytes: Buffer, now = Date.now(), { held = false }: { held?: boolean } = {}): IconAssetRecord {
     const contentType = sniffIconAsset(bytes);
     // WebP is the one animated icon: a GIF still reads (an older server stored
     // some), but nothing stores a new one.
@@ -139,6 +145,7 @@ export class IconAssetStore {
 
     if (hadBlob && hadMetadata) {
       const existing = this.read(assetId).record;
+      if (held && now - existing.lastUploadedAt < ICON_ASSET_ORPHAN_GRACE_MS / 2) return existing;
       const refreshed = {
         ...existing,
         lastUploadedAt: Math.max(existing.lastUploadedAt, now),

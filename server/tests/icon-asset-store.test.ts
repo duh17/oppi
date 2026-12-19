@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ICON_ASSET_MAX_BYTES,
+  ICON_ASSET_ORPHAN_GRACE_MS,
   IconAssetStore,
   IconAssetStoreError,
   sniffHeicIconContainer,
@@ -148,6 +149,20 @@ describe("IconAssetStore", () => {
     expect(second.createdAt).toBe(first.createdAt);
     expect(second.lastUploadedAt).toBe(200);
     expect(store.read(first.assetId).bytes).toEqual(iconHeifBytes());
+  });
+
+  it("refreshes a held asset's lease only once half its grace window has passed", () => {
+    const first = store.put(iconHeifBytes(), 100);
+    const halfGrace = ICON_ASSET_ORPHAN_GRACE_MS / 2;
+
+    expect(store.put(iconHeifBytes(), 100 + halfGrace - 1, { held: true })).toEqual(first);
+    expect(store.read(first.assetId).record.lastUploadedAt).toBe(100);
+
+    const late = 100 + ICON_ASSET_ORPHAN_GRACE_MS + 1;
+    expect(store.put(iconHeifBytes(), late, { held: true }).lastUploadedAt).toBe(late);
+    // A restart's sweep, before any plugin holds the image again, keeps it.
+    store.collectUnreferenced(new Set(), undefined, { now: late + halfGrace });
+    expect(store.kind(first.assetId)).toBeDefined();
   });
 
   it("rejects oversized bodies deterministically", () => {
