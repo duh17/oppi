@@ -102,7 +102,7 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
             attachScreenshot("4-script-result-expanded")
             add(XCTAttachment(string: app.debugDescription))
         }
-        let calls = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "calendar_"))
+        let calls = app.descendants(matching: .any).matching(identifier: "tool.notebook.call")
         let okCalls = calls.matching(NSPredicate(format: "label CONTAINS %@", ", ok,")).count
         XCTAssertEqual(okCalls, 4, "Every phone tool call in the script must succeed")
         for _ in 0..<3 { app.swipeUp() }

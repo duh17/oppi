@@ -5,6 +5,7 @@
 # Kept on purpose (not listed here):
 #   com.apple.chronod, com.apple.liveactivitiesd  Live Activities / widgets
 #   com.apple.navd                               Maps widget navigationService dependency
+#   com.apple.calaccessd, com.apple.dataaccess.dataaccessd  EventKit calendar access
 #   com.apple.corespeechd, com.apple.voiced       dictation / speech
 #   com.apple.assetsd                             Photos picker
 #   com.apple.apsd                                push
@@ -81,8 +82,6 @@ com.apple.assetsubscriptiond
 com.apple.musicd
 com.apple.email.maild
 com.apple.exchangesyncd
-com.apple.dataaccess.dataaccessd
-com.apple.calaccessd
 com.apple.remindd
 com.apple.contactsd
 com.apple.contacts.postersyncd

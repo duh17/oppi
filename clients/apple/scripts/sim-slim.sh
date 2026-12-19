@@ -17,15 +17,30 @@ sim_slim_enabled() {
   [[ "${OPPI_SIM_SLIM:-${OPPI_SIM_POOL_SLIM:-1}}" == "1" ]]
 }
 
+# Labels older passes disabled and later lists keep. Removing a label from the
+# list does not clear its persistent launchd override, so slimming re-enables
+# these and sim_is_slim treats a device that still disables one as not slim.
+#   com.apple.navd  Maps widget navigationService; without it the widget
+#                   retries and floods the live log.
+#   com.apple.calaccessd, com.apple.dataaccess.dataaccessd  EventKit calendar
+#                   access; without them calendar requests are denied.
+SIM_SLIM_RESTORED_LABELS=(
+  com.apple.navd
+  com.apple.calaccessd
+  com.apple.dataaccess.dataaccessd
+)
+
 sim_is_slim() {
   local udid="$1"
-  local disabled
+  local disabled label
   disabled=$(xcrun simctl spawn "$udid" launchctl print-disabled system 2>/dev/null || true)
-  # Older passes disabled navd. Its missing navigationService can leave the
-  # Maps widget retrying/logging continuously; require that override restored.
   grep -Eq '"com.apple.PosterBoard" => (disabled|true)' <<<"$disabled" \
     && grep -Eq '"com.apple.routined" => (disabled|true)' <<<"$disabled" \
-    && ! grep -Eq '"com.apple.navd" => (disabled|true)' <<<"$disabled"
+    || return 1
+  for label in "${SIM_SLIM_RESTORED_LABELS[@]}"; do
+    grep -Eq "\"${label//./\\.}\" => (disabled|true)" <<<"$disabled" && return 1
+  done
+  return 0
 }
 
 slim_disable_labels() {
@@ -93,11 +108,13 @@ slim_simulator() {
 
   echo "[sim-slim] Slimming unused simulator daemons on $udid" >&2
   slim_disable_labels "$udid"
-  # Removing a label from the list does not clear persistent launchd overrides.
-  # Re-enable navd before the owned-device reboot: loading it into a live slot
+  # Re-enable before the owned-device reboot: loading navd into a live slot
   # alone does not quiet an already-spinning Maps widget navigation proxy.
-  xcrun simctl spawn "$udid" launchctl enable system/com.apple.navd >/dev/null 2>&1 \
-    || die "simulator $udid failed to restore navd navigation service"
+  local label
+  for label in "${SIM_SLIM_RESTORED_LABELS[@]}"; do
+    xcrun simctl spawn "$udid" launchctl enable "system/$label" >/dev/null 2>&1 \
+      || die "simulator $udid failed to restore $label"
+  done
   echo "[sim-slim] Rebooting $udid to apply slim overrides" >&2
   xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
   xcrun simctl boot "$udid" >/dev/null 2>&1 || true
