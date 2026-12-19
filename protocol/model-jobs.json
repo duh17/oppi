@@ -187,6 +187,126 @@
         ]
       },
       {
+        "id": "voice",
+        "title": "Voice",
+        "jobs": [
+          {
+            "id": "speechToText",
+            "title": "Speech to Text",
+            "detail": "Server dictation, and what OpenRouter Live Voice listens with.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "yuwp",
+                "title": "Yuwp",
+                "group": "Yuwp",
+                "destination": "On this Mac"
+              },
+              {
+                "value": "xai",
+                "title": "Grok STT",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "openrouter/openai/whisper-large-v3-turbo",
+                "title": "Whisper Large V3 Turbo",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → OpenAI"
+              },
+              {
+                "value": "openrouter/openai/whisper-large-v3",
+                "title": "Whisper Large V3",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → OpenAI"
+              }
+            ],
+            "value": "yuwp",
+            "valueLabel": "Yuwp",
+            "destination": "On this Mac",
+            "writable": true
+          },
+          {
+            "id": "readAloud",
+            "title": "Read Aloud",
+            "detail": "The voice that reads replies, and speaks in Live Voice on Yuwp or OpenRouter.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "xai/eve",
+                "title": "Eve",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "xai/ara",
+                "title": "Ara",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "xai/leo",
+                "title": "Leo",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "xai/rex",
+                "title": "Rex",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "xai/sal",
+                "title": "Sal",
+                "group": "xai",
+                "destination": "xai"
+              },
+              {
+                "value": "openrouter/microsoft/mai-voice-2.1-flash|en-US-Harper:MAI-Voice-2.1-Flash",
+                "title": "MAI-Voice-2.1-Flash: Harper",
+                "group": "OpenRouter",
+                "destination": "OpenRouter → Microsoft"
+              }
+            ],
+            "value": "openrouter/microsoft/mai-voice-2.1-flash|en-US-Harper:MAI-Voice-2.1-Flash",
+            "valueLabel": "MAI-Voice-2.1-Flash: Harper",
+            "destination": "OpenRouter → Microsoft",
+            "writable": true
+          },
+          {
+            "id": "liveVoice",
+            "title": "Live Voice",
+            "detail": "How a Live Voice call hears you and speaks.",
+            "kind": "single",
+            "options": [
+              {
+                "value": "yuwp",
+                "title": "Yuwp",
+                "subtitle": "Listens with Yuwp; speaks with Read Aloud",
+                "destination": "On this Mac · speaks via OpenRouter → Microsoft"
+              },
+              {
+                "value": "grok-voice",
+                "title": "Grok Voice",
+                "subtitle": "xAI's realtime voice model",
+                "destination": "xai"
+              },
+              {
+                "value": "openrouter",
+                "title": "OpenRouter",
+                "subtitle": "Uses Speech to Text and Read Aloud when they are on OpenRouter",
+                "destination": "OpenRouter"
+              }
+            ],
+            "value": "yuwp",
+            "valueLabel": "Yuwp",
+            "destination": "On this Mac · speaks via OpenRouter → Microsoft",
+            "writable": true
+          }
+        ]
+      },
+      {
         "id": "agentTools",
         "title": "Agent Tools",
         "jobs": [
@@ -239,6 +359,9 @@
     },
     {
       "value": "automatic"
+    },
+    {
+      "value": "openrouter/openai/whisper-large-v3-turbo"
     }
   ]
 }

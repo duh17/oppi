@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ReadAloudLiveVoiceTts } from "../src/continuous-voice-media.js";
+import { YUWP_DEFAULT_STT_ENDPOINT } from "../src/dictation-types.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
 import { createSpeechRoutes } from "../src/routes/speech.js";
@@ -66,6 +67,12 @@ async function deadEndpoint(): Promise<{ url: string; port: number }> {
   return { url, port };
 }
 
+/** Real fetch, except that no default Yuwp install answers, whatever runs on this machine. */
+const fetchWithoutDefaultYuwp: typeof fetch = (input, init) =>
+  String(input).startsWith(`${YUWP_DEFAULT_STT_ENDPOINT}/`)
+    ? Promise.reject(new TypeError("fetch failed"))
+    : fetch(input, init);
+
 function health(
   config: { loaded?: VoiceConfig; voice?: VoiceConfig },
   deps: Partial<VoiceBackendHealthDeps> = {},
@@ -73,6 +80,7 @@ function health(
   return new VoiceBackendHealth({
     loadedConfig: () => config.loaded ?? {},
     voiceConfig: () => config.voice ?? config.loaded ?? {},
+    fetchFn: fetchWithoutDefaultYuwp,
     ...deps,
   });
 }
@@ -184,7 +192,8 @@ describe("voice backend health in GET /server/info", () => {
           asr: { backend: "pi-extension", extension: "x" } as unknown as VoiceConfig["asr"],
           tts: { provider: "openai" },
         },
-        voice: { asr: { liveVoiceBackend: "yuwp", sttEndpoint: "  " } },
+        // A blank endpoint is no Yuwp; only `liveVoiceBackend: "yuwp"` looks for a default one.
+        voice: { asr: { sttEndpoint: "  " } },
       }),
     );
     expect(info.voiceBackends.map((entry) => entry.state)).toEqual([
@@ -576,9 +585,11 @@ describe("voice backend health in GET /server/info", () => {
     const requested: string[] = [];
     let auth: VoiceBackendHealthDeps["getAuth"] = signedOut;
     const fetchFn = vi.fn<typeof fetch>(() => Promise.reject(new Error("no network")));
-    // The App Review box: an OpenRouter model credential and nothing else voice-related.
+    // The App Review box: an OpenRouter model credential and nothing else voice-related, so
+    // Live Voice hears and speaks with OpenRouter's default models.
+    const voice: VoiceConfig = { asr: { liveVoiceBackend: "openrouter" } };
     const owner = health(
-      { loaded: {}, voice: { asr: { liveVoiceBackend: "openrouter" } } },
+      { loaded: {}, voice },
       {
         getAuth: (id) => {
           requested.push(id);
@@ -611,6 +622,78 @@ describe("voice backend health in GET /server/info", () => {
     expect((await serverInfo(owner)).capabilities).toEqual({});
     await owner.refresh();
     expect(fetchFn).not.toHaveBeenCalled();
+
+    // Speech to Text and Read Aloud on other services: the call uses OpenRouter's defaults.
+    vi.stubEnv("OPENROUTER_API_KEY", "sk-or-env");
+    voice.asr = { ...voice.asr, provider: "xai" };
+    voice.tts = { provider: "yuwp", endpoint: "http://127.0.0.1:7938" };
+    expect(feature(await serverInfo(owner), "liveVoice")).toEqual({
+      feature: "liveVoice",
+      label: "Live Voice",
+      state: "ready",
+      target: "OpenRouter",
+    });
+  });
+
+  it("never looks for a default Yuwp install unless Live Voice is set to Yuwp", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 426 }));
+    const getAuth: VoiceBackendHealthDeps["getAuth"] = async () => ({ auth: { apiKey: "k" } });
+    // Dictation on xAI, Live Voice left at its default: no Yuwp is set up anywhere.
+    const voice: VoiceConfig = { asr: { provider: "xai" } };
+    const owner = health({ loaded: voice, voice }, { getAuth, fetchFn });
+    await owner.refresh();
+    const info = await serverInfo(owner);
+    expect(feature(info, "liveVoice")).toEqual({
+      feature: "liveVoice",
+      label: "Live Voice",
+      state: "not_configured",
+    });
+    expect(info.capabilities.liveVoice).toBeUndefined();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("keeps Yuwp Live Voice on a default Yuwp install while dictation and read aloud use xAI", async () => {
+    // What the Models page writes after Speech to Text and Read Aloud are switched to xAI.
+    const voice: VoiceConfig = {
+      asr: { provider: "xai", sttModel: "grok-stt", liveVoiceBackend: "yuwp" },
+      tts: { provider: "xai", voice: "rex" },
+    };
+    const getAuth: VoiceBackendHealthDeps["getAuth"] = async (id) =>
+      id === "xai" ? { auth: { apiKey: "xai-test" } } : undefined;
+    const probed: string[] = [];
+    const running = health(
+      { loaded: voice, voice },
+      {
+        getAuth,
+        fetchFn: async (input) => {
+          probed.push(String(input));
+          // Yuwp's Live Voice route answers 426 Upgrade Required to a plain GET.
+          return new Response(null, { status: 426 });
+        },
+      },
+    );
+    await running.refresh();
+    const info = await serverInfo(running);
+    expect(feature(info, "liveVoice")).toMatchObject({
+      state: "ready",
+      target: "http://localhost:7936",
+    });
+    expect(info.capabilities).toEqual({
+      dictationStream: { version: 1 },
+      speech: { version: 1 },
+      liveVoice: { version: 1 },
+    });
+    expect(probed).toEqual(["http://localhost:7936/v1/realtime?intent=transcription"]);
+
+    // Chosen explicitly, a default install that is not running reads down, not unset.
+    const stopped = health({ loaded: voice, voice }, { getAuth });
+    await stopped.refresh();
+    const off = await serverInfo(stopped);
+    expect(feature(off, "liveVoice")).toMatchObject({
+      state: "unreachable",
+      target: "http://localhost:7936",
+    });
+    expect(off.capabilities.liveVoice).toBeUndefined();
   });
 
   it("keeps local Live Voice unavailable while its configured voice is down", async () => {
@@ -631,6 +714,25 @@ describe("voice backend health in GET /server/info", () => {
     // Without `tts` a local call runs silent, so listening alone is enough.
     delete voiceConfig.tts;
     expect(feature(await serverInfo(owner), "liveVoice").state).toBe("ready");
+  });
+
+  it("listens on a keyless OpenAI-compatible dictation server, as before Voice jobs", async () => {
+    const probed: string[] = [];
+    const speaches = await backend((req, res) => {
+      probed.push(req.url ?? "");
+      res.writeHead(req.url?.startsWith("/v1/realtime") ? 426 : 200);
+      res.end();
+    });
+    // Live Voice left at its default, dictation on a local server that takes no key.
+    const voice: VoiceConfig = {
+      asr: { provider: "openai", sttEndpoint: `${speaches.url}/v1`, sttModel: "whisper-1" },
+    };
+    const owner = health({ loaded: voice, voice });
+    await owner.refresh();
+    const info = await serverInfo(owner);
+    expect(feature(info, "liveVoice")).toMatchObject({ state: "ready", target: speaches.url });
+    expect(info.capabilities.liveVoice).toEqual({ version: 1 });
+    expect(probed).toContain("/v1/realtime?intent=transcription");
   });
 
   it("does not offer local Live Voice on a Yuwp without the realtime route", async () => {
@@ -685,7 +787,7 @@ describe("voice backend health in GET /server/info", () => {
     const dataDir = makeTempDir("oppi-live-voice-health-");
     tempDirs.push(dataDir);
     const store = new ConfigStore(dataDir);
-    store.updateConfig({ asr: { liveVoiceBackend: "yuwp" } });
+    store.updateConfig({ asr: { language: "en" } });
     const owner = new VoiceBackendHealth({
       loadedConfig: () => store.getConfig(),
       voiceConfig: () => store.readVoiceConfig(),

@@ -79,7 +79,9 @@ Three features use a voice backend. The app offers each only while its backend i
 |---|---|---|
 | Server dictation | `asr.provider`, `asr.modelProvider`, `asr.sttEndpoint`, `asr.sttModel`, `asr.language` | A Yuwp-compatible streaming endpoint, `asr.provider: xai` with your xAI credential, or `asr.provider: openai` with any OpenAI-compatible host (OpenRouter, OpenAI, Groq, a local speaches/mlx-audio server) |
 | Read aloud | `tts.provider`, `tts.modelProvider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language`, `tts.sampleRate`, `tts.responseFormat` | `yuwp`, `openai` (OpenAI-compatible `POST /audio/speech`, streamed PCM or a decoded WAV), or `xai` |
-| Live Voice | `asr.liveVoiceBackend`, `asr.fishRealtimeEndpoint` | `yuwp` (uses `asr.sttEndpoint` and `tts`), `grok-voice`, `fish-realtime` (Yuwp's local realtime socket), or `openrouter` |
+| Live Voice | `asr.liveVoiceBackend`, `asr.fishRealtimeEndpoint` | `yuwp` (uses `asr.sttEndpoint` when dictation is on Yuwp; set explicitly, else a Yuwp on its default port; speaks with `tts`), `grok-voice`, `fish-realtime` (Yuwp's local realtime socket), or `openrouter` (uses the `asr` and `tts` models while those jobs are on OpenRouter, else default ones) |
+
+The **Voice** rows of the app's **Models** page (Speech to Text, Read Aloud, Live Voice) write the same keys. They list only what works on this server: Yuwp when it is configured or answers on its default port, xAI and OpenRouter once they are connected, and Live Voice backends that read **Ready**. A setting made with `oppi config set` that the page does not list shows as set outside the page while it works. Moving Speech to Text off Yuwp sets `asr.liveVoiceBackend: yuwp` when it was unset, so Live Voice stays on Yuwp; the page refuses xAI for Speech to Text while Live Voice listens on a Yuwp at another address, since xAI would replace that address.
 
 ```bash
 # Dictation: choose one backend
@@ -100,7 +102,7 @@ oppi config set tts '{"provider":"openai","endpoint":"http://127.0.0.1:8880/v1",
 oppi server restart
 ```
 
-- Dictation and read aloud need a restart. Live Voice reads its config at each call.
+- A change on the **Models** page applies to the next dictation, read-aloud request, or call. A dictation or read-aloud change made with `oppi config set` needs a restart. Live Voice reads its config at each call.
 - An `openai` backend with `modelProvider` reads **Ready** when that Pi model provider has a credential; there is no network probe. Its target is the provider's origin, such as `https://openrouter.ai`, so About This Server and AI-sharing consent show where audio goes; a local server's target is its own origin, which the app shows as a speech service on your server's computer.
 - A `modelProvider` whose base URL is not `http(s)` reads **Not set up**.
 - A `modelProvider` the server does not know (a typo, or a provider an extension has not registered yet) reads **Not set up** with `Unknown model provider <id>`, so the app never offers a backend that would fail when it connects.

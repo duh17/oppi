@@ -152,6 +152,7 @@ import { DictationManager } from "./dictation-manager.js";
 import {
   defaultSttModel,
   isDictationStreamEnabled,
+  liveVoiceYuwpEndpoint,
   resolveAsrProvider,
   type DictationConfig,
 } from "./dictation-types.js";
@@ -165,7 +166,12 @@ import {
   GrokVoiceMediaAdapter,
   grokVoiceFromTts,
 } from "./grok-live-voice.js";
-import { OpenRouterLiveTranscription, OpenRouterLiveVoiceTts } from "./openrouter-live-voice.js";
+import {
+  OPENROUTER_PROVIDER,
+  OpenRouterLiveTranscription,
+  OpenRouterLiveVoiceTts,
+  openRouterLiveVoiceModels,
+} from "./openrouter-live-voice.js";
 import { VoiceBackendHealth } from "./voice-backend-health.js";
 import { HostFacilityReader } from "./host-facilities.js";
 import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtime-transcription.js";
@@ -429,8 +435,6 @@ export class Server {
   private voiceBackendHealth!: VoiceBackendHealth;
   /** QEMU on this host, as last read; behind /server/info `capabilities.host`. */
   private readonly hostFacilities = new HostFacilityReader();
-  // Dictation pipeline source for ASR streams; set at boot only when dictation is enabled.
-  private dictationConfig: DictationConfig | undefined;
   private readonly uploadGc = new UploadGcLoop(() => this.storage.getConfig());
   private scheduleRunner!: AgentScheduleRunner;
   /** Drain-then-restart (server-drain.ts) and delivery of the input it held. */
@@ -542,26 +546,6 @@ export class Server {
     );
     this.sessions.liveVoiceSpeech = liveVoice.speech;
 
-    // Dictation pipeline. Dictation streams create one DictationManager per WebSocket.
-    // Enable for xAI or a configured HTTP/Yuwp endpoint.
-    // Do not inherit DEFAULT_DICTATION_CONFIG.sttEndpoint (that would enable Yuwp
-    // when the operator left asr unset).
-    const asr = config.asr;
-    if (isDictationStreamEnabled(asr)) {
-      const provider = resolveAsrProvider(asr);
-      this.dictationConfig = {
-        backend: "http",
-        provider,
-        ...(asr?.modelProvider ? { modelProvider: asr.modelProvider } : {}),
-        sttEndpoint: asr?.sttEndpoint,
-        sttModel:
-          asr?.sttModel?.trim() ||
-          (provider === "xai"
-            ? DEFAULT_XAI_STT_MODEL
-            : defaultSttModel(provider, asr?.modelProvider)),
-        ...(asr?.language ? { language: asr.language } : {}),
-      };
-    }
     // Same sources each feature uses: dictation and read aloud the loaded config, Live Voice
     // the settings on disk that each call reads.
     this.voiceBackendHealth = new VoiceBackendHealth({
@@ -614,6 +598,7 @@ export class Server {
       pathPattern: (path) => normalizeRegisteredPathPattern(path) ?? "unregistered",
     });
     const renewAccess = this.sockets.renewAccess;
+    const dictationAvailable = (): boolean => this.dictationConfig() !== undefined;
     const streamContext = {
       storage: this.storage,
       sessions: this.sessions,
@@ -641,7 +626,10 @@ export class Server {
       renewAccess: renewAccess,
       trackConnection: (ws: WebSocket) => this.sockets.track(ws),
       untrackConnection: (ws: WebSocket) => this.sockets.untrack(ws),
-      serverDictationAvailable: this.dictationConfig !== undefined,
+      // Read at each connect: a Speech to Text change applies without a restart.
+      get serverDictationAvailable() {
+        return dictationAvailable();
+      },
       createDictationManager: () => this.createDictationManager(),
     };
 
@@ -1621,20 +1609,41 @@ export class Server {
 
   // ─── Dictation ───
 
+  /**
+   * Dictation's STT settings from the loaded config, read per dictation socket, so a save on the
+   * Models page applies to the next one; undefined unless xAI or an endpoint is configured.
+   * Never DEFAULT_DICTATION_CONFIG.sttEndpoint: that would enable Yuwp when `asr` is unset.
+   */
+  private dictationConfig(): DictationConfig | undefined {
+    const asr = this.storage.getConfig().asr;
+    if (!isDictationStreamEnabled(asr)) return undefined;
+    const provider = resolveAsrProvider(asr);
+    return {
+      backend: "http",
+      provider,
+      ...(asr?.modelProvider ? { modelProvider: asr.modelProvider } : {}),
+      sttEndpoint: asr?.sttEndpoint,
+      sttModel:
+        asr?.sttModel?.trim() ||
+        (provider === "xai"
+          ? DEFAULT_XAI_STT_MODEL
+          : defaultSttModel(provider, asr?.modelProvider)),
+      ...(asr?.language ? { language: asr.language } : {}),
+    };
+  }
+
+  /** One manager per dictation socket, on the STT settings of that moment. */
   private createDictationManager(): DictationManager | undefined {
-    if (!this.dictationConfig || !isDictationStreamEnabled(this.dictationConfig)) {
-      return undefined;
-    }
-    return new DictationManager(
-      createSttProvider(this.dictationConfig, this.voiceProviders),
-      this.opsMetrics,
-    );
+    const config = this.dictationConfig();
+    if (!config) return undefined;
+    return new DictationManager(createSttProvider(config, this.voiceProviders), this.opsMetrics);
   }
 
   /** Built per call from the voice settings on disk, so a call picks up changes without a restart. */
   private createLiveVoiceMediaAdapter(callId: string, sessionId: string): VoiceMediaAdapter {
     const { asr, tts } = this.storage.readVoiceConfig();
-    const endpoint = asr?.sttEndpoint?.trim() || undefined;
+    // Speech to Text's Yuwp server, else a default install while Live Voice names Yuwp itself.
+    const endpoint = liveVoiceYuwpEndpoint(asr);
     const { getAuth } = this.voiceProviders;
     return selectLiveVoiceMediaAdapter({
       callId,
@@ -1663,16 +1672,25 @@ export class Server {
           resolveApiKey: () => resolveSttBearerToken("xai", { getAuth }),
         }),
       createFishRealtimeVoice: () => createFishRealtimeVoice({ asr, tts }),
-      // The OpenRouter credential models use; this server detects the pauses that end turns.
+      // The voice jobs' OpenRouter models (or defaults); this server detects turn-ending pauses.
       createOpenRouterVoice: () => {
+        const models = openRouterLiveVoiceModels({ asr, tts });
         const resolveApiKey = (): Promise<string | undefined> =>
-          resolveSttBearerToken("openrouter", { getAuth });
+          resolveSttBearerToken(OPENROUTER_PROVIDER, { getAuth });
         return new TranscriptionVoiceMediaAdapter(
           new OpenRouterLiveTranscription({
+            model: models.sttModel,
             resolveApiKey,
             silenceDurationMs: LIVE_VOICE_TURN_SILENCE_MS,
           }),
-          { tts: new OpenRouterLiveVoiceTts({ resolveApiKey }), callId },
+          {
+            tts: new OpenRouterLiveVoiceTts({
+              model: models.ttsModel,
+              voice: models.ttsVoice,
+              resolveApiKey,
+            }),
+            callId,
+          },
         );
       },
     });

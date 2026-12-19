@@ -2,6 +2,10 @@
 
 import type { PushConfig, PushRegistration } from "./push.js";
 
+/** Live Voice's backends (`asr.liveVoiceBackend`), in the order the Models page offers them. */
+export const LIVE_VOICE_BACKENDS = ["yuwp", "fish-realtime", "grok-voice", "openrouter"] as const;
+export type LiveVoiceBackend = (typeof LIVE_VOICE_BACKENDS)[number];
+
 export type TlsMode = "auto" | "tailscale" | "self-signed" | "manual" | "disabled";
 
 export interface TlsConfig {
@@ -336,8 +340,9 @@ export interface ServerConfig {
 
   /**
    * Read-aloud (text-to-speech) for chat messages. Enabled by `provider: "xai"`,
-   * a non-empty `endpoint`, or a `modelProvider` that resolves one. Changes need a
-   * server restart: the running server serves its loaded config, and apps read
+   * a non-empty `endpoint`, or a `modelProvider` that resolves one. The running server
+   * serves its loaded config: a Models page save applies to the next request, an
+   * `oppi config set` from another process after a restart. Apps read
    * `capabilities.speech` on connect.
    */
   tts?: {
@@ -383,7 +388,7 @@ export interface ServerConfig {
      * (Yuwp's local realtime speech), or OpenRouter (HTTP transcription and speech with the
      * OpenRouter model credential).
      */
-    liveVoiceBackend?: "yuwp" | "grok-voice" | "fish-realtime" | "openrouter";
+    liveVoiceBackend?: LiveVoiceBackend;
     /** Fish Realtime's ws(s) realtime socket. Defaults to ws://127.0.0.1:7939/v1/realtime. */
     fishRealtimeEndpoint?: string;
   };

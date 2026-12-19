@@ -24,13 +24,18 @@
  */
 
 import { hasVoiceProviderCredential, type SttGetAuth } from "./create-stt-provider.js";
-import { isDictationStreamEnabled, resolveAsrProvider } from "./dictation-types.js";
+import {
+  isDictationStreamEnabled,
+  liveVoiceYuwpEndpoint,
+  resolveAsrProvider,
+} from "./dictation-types.js";
 import {
   FISH_REALTIME_DEFAULT_ENDPOINT,
   FISH_REALTIME_LABEL,
   FISH_REALTIME_START_COMMAND,
 } from "./grok-live-voice.js";
 import { httpOrigin } from "./http-origin.js";
+import { OPENROUTER_PROVIDER } from "./openrouter-live-voice.js";
 import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
   isSpeechEnabled,
@@ -38,6 +43,7 @@ import {
   type SpeechBackendObserver,
 } from "./speech-synthesis.js";
 import type { ServerConfig } from "./types.js";
+import type { LiveVoiceBackend } from "./types/config.js";
 
 export type VoiceFeature = "dictation" | "speech" | "liveVoice";
 
@@ -148,20 +154,55 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
    */
   async refresh(): Promise<void> {
     const loaded = this.deps.loadedConfig();
-    const voice = this.deps.voiceConfig();
-    const liveVoiceBackend = voice.asr?.liveVoiceBackend ?? "yuwp";
     const probes = [
       rootProbeUrl(httpAsrEndpoint(loaded.asr)),
       rootProbeUrl(httpTtsEndpoint(loaded.tts)),
-      ...(liveVoiceBackend === "yuwp"
-        ? [realtimeProbeUrl(voice.asr?.sttEndpoint), rootProbeUrl(httpTtsEndpoint(voice.tts))]
-        : []),
-      ...(liveVoiceBackend === "fish-realtime"
-        ? [rootProbeUrl(fishRealtimeHttpEndpoint(voice.asr))]
-        : []),
+      ...liveVoiceProbeUrls(this.deps.voiceConfig()),
     ];
     const urls = new Set(probes.flatMap((url) => url ?? []));
     await Promise.all([...urls].map((url) => this.ensureFresh(url)));
+  }
+
+  /**
+   * Live Voice's health were `backend` chosen, over the voice settings on disk; waits for the
+   * probes it needs. The Models page offers only the backends that read `ready`.
+   */
+  async liveVoiceHealthIf(backend: LiveVoiceBackend): Promise<VoiceBackendHealthEntry> {
+    const current = this.deps.voiceConfig();
+    const voice = { asr: { ...current.asr, liveVoiceBackend: backend }, tts: current.tts };
+    const urls = liveVoiceProbeUrls(voice).flatMap((url) => url ?? []);
+    await Promise.all(urls.map((url) => this.ensureFresh(url)));
+    return entry("liveVoice", await this.liveVoiceHealth(voice));
+  }
+
+  /**
+   * Dictation's and read aloud's health over `voice` (the Models page's settings on disk);
+   * waits for the probes they need.
+   */
+  async speechJobsHealth({ asr, tts }: VoiceConfig): Promise<{
+    dictation: VoiceBackendHealthEntry;
+    speech: VoiceBackendHealthEntry;
+  }> {
+    const urls = [rootProbeUrl(httpAsrEndpoint(asr)), rootProbeUrl(httpTtsEndpoint(tts))];
+    await Promise.all(urls.flatMap((url) => (url ? [this.ensureFresh(url)] : [])));
+    const [dictation, speech] = await Promise.all([
+      this.dictationHealth(asr),
+      this.speechHealth(tts),
+    ]);
+    return { dictation: entry("dictation", dictation), speech: entry("speech", speech) };
+  }
+
+  /** Whether anything answers HTTP at `endpoint`'s origin; waits for a cold or stale probe. */
+  async answers(endpoint: string): Promise<boolean> {
+    const url = rootProbeUrl(endpoint);
+    if (!url) return false;
+    await this.ensureFresh(url);
+    return this.results.get(url)?.reachable === true;
+  }
+
+  /** Whether `providerId` has a voice credential, as the features that use it resolve one. */
+  hasCredential(providerId: string): Promise<boolean> {
+    return hasVoiceProviderCredential(providerId, this.deps.getAuth);
   }
 
   // ─── SpeechBackendObserver: real read-aloud and Live Voice TTS requests ───
@@ -269,8 +310,9 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
 
   /**
    * `grok-voice` needs an xAI credential, `openrouter` an OpenRouter one. `yuwp` (the default)
-   * needs its ASR endpoint to serve the realtime route and, when `tts` is configured, the voice
-   * reachable too; without `tts` a call runs silent, so the voice is not required.
+   * needs its Yuwp server (`liveVoiceYuwpEndpoint`) to serve the realtime route and, when `tts`
+   * is configured, the voice reachable too; without `tts` a call runs silent, so the voice is
+   * not required.
    */
   private async liveVoiceHealth({ asr, tts }: VoiceConfig): Promise<BackendHealth> {
     const backend = asr?.liveVoiceBackend ?? "yuwp";
@@ -280,7 +322,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     if (backend !== "yuwp") {
       return { state: "not_configured", detail: `Unknown Live Voice backend "${String(backend)}"` };
     }
-    const endpoint = asr?.sttEndpoint?.trim();
+    const endpoint = liveVoiceYuwpEndpoint(asr);
     if (!endpoint) return { state: "not_configured" };
     const listening = this.realtimeHealth(endpoint);
     if (listening.state !== "ready" || !isSpeechEnabled(tts)) return listening;
@@ -318,8 +360,9 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     };
   }
 
+  /** OpenRouter's key: each half uses its voice job's OpenRouter model, else a default. */
   private async openRouterHealth(): Promise<BackendHealth> {
-    const credentialed = await hasVoiceProviderCredential("openrouter", this.deps.getAuth);
+    const credentialed = await hasVoiceProviderCredential(OPENROUTER_PROVIDER, this.deps.getAuth);
     return credentialed
       ? { state: "ready", target: OPENROUTER_TARGET }
       : {
@@ -448,6 +491,18 @@ function httpTtsEndpoint(tts: VoiceConfig["tts"]): string | undefined {
   if (provider === "yuwp") return tts?.endpoint;
   if (provider === "openai" && !tts?.modelProvider?.trim()) return tts?.endpoint;
   return undefined;
+}
+
+/** The probes Live Voice's health reads on its chosen backend. */
+function liveVoiceProbeUrls(voice: VoiceConfig): (string | undefined)[] {
+  const backend = voice.asr?.liveVoiceBackend ?? "yuwp";
+  if (backend === "yuwp") {
+    return [
+      realtimeProbeUrl(liveVoiceYuwpEndpoint(voice.asr)),
+      rootProbeUrl(httpTtsEndpoint(voice.tts)),
+    ];
+  }
+  return backend === "fish-realtime" ? [rootProbeUrl(fishRealtimeHttpEndpoint(voice.asr))] : [];
 }
 
 /** Fish Realtime's ws(s) socket as the http(s) URL its server also answers on. */

@@ -61,7 +61,7 @@ export interface LiveVoiceTtsPort {
 /** Production selector: one adapter per attached call. */
 export function selectLiveVoiceMediaAdapter(input: {
   liveVoiceBackend?: string;
-  /** The call's listening half; absent when no ASR endpoint is configured. */
+  /** The call's listening half; absent when Live Voice has no Yuwp server (`liveVoiceYuwpEndpoint`). */
   createTranscription?: () => LiveTranscription;
   tts?: LiveVoiceTtsPort;
   createGrokVoice?: () => VoiceMediaAdapter;

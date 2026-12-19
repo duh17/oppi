@@ -17,6 +17,17 @@ export function createModelJobRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     pickerModels: () => ctx.getModelCatalog(),
     connectedModels: () => ctx.modelCatalog.getConnected(),
     modelsOfType: (type) => ctx.modelCatalog.getAvailableOfType(type),
+    voice: {
+      read: () => ctx.storage.readVoiceConfig(),
+      // This server's own store, so dictation and read aloud use a save from their next request.
+      write: (edit) => {
+        ctx.storage.mutateConfig((latest) => {
+          const { asr, tts } = edit({ asr: latest.asr, tts: latest.tts });
+          return { ...(asr ? { asr } : {}), ...(tts ? { tts } : {}) };
+        });
+      },
+      health: ctx.voiceBackendHealth,
+    },
   };
 
   /**

@@ -8,11 +8,9 @@ import {
   VoiceCallMediaCoordinator,
 } from "../src/continuous-voice-media.js";
 import {
-  OPENROUTER_LIVE_VOICE_STT_MODEL,
-  OPENROUTER_LIVE_VOICE_TTS_MODEL,
-  OPENROUTER_LIVE_VOICE_TTS_VOICE,
   OpenRouterLiveTranscription,
   OpenRouterLiveVoiceTts,
+  openRouterLiveVoiceModels,
 } from "../src/openrouter-live-voice.js";
 import { SttSessionCreateError } from "../src/stt-provider.js";
 import { waitForCondition } from "./harness/async.js";
@@ -20,6 +18,17 @@ import { DeterministicVoiceCallFrontend } from "./helpers/deterministic-voice-ca
 
 const SILENCE_MS = 300;
 const API_KEY = "sk-or-test";
+/** Speech to Text's and Read Aloud's OpenRouter choices, as config.json holds them. */
+const VOICE_CONFIG = {
+  asr: { provider: "openai", modelProvider: "openrouter", sttModel: "openai/whisper-large-v3" },
+  tts: {
+    provider: "openai",
+    modelProvider: "openrouter",
+    model: "microsoft/mai-voice-2.1-flash",
+    voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+  },
+} as const;
+const MODELS = openRouterLiveVoiceModels(VOICE_CONFIG);
 
 interface Recorded {
   path: string;
@@ -119,8 +128,21 @@ async function call(baseUrl: string, apiKey: string | undefined = API_KEY) {
     calls,
     createAdapter: ({ callId }) =>
       new TranscriptionVoiceMediaAdapter(
-        new OpenRouterLiveTranscription({ baseUrl, resolveApiKey, silenceDurationMs: SILENCE_MS }),
-        { tts: new OpenRouterLiveVoiceTts({ baseUrl, resolveApiKey }), callId },
+        new OpenRouterLiveTranscription({
+          baseUrl,
+          model: MODELS.sttModel,
+          resolveApiKey,
+          silenceDurationMs: SILENCE_MS,
+        }),
+        {
+          tts: new OpenRouterLiveVoiceTts({
+            baseUrl,
+            model: MODELS.ttsModel,
+            voice: MODELS.ttsVoice,
+            resolveApiKey,
+          }),
+          callId,
+        },
       ),
   });
   const frontend = new DeterministicVoiceCallFrontend({
@@ -148,6 +170,97 @@ async function call(baseUrl: string, apiKey: string | undefined = API_KEY) {
   };
 }
 
+describe("OpenRouter Live Voice models", () => {
+  it("are Speech to Text's and Read Aloud's OpenRouter choices", () => {
+    expect(MODELS).toEqual({
+      sttModel: "openai/whisper-large-v3",
+      ttsModel: "microsoft/mai-voice-2.1-flash",
+      ttsVoice: "en-US-Harper:MAI-Voice-2.1-Flash",
+    });
+    // Speech to Text without a model takes dictation's OpenRouter default.
+    const { sttModel: _unset, ...asr } = VOICE_CONFIG.asr;
+    expect(openRouterLiveVoiceModels({ ...VOICE_CONFIG, asr })).toMatchObject({
+      sttModel: "openai/whisper-large-v3-turbo",
+    });
+  });
+
+  const DEFAULT_STT = { sttModel: "openai/whisper-large-v3-turbo" };
+  const DEFAULT_TTS = {
+    ttsModel: "microsoft/mai-voice-2.1-flash",
+    ttsVoice: "en-US-Harper:MAI-Voice-2.1-Flash",
+  };
+
+  it("fall back to the earlier defaults for a voice job that is off", () => {
+    // The App Review server: `liveVoiceBackend: openrouter` and an OpenRouter key, nothing else.
+    expect(openRouterLiveVoiceModels({ asr: { liveVoiceBackend: "openrouter" } })).toEqual({
+      ...DEFAULT_STT,
+      ...DEFAULT_TTS,
+      sttDefault: "off",
+      ttsDefault: "off",
+    });
+    expect(openRouterLiveVoiceModels({ asr: VOICE_CONFIG.asr })).toEqual({
+      sttModel: "openai/whisper-large-v3",
+      ...DEFAULT_TTS,
+      ttsDefault: "off",
+    });
+    expect(
+      openRouterLiveVoiceModels({ tts: { ...VOICE_CONFIG.tts, voice: "en-US-Iris" } }),
+    ).toEqual({
+      ...DEFAULT_STT,
+      ...DEFAULT_TTS,
+      ttsVoice: "en-US-Iris",
+      sttDefault: "off",
+    });
+  });
+
+  // Configs from before the voice jobs, with dictation or read aloud elsewhere, keep working.
+  it.each([
+    ["Speech to Text on xAI", { ...VOICE_CONFIG, asr: { provider: "xai" } }, "stt", "elsewhere"],
+    [
+      "Speech to Text on Yuwp",
+      { ...VOICE_CONFIG, asr: { provider: "http", sttEndpoint: "http://127.0.0.1:7936" } },
+      "stt",
+      "elsewhere",
+    ],
+    [
+      "Speech to Text on another model provider",
+      { ...VOICE_CONFIG, asr: { provider: "openai", modelProvider: "groq" } },
+      "stt",
+      "elsewhere",
+    ],
+    [
+      "Read Aloud on Yuwp",
+      { ...VOICE_CONFIG, tts: { provider: "yuwp", endpoint: "http://x" } },
+      "tts",
+      "elsewhere",
+    ],
+    [
+      "Read Aloud without a model",
+      { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, model: "" } },
+      "tts",
+      "unplayable",
+    ],
+    [
+      "Read Aloud at another rate than the call plays",
+      { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, sampleRate: 16_000 } },
+      "tts",
+      "unplayable",
+    ],
+    [
+      "Read Aloud as WAV",
+      { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, responseFormat: "wav" } },
+      "tts",
+      "unplayable",
+    ],
+  ] as const)("use the default half with %s, saying why", (_name, config, half, why) => {
+    expect(openRouterLiveVoiceModels(config as never)).toEqual(
+      half === "stt"
+        ? { ...MODELS, ...DEFAULT_STT, sttDefault: why }
+        : { ...MODELS, ...DEFAULT_TTS, ttsDefault: why },
+    );
+  });
+});
+
 describe("OpenRouter Live Voice", () => {
   it("sends each paused utterance to OpenRouter and the agent, and speaks the reply", async () => {
     const replyPcm = Buffer.from(Array.from({ length: 4_801 }, (_, i) => i % 256));
@@ -170,7 +283,7 @@ describe("OpenRouter Live Voice", () => {
     const [stt] = api.requests;
     expect(stt.path).toBe("/api/v1/audio/transcriptions");
     expect(stt.authorization).toBe(`Bearer ${API_KEY}`);
-    expect(stt.body.model).toBe(OPENROUTER_LIVE_VOICE_STT_MODEL);
+    expect(stt.body.model).toBe("openai/whisper-large-v3");
     expect(stt.body.input_audio?.format).toBe("wav");
     expect(wav(stt.body).subarray(0, 4).toString("ascii")).toBe("RIFF");
     expect(wav(stt.body).readUInt32LE(24)).toBe(16_000);
@@ -184,8 +297,8 @@ describe("OpenRouter Live Voice", () => {
     expect(tts.path).toBe("/api/v1/audio/speech");
     expect(tts.authorization).toBe(`Bearer ${API_KEY}`);
     expect(tts.body).toEqual({
-      model: OPENROUTER_LIVE_VOICE_TTS_MODEL,
-      voice: OPENROUTER_LIVE_VOICE_TTS_VOICE,
+      model: "microsoft/mai-voice-2.1-flash",
+      voice: "en-US-Harper:MAI-Voice-2.1-Flash",
       input: "All 12 tests pass.",
       response_format: "pcm",
     });
@@ -283,6 +396,7 @@ describe("OpenRouter Live Voice", () => {
   it("refuses to start without an OpenRouter credential", async () => {
     const transcription = new OpenRouterLiveTranscription({
       baseUrl: "http://127.0.0.1:1/api/v1",
+      model: MODELS.sttModel,
       resolveApiKey: async () => undefined,
       silenceDurationMs: SILENCE_MS,
     });
@@ -301,6 +415,7 @@ describe("OpenRouter Live Voice", () => {
     });
     const tts = new OpenRouterLiveVoiceTts({
       baseUrl: api.baseUrl,
+      model: MODELS.ttsModel,
       resolveApiKey: async () => API_KEY,
     });
 

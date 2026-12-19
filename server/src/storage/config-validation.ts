@@ -20,6 +20,7 @@ import type {
   PushRegistration,
   ServerConfig,
 } from "../types.js";
+import { LIVE_VOICE_BACKENDS, type LiveVoiceBackend } from "../types/config.js";
 import { validateDurableExtensionSwitches } from "./durable-extensions-config.js";
 import { migrateReadAloudConfig, parseReadAloudConfig } from "./read-aloud-config.js";
 
@@ -1068,13 +1069,8 @@ export function normalizeConfig(
       changed = true;
     }
     if (asr.liveVoiceBackend !== undefined) {
-      if (
-        asr.liveVoiceBackend === "yuwp" ||
-        asr.liveVoiceBackend === "grok-voice" ||
-        asr.liveVoiceBackend === "fish-realtime" ||
-        asr.liveVoiceBackend === "openrouter"
-      ) {
-        asrConfig.liveVoiceBackend = asr.liveVoiceBackend;
+      if ((LIVE_VOICE_BACKENDS as readonly unknown[]).includes(asr.liveVoiceBackend)) {
+        asrConfig.liveVoiceBackend = asr.liveVoiceBackend as LiveVoiceBackend;
       } else {
         errors.push(
           "config.asr.liveVoiceBackend: expected yuwp, grok-voice, fish-realtime, or openrouter",

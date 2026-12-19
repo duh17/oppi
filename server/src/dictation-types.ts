@@ -84,8 +84,47 @@ export function defaultSttModel(
   return DEFAULT_DICTATION_CONFIG.sttModel;
 }
 
+/** Where a default Yuwp install serves dictation and its Live Voice route. */
+export const YUWP_DEFAULT_STT_ENDPOINT = "http://localhost:7936";
+
+/**
+ * Speech to Text's Yuwp server: `asr.sttEndpoint`, unless xAI or a keyless OpenAI-compatible
+ * server reads it as its own. A leftover endpoint beside a model provider is still Yuwp's.
+ */
+export function yuwpSttEndpoint(
+  asr: { provider?: string; modelProvider?: string; sttEndpoint?: string } | undefined,
+): string | undefined {
+  const endpoint = asr?.sttEndpoint?.trim();
+  if (!endpoint) return undefined;
+  const provider = resolveAsrProvider(asr);
+  return provider === "http" || (provider === "openai" && asr?.modelProvider?.trim())
+    ? endpoint
+    : undefined;
+}
+
+/**
+ * Where Yuwp Live Voice listens: `asr.sttEndpoint` unless xAI reads it as its own (a Yuwp, or a
+ * keyless OpenAI-compatible speech server such as speaches), else a default install, but only
+ * while Live Voice is set to `yuwp` explicitly. Undefined when no such server is set up: the
+ * default backend alone never sends call audio to whatever answers on the default port.
+ */
+export function liveVoiceYuwpEndpoint(
+  asr:
+    | {
+        provider?: string;
+        modelProvider?: string;
+        sttEndpoint?: string;
+        liveVoiceBackend?: string;
+      }
+    | undefined,
+): string | undefined {
+  const endpoint = asr?.sttEndpoint?.trim();
+  if (endpoint && resolveAsrProvider(asr) !== "xai") return endpoint;
+  return asr?.liveVoiceBackend === "yuwp" ? YUWP_DEFAULT_STT_ENDPOINT : undefined;
+}
+
 export const DEFAULT_DICTATION_CONFIG: DictationConfig = {
-  sttEndpoint: "http://localhost:7936",
+  sttEndpoint: YUWP_DEFAULT_STT_ENDPOINT,
   sttModel: "mlx-community/Qwen3-ASR-1.7B-bf16",
 };
 

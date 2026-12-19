@@ -24,7 +24,7 @@ function tempDir(prefix: string): string {
 
 type ServerDictationInternals = {
   createDictationManager: () => unknown;
-  dictationConfig: { backend?: string; provider?: string; sttEndpoint?: string } | undefined;
+  dictationConfig: () => { backend?: string; provider?: string; sttEndpoint?: string } | undefined;
   searchIndex: { close: () => void } | null;
   boundSessionStreamMux: { ctx: { serverDictationAvailable?: boolean } };
 };
@@ -92,8 +92,8 @@ describe("Server HTTP dictation boot enablement", () => {
 
     const server = new Server(storage) as unknown as ServerDictationInternals;
     try {
-      expect(server.dictationConfig?.backend).toBe("http");
-      expect(server.dictationConfig?.sttEndpoint).toBe("http://127.0.0.1:7936");
+      expect(server.dictationConfig()?.backend).toBe("http");
+      expect(server.dictationConfig()?.sttEndpoint).toBe("http://127.0.0.1:7936");
       expect(server.createDictationManager()).toBeDefined();
     } finally {
       server.searchIndex?.close();
@@ -112,7 +112,7 @@ describe("Server HTTP dictation boot enablement", () => {
 
     const server = new Server(storage) as unknown as ServerDictationInternals;
     try {
-      expect(server.dictationConfig?.provider).toBe("xai");
+      expect(server.dictationConfig()?.provider).toBe("xai");
       expect(server.createDictationManager()).toBeDefined();
     } finally {
       server.searchIndex?.close();
@@ -139,8 +139,24 @@ describe("Server HTTP dictation boot enablement", () => {
     const server = new Server(storage) as unknown as ServerDictationInternals;
     try {
       expect(storage.getConfig().asr).toBeUndefined();
-      expect(server.dictationConfig).toBeUndefined();
+      expect(server.dictationConfig()).toBeUndefined();
       expect(server.createDictationManager()).toBeUndefined();
+    } finally {
+      server.searchIndex?.close();
+    }
+  });
+
+  // The Models page saves Speech to Text through this server's own config store.
+  it("applies an asr change saved after boot to the next dictation socket", () => {
+    const dataDir = tempDir("oppi-stt-live-");
+    const storage = new Storage(dataDir);
+    storage.mutateConfig(() => ({ host: "127.0.0.1", port: 0, tls: { mode: "disabled" } }));
+    const server = new Server(storage) as unknown as ServerDictationInternals;
+    try {
+      expect(server.boundSessionStreamMux.ctx.serverDictationAvailable).toBe(false);
+      storage.mutateConfig(() => ({ asr: { provider: "xai" } }));
+      expect(server.boundSessionStreamMux.ctx.serverDictationAvailable).toBe(true);
+      expect(server.dictationConfig()?.provider).toBe("xai");
     } finally {
       server.searchIndex?.close();
     }

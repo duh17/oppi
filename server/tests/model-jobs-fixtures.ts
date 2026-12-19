@@ -2,21 +2,24 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import resolvePath from "node:path";
 
-import { listModelJobs, type ModelJobsHost } from "../src/model-jobs.js";
+import { listModelJobs, type ModelJobsHost, type VoiceSettings } from "../src/model-jobs.js";
 import type {
   ModelInfo,
   ModelJobsCapability,
   ModelJobsResponse,
   PutModelJobRequest,
 } from "../src/types/protocol.js";
+import type { LiveVoiceBackend } from "../src/types/config.js";
+import type { VoiceBackendHealthEntry } from "../src/voice-backend-health.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/model-jobs.json`: `capabilities.modelJobs`, a `GET /model-jobs` answer and
  * `PUT /model-jobs/{id}` bodies. The answer is the real job registry's (`src/model-jobs.ts`) over
  * fixed models and settings: every section, `single`, `multi` and `info` jobs, a set value with
- * its destination, "Mixed", an empty list, and destinations on this host, at a cloud service, and
- * forwarded by one ("OpenRouter → Google").
+ * its destination, "Mixed", an empty list, destinations on this host, at a cloud service, and
+ * forwarded by one ("OpenRouter → Google"), and the voice jobs with a ready-only Live Voice on
+ * Yuwp that speaks through Read Aloud's cloud service.
  *
  * Only this serializer defines the bytes. The server test rebuilds it in memory and compares
  * against the committed file; `npm run protocol:fixtures:update` is what writes it.
@@ -77,6 +80,35 @@ const PROVIDER_NAMES: Record<string, string> = {
 
 const ENABLED_MODELS = ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"];
 
+/** Dictation on this Mac's Yuwp, read aloud through OpenRouter, Live Voice on Yuwp. */
+const VOICE: VoiceSettings = {
+  asr: { provider: "http", sttEndpoint: "http://127.0.0.1:7936", liveVoiceBackend: "yuwp" },
+  tts: {
+    provider: "openai",
+    modelProvider: "openrouter",
+    model: "microsoft/mai-voice-2.1-flash",
+    voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+  },
+};
+
+/** Yuwp, xAI's Grok Voice and OpenRouter are ready; Fish Realtime is not running. */
+const LIVE_VOICE_HEALTH: Record<LiveVoiceBackend, VoiceBackendHealthEntry> = {
+  yuwp: {
+    feature: "liveVoice",
+    label: "Live Voice",
+    state: "ready",
+    target: "http://127.0.0.1:7936",
+  },
+  "fish-realtime": {
+    feature: "liveVoice",
+    label: "Live Voice",
+    state: "unreachable",
+    target: "http://127.0.0.1:7939",
+  },
+  "grok-voice": { feature: "liveVoice", label: "Live Voice", state: "ready", target: "xAI" },
+  openrouter: { feature: "liveVoice", label: "Live Voice", state: "ready", target: "OpenRouter" },
+};
+
 async function buildModelJobsFixture(): Promise<ModelJobsFixturePayload> {
   const agentDir = mkdtempSync(resolvePath.join(tmpdir(), "oppi-model-jobs-fixture-"));
   try {
@@ -113,6 +145,21 @@ async function buildModelJobsFixture(): Promise<ModelJobsFixturePayload> {
               },
             ]
           : [],
+      voice: {
+        read: () => VOICE,
+        write: () => {
+          throw new Error("read-only fixture");
+        },
+        health: {
+          liveVoiceHealthIf: async (backend) => LIVE_VOICE_HEALTH[backend],
+          speechJobsHealth: async () => ({
+            dictation: { feature: "dictation", label: "Dictation", state: "ready" },
+            speech: { feature: "speech", label: "Read aloud", state: "ready" },
+          }),
+          answers: async () => false,
+          hasCredential: async () => true,
+        },
+      },
     };
     return {
       capability: { version: 1 },
@@ -121,6 +168,7 @@ async function buildModelJobsFixture(): Promise<ModelJobsFixturePayload> {
         { value: "anthropic/claude-haiku-5-5" },
         { value: ENABLED_MODELS },
         { value: "automatic" },
+        { value: "openrouter/openai/whisper-large-v3-turbo" },
       ],
     };
   } finally {

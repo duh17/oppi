@@ -1,6 +1,7 @@
 // The Models page: each job a model does on this host, read from and written to that job's own
-// home file (Pi's `settings.json`, the plugins' `auto-name.json` and `composer-suggestions.json`).
-// Choices are the connected models only, and a save is checked against the same choices.
+// home file (Pi's `settings.json`, the plugins' `auto-name.json` and `composer-suggestions.json`,
+// Oppi's `config.json` `asr` and `tts`). Choices are the connected models (and the voice
+// backends that are ready) only, and a save is checked against the same choices.
 //
 // Jobs are rows of `MODEL_JOBS`, grouped by `MODEL_JOB_SECTIONS`: a new job (or section) is one
 // more row with its own `build` and, when it can be written, `save`.
@@ -10,13 +11,34 @@ import { join } from "node:path";
 
 import { CONFIG_FILE as AUTO_NAME_FILE, readConfig } from "../plugins/auto-name/core.js";
 import { CONFIG_FILE as SUGGESTIONS_FILE } from "../plugins/composer-suggestions/contract.js";
+import {
+  defaultSttModel,
+  isDictationStreamEnabled,
+  liveVoiceYuwpEndpoint,
+  resolveAsrProvider,
+  YUWP_DEFAULT_STT_ENDPOINT,
+  yuwpSttEndpoint,
+} from "./dictation-types.js";
 import { HttpStatusError } from "./http-status-error.js";
+import { httpOrigin } from "./http-origin.js";
 import { createLogger } from "./logger.js";
 import { modelMatchesEnabledPattern, stripModelThinkingLevel } from "./model-resolution.js";
-import { destinationForProvider, prettifyProviderName } from "./provider-destination.js";
+import {
+  OPENROUTER_PROVIDER,
+  openRouterLiveVoiceModels,
+  type OpenRouterLiveVoiceDefault,
+} from "./openrouter-live-voice.js";
+import {
+  destinationForProvider,
+  isLoopbackBaseUrl,
+  prettifyProviderName,
+} from "./provider-destination.js";
 import type { PiGlobalSettings, ServerResourceService } from "./server-resource-service.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
+import { isSpeechEnabled, resolveTtsProvider } from "./speech-synthesis.js";
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./thinking-levels.js";
+import type { ServerConfig } from "./types.js";
+import { LIVE_VOICE_BACKENDS, type LiveVoiceBackend } from "./types/config.js";
 import type {
   ModelDestination,
   ModelInfo,
@@ -25,6 +47,8 @@ import type {
   ModelJobSection,
   ModelJobsResponse,
 } from "./types/protocol.js";
+import type { VoiceBackendHealth, VoiceBackendHealthEntry } from "./voice-backend-health.js";
+import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 
 const log = createLogger({ base: { component: "model_jobs" } });
 
@@ -55,7 +79,22 @@ export interface ModelJobsHost {
   /** Every connected chat model, before `enabledModels` scopes the picker. */
   connectedModels(): readonly ModelInfo[];
   modelsOfType(type: AgentToolModelType): Promise<readonly TypedModelRef[]>;
+  /** Oppi's voice settings and what can serve them. */
+  voice: {
+    /** `config.json` `asr` and `tts` as saved now. */
+    read(): VoiceSettings;
+    /** Writes `asr` and `tts` through the server's locked, validated config writer. */
+    write(edit: (latest: VoiceSettings) => VoiceSettings): void;
+    health: Pick<
+      VoiceBackendHealth,
+      "liveVoiceHealthIf" | "speechJobsHealth" | "answers" | "hasCredential"
+    >;
+  };
 }
+
+export type VoiceSettings = Pick<ServerConfig, "asr" | "tts">;
+type AsrSettings = NonNullable<ServerConfig["asr"]>;
+type TtsSettings = NonNullable<ServerConfig["tts"]>;
 
 /** A job's row without what `MODEL_JOBS` says of every row: its id and whether it saves. */
 type JobRow = Omit<ModelJob, "id" | "writable">;
@@ -72,11 +111,33 @@ interface ModelJobDefinition {
 class JobReads {
   private piSettings?: PiGlobalSettings;
   private connected?: ModelJobOption[];
+  private voiceSettings?: VoiceSettings;
+  private speechJobs?: ReturnType<VoiceBackendHealth["speechJobsHealth"]>;
+  private readonly credentials = new Map<string, Promise<boolean>>();
 
   constructor(readonly host: ModelJobsHost) {}
 
   pi(): PiGlobalSettings {
     return (this.piSettings ??= this.host.pi.getPiGlobalSettings());
+  }
+
+  voice(): VoiceSettings {
+    return (this.voiceSettings ??= this.host.voice.read());
+  }
+
+  /** Dictation's and read aloud's health over the saved settings. */
+  speechJobsHealth(): ReturnType<VoiceBackendHealth["speechJobsHealth"]> {
+    return (this.speechJobs ??= this.host.voice.health.speechJobsHealth(this.voice()));
+  }
+
+  /** Whether a voice provider (`xai`, `openrouter`) has its credential. */
+  credential(providerId: string): Promise<boolean> {
+    let check = this.credentials.get(providerId);
+    if (!check) {
+      check = this.host.voice.health.hasCredential(providerId);
+      this.credentials.set(providerId, check);
+    }
+    return check;
   }
 
   connectedOptions(): ModelJobOption[] {
@@ -225,6 +286,7 @@ const THINKING_TITLES = {
 const MODEL_JOB_SECTIONS = [
   { id: "sessions", title: "Sessions" },
   { id: "background", title: "Background" },
+  { id: "voice", title: "Voice" },
   { id: "agentTools", title: "Agent Tools" },
 ] as const;
 
@@ -269,6 +331,495 @@ function agentToolJob(
       return { ...row, valueLabel: countLabel(options.length, "None available"), options };
     },
   };
+}
+
+// ─── Voice: config.json `asr` and `tts` ───
+
+const YUWP = "yuwp";
+const XAI = "xai";
+/** Where a default Yuwp install serves speech. */
+const YUWP_TTS_DEFAULT_ENDPOINT = "http://127.0.0.1:7938";
+/** xAI's built-in read-aloud voices (`GET /v1/tts/voices`); `eve` is its default. */
+const XAI_VOICES = ["eve", "ara", "leo", "rex", "sal"] as const;
+/** OpenRouter transcription models Oppi's OpenAI-compatible dictation upload works with. */
+const OPENROUTER_STT_MODELS = [
+  { id: "openai/whisper-large-v3-turbo", title: "Whisper Large V3 Turbo" },
+  { id: "openai/whisper-large-v3", title: "Whisper Large V3" },
+] as const;
+/**
+ * OpenRouter speech models and voices whose `pcm` is 24 kHz mono, the rate read aloud assumes
+ * and Live Voice plays: OpenRouter documents it for Azure MAI-Voice only.
+ */
+const OPENROUTER_TTS_VOICES = [
+  {
+    model: "microsoft/mai-voice-2.1-flash",
+    voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+    title: "MAI-Voice-2.1-Flash: Harper",
+  },
+] as const;
+/** The value of a voice job set outside this page to a server no option names. */
+const CUSTOM_ENDPOINT = "endpoint";
+
+const NOT_OFFERED_NOTE =
+  "This choice is not available now: connect its provider or start its server, or choose another.";
+/** A working choice the options do not list, such as a server set with `oppi config set`. */
+const SET_ELSEWHERE_NOTE = "This was set outside this page; choosing another replaces it.";
+
+const LIVE_VOICE_OPTIONS: Record<LiveVoiceBackend, { title: string; subtitle: string }> = {
+  yuwp: { title: "Yuwp", subtitle: "Listens with Yuwp; speaks with Read Aloud" },
+  "fish-realtime": { title: "Fish Realtime", subtitle: "Yuwp's realtime voice model" },
+  "grok-voice": { title: "Grok Voice", subtitle: "xAI's realtime voice model" },
+  openrouter: {
+    title: "OpenRouter",
+    subtitle: "Uses Speech to Text and Read Aloud when they are on OpenRouter",
+  },
+};
+
+/** A voice job's stored choice: its option value and how to show it when no option has it. */
+interface VoiceChoice {
+  value: string;
+  label: string;
+}
+
+function endpointDestination(host: ModelJobsHost, endpoint: string): string | undefined {
+  return isLoopbackBaseUrl(endpoint) ? host.localDestination : httpOrigin(endpoint);
+}
+
+function openRouterDestination(host: ModelJobsHost, modelId: string): string {
+  return destinationLabel(
+    host,
+    destinationForProvider(OPENROUTER_PROVIDER),
+    OPENROUTER_PROVIDER,
+    modelId,
+  );
+}
+
+/**
+ * A voice row's stored choice: an option's title and destination, or the choice with a note that
+ * says, from the feature's `health`, whether it works but was set elsewhere or is not available.
+ */
+function chosenVoice(
+  options: readonly ModelJobOption[],
+  choice: VoiceChoice | undefined,
+  health: VoiceBackendHealthEntry,
+): Pick<JobRow, "value" | "valueLabel" | "destination" | "note"> {
+  if (!choice) return { value: null, valueLabel: "Off" };
+  const shown = chosen(options, choice.value);
+  if (!shown.note) return shown;
+  const note = health.state === "ready" ? SET_ELSEWHERE_NOTE : NOT_OFFERED_NOTE;
+  return { ...shown, valueLabel: choice.label, note };
+}
+
+/**
+ * Why Speech to Text cannot move to xAI: xAI reads `sttEndpoint` as its own, so the save would
+ * drop the address of a Yuwp other than a default install while Live Voice listens on it.
+ */
+function xaiDropsLiveVoiceYuwp(asr: AsrSettings | undefined): string | undefined {
+  const endpoint = yuwpSttEndpoint(asr);
+  if (!endpoint || isDefaultYuwp(endpoint)) return undefined;
+  if ((asr?.liveVoiceBackend ?? "yuwp") !== "yuwp") return undefined;
+  const where = httpOrigin(endpoint) ?? "its configured address";
+  return `Live Voice listens on Yuwp at ${where}, which Grok STT would replace: change Live Voice first.`;
+}
+
+function withoutKeys<T extends object, K extends keyof T>(
+  value: T | undefined,
+  keys: readonly K[],
+): Omit<T, K> {
+  const copy = { ...value } as T;
+  for (const key of keys) delete copy[key];
+  return copy;
+}
+
+function sttChoice(asr: AsrSettings | undefined): VoiceChoice | undefined {
+  if (!isDictationStreamEnabled(asr)) return undefined;
+  const provider = resolveAsrProvider(asr);
+  if (provider === "http") return { value: YUWP, label: "Yuwp" };
+  if (provider === "xai") return { value: XAI, label: "Grok STT" };
+  const model = asr?.sttModel?.trim();
+  const modelProvider = asr?.modelProvider?.trim();
+  if (modelProvider) {
+    const id = model || defaultSttModel("openai", modelProvider);
+    return { value: `${modelProvider}/${id}`, label: id };
+  }
+  const origin = httpOrigin(asr?.sttEndpoint) ?? "a custom server";
+  return { value: CUSTOM_ENDPOINT, label: model ? `${model} at ${origin}` : origin };
+}
+
+function ttsChoice(tts: TtsSettings | undefined): VoiceChoice | undefined {
+  if (!isSpeechEnabled(tts)) return undefined;
+  const provider = resolveTtsProvider(tts);
+  const voice = tts?.voice?.trim() ?? "";
+  if (provider === "yuwp") return { value: YUWP, label: "Yuwp" };
+  if (provider === "xai") {
+    // xAI's voice ids are case-insensitive.
+    const id = (voice || XAI_VOICES[0]).toLowerCase();
+    return { value: `${XAI}/${id}`, label: voice || "Eve" };
+  }
+  const model = tts?.model?.trim() ?? "";
+  const modelProvider = tts?.modelProvider?.trim();
+  if (modelProvider) {
+    return {
+      value: ttsOptionValue(modelProvider, model, voice),
+      label: [model || modelProvider, voice].filter(Boolean).join(": "),
+    };
+  }
+  const origin = httpOrigin(tts?.endpoint) ?? "a custom server";
+  return { value: CUSTOM_ENDPOINT, label: model ? `${model} at ${origin}` : origin };
+}
+
+function ttsOptionValue(provider: string, model: string, voice: string): string {
+  return `${provider}/${model}|${voice}`;
+}
+
+/** Whether `endpoint` is the server Live Voice falls back to: Yuwp's default port on this host. */
+function isDefaultYuwp(endpoint: string): boolean {
+  if (!isLoopbackBaseUrl(endpoint)) return false;
+  const url = new URL(endpoint);
+  const fallback = new URL(YUWP_DEFAULT_STT_ENDPOINT);
+  return (
+    url.protocol === fallback.protocol &&
+    url.port === fallback.port &&
+    url.pathname.replace(/\/+$/, "") === ""
+  );
+}
+
+/** The service Read Aloud sends reply text to, worded like an option's destination. */
+function readAloudDestination(
+  host: ModelJobsHost,
+  tts: TtsSettings | undefined,
+): string | undefined {
+  if (!isSpeechEnabled(tts)) return undefined;
+  if (resolveTtsProvider(tts) === "xai") return host.providerName(XAI);
+  const modelProvider = tts?.modelProvider?.trim();
+  if (modelProvider) {
+    return destinationLabel(
+      host,
+      destinationForProvider(modelProvider),
+      modelProvider,
+      tts?.model?.trim() ?? "",
+    );
+  }
+  return tts?.endpoint ? endpointDestination(host, tts.endpoint) : undefined;
+}
+
+/** A voice job's service, named for a note ("Yuwp", "xAI", "OpenRouter"). */
+function serviceName(
+  host: ModelJobsHost,
+  provider: string | undefined,
+  modelProvider: string | undefined,
+  endpoint: string | undefined,
+): string {
+  if (provider === "http" || provider === "yuwp") return "Yuwp";
+  if (provider === XAI) return host.providerName(XAI);
+  if (modelProvider?.trim()) return host.providerName(modelProvider.trim());
+  return httpOrigin(endpoint) ?? "another server";
+}
+
+/** Which half of an OpenRouter call uses OpenRouter's default, and why. */
+function openRouterDefaultNotes(host: ModelJobsHost, { asr, tts }: VoiceSettings): string[] {
+  const models = openRouterLiveVoiceModels({ asr, tts });
+  const state = (reason: OpenRouterLiveVoiceDefault, service: string): string =>
+    reason === "off" ? "off" : `on ${service}`;
+  const notes: string[] = [];
+  if (models.sttDefault) {
+    const service = serviceName(
+      host,
+      resolveAsrProvider(asr),
+      asr?.modelProvider,
+      asr?.sttEndpoint,
+    );
+    notes.push(
+      `Speech to Text is ${state(models.sttDefault, service)}, so Live Voice listens with OpenRouter's default.`,
+    );
+  }
+  if (models.ttsDefault === "unplayable") {
+    notes.push(
+      "Read Aloud's OpenRouter voice does not play at Live Voice's rate, so Live Voice speaks with OpenRouter's default.",
+    );
+  } else if (models.ttsDefault) {
+    const service = serviceName(host, resolveTtsProvider(tts), tts?.modelProvider, tts?.endpoint);
+    notes.push(
+      `Read Aloud is ${state(models.ttsDefault, service)}, so Live Voice speaks with OpenRouter's default.`,
+    );
+  }
+  return notes;
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Yuwp's server for a voice job: the one configured, else a default install that answers. */
+async function yuwpEndpoint(
+  host: ModelJobsHost,
+  configured: string | undefined,
+  fallback: string,
+): Promise<string | undefined> {
+  if (configured) return configured;
+  return (await host.voice.health.answers(fallback)) ? fallback : undefined;
+}
+
+function yuwpOption(host: ModelJobsHost, endpoint: string, subtitle?: string): ModelJobOption {
+  const destination = endpointDestination(host, endpoint);
+  return {
+    value: YUWP,
+    title: "Yuwp",
+    ...(subtitle ? { subtitle } : {}),
+    group: "Yuwp",
+    ...(destination ? { destination } : {}),
+  };
+}
+
+const STT_KEYS = ["provider", "modelProvider", "sttEndpoint", "sttModel"] as const;
+const TTS_KEYS = [
+  "provider",
+  "modelProvider",
+  "endpoint",
+  "model",
+  "voice",
+  "sampleRate",
+  "responseFormat",
+] as const;
+
+const VOICE_JOBS: readonly ModelJobDefinition[] = [
+  {
+    id: "speechToText",
+    section: "voice",
+    async build(reads) {
+      const host = reads.host;
+      const asr = reads.voice().asr;
+      const [yuwp, xai, openRouter, health] = await Promise.all([
+        yuwpEndpoint(host, yuwpSttEndpoint(asr), YUWP_DEFAULT_STT_ENDPOINT),
+        reads.credential(XAI),
+        reads.credential(OPENROUTER_PROVIDER),
+        reads.speechJobsHealth(),
+      ]);
+      const options: ModelJobOption[] = [];
+      if (yuwp) options.push(yuwpOption(host, yuwp));
+      if (xai) {
+        const name = host.providerName(XAI);
+        options.push({ value: XAI, title: "Grok STT", group: name, destination: name });
+      }
+      if (openRouter) {
+        for (const model of OPENROUTER_STT_MODELS) {
+          options.push({
+            value: `${OPENROUTER_PROVIDER}/${model.id}`,
+            title: model.title,
+            group: host.providerName(OPENROUTER_PROVIDER),
+            destination: openRouterDestination(host, model.id),
+          });
+        }
+      }
+      const choice = sttChoice(asr);
+      const shown = chosenVoice(options, choice, health.dictation);
+      // Say before a save refuses it why Grok STT cannot be chosen now.
+      const xaiBlocked = xai && choice?.value !== XAI ? xaiDropsLiveVoiceYuwp(asr) : undefined;
+      const note = [shown.note, xaiBlocked].filter(Boolean).join(" ");
+      return {
+        title: "Speech to Text",
+        detail: "Server dictation, and what OpenRouter Live Voice listens with.",
+        kind: "single",
+        options,
+        ...shown,
+        ...(note ? { note } : {}),
+      };
+    },
+    async save(host, value) {
+      host.voice.write(({ asr, tts }) => {
+        const rest = withoutKeys(asr, STT_KEYS);
+        // Yuwp Live Voice listens on this endpoint whichever service dictation uses.
+        const endpoint = yuwpSttEndpoint(asr);
+        // Off Yuwp, the default Live Voice backend alone no longer finds a Yuwp: name it.
+        if (endpoint && value !== YUWP && rest.liveVoiceBackend === undefined) {
+          rest.liveVoiceBackend = "yuwp";
+        }
+        if (value === XAI) {
+          const blocked = xaiDropsLiveVoiceYuwp(asr);
+          if (blocked) throw new HttpStatusError(409, blocked);
+          // xAI reads `sttEndpoint` as its own endpoint, so a Yuwp one cannot stay; Yuwp Live
+          // Voice then listens on a default Yuwp install.
+          return { asr: { ...rest, provider: "xai", sttModel: DEFAULT_XAI_STT_MODEL }, tts };
+        }
+        if (value === YUWP) {
+          // A Yuwp model id stays; another service's model means nothing to Yuwp.
+          const model = resolveAsrProvider(asr) === "http" ? asr?.sttModel : undefined;
+          return {
+            asr: {
+              ...rest,
+              provider: "http",
+              sttEndpoint: endpoint ?? YUWP_DEFAULT_STT_ENDPOINT,
+              ...(model ? { sttModel: model } : {}),
+            },
+            tts,
+          };
+        }
+        return {
+          asr: {
+            ...rest,
+            provider: "openai",
+            modelProvider: OPENROUTER_PROVIDER,
+            sttModel: (value as string).slice(OPENROUTER_PROVIDER.length + 1),
+            ...(endpoint ? { sttEndpoint: endpoint } : {}),
+          },
+          tts,
+        };
+      });
+    },
+  },
+  {
+    id: "readAloud",
+    section: "voice",
+    async build(reads) {
+      const host = reads.host;
+      const tts = reads.voice().tts;
+      const configured = resolveTtsProvider(tts) === "yuwp" ? tts?.endpoint?.trim() : undefined;
+      const [yuwp, xai, openRouter, health] = await Promise.all([
+        yuwpEndpoint(host, configured, YUWP_TTS_DEFAULT_ENDPOINT),
+        reads.credential(XAI),
+        reads.credential(OPENROUTER_PROVIDER),
+        reads.speechJobsHealth(),
+      ]);
+      const options: ModelJobOption[] = [];
+      if (yuwp) {
+        const voice = configured ? tts?.voice?.trim() : undefined;
+        options.push(yuwpOption(host, yuwp, voice ? `Voice: ${voice}` : undefined));
+      }
+      if (xai) {
+        const name = host.providerName(XAI);
+        for (const voice of XAI_VOICES) {
+          options.push({
+            value: `${XAI}/${voice}`,
+            title: capitalized(voice),
+            group: name,
+            destination: name,
+          });
+        }
+      }
+      if (openRouter) {
+        for (const { model, voice, title } of OPENROUTER_TTS_VOICES) {
+          options.push({
+            value: ttsOptionValue(OPENROUTER_PROVIDER, model, voice),
+            title,
+            group: host.providerName(OPENROUTER_PROVIDER),
+            destination: openRouterDestination(host, model),
+          });
+        }
+      }
+      return {
+        title: "Read Aloud",
+        detail: "The voice that reads replies, and speaks in Live Voice on Yuwp or OpenRouter.",
+        kind: "single",
+        options,
+        ...chosenVoice(options, ttsChoice(tts), health.speech),
+      };
+    },
+    async save(host, value) {
+      host.voice.write(({ asr, tts }) => {
+        const rest = withoutKeys(tts, TTS_KEYS);
+        if (value === YUWP) {
+          return { asr, tts: { ...rest, provider: "yuwp", endpoint: YUWP_TTS_DEFAULT_ENDPOINT } };
+        }
+        if ((value as string).startsWith(`${XAI}/`)) {
+          // Another xAI voice keeps a custom xAI endpoint set with `oppi config set`.
+          const endpoint = resolveTtsProvider(tts) === "xai" ? tts?.endpoint : undefined;
+          return {
+            asr,
+            tts: {
+              ...rest,
+              provider: "xai",
+              ...(endpoint ? { endpoint } : {}),
+              voice: (value as string).slice(XAI.length + 1),
+            },
+          };
+        }
+        const choice = OPENROUTER_TTS_VOICES.find(
+          ({ model, voice }) => ttsOptionValue(OPENROUTER_PROVIDER, model, voice) === value,
+        );
+        if (!choice) throw new HttpStatusError(409, `"${String(value)}" is not a speech choice.`);
+        return {
+          asr,
+          tts: {
+            ...rest,
+            provider: "openai",
+            modelProvider: OPENROUTER_PROVIDER,
+            model: choice.model,
+            voice: choice.voice,
+          },
+        };
+      });
+    },
+  },
+  {
+    id: "liveVoice",
+    section: "voice",
+    async build(reads) {
+      const host = reads.host;
+      const voice = reads.voice();
+      const health = await Promise.all(
+        LIVE_VOICE_BACKENDS.map((backend) => host.voice.health.liveVoiceHealthIf(backend)),
+      );
+      const byBackend = new Map(LIVE_VOICE_BACKENDS.map((backend, i) => [backend, health[i]]));
+      const options = LIVE_VOICE_BACKENDS.filter(
+        (backend) => byBackend.get(backend)?.state === "ready",
+      ).map((backend): ModelJobOption => {
+        const destination = liveVoiceDestination(host, backend, byBackend.get(backend), voice.tts);
+        return {
+          value: backend,
+          ...LIVE_VOICE_OPTIONS[backend],
+          ...(destination ? { destination } : {}),
+        };
+      });
+      const notes: string[] = [];
+      const stored = voice.asr?.liveVoiceBackend;
+      // Unset is Yuwp only where a Yuwp is set up, as a call reads it (`liveVoiceYuwpEndpoint`).
+      const current = stored ?? (liveVoiceYuwpEndpoint(voice.asr) ? "yuwp" : undefined);
+      const ready = options.some((option) => option.value === current);
+      let shown: Pick<JobRow, "value" | "valueLabel" | "destination" | "note">;
+      if (current === undefined) shown = { value: null, valueLabel: "Off" };
+      else if (ready) shown = chosen(options, current);
+      else {
+        shown = { value: current, valueLabel: LIVE_VOICE_OPTIONS[current].title };
+        const detail = byBackend.get(current)?.detail;
+        notes.push(
+          `${LIVE_VOICE_OPTIONS[current].title} is not ready${detail ? `: ${detail}` : "."}`,
+        );
+      }
+      if (ready && current === "openrouter") notes.push(...openRouterDefaultNotes(host, voice));
+      return {
+        title: "Live Voice",
+        detail: "How a Live Voice call hears you and speaks.",
+        kind: "single",
+        options,
+        ...shown,
+        ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+      };
+    },
+    async save(host, value) {
+      host.voice.write(({ asr, tts }) => ({
+        asr: { ...asr, liveVoiceBackend: value as LiveVoiceBackend },
+        tts,
+      }));
+    },
+  },
+];
+
+function liveVoiceDestination(
+  host: ModelJobsHost,
+  backend: LiveVoiceBackend,
+  health: VoiceBackendHealthEntry | undefined,
+  tts: TtsSettings | undefined,
+): string | undefined {
+  if (backend === "grok-voice") return host.providerName(XAI);
+  if (backend === "openrouter") return host.providerName(OPENROUTER_PROVIDER);
+  const listens = health?.target ? endpointDestination(host, health.target) : undefined;
+  if (backend !== "yuwp") return listens;
+  // Yuwp speaks the replies through Read Aloud, which may send their text elsewhere.
+  const speaks = readAloudDestination(host, tts);
+  if (!listens || !speaks || speaks === host.localDestination || speaks === listens) {
+    return listens;
+  }
+  return `${listens} · speaks via ${speaks}`;
 }
 
 const MODEL_JOBS: readonly ModelJobDefinition[] = [
@@ -414,6 +965,7 @@ const MODEL_JOBS: readonly ModelJobDefinition[] = [
       );
     },
   },
+  ...VOICE_JOBS,
   agentToolJob(
     "imageGeneration",
     "image",

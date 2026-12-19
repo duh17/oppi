@@ -9,19 +9,31 @@
  * is uploaded as one WAV. There are no live captions; a turn's text arrives when its upload
  * is transcribed, so a reply starts at best the pause plus one transcription request later.
  *
- * Model ids and the voice are fixed below. The speech model must return 16-bit mono PCM at
- * LIVE_VOICE_PLAYBACK_SAMPLE_RATE: OpenRouter documents `pcm` from Azure MAI-Voice as 24 kHz
- * mono, and other models' rates are not documented.
+ * The models and the voice are Speech to Text's and Read Aloud's OpenRouter choices, or this
+ * file's defaults for a job that is off or on another service (`openRouterLiveVoiceModels`), so
+ * the call works with an OpenRouter key alone whatever the voice jobs use. The speech model
+ * must return 16-bit mono PCM at LIVE_VOICE_PLAYBACK_SAMPLE_RATE: OpenRouter documents `pcm`
+ * from Azure MAI-Voice as 24 kHz mono, and other models' rates are not documented.
  */
 
-import type { LiveVoiceTtsPort } from "./continuous-voice-media.js";
+import {
+  LIVE_VOICE_PLAYBACK_SAMPLE_RATE,
+  type LiveVoiceTtsPort,
+} from "./continuous-voice-media.js";
+import {
+  defaultSttModel,
+  isDictationStreamEnabled,
+  resolveAsrProvider,
+} from "./dictation-types.js";
 import { createLogger } from "./logger.js";
 import type {
   LiveTranscription,
   LiveTranscriptionEvents,
   LiveTurnEndReason,
 } from "./realtime-transcription.js";
+import { isSpeechEnabled, resolveTtsProvider } from "./speech-synthesis.js";
 import { SttSessionCreateError } from "./stt-provider.js";
+import type { ServerConfig } from "./types.js";
 import {
   EnergyVoiceSegmenter,
   MAX_UTTERANCE_MS,
@@ -32,11 +44,77 @@ import {
 const log = createLogger({ base: { component: "openrouter_live_voice" } });
 
 export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
-/** Served by Groq and DeepInfra; the cheapest and fastest Whisper on OpenRouter. */
-export const OPENROUTER_LIVE_VOICE_STT_MODEL = "openai/whisper-large-v3-turbo";
-/** Azure's low-latency voice; OpenRouter documents its `pcm` as 24 kHz mono. */
-export const OPENROUTER_LIVE_VOICE_TTS_MODEL = "microsoft/mai-voice-2.1-flash";
-export const OPENROUTER_LIVE_VOICE_TTS_VOICE = "en-US-Harper:MAI-Voice-2.1-Flash";
+/** The Pi model provider whose credential OpenRouter voice uses. */
+export const OPENROUTER_PROVIDER = "openrouter";
+/**
+ * What OpenRouter Live Voice hears and speaks with while Speech to Text or Read Aloud is not on
+ * OpenRouter: the models it always used before those jobs chose them. Whisper Turbo is served by
+ * Groq and DeepInfra; Azure's MAI-Voice `pcm` is 24 kHz mono.
+ */
+export const OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL = defaultSttModel(
+  "openai",
+  OPENROUTER_PROVIDER,
+);
+export const OPENROUTER_LIVE_VOICE_DEFAULT_TTS_MODEL = "microsoft/mai-voice-2.1-flash";
+export const OPENROUTER_LIVE_VOICE_DEFAULT_TTS_VOICE = "en-US-Harper:MAI-Voice-2.1-Flash";
+/**
+ * Why a half of the call uses its default: its voice job is off, on another service, or (Read
+ * Aloud) on an OpenRouter model or format the call cannot play at its rate.
+ */
+export type OpenRouterLiveVoiceDefault = "off" | "elsewhere" | "unplayable";
+
+/** What an OpenRouter call hears and speaks with. */
+export interface OpenRouterLiveVoiceModels {
+  sttModel: string;
+  ttsModel: string;
+  ttsVoice?: string;
+  /** Present when hearing uses the default model instead of Speech to Text's. */
+  sttDefault?: Exclude<OpenRouterLiveVoiceDefault, "unplayable">;
+  /** Present when speaking uses the default model and voice instead of Read Aloud's. */
+  ttsDefault?: OpenRouterLiveVoiceDefault;
+}
+
+/**
+ * OpenRouter Live Voice's models. Each half is its voice job's OpenRouter choice, else the
+ * default above, so a config that worked before the voice jobs chose models keeps working.
+ */
+export function openRouterLiveVoiceModels({
+  asr,
+  tts,
+}: Pick<ServerConfig, "asr" | "tts">): OpenRouterLiveVoiceModels {
+  const models: OpenRouterLiveVoiceModels = {
+    sttModel: OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL,
+    ttsModel: OPENROUTER_LIVE_VOICE_DEFAULT_TTS_MODEL,
+    ttsVoice: OPENROUTER_LIVE_VOICE_DEFAULT_TTS_VOICE,
+  };
+  if (!isDictationStreamEnabled(asr)) models.sttDefault = "off";
+  else if (
+    resolveAsrProvider(asr) !== "openai" ||
+    asr?.modelProvider?.trim() !== OPENROUTER_PROVIDER
+  ) {
+    models.sttDefault = "elsewhere";
+  } else {
+    models.sttModel = asr?.sttModel?.trim() || OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL;
+  }
+  const ttsModel = tts?.model?.trim();
+  if (!isSpeechEnabled(tts)) models.ttsDefault = "off";
+  else if (
+    resolveTtsProvider(tts) !== "openai" ||
+    tts?.modelProvider?.trim() !== OPENROUTER_PROVIDER
+  ) {
+    models.ttsDefault = "elsewhere";
+  } else if (
+    !ttsModel ||
+    (tts?.responseFormat ?? "pcm") !== "pcm" ||
+    (tts?.sampleRate ?? LIVE_VOICE_PLAYBACK_SAMPLE_RATE) !== LIVE_VOICE_PLAYBACK_SAMPLE_RATE
+  ) {
+    models.ttsDefault = "unplayable";
+  } else {
+    models.ttsModel = ttsModel;
+    models.ttsVoice = tts?.voice?.trim() || undefined;
+  }
+  return models;
+}
 
 /** The phone sends 16-bit mono PCM at this rate. */
 const INPUT_SAMPLE_RATE = 16_000;
@@ -53,6 +131,8 @@ export interface OpenRouterAudioOptions {
 }
 
 export interface OpenRouterLiveTranscriptionOptions extends OpenRouterAudioOptions {
+  /** Speech to Text's OpenRouter model. */
+  model: string;
   /** The pause that ends a turn, and how long an open turn may go without audio. */
   silenceDurationMs: number;
   transcriptionTimeoutMs?: number;
@@ -214,7 +294,7 @@ export class OpenRouterLiveTranscription implements LiveTranscription {
         method: "POST",
         headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: OPENROUTER_LIVE_VOICE_STT_MODEL,
+          model: this.options.model,
           input_audio: { data: pcm16kToWav(pcm).toString("base64"), format: "wav" },
         }),
         signal: AbortSignal.any([
@@ -256,11 +336,17 @@ export class OpenRouterLiveTranscription implements LiveTranscription {
  * The speaking half: one OpenRouter speech request per sentence, its PCM passed on as it
  * streams in.
  */
+export interface OpenRouterLiveVoiceTtsOptions extends OpenRouterAudioOptions {
+  /** Read Aloud's OpenRouter model and voice. */
+  model: string;
+  voice?: string;
+}
+
 export class OpenRouterLiveVoiceTts implements LiveVoiceTtsPort {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof globalThis.fetch;
 
-  constructor(private readonly options: OpenRouterAudioOptions) {
+  constructor(private readonly options: OpenRouterLiveVoiceTtsOptions) {
     this.baseUrl = (options.baseUrl ?? OPENROUTER_API_BASE).replace(/\/+$/, "");
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
   }
@@ -272,8 +358,8 @@ export class OpenRouterLiveVoiceTts implements LiveVoiceTtsPort {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: OPENROUTER_LIVE_VOICE_TTS_MODEL,
-        voice: OPENROUTER_LIVE_VOICE_TTS_VOICE,
+        model: this.options.model,
+        ...(this.options.voice ? { voice: this.options.voice } : {}),
         input: text,
         response_format: "pcm",
       }),

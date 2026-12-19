@@ -9,12 +9,15 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
 import { prettifyProviderName } from "../src/provider-destination.js";
 import { ServerResourceService } from "../src/server-resource-service.js";
+import { Storage } from "../src/storage.js";
+import type { ServerConfig } from "../src/types.js";
 import type { ModelInfo, ModelJob, ModelJobsResponse } from "../src/types/protocol.js";
+import { VoiceBackendHealth } from "../src/voice-backend-health.js";
 import { makeRequest, makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
@@ -54,6 +57,11 @@ let root: string;
 let agentDir: string;
 let routes: RouteHandler;
 let refreshModelCatalog: ReturnType<typeof vi.fn>;
+let storage: Storage;
+/** Voice providers with a credential. */
+let voiceCredentials: Set<string>;
+/** Whether a Yuwp answers on this host: dictation, speech, and its Live Voice route. */
+let yuwpRunning: boolean;
 
 function settingsFile(): Record<string, unknown> {
   return JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as Record<
@@ -94,9 +102,21 @@ function makeRoutes(
 ): RouteHandler {
   const dataDir = join(root, "data");
   const serverResources = new ServerResourceService({ dataDir, agentDir });
+  const voiceBackendHealth = new VoiceBackendHealth({
+    loadedConfig: () => storage.getConfig(),
+    voiceConfig: () => storage.readVoiceConfig(),
+    getAuth: async (id) => (voiceCredentials.has(id) ? { auth: { apiKey: "k" } } : undefined),
+    fetchFn: async (url) => {
+      if (!yuwpRunning) throw new TypeError("fetch failed");
+      // Yuwp's Live Voice route answers 426 Upgrade Required to a plain GET.
+      return new Response(null, { status: String(url).endsWith("/v1/realtime") ? 426 : 200 });
+    },
+  });
   return new RouteHandler({
     sessions: makeRouteSessions(),
     serverResources,
+    storage,
+    voiceBackendHealth,
     refreshModelCatalog,
     ensureVaultModelsFresh: overrides.ensureVaultModelsFresh,
     getModelCatalog: () => [SONNET, HAIKU, GEMINI, QWEN],
@@ -128,7 +148,17 @@ beforeEach(() => {
   agentDir = join(root, "agent");
   mkdirSync(agentDir);
   refreshModelCatalog = vi.fn(async () => undefined);
+  storage = new Storage(join(root, "oppi"));
+  voiceCredentials = new Set();
+  yuwpRunning = false;
+  // Only the credentials a test grants: no environment key counts.
+  vi.stubEnv("XAI_API_KEY", "");
+  vi.stubEnv("OPENROUTER_API_KEY", "");
   routes = makeRoutes();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("GET /model-jobs", () => {
@@ -148,7 +178,12 @@ describe("GET /model-jobs", () => {
     expect(status).toBe(200);
     expect(refreshModelCatalog).toHaveBeenCalled();
     const sections = (body as ModelJobsResponse).sections;
-    expect(sections.map((section) => section.id)).toEqual(["sessions", "background", "agentTools"]);
+    expect(sections.map((section) => section.id)).toEqual([
+      "sessions",
+      "background",
+      "voice",
+      "agentTools",
+    ]);
     const jobs = new Map(sections.flatMap((section) => section.jobs).map((job) => [job.id, job]));
 
     const defaultModel = jobs.get("defaultModel");
@@ -437,5 +472,295 @@ describe("PUT /model-jobs/{id}", () => {
     expect((await put("nope", "x")).status).toBe(404);
     expect((await put("defaultModel", [SONNET.id])).status).toBe(400);
     expect((await call("PUT", "/model-jobs/defaultModel", { model: SONNET.id })).status).toBe(400);
+  });
+});
+
+describe("Voice jobs", () => {
+  const OPENROUTER_TTS =
+    "openrouter/microsoft/mai-voice-2.1-flash|en-US-Harper:MAI-Voice-2.1-Flash";
+
+  function voiceConfig(): Pick<ServerConfig, "asr" | "tts"> {
+    return storage.readVoiceConfig();
+  }
+
+  function values(job: ModelJob | undefined): string[] {
+    return job?.options.map((option) => option.value) ?? [];
+  }
+
+  it("offers nothing and writes nothing while no voice provider is connected or running", async () => {
+    for (const id of ["speechToText", "readAloud", "liveVoice"]) {
+      expect(await getJob(id)).toMatchObject({ value: null, valueLabel: "Off", options: [] });
+    }
+    expect((await put("speechToText", "xai")).status).toBe(409);
+    expect((await put("readAloud", "xai/eve")).status).toBe(409);
+    expect((await put("liveVoice", "grok-voice")).status).toBe(409);
+    expect(voiceConfig()).toEqual({ asr: undefined, tts: undefined });
+  });
+
+  it("saves Speech to Text to asr, keeping Live Voice's settings and Yuwp's endpoint", async () => {
+    storage.mutateConfig(() => ({
+      asr: {
+        provider: "http",
+        sttEndpoint: "http://127.0.0.1:7936",
+        sttModel: "yuwp-asr",
+        language: "en",
+        liveVoiceBackend: "yuwp",
+      },
+    }));
+    voiceCredentials = new Set(["xai", "openrouter"]);
+
+    const job = await getJob("speechToText");
+    expect(job).toMatchObject({ value: "yuwp", valueLabel: "Yuwp", destination: "On this Mac" });
+    expect(values(job)).toEqual([
+      "yuwp",
+      "xai",
+      "openrouter/openai/whisper-large-v3-turbo",
+      "openrouter/openai/whisper-large-v3",
+    ]);
+    expect(job?.options.at(-1)?.destination).toBe("OpenRouter → OpenAI");
+
+    const saved = await put("speechToText", "openrouter/openai/whisper-large-v3-turbo");
+    expect(saved).toMatchObject({
+      status: 200,
+      body: {
+        value: "openrouter/openai/whisper-large-v3-turbo",
+        valueLabel: "Whisper Large V3 Turbo",
+      },
+    });
+    expect(voiceConfig().asr).toEqual({
+      provider: "openai",
+      modelProvider: "openrouter",
+      sttModel: "openai/whisper-large-v3-turbo",
+      sttEndpoint: "http://127.0.0.1:7936",
+      language: "en",
+      liveVoiceBackend: "yuwp",
+    });
+    // The server's loaded config, which dictation reads per socket, has the save too.
+    expect(storage.getConfig().asr?.modelProvider).toBe("openrouter");
+
+    expect((await put("speechToText", "xai")).status).toBe(200);
+    // xAI reads sttEndpoint as its own endpoint.
+    expect(voiceConfig().asr).toEqual({
+      provider: "xai",
+      sttModel: "grok-stt",
+      language: "en",
+      liveVoiceBackend: "yuwp",
+    });
+  });
+
+  it("offers a running default Yuwp for dictation and refuses a disconnected provider", async () => {
+    yuwpRunning = true;
+    voiceCredentials = new Set(["openrouter"]);
+
+    expect(values(await getJob("speechToText"))).toContain("yuwp");
+    expect((await put("speechToText", "xai")).status).toBe(409);
+    expect((await put("speechToText", "yuwp")).status).toBe(200);
+    expect(voiceConfig().asr).toEqual({ provider: "http", sttEndpoint: "http://localhost:7936" });
+  });
+
+  it("keeps a current choice outside the options visible with a note", async () => {
+    storage.mutateConfig(() => ({ tts: { provider: "xai", voice: "Ara" } }));
+
+    expect(await getJob("readAloud")).toMatchObject({
+      value: "xai/ara",
+      valueLabel: "Ara",
+      note: expect.stringContaining("not available"),
+      options: [],
+    });
+  });
+
+  it("says a working choice set outside the page works and would be replaced", async () => {
+    // A keyless local speech server set with `oppi config set`, which answers.
+    storage.mutateConfig(() => ({
+      tts: { provider: "openai", endpoint: "http://127.0.0.1:9000/v1", model: "kokoro" },
+    }));
+    yuwpRunning = true;
+
+    expect(await getJob("readAloud")).toMatchObject({
+      value: "endpoint",
+      valueLabel: "kokoro at http://127.0.0.1:9000",
+      note: "This was set outside this page; choosing another replaces it.",
+    });
+  });
+
+  it("saves Read Aloud to tts, replacing the old provider's keys", async () => {
+    storage.mutateConfig(() => ({
+      tts: {
+        provider: "openai",
+        endpoint: "http://127.0.0.1:9000/v1",
+        model: "kokoro",
+        sampleRate: 22_050,
+        language: "en",
+      },
+    }));
+    voiceCredentials = new Set(["xai", "openrouter"]);
+
+    const job = await getJob("readAloud");
+    expect(job).toMatchObject({ value: "endpoint", valueLabel: "kokoro at http://127.0.0.1:9000" });
+    expect(values(job)).toEqual([
+      "xai/eve",
+      "xai/ara",
+      "xai/leo",
+      "xai/rex",
+      "xai/sal",
+      OPENROUTER_TTS,
+    ]);
+
+    expect(await put("readAloud", "xai/rex")).toMatchObject({
+      status: 200,
+      body: { value: "xai/rex", valueLabel: "Rex", destination: "xAI" },
+    });
+    expect(voiceConfig().tts).toEqual({ provider: "xai", voice: "rex", language: "en" });
+    // Another xAI voice keeps a custom xAI endpoint.
+    storage.mutateConfig((latest) => ({
+      tts: { ...latest.tts, endpoint: "https://xai.example.com/v1" },
+    }));
+    expect((await put("readAloud", "xai/eve")).status).toBe(200);
+    expect(voiceConfig().tts).toEqual({
+      provider: "xai",
+      endpoint: "https://xai.example.com/v1",
+      voice: "eve",
+      language: "en",
+    });
+
+    expect((await put("readAloud", OPENROUTER_TTS)).status).toBe(200);
+    expect(voiceConfig().tts).toEqual({
+      provider: "openai",
+      modelProvider: "openrouter",
+      model: "microsoft/mai-voice-2.1-flash",
+      voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+      language: "en",
+    });
+    // Read aloud reads the server's loaded config per request.
+    expect(storage.getConfig().tts?.model).toBe("microsoft/mai-voice-2.1-flash");
+  });
+
+  it("offers OpenRouter Live Voice while OpenRouter is connected, naming each default half", async () => {
+    // The App Review server: an OpenRouter key and `liveVoiceBackend: openrouter`, no asr/tts.
+    storage.mutateConfig(() => ({ asr: { liveVoiceBackend: "openrouter" } }));
+    voiceCredentials = new Set(["openrouter"]);
+    const OPENROUTER_OPTION = {
+      value: "openrouter",
+      title: "OpenRouter",
+      subtitle: "Uses Speech to Text and Read Aloud when they are on OpenRouter",
+      destination: "OpenRouter",
+    };
+
+    const appReview = await getJob("liveVoice");
+    expect(appReview).toMatchObject({
+      value: "openrouter",
+      valueLabel: "OpenRouter",
+      note: "Speech to Text is off, so Live Voice listens with OpenRouter's default. Read Aloud is off, so Live Voice speaks with OpenRouter's default.",
+    });
+    expect(appReview?.options).toEqual([OPENROUTER_OPTION]);
+
+    expect((await put("speechToText", "openrouter/openai/whisper-large-v3")).status).toBe(200);
+    expect((await put("readAloud", OPENROUTER_TTS)).status).toBe(200);
+    const both = await getJob("liveVoice");
+    expect(both?.options).toEqual([OPENROUTER_OPTION]);
+    expect(both?.note).toBeUndefined();
+
+    // A job on another service leaves OpenRouter offered, on its default for that half.
+    voiceCredentials.add("xai");
+    expect((await put("speechToText", "xai")).status).toBe(200);
+    const elsewhere = await getJob("liveVoice");
+    expect(values(elsewhere)).toEqual(["grok-voice", "openrouter"]);
+    expect(elsewhere).toMatchObject({
+      value: "openrouter",
+      note: "Speech to Text is on xAI, so Live Voice listens with OpenRouter's default.",
+    });
+
+    expect((await put("liveVoice", "grok-voice")).status).toBe(200);
+    expect((await getJob("liveVoice"))?.note).toBeUndefined();
+  });
+
+  it("keeps Yuwp Live Voice when Speech to Text moves to xAI and Yuwp still runs", async () => {
+    // Live Voice on Yuwp only by default, through Speech to Text's Yuwp.
+    storage.mutateConfig(() => ({
+      asr: { provider: "http", sttEndpoint: "http://localhost:7936" },
+    }));
+    voiceCredentials = new Set(["xai"]);
+    yuwpRunning = true;
+
+    expect((await put("speechToText", "xai")).status).toBe(200);
+    expect((await put("readAloud", "xai/rex")).status).toBe(200);
+    // The default backend alone would no longer find a Yuwp, so the save names it.
+    expect(voiceConfig().asr).toEqual({
+      provider: "xai",
+      sttModel: "grok-stt",
+      liveVoiceBackend: "yuwp",
+    });
+    const job = await getJob("liveVoice");
+    expect(job).toMatchObject({
+      value: "yuwp",
+      valueLabel: "Yuwp",
+      destination: "On this Mac · speaks via xAI",
+    });
+    expect(job?.note).toBeUndefined();
+    expect(values(job)).toEqual(["yuwp", "fish-realtime", "grok-voice"]);
+  });
+
+  it("refuses Grok STT while it would drop the Yuwp address Live Voice listens on", async () => {
+    const asr = { provider: "http" as const, sttEndpoint: "http://studio.example:7936" };
+    storage.mutateConfig(() => ({ asr }));
+    voiceCredentials = new Set(["xai", "openrouter"]);
+    const why =
+      "Live Voice listens on Yuwp at http://studio.example:7936, which Grok STT would replace: change Live Voice first.";
+
+    expect(await getJob("speechToText")).toMatchObject({ value: "yuwp", note: why });
+    expect(await put("speechToText", "xai")).toMatchObject({
+      status: 409,
+      body: { error: why },
+    });
+    expect(voiceConfig().asr).toEqual(asr);
+
+    // OpenRouter keeps the address, and names Yuwp for Live Voice.
+    expect((await put("speechToText", "openrouter/openai/whisper-large-v3")).status).toBe(200);
+    expect(voiceConfig().asr).toEqual({
+      provider: "openai",
+      modelProvider: "openrouter",
+      sttModel: "openai/whisper-large-v3",
+      sttEndpoint: "http://studio.example:7936",
+      liveVoiceBackend: "yuwp",
+    });
+
+    // With Live Voice elsewhere, the address is no longer in use.
+    expect((await put("liveVoice", "grok-voice")).status).toBe(200);
+    expect((await getJob("speechToText"))?.note).toBeUndefined();
+    expect((await put("speechToText", "xai")).status).toBe(200);
+  });
+
+  it("offers only the Live Voice backends that are ready, and names why the saved one is not", async () => {
+    storage.mutateConfig(() => ({
+      asr: { sttEndpoint: "http://127.0.0.1:7936", liveVoiceBackend: "fish-realtime" },
+      tts: { provider: "yuwp", endpoint: "http://127.0.0.1:7938", voice: "elena" },
+    }));
+    voiceCredentials = new Set(["xai"]);
+
+    const down = await getJob("liveVoice");
+    expect(values(down)).toEqual(["grok-voice"]);
+    expect(down).toMatchObject({
+      value: "fish-realtime",
+      valueLabel: "Fish Realtime",
+      note: expect.stringContaining("Fish Realtime is not ready: Fish Realtime is not running"),
+    });
+    expect(await getJob("readAloud")).toMatchObject({
+      value: "yuwp",
+      options: expect.arrayContaining([expect.objectContaining({ subtitle: "Voice: elena" })]),
+    });
+
+    yuwpRunning = true;
+    routes = makeRoutes();
+    const up = await getJob("liveVoice");
+    expect(values(up)).toEqual(["yuwp", "fish-realtime", "grok-voice"]);
+    expect(up?.options[0]).toMatchObject({
+      subtitle: "Listens with Yuwp; speaks with Read Aloud",
+      destination: "On this Mac",
+    });
+    expect((await put("liveVoice", "yuwp")).status).toBe(200);
+    expect(voiceConfig().asr).toEqual({
+      sttEndpoint: "http://127.0.0.1:7936",
+      liveVoiceBackend: "yuwp",
+    });
   });
 });
