@@ -59,7 +59,13 @@ import {
 	renderProjectContext,
 } from "../../../../server/src/project-context-files.ts";
 import { promptSectionText } from "../../../../server/src/prompt-sections.ts";
-import { type CodemodeHostConfig, type CodemodeStatus, codemodeStatus, deviceCodemodeExtension } from "./codemode.ts";
+import {
+	type CodemodeHostConfig,
+	type CodemodeStatus,
+	codemodeStatus,
+	deviceCodemodeExtension,
+	scriptOnlyTools,
+} from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
 import { hostToolsExtension } from "./host-tools.ts";
 import { RUNTIME_RULES, runtimePreamble, runtimeTools } from "./prompt.ts";
@@ -618,15 +624,20 @@ async function open(json: string): Promise<string> {
 		models.setProvider(faux.provider);
 	}
 	const registry = createRegistry();
-	registry.install(Workspace);
 	const codemodeJson = __native.codemodeConfig();
 	const codemodeConfig = codemodeJson ? (JSON.parse(codemodeJson) as CodemodeHostConfig) : null;
 	codemodeState = codemodeStatus(codemodeConfig);
 	codemodeLimits = codemodeState.available && codemodeConfig ? codemodeConfig : undefined;
-	if (codemodeLimits) registry.install(deviceCodemodeExtension(codemodeLimits));
-	// The host app's tools are script-only: they exist only where code mode runs.
-	const hostTools = codemodeLimits ? hostToolsExtension() : undefined;
-	if (hostTools) registry.install(hostTools);
+	if (codemodeLimits) {
+		// With code mode, every tool but the direct ones is script-only; without it, every tool is offered directly.
+		registry.install(scriptOnlyTools(Workspace));
+		registry.install(deviceCodemodeExtension(codemodeLimits));
+		// The host app's tools exist only where code mode runs.
+		const hostTools = hostToolsExtension();
+		if (hostTools) registry.install(scriptOnlyTools(hostTools));
+	} else {
+		registry.install(Workspace);
+	}
 	const openedStorage = await SqliteStorage.open(new NativeSqliteDatabase());
 	const opened = await Harness.open(
 		openedStorage,

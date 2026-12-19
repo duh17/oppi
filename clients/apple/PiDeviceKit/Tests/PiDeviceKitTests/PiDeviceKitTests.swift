@@ -1467,7 +1467,7 @@ struct PiDeviceKitTests {
         }
         try await turn("One")
 
-        // The runtime's own prompt names the device, lists the offered tools from their definitions, explains code
+        // The runtime's own prompt names the device, lists only the direct tools from their definitions, explains code
         // mode with the host's limits, and is followed by the workspace's AGENTS file, then the workspace's
         // instructions, then code mode's own section.
         let system = systemText(stub.requests.first)
@@ -1478,11 +1478,15 @@ struct PiDeviceKitTests {
         #expect(system.contains("Your files are one workspace folder in the app's sandbox, which is the working directory; use paths relative to it."), "\(system)")
         for line in [
             "- read: Read the contents of a file.",
-            "- write: ", "- edit: ", "- ls: List directory contents.", "- find: ", "- grep: ",
+            "- write: ", "- edit: ",
             "- codemode: Run JavaScript in a sandbox: the input is the raw body of an async function (not JSON, no code fence).",
+            "every other tool, such as `ls`, `find`, `grep` and those in the `codemode` section, is script-only",
             "Each script gets 64 MiB of heap, 30 s of compute (time waiting on tools does not count) and 300 s from start to end",
         ] {
             #expect(system.contains(line), "missing \(line)")
+        }
+        for line in ["- ls: ", "- find: ", "- grep: "] {
+            #expect(!system.contains(line), "offered \(line)")
         }
         let agentsPath = try #require(try json(try await runtime.call("command", #"{"type":"get_session_stats"}"#, "s"))["contextComposition"] as? [String: Any])["agentsFiles"] as? [[String: Any]]
         let path = try #require(agentsPath?.first?["path"] as? String)
@@ -1544,6 +1548,71 @@ struct PiDeviceKitTests {
         #expect(tools.contains("- codemode:") && !tools.contains("phone_"), "\(tools)")
         let codemode = try await session.runtime.call("command", #"{"type":"get_prompt_section","key":"codemode"}"#, "s")
         #expect(codemode.contains("phone_read") && codemode.contains("phone_write"), "\(codemode)")
+    }
+
+    /// With code mode on, a request offers the model exactly the direct tools; a script still calls the workspace's
+    /// other tools and the host's (a calendar tool here) by name.
+    @Test func requestsOfferOnlyTheDirectToolsBesideCodemode() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        try "TODO: buy milk\n".write(to: sandbox.workspace.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
+        let script = """
+        const listing = await tools.ls({});
+        const found = await tools.find({ pattern: "*.md" });
+        const hits = await tools.grep({ pattern: "TODO" });
+        const calendars = await tools.calendar_list({});
+        return JSON.stringify({ listing, found, hits, calendar: calendars.calendars[0].title });
+        """
+        let stub = try AnthropicStubServer(responses: [
+            .sse(try AnthropicSSE.toolUse(
+                model: LiveAnthropicKey.sonnetModelId,
+                toolCallId: "toolu_direct",
+                toolName: "codemode",
+                input: ["code": script]
+            )),
+            .sse(try AnthropicSSE.text(messageId: "msg_direct_2", model: LiveAnthropicKey.sonnetModelId, chunks: ["Done."])),
+        ])
+        defer { stub.stop() }
+        let calls = Locked<[String]>([])
+        var config = sandbox.configuration
+        config.readCredentials { _ in credentialJSON(["type": "api_key", "key": "sk-ant-stub-direct-key"]) }
+        config.codemode = CodemodeLimits(memoryLimitBytes: 16 * 1024 * 1024, computeBudget: .seconds(10))
+        config.hostTools = PiHostTools(tools: [
+            .init(
+                name: "calendar_list",
+                description: "Lists the calendars on this phone.",
+                inputSchemaJSON: #"{"type":"object","properties":{}}"#,
+                outputSchemaJSON: #"{"type":"object","properties":{"calendars":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}"#
+            ),
+        ]) { name, _, _ in
+            calls.mutate { $0.append(name) }
+            return .init(text: "1 calendar", structuredJSON: #"{"calendars":[{"title":"Home"}]}"#)
+        }
+        let runtime = try await PiRuntime(configuration: config)
+        _ = try await runtime.call("open", try jsonString([
+            "model": ["provider": "anthropic", "modelId": LiveAnthropicKey.sonnetModelId],
+            "baseUrl": stub.baseURL,
+        ]))
+        let submitted = try json(try await runtime.call("submit", "Look around", "direct-1"))
+        let settled = try json(try await runtime.call("wait", try #require(submitted["submissionId"] as? String)))
+        #expect(settled["status"] as? String == "done", "\(settled)")
+
+        let requests = stub.requests
+        try #require(requests.count == 2)
+        for request in requests {
+            // pi-ai's reserved placeholder (`defer_loading`) is never callable, so it is not offered.
+            let offered = ((request.jsonBody?["tools"] as? [[String: Any]]) ?? [])
+                .filter { $0["defer_loading"] as? Bool != true }
+                .compactMap { $0["name"] as? String }
+            #expect(offered.sorted() == ["codemode", "edit", "read", "write"], "\(offered)")
+        }
+        let result = String(decoding: requests[1].body, as: UTF8.self)
+        for part in ["notes.md", "TODO: buy milk", #"calendar\":\"Home"#] {
+            #expect(result.contains(part), "\(part): \(result)")
+        }
+        #expect(calls.value == ["calendar_list"])
+        _ = try await runtime.call("close")
+        await runtime.tearDown()
     }
 
     /// Without code mode the host's tools are not installed at all.

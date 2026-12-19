@@ -1,6 +1,6 @@
-// The host app's own tools (`__native.hostTools`), for code mode scripts only (`callers: ["tools"]`): the model is
-// never offered them directly; scripts call `tools.<name>()` and find them through code mode's listing and `api()`,
-// with their input and output schemas. Each call goes to the app through `__native.hostToolCall`; the app owns what
+// The host app's own tools (`__native.hostTools`), installed only beside code mode, where they are script-only
+// (`scriptOnlyTools`): the model is never offered them directly; scripts call `tools.<name>()` and find them through
+// code mode's listing and `api()`, with their input and output schemas. Each call goes to the app through `__native.hostToolCall`; the app owns what
 // the tool does and any approval it asks for. A tool with an output schema gives scripts its structured value. None is replayed after a restart: a call a kill cut off ends as interrupted, and a tool that must not act twice
 // takes its own idempotency key.
 import type { Context } from "@earendil-works/chord/context";
@@ -39,7 +39,6 @@ function hostTool(definition: HostToolDefinition) {
 		description: definition.description,
 		parameters: JSON.parse(definition.inputSchema) as object,
 		...(outputSchema ? { structuredOutputSchema: outputSchema } : {}),
-		callers: ["tools"] as const,
 		replay: "unsafe",
 		async execute(args: unknown, api: ToolExecutionApi, context: Context) {
 			const agent = await api.agent(context);

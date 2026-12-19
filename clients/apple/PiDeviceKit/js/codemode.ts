@@ -6,7 +6,22 @@
 // here through the conversation's tools and is journaled for replay after a kill.
 import { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import type { Extension } from "@earendil-works/pi-durable";
-import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+
+/** The tools a request offers the model while code mode runs; scripts reach every other one. */
+export const DIRECT_TOOL_NAMES: ReadonlySet<string> = new Set(["read", "write", "edit", CODEMODE_TOOL_NAME]);
+
+/**
+ * `extension` as installed while code mode runs: every tool but `DIRECT_TOOL_NAMES` is script-only
+ * (`callers: ["tools"]`), so the model is never offered it and scripts find it with `api()`.
+ */
+export function scriptOnlyTools(extension: Extension): Extension {
+	if (!extension.tools) return extension;
+	return {
+		...extension,
+		tools: extension.tools.map((tool) => (DIRECT_TOOL_NAMES.has(tool.name) ? tool : { ...tool, callers: ["tools"] as const })),
+	};
+}
 
 /** What the host allows scripts (`PiRuntime.Configuration.codemode`); null when codemode is off. */
 export type CodemodeHostConfig = {

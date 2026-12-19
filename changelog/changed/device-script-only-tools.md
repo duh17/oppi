@@ -1,0 +1,1 @@
+- **Client:** With code mode on, This iPhone offers the model only `read`, `write`, `edit` and `codemode`; listing, search and phone tools are called from scripts and found with `api()`.

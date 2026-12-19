@@ -33,13 +33,17 @@ function codemodeGuide(limits: CodemodeHostConfig): string {
 			? ["one script runs", "another script is running"]
 			: [`${limits.maxConcurrent} scripts run`, `${limits.maxConcurrent} others are running`];
 	return [
-		"Code mode: `codemode` runs a JavaScript script in a fresh QuickJS sandbox. The script reaches the workspace only through `await tools.<name>(args)`, the tools above (for example `tools.read`, `tools.write`, `tools.grep`); it has no fetch, network, timers, require or file access of its own. Use it to make many tool calls in one step, or to count, filter and transform file contents before you read the result.",
+		"Code mode: `codemode` runs a JavaScript script in a fresh QuickJS sandbox. The tools above are the only direct calls; every other tool, such as `ls`, `find`, `grep` and those in the `codemode` section, is script-only: call it from a script as `await tools.<name>(args)`. `api(\"<tool>\")` or `api({ query })` shows its parameters and what it resolves to: the typed value of a tool with an output type, else its text. A script has no fetch, network, timers, require or file access of its own. Use it to make many tool calls in one step, and to count, filter and transform results before they come back. For example:",
+		'```js\nconst hits = await tools.grep({ pattern: "TODO", glob: "*.md" });\nreturn hits.split("\\n").length;\n```',
 		`Each script gets ${mebibytes(limits.memoryLimitBytes)} of heap, ${seconds(limits.computeBudgetMs)} of compute (time waiting on tools does not count) and ${seconds(limits.wallClockLimitMs)} from start to end; \`// @options\` cannot raise these. At most ${scripts} at once across the app.`,
 		`A script that runs out of time or memory, starts while ${running}, or is stopped because the device ran low on memory fails with an error you read. Then retry with smaller steps: fewer files per script, less held in memory, less returned. If the app leaves the screen while a script runs, it may stop; when the session reopens the script runs again, and the tool calls it already made are replayed from its journal instead of running twice.`,
 	].join("\n");
 }
 
-/** The `tools` section: the tools offered in this request, one line each, then how code mode works when it is offered. */
+/**
+ * The `tools` section: the tools offered in this request, one line each, then how code mode works when it is offered.
+ * Beside code mode these are only the direct tools (`DIRECT_TOOL_NAMES`); the `codemode` section lists the rest.
+ */
 export function runtimeTools(
 	tools: readonly { name: string; description: string }[],
 	codemode: CodemodeHostConfig | undefined,
