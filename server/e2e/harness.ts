@@ -6,8 +6,9 @@
  * - Docker mode (default): spins up oppi-e2e container
  * - Native mode (E2E_NATIVE=1): starts server as child process (faster iteration)
  *
- * Model-backed suites run DeepSeek V4.1 Flash through the developer's Pi
- * OpenCode Go credential (see model-lane.ts).
+ * Model-backed suites run the model lane (see model-lane.ts): DeepSeek V4.1
+ * Flash through the developer's Pi OpenCode Go credential unless E2E_MODEL
+ * names another model.
  */
 
 import { execSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -29,7 +30,12 @@ import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import WebSocket from "ws";
 
-import { E2E_MODEL, resolveE2EModelToken, writeE2EModelLane } from "./model-lane.ts";
+import {
+  E2E_MODEL,
+  resolveE2EModelLane,
+  writeE2EModelLane,
+  writeE2EModelLaneFiles,
+} from "./model-lane.ts";
 
 export { E2E_MODEL } from "./model-lane.ts";
 
@@ -156,10 +162,10 @@ function applySelfSignedTlsBypass(): void {
 
 // ── Model lane check ──
 
-/** True when the developer's Pi credential can serve the DeepSeek lane. */
+/** True when the developer's Pi agent dir can serve the lane model. */
 export async function ensureE2EModelReady(): Promise<boolean> {
   try {
-    await resolveE2EModelToken();
+    await resolveE2EModelLane();
     console.log(`[e2e] Model lane ready: ${E2E_MODEL}`);
     return true;
   } catch (err) {
@@ -261,6 +267,13 @@ export function dockerStartupCleanupCommand(composeFile: string): string {
 async function startDockerServer(): Promise<void> {
   console.log("[e2e] Building and starting Docker server...");
 
+  const lane = await resolveE2EModelLane();
+  if (lane.providerConfig) {
+    throw new Error(
+      `[e2e] ${E2E_MODEL} comes from the source models.json, which the Docker lane does not mount: use native mode (E2E_NATIVE=1)`,
+    );
+  }
+
   const composeFile = join(__dirname, "docker-compose.e2e.yml");
   try {
     execSync(dockerStartupCleanupCommand(composeFile), {
@@ -274,7 +287,7 @@ async function startDockerServer(): Promise<void> {
   dockerPiAgentDir = mkdtempSync(join(tmpdir(), "oppi-e2e-pi-agent-"));
   // An API key needs no host path inside the container: the compose file mounts
   // these two generated files read-only as the seed for the writable agent volume.
-  await writeE2EModelLane(dockerPiAgentDir);
+  writeE2EModelLaneFiles(dockerPiAgentDir, lane);
 
   execSync(`docker compose -f ${composeFile} up -d --build --wait --wait-timeout 300`, {
     cwd: HARNESS_SERVER_DIR,
@@ -355,7 +368,7 @@ async function startNativeServer(): Promise<void> {
   process.env.E2E_TRANSPORT_SCHEME = transportScheme;
   applySelfSignedTlsBypass();
 
-  // A self-contained Pi agent dir: the DeepSeek lane only, never the developer's
+  // A self-contained Pi agent dir: the lane provider only, never the developer's
   // models, settings, or other provider credentials.
   await writeE2EModelLane(join(nativeDataDir, "pi-agent"));
 

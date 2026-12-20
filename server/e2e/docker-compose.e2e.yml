@@ -40,7 +40,7 @@ services:
       # Writable Pi agent dir: the entrypoint copies the seed below into it once,
       # so settings the server writes survive a `docker restart` in the same run.
       - oppi-e2e-pi-agent:/data/pi-agent
-      # DeepSeek lane: an OpenCode Go API key and enabledModels (see e2e/model-lane.ts)
+      # Model lane: the provider API key and enabledModels (see e2e/model-lane.ts)
       # Read-only: containers never get writable host binds (scripts/check-compose-mounts.ts).
       - ${E2E_PI_AUTH_JSON:-/dev/null}:/seed/pi-agent/auth.json:ro
       - ${E2E_PI_SETTINGS_JSON:-/dev/null}:/seed/pi-agent/settings.json:ro

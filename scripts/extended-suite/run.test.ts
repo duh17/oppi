@@ -25,7 +25,7 @@ beforeEach(() => {
   file("clients/apple/scripts/xcode-toolchain.txt", `${join(dir, "xcode")}\n`);
   file(
     "clients/apple/scripts/e2e.sh",
-    '#!/usr/bin/env bash\nenv | grep -E "_(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|IDENTITY_TOKEN)=|^(AWS_|COPILOT_GITHUB_TOKEN=|HF_TOKEN=|GOOGLE_APPLICATION_CREDENTIALS=)" | sort\nn=$(( $(cat "$FAKE_DIR/e2e-count" 2>/dev/null || echo 0) + 1 ))\necho $n >"$FAKE_DIR/e2e-count"\nsleep "${FAKE_E2E_SLEEP:-0}"\n[ "$n" -ge "${FAKE_E2E_PASS_ON:-1}" ]\n',
+    '#!/usr/bin/env bash\nenv | grep -E "_(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|IDENTITY_TOKEN)=|^(AWS_|COPILOT_GITHUB_TOKEN=|HF_TOKEN=|GOOGLE_APPLICATION_CREDENTIALS=|E2E_MODEL=)" | sort\nn=$(( $(cat "$FAKE_DIR/e2e-count" 2>/dev/null || echo 0) + 1 ))\necho $n >"$FAKE_DIR/e2e-count"\nsleep "${FAKE_E2E_SLEEP:-0}"\n[ "$n" -ge "${FAKE_E2E_PASS_ON:-1}" ]\n',
     0o755,
   );
   const git = (...args: string[]) => spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, encoding: "utf8" }).stdout.trim();
@@ -86,6 +86,17 @@ describe("extended-suite run.sh", () => {
       AWS_PROFILE: "p", AWS_WEB_IDENTITY_TOKEN_FILE: "/w", COPILOT_GITHUB_TOKEN: "c", HF_TOKEN: "h", GOOGLE_APPLICATION_CREDENTIALS: "/g", OPENCODE_API_KEY: "oc",
     });
     expect(readFileSync(join(dir, "state/runs/run-1/e2e.log"), "utf8").trim()).toBe("OPENCODE_API_KEY=oc");
+  });
+
+  test("a named lane model reaches e2e.sh, runs without an OpenCode Go credential, and drops its key", () => {
+    const run = runOnce({ OPPI_EXTENDED_SUITE_E2E_MODEL: "local/some-model", OPENCODE_API_KEY: "oc", DEEPSEEK_API_KEY: "d" });
+    expect(run).toMatchObject({ status: "pass", lanes: { e2e: { status: "pass" } } });
+    expect(readFileSync(join(dir, "state/runs/run-1/e2e.log"), "utf8").trim()).toBe("E2E_MODEL=local/some-model");
+    expect(runOnce({ OPPI_EXTENDED_SUITE_E2E_MODEL: "local/some-model", OPENCODE_API_KEY: "" }).lanes.e2e).toMatchObject({ status: "pass" });
+  });
+
+  test("an OpenCode Go lane model without its credential skips e2e", () => {
+    expect(runOnce({ OPPI_EXTENDED_SUITE_E2E_MODEL: "opencode-go/other", OPENCODE_API_KEY: "" }).lanes.e2e).toMatchObject({ status: "skipped" });
   });
 
   test("without room for a step's growth plus the margin every lane is skipped and the run is an error", () => {

@@ -5,6 +5,7 @@ End-to-end tests exercise the HTTP/TLS compatibility path against native or cont
 ## Prerequisites
 
 - Model-backed suites run `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash) through the OpenCode Go API key in your Pi login (`~/.pi/agent/auth.json`, or `OPENCODE_API_KEY`; override the dir with `E2E_SOURCE_PI_AGENT_DIR`). Run `pi` and `/login` to OpenCode Go first. In strict mode the harness fails when that credential is missing. The lane needs no Pi extension and has no Anthropic fallback.
+- `E2E_MODEL=<provider>/<model>` runs another model your Pi agent dir serves: a built-in API-key provider with its key in your login, or a provider your `models.json` defines. A `models.json` provider runs in native mode only, since the Docker lane does not mount `models.json`.
 - Explicit Docker Compose mode requires Docker.
 - The Tailscale benchmark requires local `tailscale`, `ssh`, `rsync`, and `scp` commands, plus a separately provisioned macOS peer reachable through batch-mode SSH. The peer requires Node.js, npm, Tailscale, and npm registry access. The runner installs locked dependencies in a unique `/tmp` directory, then removes it.
 
@@ -104,7 +105,7 @@ Tailscale benchmark-only variables:
 e2e/
 ├── harness.ts                         # Shared: Docker/native/package lifecycle, API/WS/bootstrap helpers
 ├── harness-cli.ts                     # Thin CLI wrapper for non-Vitest harness callers
-├── model-lane.ts                      # DeepSeek model lane: isolated Pi auth + settings
+├── model-lane.ts                      # Model lane: isolated Pi auth, models + settings
 ├── pairing-flow.e2e.test.ts           # Suite 1: pairing flow
 ├── paired-session.e2e.test.ts         # Suite 2: already-paired session flow
 ├── docker-compose.e2e.yml             # HTTP/TLS Docker server config
@@ -121,6 +122,6 @@ The harness supports two modes:
 - **Native mode** (`E2E_NATIVE=1`): builds the server locally, starts it as a child process in a temp directory, and skips Docker cleanup
 - **Packaged native mode** (`E2E_NATIVE=1 E2E_SERVER_DIR=/path/to/node_modules/oppi-server`): runs the installed package tarball through the same native harness without rebuilding source
 
-Both modes give the server an isolated Pi agent dir from `model-lane.ts`: `auth.json` holds only the OpenCode Go API key, read through `ModelRuntime` and never logged, and `settings.json` sets `enabledModels` to `opencode-go/deepseek-v4.1-flash` so sessions created without a model use it. Nothing else from your Pi login is copied, and OpenCode Go is a built-in Pi provider, so the lane links no extension and works the same in Docker and native mode. Shell wrappers call `node server/e2e/model-lane.ts write <pi-agent-dir>`. Model-backed test workspaces use a server-visible main checkout: an isolated directory under the native data dir or Docker's `/root/workspace` tmpfs.
+Both modes give the server an isolated Pi agent dir from `model-lane.ts`: `auth.json` holds only the lane provider's API key, read through `ModelRuntime` and never logged, and `settings.json` sets `enabledModels` to the lane model (`opencode-go/deepseek-v4.1-flash` by default) so sessions created without a model use it. A provider your `models.json` defines gets its entry copied as written instead; an `apiKey` there stays as written, so a `!command` key runs in the E2E server and is never read or copied. Nothing else from your Pi login is copied, and the lane links no extension. OpenCode Go is a built-in Pi provider, so the default lane works the same in Docker and native mode. Shell wrappers call `node server/e2e/model-lane.ts write <pi-agent-dir>`. Model-backed test workspaces use a server-visible main checkout: an isolated directory under the native data dir or Docker's `/root/workspace` tmpfs.
 
 Apple E2E scripts remain responsible for Xcode and simulator orchestration. Server-bootstrap details should flow through this harness shape: the model lane, server lifecycle, pairing, fixture workspace creation, invite files, and the guarded extension UI injection route.

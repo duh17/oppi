@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Orchestrates iOS E2E tests:
 # 1. Starts server (Docker by default, or native process with --native)
-# 2. Runs model-backed sessions on DeepSeek V4.1 Flash via your Pi OpenCode Go
-#    credential (server/e2e/model-lane.ts)
+# 2. Runs model-backed sessions on the model lane (server/e2e/model-lane.ts):
+#    DeepSeek V4.1 Flash via your Pi OpenCode Go credential, or E2E_MODEL
 # 3. Generates invite URL for pairing
 # 4. Runs XCUITests with invite URL passed via temp file
 # 5. Tears down server
@@ -39,7 +39,7 @@ Options:
   --durable             Turn Durable Sessions on (off by default) and have
                         E2ETestCase create sessions with engine "durable". Needs --native.
   --faux-model          Serve the scripted test-only model oppi-e2e-faux/oppi-e2e-faux-1
-                        instead of DeepSeek (no provider credential needed). Needs --durable.
+                        instead of the model lane (no provider credential needed). Needs --durable.
   --no-provider         Start that model's provider signed out, as a new install is: the
                         server has no usable model until a test saves a key for it
                         (NoProviderFirstRunE2ETests). Needs --faux-model.
@@ -61,7 +61,9 @@ Environment:
   OPPI_E2E_FAUX_MODEL   1 = --faux-model.
   E2E_ARTIFACT_DIR      Absolute or repo-relative directory for E2E run artifacts.
   E2E_DOCKER_LOG_DIR    Absolute or repo-relative Docker log directory.
-  E2E_SOURCE_PI_AGENT_DIR  Pi agent dir with the OpenCode Go credential (default: ~/.pi/agent).
+  E2E_MODEL             Model lane as <provider>/<model> (default: opencode-go/deepseek-v4.1-flash).
+                        A provider from the source models.json needs --native.
+  E2E_SOURCE_PI_AGENT_DIR  Pi agent dir that serves the lane model (default: ~/.pi/agent).
   E2E_PORT              Local E2E server port (default: a free ephemeral port).
 
 Examples:
@@ -361,7 +363,7 @@ BOOTSTRAP_CREDENTIAL_FILE="$RUN_DIR/bootstrap-device.json"
 # start wait on Pi's project-trust prompt, and harness posts get HTTP 409.
 # Kept apart from RUN_DIR so sessions cannot read the pairing tokens.
 E2E_WORKSPACE_DIR=$(mktemp -d /tmp/oppi-e2e-workspace-XXXXXX)
-# Isolated Pi auth.json + settings.json for the DeepSeek lane (inside RUN_DIR).
+# Isolated Pi agent files for the model lane (inside RUN_DIR).
 MODEL_LANE_DIR=""
 SERVER_PID=""
 APPROVER_PID=""
@@ -409,7 +411,7 @@ trap cleanup EXIT
 # build-root's reason when the volume itself is missing.
 bun "$IOS_DIR/scripts/build-root.ts" --check "$IOS_DIR" || exit 1
 
-# ── 1. Prepare the DeepSeek model lane ──
+# ── 1. Prepare the model lane ──
 
 # A fresh worktree has no server/node_modules; this is a no-op once they match package-lock.json.
 node "$REPO_ROOT/server/scripts/ensure-installed-deps.mjs"
@@ -420,16 +422,21 @@ if $FAUX_MODEL; then
         echo "[e2e] ERROR: --faux-model needs OPPI_E2E_UI_HARNESS=1" >&2
         exit 1
     fi
-    echo "[e2e] Skipping the DeepSeek lane: using the faux model"
+    echo "[e2e] Skipping the model lane: using the faux model"
 else
-    # Only the lane provider's API key and enabledModels; the rest of the
-    # developer's Pi login stays in ~/.pi/agent.
+    # Only the lane provider and enabledModels; the rest of the developer's Pi
+    # login stays in ~/.pi/agent.
     MODEL_LANE_DIR="$RUN_DIR/pi-agent"
     E2E_MODEL=$(node "$REPO_ROOT/server/e2e/model-lane.ts" write "$MODEL_LANE_DIR") || {
-        echo "[e2e] ERROR: could not prepare the DeepSeek model lane"
+        echo "[e2e] ERROR: could not prepare the model lane"
         exit 1
     }
     echo "[e2e] Model: $E2E_MODEL"
+    # The Docker lane mounts only auth.json and settings.json.
+    if ! $NATIVE_MODE && [ -f "$MODEL_LANE_DIR/models.json" ]; then
+        echo "[e2e] ERROR: $E2E_MODEL comes from the source models.json, which the Docker lane does not mount: use --native" >&2
+        exit 1
+    fi
 fi
 
 # Remove stale E2E listeners/containers so health checks cannot accidentally
@@ -538,7 +545,7 @@ EOF
         echo "[e2e] Generated faux-model settings.json at $PI_AGENT_DIR/settings.json"
     else
         node "$REPO_ROOT/server/e2e/model-lane.ts" write "$PI_AGENT_DIR" >/dev/null
-        echo "[e2e] Installed the DeepSeek lane in $PI_AGENT_DIR"
+        echo "[e2e] Installed the model lane in $PI_AGENT_DIR"
     fi
     # The Skills page's catalog: realistic skills, and one Pi cannot load.
     cp -R "$REPO_ROOT/server/e2e/skills" "$PI_AGENT_DIR/skills"
@@ -559,7 +566,7 @@ EOF
     SERVER_PID=$!
     echo "[e2e] Server PID: $SERVER_PID"
 else
-    # Start Docker server with the DeepSeek lane mounted as the container's Pi auth/settings
+    # Start Docker server with the model lane mounted as the container's Pi auth/settings
     echo "[e2e] Starting Docker server on port $E2E_PORT ..."
     # Recreate from scratch, as server/e2e/harness.ts does: a hard-killed run leaves the
     # Pi agent volume with its seed marker, so the next run would keep that run's settings

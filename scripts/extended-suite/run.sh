@@ -18,8 +18,10 @@
 # full server suite also boots VMs that time out under load. Each lane runs once. The e2e lane starts
 # e2e.sh without this machine's provider credentials (every *_API_KEY, *_AUTH_TOKEN, *_OAUTH_TOKEN,
 # *_IDENTITY_TOKEN and AWS_* variable, COPILOT_GITHUB_TOKEN, HF_TOKEN and
-# GOOGLE_APPLICATION_CREDENTIALS, but OPENCODE_API_KEY, the E2E model lane's credential): any other
-# provider credential reaching the E2E server makes the app refuse sends.
+# GOOGLE_APPLICATION_CREDENTIALS, but OPENCODE_API_KEY when the lane model is OpenCode Go's): any
+# other provider credential reaching the E2E server makes the app refuse sends. The lane model is
+# e2e.sh's default unless OPPI_EXTENDED_SUITE_E2E_MODEL names one (<provider>/<model>, passed on
+# as E2E_MODEL); a model from this machine's Pi models.json brings its key as written there.
 #
 # Results: each lane and each run appends one row to $STATE/results.jsonl
 #   {"kind":"lane"|"run","runId","sha","name"?,"status","startedAt","finishedAt","seconds","log","reason"?,...}
@@ -34,7 +36,7 @@
 #
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
 # <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
-# "server-coverage ios-release e2e").
+# "server-coverage ios-release e2e"), OPPI_EXTENDED_SUITE_E2E_MODEL.
 set -uo pipefail
 export PATH="/opt/homebrew/bin:$PATH"
 
@@ -43,6 +45,10 @@ STATE="${OPPI_EXTENDED_SUITE_STATE:-$REPO/.pi/extended-suite}"
 WT="$STATE/worktree"
 MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-20}"
 LANES="${OPPI_EXTENDED_SUITE_LANES:-server-coverage ios-release e2e}"
+E2E_MODEL_REF="${OPPI_EXTENDED_SUITE_E2E_MODEL:-}"
+# e2e.sh's default lane model is OpenCode Go's.
+LANE_IS_OPENCODE_GO=0
+[[ -z "$E2E_MODEL_REF" || "$E2E_MODEL_REF" == opencode-go/* ]] && LANE_IS_OPENCODE_GO=1
 KEEP_RUNS=10
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -163,15 +169,17 @@ ios_release() {
 }
 
 # Runs in run_lane's subshell, so the unset credentials stay set for the rest of the run. The
-# names are the provider credentials Pi reads; only OpenCode Go's key reaches the test server.
+# names are the provider credentials Pi reads; only OpenCode Go's key, for its lane model, reaches
+# the test server.
 e2e() {
   local key
   for key in $(compgen -e); do
     case "$key" in
-      OPENCODE_API_KEY) ;;
+      OPENCODE_API_KEY) [[ $LANE_IS_OPENCODE_GO -eq 1 ]] || unset "$key" ;;
       *_API_KEY | *_AUTH_TOKEN | *_OAUTH_TOKEN | *_IDENTITY_TOKEN | AWS_* | COPILOT_GITHUB_TOKEN | HF_TOKEN | GOOGLE_APPLICATION_CREDENTIALS) unset "$key" ;;
     esac
   done
+  [[ -n "$E2E_MODEL_REF" ]] && export E2E_MODEL="$E2E_MODEL_REF"
   E2E_ARTIFACT_DIR="$DIR/e2e" clients/apple/scripts/e2e.sh --native --group full-regression
 }
 
@@ -210,7 +218,7 @@ for lane in $LANES; do
       ;;
     e2e)
       if [[ ! -d "$xcode_app" ]]; then skip_lane e2e "no $xcode_app on this machine"
-      elif [[ -z "${OPENCODE_API_KEY:-}" ]] && ! jq -e '."opencode-go"' "$HOME/.pi/agent/auth.json" >/dev/null 2>&1; then
+      elif [[ $LANE_IS_OPENCODE_GO -eq 1 && -z "${OPENCODE_API_KEY:-}" ]] && ! jq -e '."opencode-go"' "$HOME/.pi/agent/auth.json" >/dev/null 2>&1; then
         skip_lane e2e "no OpenCode Go credential on this machine (the E2E model lane needs one)"
       else run_lane e2e 15 e2e; fi
       ;;

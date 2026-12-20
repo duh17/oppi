@@ -33,13 +33,7 @@ import {
   refreshE2EAccessToken,
   resetE2EAuthSessions,
 } from "../e2e/harness.js";
-import {
-  E2E_MODEL,
-  E2E_MODEL_ID,
-  E2E_MODEL_PROVIDER,
-  isEntrypoint,
-  writeE2EModelLane,
-} from "../e2e/model-lane.js";
+import { DEFAULT_E2E_MODEL, isEntrypoint, writeE2EModelLane } from "../e2e/model-lane.js";
 
 function requestPath(url: string | URL): string {
   return new URL(String(url), "http://127.0.0.1").pathname;
@@ -78,7 +72,7 @@ describe("E2E harness helpers", () => {
     vi.unstubAllEnvs();
   });
 
-  it("gives the isolated E2E agent only the DeepSeek lane key and scopes it to that model", async () => {
+  it("gives the isolated E2E agent only the default lane key and scopes it to that model", async () => {
     const root = mkdtempSync(join(tmpdir(), "oppi-e2e-lane-"));
     try {
       const source = join(root, "source");
@@ -87,32 +81,108 @@ describe("E2E harness helpers", () => {
       writeFileSync(
         join(source, "auth.json"),
         JSON.stringify({
-          [E2E_MODEL_PROVIDER]: { type: "api_key", key: "oc-go-test-key" },
+          "opencode-go": { type: "api_key", key: "oc-go-test-key" },
           xai: { type: "api_key", key: "xai-secret" },
         }),
       );
 
-      await writeE2EModelLane(isolated, source);
+      await writeE2EModelLane(isolated, source, DEFAULT_E2E_MODEL);
 
       expect(JSON.parse(readFileSync(join(isolated, "auth.json"), "utf8"))).toEqual({
-        [E2E_MODEL_PROVIDER]: { type: "api_key", key: "oc-go-test-key" },
+        "opencode-go": { type: "api_key", key: "oc-go-test-key" },
       });
       expect(statSync(join(isolated, "auth.json")).mode & 0o777).toBe(0o600);
       expect(JSON.parse(readFileSync(join(isolated, "settings.json"), "utf8"))).toEqual({
-        enabledModels: [E2E_MODEL],
+        enabledModels: [DEFAULT_E2E_MODEL],
       });
       // OpenCode Go is a built-in Pi provider resolved from an API key: the lane
-      // links no extension, so the isolated dir has none.
-      expect(E2E_MODEL).toBe(`${E2E_MODEL_PROVIDER}/${E2E_MODEL_ID}`);
+      // links no extension and needs no models.json.
       expect(existsSync(join(isolated, "extensions"))).toBe(false);
+      expect(existsSync(join(isolated, "models.json"))).toBe(false);
 
       writeFileSync(
         join(source, "auth.json"),
         JSON.stringify({ xai: { type: "api_key", key: "x" } }),
       );
-      await expect(writeE2EModelLane(join(root, "other"), source)).rejects.toThrow(
-        new RegExp(`No ${E2E_MODEL_PROVIDER} credential`),
+      await expect(
+        writeE2EModelLane(join(root, "other"), source, DEFAULT_E2E_MODEL),
+      ).rejects.toThrow(/No opencode-go API key/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a provider signed in with OAuth instead of copying its access token", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-e2e-lane-oauth-"));
+    try {
+      const source = join(root, "source");
+      const isolated = join(root, "isolated");
+      mkdirSync(source);
+      writeFileSync(
+        join(source, "auth.json"),
+        JSON.stringify({
+          anthropic: {
+            type: "oauth",
+            access: "fake-access-token",
+            refresh: "fake-refresh-token",
+            expires: Date.now() + 3_600_000,
+          },
+        }),
       );
+
+      await expect(
+        writeE2EModelLane(isolated, source, "anthropic/claude-haiku-4-5"),
+      ).rejects.toThrow(
+        "[e2e] anthropic is signed in with OAuth; the E2E lane takes only an API key",
+      );
+      expect(existsSync(isolated)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("copies a models.json provider as written, leaving a command key unrun, and refuses unknown models", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-e2e-lane-models-"));
+    try {
+      const source = join(root, "source");
+      const isolated = join(root, "isolated");
+      mkdirSync(source);
+      // Running this key command would leave a marker file behind.
+      const marker = join(root, "key-command-ran");
+      const local = {
+        baseUrl: "http://127.0.0.1:9/v1",
+        api: "openai-completions",
+        apiKey: `!touch ${marker}; echo secret`,
+        models: [{ id: "local-model" }, { id: "other-model" }],
+      };
+      writeFileSync(
+        join(source, "models.json"),
+        JSON.stringify({ providers: { local, unrelated: { ...local, apiKey: "unrelated-key" } } }),
+      );
+      writeFileSync(
+        join(source, "auth.json"),
+        JSON.stringify({ xai: { type: "api_key", key: "xai-secret" } }),
+      );
+
+      await writeE2EModelLane(isolated, source, "local/local-model");
+
+      expect(JSON.parse(readFileSync(join(isolated, "models.json"), "utf8"))).toEqual({
+        providers: { local },
+      });
+      expect(statSync(join(isolated, "models.json")).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(isolated, "auth.json"))).toBe(false);
+      expect(existsSync(marker)).toBe(false);
+      expect(JSON.parse(readFileSync(join(isolated, "settings.json"), "utf8"))).toEqual({
+        enabledModels: ["local/local-model"],
+      });
+
+      await expect(
+        writeE2EModelLane(join(root, "missing-model"), source, "local/no-such-model"),
+      ).rejects.toThrow(/Model local\/no-such-model not found/);
+      await expect(
+        writeE2EModelLane(join(root, "missing-provider"), source, "nowhere/local-model"),
+      ).rejects.toThrow(/Model nowhere\/local-model not found/);
+      expect(existsSync(join(root, "missing-model"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -157,7 +227,7 @@ describe("E2E harness helpers", () => {
       mkdirSync(source);
       writeFileSync(
         join(source, "auth.json"),
-        JSON.stringify({ [E2E_MODEL_PROVIDER]: { type: "api_key", key: "oc-go-cli-key" } }),
+        JSON.stringify({ "opencode-go": { type: "api_key", key: "oc-go-cli-key" } }),
       );
 
       const script = join(dirname(fileURLToPath(import.meta.url)), "../e2e/model-lane.ts");
@@ -166,14 +236,17 @@ describe("E2E harness helpers", () => {
       const run = spawnSync(
         process.execPath,
         [join(linkedDir, "model-lane.ts"), "write", isolated],
-        { encoding: "utf8", env: { ...process.env, E2E_SOURCE_PI_AGENT_DIR: source } },
+        {
+          encoding: "utf8",
+          env: { ...process.env, E2E_SOURCE_PI_AGENT_DIR: source, E2E_MODEL: DEFAULT_E2E_MODEL },
+        },
       );
 
       expect(run.stderr).toBe("");
       expect(run.status).toBe(0);
-      expect(run.stdout.trim()).toBe(E2E_MODEL);
+      expect(run.stdout.trim()).toBe(DEFAULT_E2E_MODEL);
       expect(JSON.parse(readFileSync(join(isolated, "auth.json"), "utf8"))).toEqual({
-        [E2E_MODEL_PROVIDER]: { type: "api_key", key: "oc-go-cli-key" },
+        "opencode-go": { type: "api_key", key: "oc-go-cli-key" },
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
