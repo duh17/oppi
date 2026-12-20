@@ -58,6 +58,10 @@ final class GuidedControlComposerModel {
     @ObservationIgnored private let locks: ScopedLockService
     /// Where a prepared session goes; nil opens it in the app's navigation.
     @ObservationIgnored var onSessionPrepared: ((WorkspaceSessionNavTarget) -> Void)?
+    /// The screen showing the composer; set by its controller. The AI sharing ask presents
+    /// over it, so its sheet lands in this screen's window rather than whichever window is
+    /// frontmost.
+    @ObservationIgnored weak var presenter: UIViewController?
 
     var request = ""
     var textBeforeRecording: String?
@@ -388,7 +392,7 @@ final class GuidedControlComposerModel {
                 modelId: effectiveModelId,
                 serverId: serverId,
                 connection: connection,
-                from: nil
+                from: presenter
             ), !Task.isCancelled else { return }
             // The launch itself outlives the screen: a session that starts opens.
             sendTask = nil

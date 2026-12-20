@@ -294,6 +294,49 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// The first Send to a server whose model provider this device has not allowed asks
+    /// first, and the keyboard stays down while it does: the field's keyboard once came
+    /// back over the sheet, hid Allow, and took the taps meant for it. Allow sends.
+    func testGuidedComposerFirstSendAsksConsentAboveTheKeyboard() {
+        launch(page: "agents")
+        let input = app.textViews["chat.input"]
+        XCTAssertTrue(input.waitUntilExists(timeout: 10), "Agents composer did not appear")
+        input.tap()
+        // The fixture's catalog names no default, so the send names its provider by a model.
+        app.buttons["session.toolbar.model"].tap()
+        let models = app.navigationBars["Models"]
+        XCTAssertTrue(models.waitUntilExists(timeout: 5), "Model picker did not open")
+        app.buttons["model.picker.row.anthropic/claude-sonnet-5-5"].tap()
+        XCTAssertTrue(models.waitUntilGone(timeout: 10), "Choosing a model must close the picker")
+        input.tap()
+        input.typeText("Create a release reviewer")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitUntilExists(timeout: 5), "The composer did not raise the keyboard")
+        app.buttons["chat.send"].tap()
+
+        let allow = app.buttons["aiConsent.allow"]
+        XCTAssertTrue(allow.waitUntilExists(timeout: 10), "The first Send did not ask to share with the provider")
+        // The keyboard came back a moment after the sheet settled.
+        hold(for: 2)
+        let screen = app.windows.firstMatch.frame
+        let keyboardOnScreen = keyboard.exists && keyboard.frame.height >= 1 && keyboard.frame.minY < screen.maxY
+        attachScreenshot("agents-composer-consent")
+        XCTAssertFalse(
+            keyboardOnScreen,
+            "The keyboard must stay down under the consent sheet: keyboard \(keyboard.frame), Allow \(allow.frame)"
+        )
+        XCTAssertTrue(allow.isHittable, "Allow must take a tap")
+        XCTAssertEqual(input.value(forKey: "hasKeyboardFocus") as? Bool, false, "The composer kept the keyboard")
+
+        allow.tap()
+        XCTAssertTrue(allow.waitUntilGone(timeout: 10), "Allow must close the sheet")
+        XCTAssertTrue(
+            waitFor(lastWrite.contains("Create a release reviewer"), timeout: 10),
+            "Allow must send the request: \(lastWrite)"
+        )
+        assertRunning()
+    }
+
     /// The guided composer's model pill opens the shared UIKit model picker
     /// over the Agents list; Cancel closes it, and so does swipe-down on a sheet or
     /// a tap outside on a popover.

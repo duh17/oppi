@@ -281,6 +281,9 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 controller.prefersGrabberVisible = true
             }
             sheet.presentationController?.delegate = sheet
+            // A page sheet leaves the first responder alone: a composer that asked would keep
+            // its keyboard, which sits over the sheet, hides Allow and takes its taps.
+            presenter.view.window?.endEditing(true)
             presenter.present(sheet, animated: true)
         }
     }

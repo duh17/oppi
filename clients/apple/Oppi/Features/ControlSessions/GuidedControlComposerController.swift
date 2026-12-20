@@ -62,6 +62,8 @@ final class GuidedControlComposerController: UIViewController {
         )
         model.onSessionPrepared = onSessionPrepared
         super.init(nibName: nil, bundle: nil)
+        // The AI sharing ask presents over the composer's screen, whatever window is frontmost.
+        model.presenter = self
     }
 
     @available(*, unavailable)
