@@ -91,6 +91,19 @@ extension APIClient {
         _ = try await delete("/provider-auth/\(providerId)")
     }
 
+    // MARK: - Model jobs
+
+    /// The Models page's sections and jobs on hosts advertising `capabilities.modelJobs`.
+    func listModelJobs() async throws -> ModelJobsResponse {
+        try await get("/model-jobs", as: ModelJobsResponse.self)
+    }
+
+    /// Saves job `id`'s value; the host answers with the job as it now reads.
+    func setModelJob(id: String, value: ModelJobValue) async throws -> ModelJob {
+        let encodedId = try percentEncodePathSegment(id)
+        return try await put("/model-jobs/\(encodedId)", body: PutModelJobRequest(value: value), as: ModelJob.self)
+    }
+
     // MARK: - Custom model endpoints
 
     /// List user-configured custom model endpoints on hosts advertising `capabilities.customEndpoints`.

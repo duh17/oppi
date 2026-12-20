@@ -52,6 +52,14 @@ struct ServerCapabilityGateTests {
         #expect(places.map(\.place).contains(.utility(.rex)))
     }
 
+    @Test("The Models page is offered only by a server that advertises its jobs")
+    func modelJobsFromServerInfo() throws {
+        #expect(try #require(Self.info(host: nil).appCapabilities).offersModelJobs == false)
+        #expect(makeTestServerInfo(modelJobs: true).capabilities?.offersModelJobs == true)
+        // Off until `/server/info` says so.
+        #expect(!ServerConnection().offersModelJobs)
+    }
+
     @Test("The Provider Sign-In switch reads on from a server that does not list it")
     func providerSignInDefaultsOn() throws {
         let older = try #require(Self.info(host: nil).appCapabilities)

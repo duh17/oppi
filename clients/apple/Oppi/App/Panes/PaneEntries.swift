@@ -69,7 +69,7 @@ enum PaneEntries {
             }
         case .entry(let entry):
             return entry
-        case .allSessions, .chatReader, .workspaceConfiguration, .utility, .serverDetails, .modelProviders,
+        case .allSessions, .chatReader, .workspaceConfiguration, .utility, .serverDetails, .modelProviders, .models,
              .serverResourceDetail, .terminal:
             return nil
         }

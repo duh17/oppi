@@ -120,8 +120,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     /// What dictates, for the Settings main page: "Server", "Apple", or the Cohere model's
     /// name. Cohere counts once its model is ready on a device that runs it; until then
     /// Apple dictates. A take can still drop to Apple for memory, heat, or language.
+    /// `appleName` words Apple's engine for a page that needs more than "Apple".
     static func dictatingEngineName(
         serverDictation: Bool?,
+        appleName: String = String(localized: "Apple"),
         modelStore: CohereModelStore = .shared,
         showsCohere: Bool = PlatformCapabilities.cohereDictation
     ) -> String {
@@ -129,10 +131,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .server:
             return String(localized: "Server")
         case .onDevice(.apple):
-            return String(localized: "Apple")
+            return appleName
         case .onDevice(.cohereNano):
             guard canRunCohere(modelStore: modelStore, showsCohere: showsCohere), modelStore.isNanoReady else {
-                return String(localized: "Apple")
+                return appleName
             }
             return modelStore.spec.displayName
         }

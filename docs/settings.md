@@ -12,7 +12,7 @@ Oppi has three settings screens:
 
 The sidebar (drawer on iPhone) lists **All Sessions**, **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, **Rex**, your workspaces, and **App Settings**. **Schedules** and **MCP Servers** appear only when enabled on the server. Tap the **Workspaces** heading to fold or unfold your workspaces, and **Edit Sidebar** (sliders icon) to hide or reorder items on this device.
 
-The server switcher at the top changes servers and opens **Providers**, **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
+The server switcher at the top changes servers and opens **Providers**, **Models** (on a server that has it), **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
 
 ## App Settings
 
@@ -63,6 +63,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | Row | Does |
 |---|---|
 | **Providers** | Connected providers with what each offers (Chat, Image, Classifier, Voice) and [remaining quota](provider-quotas.md); what runs on the server's own machine; **Add Provider** to search every provider, sign in, set an API key, or add a custom endpoint. Each section folds, and stays folded on this device |
+| **Models** | Which model does each job on this server: the default model and thinking, the models the picker shows, titles and suggestions, and the image and classifier models agents can call. Each row says where its data goes; tap a section's heading to fold it *(this device)*. **This iPhone** opens Voice & Dictation. Appears when the server offers it. |
 | **Workspaces** | Opens each workspace's settings |
 | **Dictation Dictionary** | Server-wide names and terms for dictation (saves immediately) |
 | **Prompt Texts** | Read, edit, or reset the three optional prompt texts ([What an agent sees](agents.md#what-an-agent-sees)) |

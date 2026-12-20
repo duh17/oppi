@@ -247,6 +247,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// regardless of the flag. Nil means off, so the app hides the vault section, enrollment and
         /// approval UI and vault push alerts.
         var credentialVault: CapabilityVersion? = nil
+        /// The Models page (`ModelJobsCapability` in `server/src/types/protocol.ts`): the host serves
+        /// `GET /model-jobs` and `PUT /model-jobs/{id}`. Nil means the app shows no Models page.
+        var modelJobs: CapabilityVersion? = nil
         /// The session commands the host runs (`SessionCommandsCapability` in `server/src/types/protocol.ts`).
         /// Nil from Oppi servers, which run every command.
         var sessionCommands: SessionCommandsCapability? = nil
@@ -269,6 +272,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
         /// Whether the server offers the experimental credential vault: absent means off.
         var offersCredentialVault: Bool { credentialVault?.version ?? 0 >= 1 }
+
+        /// Whether the server serves the Models page's jobs: absent means off.
+        var offersModelJobs: Bool { modelJobs?.version ?? 0 >= 1 }
 
         /// Whether the server takes attachment uploads (`uploadProtocol`). Every Oppi server sends
         /// it; a host that leaves it out gets no attach button, image paste, or file drop.

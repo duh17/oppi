@@ -31,6 +31,7 @@ enum NavigationDestination: Equatable {
             case .view(let entry): .utility(.serverMenuView(entry))
             case .serverSettings: .serverDetails(ServerDetailsNavTarget(serverId: serverId))
             case .modelProviders: .modelProviders(ModelProvidersNavTarget(serverId: serverId))
+            case .models: .models(ModelsNavTarget(serverId: serverId))
             }
         }
     }

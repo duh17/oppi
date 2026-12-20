@@ -76,6 +76,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   omlx: "oMLX",
   openai: "OpenAI",
   openrouter: "OpenRouter",
+  xai: "xAI",
 };
 
 const ENABLED_MODELS = ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"];

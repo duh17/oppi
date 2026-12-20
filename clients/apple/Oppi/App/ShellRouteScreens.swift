@@ -35,6 +35,9 @@ enum ShellRouteScreens {
             // Keyed by the route, not the visible host: a host-pill switch
             // reloads in place and keeps a live provider sign-in.
             return ModelProvidersViewController(target: target, root: root)
+        case .models(let target):
+            // Keyed by the route, as Providers is: a host-pill switch reloads in place.
+            return ModelsViewController(target: target, root: root)
         case .serverResourceDetail(let target):
             return ServerExtensionDetailViewController(target: target, root: root)
         case .entry(let entry):

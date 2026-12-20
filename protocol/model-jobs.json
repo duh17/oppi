@@ -205,8 +205,8 @@
               {
                 "value": "xai",
                 "title": "Grok STT",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "openrouter/openai/whisper-large-v3-turbo",
@@ -235,32 +235,32 @@
               {
                 "value": "xai/eve",
                 "title": "Eve",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "xai/ara",
                 "title": "Ara",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "xai/leo",
                 "title": "Leo",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "xai/rex",
                 "title": "Rex",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "xai/sal",
                 "title": "Sal",
-                "group": "xai",
-                "destination": "xai"
+                "group": "xAI",
+                "destination": "xAI"
               },
               {
                 "value": "openrouter/microsoft/mai-voice-2.1-flash|en-US-Harper:MAI-Voice-2.1-Flash",
@@ -290,7 +290,7 @@
                 "value": "grok-voice",
                 "title": "Grok Voice",
                 "subtitle": "xAI's realtime voice model",
-                "destination": "xai"
+                "destination": "xAI"
               },
               {
                 "value": "openrouter",

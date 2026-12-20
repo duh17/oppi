@@ -123,6 +123,11 @@ struct ModelProvidersNavTarget: Hashable, Sendable {
     let serverId: String
 }
 
+/// The Models page (`ModelsViewController`) for one server, as the host switcher opens it.
+struct ModelsNavTarget: Hashable, Sendable {
+    let serverId: String
+}
+
 /// One pane leaf's route: its root place (nil for a side leaf, whose bottom
 /// screen is its content), which the sidebar and drawer highlight on the main
 /// leaf, and the screens opened over it. The split shell shows the place at its
@@ -179,7 +184,7 @@ struct PaneStack: Equatable {
     /// switcher's destinations and an Extension's detail).
     var showsServerPage: Bool {
         switch top {
-        case .serverDetails?, .modelProviders?, .serverResourceDetail?, .utility(.serverMenuView)?: true
+        case .serverDetails?, .modelProviders?, .models?, .serverResourceDetail?, .utility(.serverMenuView)?: true
         default: false
         }
     }
@@ -210,6 +215,7 @@ enum WorkspaceStackRouteElement: Hashable {
     case utility(WorkspaceUtilityNavTarget)
     case serverDetails(ServerDetailsNavTarget)
     case modelProviders(ModelProvidersNavTarget)
+    case models(ModelsNavTarget)
     case serverResourceDetail(ServerResourceDetailNavTarget)
     /// A screen no link names: a launcher, a browser's page, a game, Rex, a
     /// terminal, a workspace's Git, or a restored entry shown through its leaf
@@ -849,7 +855,7 @@ final class SceneNavigation {
         case .linkedFile(let target):
             return .coveringPage(sourceSessionId: coveringSourceSessionId(for: target))
         case .allSessions, .workspace, .fileBrowser, .workspaceConfiguration, .utility,
-             .serverDetails, .modelProviders, .serverResourceDetail, .entry, .terminal:
+             .serverDetails, .modelProviders, .models, .serverResourceDetail, .entry, .terminal:
             return .other
         }
     }
@@ -943,6 +949,7 @@ final class SceneNavigation {
         case .utility(.serverMenuView(let entry)): .view(entry)
         case .serverDetails: .serverSettings
         case .modelProviders: .modelProviders
+        case .models: .models
         default: nil
         }
     }
@@ -1047,6 +1054,7 @@ final class SceneNavigation {
         case .utility(let target): utilityDiagnosticContext(target)
         case .serverDetails: serverDetailsDiagnosticContext
         case .modelProviders: modelProvidersDiagnosticContext
+        case .models: modelsDiagnosticContext
         case .serverResourceDetail: serverResourceDetailDiagnosticContext
         case .terminal: terminalDiagnosticContext
         case .entry(let entry): paneEntryDiagnosticContext(entry)
@@ -1150,6 +1158,12 @@ final class SceneNavigation {
 
     private static let modelProvidersDiagnosticContext = WorkspaceStackDiagnosticContext(
         screen: "model_providers",
+        sessionId: nil,
+        workspaceId: nil
+    )
+
+    private static let modelsDiagnosticContext = WorkspaceStackDiagnosticContext(
+        screen: "models",
         sessionId: nil,
         workspaceId: nil
     )

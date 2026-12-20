@@ -210,6 +210,62 @@ struct ModelInfoCodableTests {
         #expect(model.destination?.displayLabel() == "Cloud service: Anthropic")
     }
 
+    @Test func decodeCommittedModelJobsFixture() throws {
+        struct Fixture: Decodable {
+            let capability: ServerInfo.CapabilityVersion
+            let response: ModelJobsResponse
+            let putRequests: [PutModelJobRequest]
+        }
+
+        let data = try ProtocolFixtures.data("model-jobs.json")
+        let fixture = try JSONDecoder().decode(Fixture.self, from: data)
+        #expect(fixture.capability == ServerInfo.CapabilityVersion(version: 1))
+        #expect(fixture.response.sections.map(\.id) == ["sessions", "background", "voice", "agentTools"])
+        let jobs = fixture.response.sections.flatMap(\.jobs)
+        func job(_ id: String) throws -> ModelJob { try #require(jobs.first { $0.id == id }) }
+
+        let defaultModel = try job("defaultModel")
+        #expect(defaultModel.kind == .single)
+        #expect(defaultModel.value == .one("anthropic/claude-sonnet-5-5"))
+        #expect(defaultModel.valueLabel == "Claude Sonnet 5.5")
+        #expect(defaultModel.destination == "Anthropic")
+        #expect(defaultModel.options.last == ModelJobOption(
+            value: "omlx/qwen4-35b-a3b", title: "Qwen4 35B A3B", destination: "On this Mac", group: "oMLX"
+        ))
+        let pickerModels = try job("pickerModels")
+        #expect(pickerModels.kind == .multi)
+        #expect(pickerModels.value == .many(["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]))
+        // `null`: no single value (Mixed), with the host's note.
+        let titles = try job("titlesAndSuggestions")
+        #expect(titles.value == ModelJobValue.none)
+        #expect(titles.note != nil)
+        #expect(titles.options.first?.subtitle != nil)
+        let classifier = try job("classifier")
+        #expect(classifier.kind == .info)
+        #expect(classifier.options.isEmpty && !classifier.writable)
+
+        #expect(fixture.putRequests.map(\.value) == [
+            .one("anthropic/claude-haiku-5-5"),
+            .many(["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]),
+            .one("automatic"),
+            .one("openrouter/openai/whisper-large-v3-turbo"),
+        ])
+        // The app's PUT bodies are the bytes the server's fixture records.
+        let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rawBodies = try #require(raw["putRequests"] as? [[String: Any]])
+        for (request, rawBody) in zip(fixture.putRequests, rawBodies) {
+            let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? NSDictionary
+            #expect(encoded == rawBody as NSDictionary)
+        }
+
+        // A kind from a newer host reads as a list, never as something the app writes.
+        let newer = try JSONDecoder().decode(
+            ModelJob.self,
+            from: Data(#"{"id":"x","title":"X","kind":"ranked","value":null,"valueLabel":"","options":[],"writable":true}"#.utf8)
+        )
+        #expect(newer.kind == .info)
+    }
+
     @Test func decodeCommittedModelProvidersFixtureAndUnknownDestinationKind() throws {
         struct Fixture: Decodable {
             let models: [ModelInfo]

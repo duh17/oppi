@@ -127,6 +127,7 @@ struct DeviceHostTests {
                 version: 1,
                 apis: ["openai-completions", "anthropic-messages"]
             ))
+            #expect(info.capabilities?.modelJobs == .init(version: 1))
             #expect(info.stats.modelCount == 0)
 
             // Models come from the mounted DeviceModelCatalog: empty until a provider key is stored.
@@ -252,6 +253,60 @@ struct DeviceHostTests {
             try await fixture.apiClient.deleteSession(scope: .workspace(workspace.id), sessionId: created.session.id)
             let afterDelete = try await fixture.apiClient.listRecentWorkspaceSessionSummaries()
             #expect(afterDelete.isEmpty)
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("Serves its own Models page: Default Model from the device's catalog, Titles & Suggestions on the device")
+    func servesModelJobs() async throws {
+        let fixture = try Fixture()
+        do {
+            var jobs = try await fixture.apiClient.listModelJobs()
+            // Only the jobs with a home on the device, under the server's section ids.
+            #expect(jobs.sections.map(\.id) == ["sessions", "background"])
+            #expect(jobs.sections.flatMap(\.jobs).map(\.id) == ["defaultModel", "titlesAndSuggestions"])
+            let titles = try #require(jobs.sections.last?.jobs.first)
+            #expect(titles.kind == .info && !titles.writable)
+            #expect(titles.valueLabel == "Apple on-device model")
+            #expect(titles.destination == "On this iPhone")
+
+            try await fixture.apiClient.setProviderAPIKey(providerId: "anthropic", key: "sk-ant-model-jobs")
+            jobs = try await fixture.apiClient.listModelJobs()
+            let defaultModel = try #require(jobs.sections.first?.jobs.first)
+            let models = try await fixture.apiClient.listModels()
+            #expect(!models.isEmpty)
+            #expect(defaultModel.options.map(\.value) == models.map(\.id))
+            let catalogDefault = try #require(models.first { $0.isDefault })
+            #expect(defaultModel.value == .one(catalogDefault.id))
+            #expect(defaultModel.options.first?.group == "Anthropic")
+            #expect(defaultModel.options.first?.destination == "Anthropic")
+
+            // A save goes through the default-model store: the catalog's default follows it.
+            let alternate = try #require(models.first { !$0.isDefault })
+            let saved = try await fixture.apiClient.setModelJob(id: "defaultModel", value: .one(alternate.id))
+            #expect(saved.value == .one(alternate.id))
+            #expect(saved.valueLabel == alternate.name)
+            #expect(try await fixture.apiClient.listModels().first { $0.isDefault }?.id == alternate.id)
+            #expect(FileManager.default.fileExists(atPath: fixture.storage.defaultModelURL.path))
+
+            // The default-model route's own check refuses a model outside the catalog.
+            do {
+                _ = try await fixture.apiClient.setModelJob(id: "defaultModel", value: .one("anthropic/not-a-model"))
+                Issue.record("a model outside the catalog was saved")
+            } catch {
+                #expect(error.localizedDescription.contains("catalog"))
+            }
+            #expect(try await fixture.apiClient.listModels().first { $0.isDefault }?.id == alternate.id)
+            // Titles & Suggestions only lists, and a job without a home on the device is not here.
+            await #expect(throws: (any Error).self) {
+                try await fixture.apiClient.setModelJob(id: "titlesAndSuggestions", value: .one("automatic"))
+            }
+            await #expect(throws: (any Error).self) {
+                try await fixture.apiClient.setModelJob(id: "pickerModels", value: .many([]))
+            }
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()
@@ -947,10 +1002,12 @@ struct DeviceHostTests {
             #expect(!connection.offersPairingApprovals)
             #expect(!connection.offersGit)
             #expect(!connection.offersServerSettings)
+            #expect(connection.offersModelJobs)
             #expect(HostSwitcherDestination.menuItems(
                 serverMenu: connection.serverCapabilities?.pluginServerMenu,
-                offersServerSettings: connection.offersServerSettings
-            ) == [.modelProviders])
+                offersServerSettings: connection.offersServerSettings,
+                offersModels: connection.offersModelJobs
+            ) == [.modelProviders, .models])
             #expect(!connection.dictationStreamAvailable)
             #expect(!connection.speechAvailable)
             #expect(!connection.liveVoiceAvailable)

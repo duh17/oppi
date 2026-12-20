@@ -19,13 +19,15 @@ extension ConnectionCoordinator {
         durableSessions: Bool = false,
         serverMenu: [PluginScreenSidebarEntry]? = nil,
         customEndpoints: Bool = false,
-        credentialVault: Bool = false
+        credentialVault: Bool = false,
+        modelJobs: Bool = false
     ) -> ServerConnection {
         let info = Self.previewServerInfo(
             durableSessions: durableSessions,
             serverMenu: serverMenu,
             customEndpoints: customEndpoints,
-            credentialVault: credentialVault
+            credentialVault: credentialVault,
+            modelJobs: modelJobs
         )
         _serverInfoBootstrapForTesting = { _, _ in info }
         _initialLANEndpointForTesting = { _ in nil }
@@ -52,7 +54,8 @@ extension ConnectionCoordinator {
         durableSessions: Bool,
         serverMenu: [PluginScreenSidebarEntry]?,
         customEndpoints: Bool,
-        credentialVault: Bool
+        credentialVault: Bool,
+        modelJobs: Bool
     ) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
@@ -68,6 +71,9 @@ extension ConnectionCoordinator {
         }
         if credentialVault {
             capabilities.credentialVault = .init(version: 1)
+        }
+        if modelJobs {
+            capabilities.modelJobs = .init(version: 1)
         }
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
         // a view as the screen of the Pinned place (`PaneRestorePinned`). A preview fixture that

@@ -26,7 +26,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     enum Item: Hashable, Sendable {
         case summary
         case warning(Int)
-        case modelProviders, workspaces, promptTexts, pairedDevices, about
+        case modelProviders, models, workspaces, promptTexts, pairedDevices, about
         /// A server plugin's page listed in Settings (`ServerConnection.settingsEntries`), by entry id.
         case plugin(String)
         case mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
@@ -226,7 +226,10 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         let serverSections: [ListSection<Section, Item>] = [
             ListSection(.summary, items: summary, state: summaryState),
         ] + warningsSection + [
-            ListSection(.pages, items: [.modelProviders, .workspaces]
+            ListSection(.pages, items: [.modelProviders]
+                // Only a server that serves the Models page's jobs (`capabilities.modelJobs`) has it.
+                + (model.info?.capabilities?.offersModelJobs == true ? [.models] : [])
+                + [.workspaces]
                 + settingsEntries.map { .plugin($0.id) }
                 // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
                 + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
@@ -401,7 +404,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable(model.aboutSummary ?? "")
         case .plugin(let id):
             return AnyHashable(settingsEntries.first { $0.id == id })
-        case .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
+        case .models, .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
             return AnyHashable(0)
         case .wireGuard:
             return AnyHashable(wireGuardSummary)
@@ -505,7 +508,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard:
+        case .modelProviders, .models, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
              .liveActivityWorking, .liveActivityError, .liveActivitySystemOff:
@@ -596,6 +599,13 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 valueNeedsAttention: model.providerSetupState == .needsConfiguration,
                 identifier: "server.modelProviders.open"
             ) { [weak self] in self?.open(.modelProviders) }
+        case .models:
+            cell.configure(
+                title: HostSwitcherDestination.models.menuTitle,
+                image: .symbol(HostSwitcherDestination.models.systemImage),
+                value: nil,
+                identifier: "server.models.open"
+            ) { [weak self] in self?.open(.models) }
         case .workspaces:
             cell.configure(
                 title: String(localized: "Workspaces"),
@@ -711,7 +721,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     override func isSelectable(_ item: Item) -> Bool {
         switch item {
-        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard: true
+        case .modelProviders, .models, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard: true
         default: false
         }
     }
@@ -724,12 +734,14 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     /// Each page named here belongs to the pinned server: the pages take this page's
     /// model and server, and are tracked so the route can close them with this page.
-    /// Model Providers is a routed screen and is not.
+    /// Providers and Models are routed screens and are not.
     private func open(_ item: Item) {
         let server = current
         switch item {
         case .modelProviders:
             root.navigation.open(.page(.modelProviders(ModelProvidersNavTarget(serverId: server.id))))
+        case .models:
+            root.navigation.open(.page(.models(ModelsNavTarget(serverId: server.id))))
         case .workspaces:
             push(WorkspaceListViewController(server: server, root: root))
         case .plugin(let id):

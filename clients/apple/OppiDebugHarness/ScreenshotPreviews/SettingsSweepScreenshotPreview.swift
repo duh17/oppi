@@ -16,7 +16,9 @@ import UIKit
 /// with a search that matches nothing),
 /// `model-providers-failed` (the status request answers 404),
 /// `model-providers-vault-standard`, `model-providers-vault`, and
-/// `model-providers-vault-unavailable` (Credential Vault states); `schedules-failed`
+/// `model-providers-vault-unavailable` (Credential Vault states), `models` (the Models page over
+/// `ModelJobsPreviewFixture`; its saves answer as the server does) and `models-refused` (every
+/// save refused with the server's reason); `schedules-failed`
 /// does the same for the schedules list. Terminal: `ssh-hosts` (the tab over two
 /// saved hosts), `ssh-term-settings` (Settings › Terminal, over App Settings, so
 /// Settings → Terminal is one Back away) and `ssh-term-tailnet`
@@ -466,7 +468,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         if ["model-providers", "model-providers-failed", "model-providers-add", "model-providers-add-search",
             "server-settings", "server-settings-warnings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
-            .contains(page) || VaultStatusPreviewFixture.covers(page) || page.hasPrefix("server-settings-wireguard") {
+            .contains(page) || VaultStatusPreviewFixture.covers(page) || ModelJobsPreviewFixture.covers(page)
+            || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
             // the Router and Metrics previews build theirs.
@@ -475,10 +478,12 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 apiClient: client,
                 // Providers offers its custom endpoint editor in Add Provider.
                 customEndpoints: page.hasPrefix("model-providers"),
-                credentialVault: VaultStatusPreviewFixture.covers(page)
+                credentialVault: VaultStatusPreviewFixture.covers(page),
+                modelJobs: ModelJobsPreviewFixture.covers(page)
             )
             if (VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage)
-                || ["model-providers", "model-providers-add", "model-providers-add-search"].contains(page) {
+                || ["model-providers", "model-providers-add", "model-providers-add-search", "server-settings"].contains(page)
+                || ModelJobsPreviewFixture.covers(page) {
                 // No event stream runs in the preview; a fresh catalog sync reads as online.
                 activated.workspaceStore.markSyncSucceeded()
             }
@@ -637,6 +642,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 let sheet = (page.presentedViewController as? UINavigationController)?.topViewController
                 (sheet as? ModelProviderAddViewController)?.searchForPreview("zzz")
             }
+        case let modelsPage where ModelJobsPreviewFixture.covers(modelsPage):
+            return stack { ModelsViewController(target: .init(serverId: server.id), root: root) }
         case let vaultPage where VaultStatusPreviewFixture.covers(vaultPage):
             return VaultStatusPreviewFixture.makeController(
                 page: vaultPage,
@@ -1161,7 +1168,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // A Skill file is a host read; the fixture answers every one.
             "/files/current": Data("# Release\n\nReview release readiness.".utf8),
             // `skill-file-edit`: the server edits Skill files, read through the Skill.
-            "/server/info": Data(#"{"name":"mac-studio","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":1,"modelCount":0}}"#.utf8),
+            "/server/info": Data(#"{"name":"mac-studio","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576},"modelJobs":{"version":1}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":1,"modelCount":0}}"#.utf8),
             "PUT /files/current": Data(#"{"etag":"\"sha256-\#(String(repeating: "b", count: 64))\"","size":1,"mtimeMs":1}"#.utf8),
             "/server/resources/skills": json(ServerSkillsCatalog(skills: skills)),
             "PUT /server/resources/skills/release/enabled": json({ () -> ServerSkillSummary in
@@ -1213,6 +1220,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
             return current
         }
         SettingsSweepFixtureURLProtocol.recordHandler = { method, path, body in
+            if page == "models", let saved = ModelJobsPreviewFixture.answer(method: method, path: path, body: body) {
+                return saved
+            }
             let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
             if path == "/agents/\(triager.id)", method == "GET" {
                 return json(AgentBody(agent: records.triager))
@@ -1318,6 +1328,13 @@ final class SettingsSweepPreviewController: PreviewRootController {
         if page == "model-providers-failed" {
             SettingsSweepFixtureURLProtocol.routes["/provider-auth/status"] = nil
         }
+        if ModelJobsPreviewFixture.covers(page) {
+            ModelJobsPreviewFixture.install(
+                page: page,
+                routes: &SettingsSweepFixtureURLProtocol.routes,
+                statusCodes: &SettingsSweepFixtureURLProtocol.routeStatusCodes
+            )
+        }
         if let vaultStatus = VaultStatusPreviewFixture.status(for: page) {
             SettingsSweepFixtureURLProtocol.routes["/vault/status"] = json(vaultStatus)
         }
@@ -1352,7 +1369,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         // Server Settings with an active server-level warning from `/server/info`.
         if page == "server-settings-warnings" {
-            SettingsSweepFixtureURLProtocol.routes["/server/info"] = Data(#"{"name":"mac-studio","version":"1.4.2","uptime":86400,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"24.1.0","piVersion":"0.85.1","configVersion":1,"warnings":[{"kind":"plugin_disabled","plugin":"flaky-plugin","at":"2026-12-10T22:00:00.000Z","message":"Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (TypeError: cannot read properties of undefined) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."}],"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":3,"activeSessionCount":1,"totalSessionCount":42,"skillCount":12,"modelCount":9}}"#.utf8)
+            SettingsSweepFixtureURLProtocol.routes["/server/info"] = Data(#"{"name":"mac-studio","version":"1.4.2","uptime":86400,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"24.1.0","piVersion":"0.85.1","configVersion":1,"warnings":[{"kind":"plugin_disabled","plugin":"flaky-plugin","at":"2026-12-10T22:00:00.000Z","message":"Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (TypeError: cannot read properties of undefined) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."}],"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576},"modelJobs":{"version":1}},"stats":{"workspaceCount":3,"activeSessionCount":1,"totalSessionCount":42,"skillCount":12,"modelCount":9}}"#.utf8)
         }
     }
 }

@@ -46,6 +46,7 @@ struct DeviceHostHTTPResponse: Sendable {
 ///   `/server/provider-quotas` (empty snapshot so connected providers report no usage cleanly),
 ///   `/models` (through `DeviceModelCatalog`) and `/provider-auth/*` (forwarded to the JS provider host,
 ///   `DeviceProviderHost`)
+/// - `/model-jobs` (the Models page's jobs that live on the device, `DeviceModelJobsHandler`)
 /// - `/workspaces`, `/skills` (empty), `/workspaces/:wid/worktrees` (empty)
 /// - `/host/directories`, `/host/path/status` (candidate folders directly inside `Documents/`)
 /// - `/sessions/recent`, `/workspaces/:wid/sessions`, `/workspaces/:wid/session-buckets`,
@@ -527,6 +528,7 @@ actor DeviceHostServer {
                 version: 1,
                 apis: CustomEndpointApi.allCases.map(\.rawValue)
             ),
+            modelJobs: .init(version: 1),
             sessionCommands: .init(
                 version: 1,
                 commands: Self.hostSessionCommands.union(runtime.runtimeCommands).sorted()
@@ -570,6 +572,8 @@ actor DeviceHostServer {
         let handled: DeviceHostRouteResponse?
         if let endpoints = await modelEndpointsHandler.handle(method: method, path: path, body: body) {
             handled = endpoints
+        } else if let jobs = await modelJobsHandler.handle(method: method, path: path, body: body) {
+            handled = jobs
         } else {
             handled = await modelCatalog.handle(method: method, path: path)
         }
@@ -889,19 +893,29 @@ actor DeviceHostServer {
         guard let body, let decoded = try? JSONDecoder().decode(Body.self, from: body) else {
             return .error(400, message: "Request body must be { model: string }")
         }
-        let requested = decoded.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch await saveDefaultModel(decoded.model) {
+        case .success(let model): return .json(200, value: ["model": model])
+        case .failure(let refusal): return .error(refusal.status, message: refusal.message)
+        }
+    }
+
+    /// Makes `requested` the default model once the device's catalog has it: `default-model.json`
+    /// and the catalog's default. The one check behind the default-model route and the Models
+    /// page's Default Model job; answers the model's full id, or why not.
+    private func saveDefaultModel(_ requested: String) async -> Result<String, DeviceModelJobsHandler.Refusal> {
+        let requested = requested.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !requested.isEmpty else {
-            return .error(400, message: "Model is required")
+            return .failure(.init(status: 400, message: "Model is required"))
         }
 
         let catalogModels: [ModelInfo]
         do {
             catalogModels = try await modelCatalog.listModelsResponse().models
         } catch {
-            return .error(500, message: error.localizedDescription)
+            return .failure(.init(status: 500, message: error.localizedDescription))
         }
         guard let candidate = catalogModels.first(where: { $0.id == requested }) else {
-            return .error(400, message: "Model is not available in this device's catalog")
+            return .failure(.init(status: 400, message: "Model is not available in this device's catalog"))
         }
         let prefix = "\(candidate.provider)/"
         let shortModelId = candidate.id.hasPrefix(prefix)
@@ -911,10 +925,33 @@ actor DeviceHostServer {
         do {
             try Self.persistDefaultModel(persisted, to: storage.defaultModelURL)
         } catch {
-            return .error(500, message: error.localizedDescription)
+            return .failure(.init(status: 500, message: error.localizedDescription))
         }
         defaultModelBox.set(DeviceDefaultModelRef(provider: candidate.provider, modelId: shortModelId))
-        return .json(200, value: ["model": "\(candidate.provider)/\(shortModelId)"])
+        return .success("\(candidate.provider)/\(shortModelId)")
+    }
+
+    /// The Models page of this device, over the same default-model store and check.
+    private var modelJobsHandler: DeviceModelJobsHandler {
+        let catalog = modelCatalog
+        let box = defaultModelBox
+        let endpoints = endpointStore
+        let backend = localAssist.backend
+        let deviceName = displayName.prefix(1).lowercased() + displayName.dropFirst()
+        return DeviceModelJobsHandler(
+            localDestination: String(localized: "On \(deviceName)"),
+            models: { try await catalog.listModelsResponse().models },
+            savedDefaultModel: {
+                box.current.map { ref in
+                    ref.modelId.hasPrefix("\(ref.provider)/") ? ref.modelId : "\(ref.provider)/\(ref.modelId)"
+                }
+            },
+            saveDefaultModel: { [self] model in await saveDefaultModel(model) },
+            providerNames: {
+                Dictionary(endpoints.list().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            },
+            onDeviceModel: { backend.availability }
+        )
     }
 
     private func handleListRecentSessions() async -> DeviceHostHTTPResponse {
