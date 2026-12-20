@@ -10,8 +10,8 @@ import UIKit
 /// The `statusRunning` icon role, in the theme's accent blue. Outside a chat it
 /// is Apple's art and never animates. A chat's mark (`inChat`: its extension
 /// pills and Jobs drawer, script calls and terminal glyph) draws the chat's
-/// Sketch art and pulses while it is shown in a window, unless Reduce Motion
-/// is on.
+/// Sketch art, an open arc that spins while it is shown in a window, unless
+/// Reduce Motion is on.
 ///
 /// The view is as wide and tall as `textStyle`'s line, so it stands in for a
 /// word on that line without changing the line's height, and the symbol
@@ -39,7 +39,7 @@ final class WorkingMarkView: UIImageView {
         ceil(UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traitCollection).lineHeight)
     }
 
-    /// Draws the chat's art and pulses; a view reused inside and outside a chat (an activity row) sets it per use.
+    /// Draws the chat's art and spins; a view reused inside and outside a chat (an activity row) sets it per use.
     var inChat: Bool {
         didSet {
             guard inChat != oldValue else { return }
@@ -56,7 +56,7 @@ final class WorkingMarkView: UIImageView {
         }
     }
 
-    private var isPulsing = false
+    private var isSpinning = false
 
     init(textStyle: UIFont.TextStyle, inChat: Bool = false) {
         self.textStyle = textStyle
@@ -100,12 +100,12 @@ final class WorkingMarkView: UIImageView {
         updateMotion()
     }
 
-    /// Starts or stops the pulse only when whether it should run changes, so a row that reapplies keeps its rhythm.
+    /// Starts or stops the spin only when whether it should run changes, so a row that reapplies keeps it turning.
     @objc private func updateMotion() {
-        let pulses = inChat && window != nil && !isHidden && !UIAccessibility.isReduceMotionEnabled
-        guard pulses != isPulsing else { return }
-        isPulsing = pulses
-        runChatMotion(pulses ? .pulse : .none)
+        let spins = inChat && window != nil && !isHidden && !UIAccessibility.isReduceMotionEnabled
+        guard spins != isSpinning else { return }
+        isSpinning = spins
+        runChatMotion(spins ? .spin : .none)
     }
 
     @available(*, unavailable)

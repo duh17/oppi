@@ -2,8 +2,8 @@ import UIKit
 
 struct ToolTimelineRowStatusAppearance {
     let icon: IconRole
-    /// A running call's icon pulses.
-    var motion: ChatIconMotion { icon == .statusRunning ? .pulse : .none }
+    /// A running call's icon spins.
+    var motion: ChatIconMotion { icon == .statusRunning ? .spin : .none }
     let statusColor: UIColor
     let borderBackgroundColor: UIColor
     let borderColor: CGColor

@@ -4,8 +4,8 @@ import UIKit
 /// an effect that needs layers (draw-on, variable colour) has no case here.
 enum ChatIconMotion: Equatable {
     case none
-    /// Something running now: a repeating pulse.
-    case pulse
+    /// Something running now: the whole symbol turns clockwise without stopping.
+    case spin
     /// A state just reached (a finished check, a new block): one bounce.
     case bounce
     /// An error just reached: one wiggle.
@@ -20,12 +20,12 @@ enum ChatIconMotion: Equatable {
 
     /// A motion that keeps going, so it starts again when its icon comes back on screen; a one-shot is spent.
     var repeats: Bool {
-        self == .pulse || self == .periodicWiggle
+        self == .spin || self == .periodicWiggle
     }
 }
 
 /// A chat status icon that a reused row reconfigures often (a streaming tool row): it swaps its image and restarts
-/// its motion only when the role or the motion changed, so a running pulse keeps its rhythm. The motion runs only
+/// its motion only when the role or the motion changed, so a running spin keeps turning. The motion runs only
 /// on screen and stops at once when Reduce Motion turns on; a repeating one starts again when either ends.
 final class ChatIconView: UIImageView {
     private var role: IconRole?
@@ -76,7 +76,7 @@ extension UIImageView {
         removeAllSymbolEffects(options: .default, animated: false)
         switch motion.resolved(reduceMotion: reduceMotion) {
         case .none: break
-        case .pulse: addSymbolEffect(.pulse, options: .repeat(.continuous))
+        case .spin: addSymbolEffect(.rotate.wholeSymbol.clockwise, options: .repeat(.continuous))
         case .bounce: addSymbolEffect(.bounce, options: .nonRepeating)
         case .wiggle: addSymbolEffect(.wiggle, options: .nonRepeating)
         case .periodicWiggle: addSymbolEffect(.wiggle, options: .repeat(.periodic(delay: 3)))

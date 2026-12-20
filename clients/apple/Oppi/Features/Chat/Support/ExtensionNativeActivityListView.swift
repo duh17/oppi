@@ -107,7 +107,7 @@ final class ExtensionNativeActivityRowView: UIView, UIContextMenuInteractionDele
     private let control = ActivityRowControl()
     /// The state symbol, on the title's first line rather than centered on the row.
     private let marker = UIImageView()
-    /// A running row's state: the working mark, in the symbol's place; the chat's pulsing mark in a chat.
+    /// A running row's state: the working mark, in the symbol's place; the chat's spinning mark in a chat.
     private let workingMark = WorkingMarkView(textStyle: .body)
     private let titleLabel = UILabel()
     private let subtitleLabel = ExtensionNativeBlockStyle.label(.footnote)

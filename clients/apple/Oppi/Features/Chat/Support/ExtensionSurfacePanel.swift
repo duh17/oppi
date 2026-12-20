@@ -436,7 +436,7 @@ private extension ExtensionSurfacePlacementGroup {
 private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     private let marker = UIImageView()
     private let dot = UIView()
-    /// The tone dot's place while the surface's most urgent row is running: the chat's pulsing working mark.
+    /// The tone dot's place while the surface's most urgent row is running: the chat's spinning working mark.
     private let workingMark = WorkingMarkView(textStyle: .caption1, inChat: true)
     private let titleLabel = ExtensionChromeFont.label(.caption1, .semibold)
     private let subtitleLabel = ExtensionChromeFont.label(.caption2, .semibold)

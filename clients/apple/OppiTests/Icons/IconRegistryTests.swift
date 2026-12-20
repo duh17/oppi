@@ -73,7 +73,7 @@ struct IconRegistryTests {
 
     /// Reduce Motion stops every chat icon motion; with it off, each runs as asked.
     @Test func chatMotionRunsOnlyWithoutReduceMotion() {
-        for motion: ChatIconMotion in [.pulse, .bounce, .wiggle, .periodicWiggle] {
+        for motion: ChatIconMotion in [.spin, .bounce, .wiggle, .periodicWiggle] {
             #expect(motion.resolved(reduceMotion: false) == motion)
             #expect(motion.resolved(reduceMotion: true) == ChatIconMotion.none)
         }
@@ -96,9 +96,9 @@ struct IconRegistryTests {
         }
     }
 
-    /// A running tool row pulses; a finished one stays still.
-    @Test func onlyARunningToolRowPulses() {
-        #expect(ToolTimelineRowStatusAppearance.make(isDone: false, isError: false).motion == .pulse)
+    /// A running tool row spins; a finished one stays still.
+    @Test func onlyARunningToolRowSpins() {
+        #expect(ToolTimelineRowStatusAppearance.make(isDone: false, isError: false).motion == .spin)
         #expect(ToolTimelineRowStatusAppearance.make(isDone: true, isError: false).motion == ChatIconMotion.none)
         #expect(ToolTimelineRowStatusAppearance.make(isDone: true, isError: true).motion == ChatIconMotion.none)
     }

@@ -815,7 +815,7 @@ final class NotebookCellView: UIView {
         return label
     }
 
-    /// The chat's pulsing working mark; it sizes itself to caption type, but gives way to the
+    /// The chat's spinning working mark; it sizes itself to caption type, but gives way to the
     /// first code line's height and the leading slot, scaling to fit.
     private func workingMark(palette: ThemePalette) -> UIView {
         let mark = WorkingMarkView(textStyle: .caption2, inChat: true)
