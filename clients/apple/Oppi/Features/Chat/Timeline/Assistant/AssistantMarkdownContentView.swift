@@ -93,6 +93,10 @@ final class AssistantMarkdownContentView: UIView {
         /// Wraps fenced code's long lines by default, for a document whose rows are narrower
         /// than their commands (a plugin page's drawer detail) so nothing starts cut off.
         let wrapsCodeBlocks: Bool
+        /// Draws tables as rows straight on the card the document sits on, not as a
+        /// card of their own inside it (`NativeTableBlockView.isFlush`), for a document
+        /// on a grouped list (a plugin page). The chat keeps its table cards.
+        let flushTables: Bool
         /// A chart whose spec changes keeps its drawn picture until the new one is
         /// ready, for a document rewritten in place (a plugin page). Off where a
         /// view is reused for another document (the timeline).
@@ -120,10 +124,12 @@ final class AssistantMarkdownContentView: UIView {
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
             compactCodeBlocks: Bool = false,
             wrapsCodeBlocks: Bool = false,
+            flushTables: Bool = false,
             holdsDrawnCharts: Bool = false
         ) {
             self.compactCodeBlocks = compactCodeBlocks
             self.wrapsCodeBlocks = wrapsCodeBlocks
+            self.flushTables = flushTables
             self.holdsDrawnCharts = holdsDrawnCharts
             self.content = content
             self.isStreaming = isStreaming
@@ -162,6 +168,7 @@ final class AssistantMarkdownContentView: UIView {
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
             compactCodeBlocks: Bool = false,
             wrapsCodeBlocks: Bool = false,
+            flushTables: Bool = false,
             holdsDrawnCharts: Bool = false
         ) -> Self {
             Self(
@@ -183,6 +190,7 @@ final class AssistantMarkdownContentView: UIView {
                 resourcePressure: resourcePressure,
                 compactCodeBlocks: compactCodeBlocks,
                 wrapsCodeBlocks: wrapsCodeBlocks,
+                flushTables: flushTables,
                 holdsDrawnCharts: holdsDrawnCharts
             )
         }
@@ -206,6 +214,7 @@ final class AssistantMarkdownContentView: UIView {
                 && lhs.resourcePressure == rhs.resourcePressure
                 && lhs.compactCodeBlocks == rhs.compactCodeBlocks
                 && lhs.wrapsCodeBlocks == rhs.wrapsCodeBlocks
+                && lhs.flushTables == rhs.flushTables
                 && lhs.holdsDrawnCharts == rhs.holdsDrawnCharts
                 && lhs.typographyRevision == rhs.typographyRevision
         }

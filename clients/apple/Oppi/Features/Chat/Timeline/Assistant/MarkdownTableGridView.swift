@@ -33,7 +33,7 @@ final class MarkdownTableGridRenderer: NSObject, CALayerDelegate, @unchecked Sen
         defer { UIGraphicsPopContext() }
 
         let inset = layout.style.gutters.inset
-        for row in rows {
+        for row in rows where !layout.style.isFlush {
             let color: UIColor? = if row == 0 {
                 layout.style.headerBackground
             } else if (row - 1) % 2 == 1 {
@@ -57,9 +57,21 @@ final class MarkdownTableGridRenderer: NSObject, CALayerDelegate, @unchecked Sen
             width: layout.gridWidth,
             height: layout.separatorHeight
         )
+        layout.style.separator.setFill()
         if separator.intersects(clip) {
-            layout.style.separator.setFill()
             ctx.fill(separator)
+        }
+        // A flush grid's rows part as a list's do: a hairline along the foot of
+        // every body row but the last.
+        if layout.style.isFlush {
+            for row in rows where row > 0 && row < layout.cells.count - 1 {
+                ctx.fill(CGRect(
+                    x: inset,
+                    y: layout.rowOrigins[row] + layout.rowHeights[row] - layout.separatorHeight,
+                    width: layout.gridWidth,
+                    height: layout.separatorHeight
+                ))
+            }
         }
 
         let columns = layout.columns(intersecting: clip.minX, clip.maxX)
@@ -69,9 +81,9 @@ final class MarkdownTableGridRenderer: NSObject, CALayerDelegate, @unchecked Sen
                 layout.drawnCells[row][column].draw(
                     with: CGRect(
                         x: frame.minX,
-                        y: frame.minY + MarkdownTableGridLayout.cellVerticalInset,
+                        y: frame.minY + layout.style.cellVerticalInset,
                         width: frame.width,
-                        height: frame.height - MarkdownTableGridLayout.cellVerticalInset
+                        height: frame.height - layout.style.cellVerticalInset
                     ),
                     options: MarkdownTableGridLayout.cellDrawingOptions,
                     context: nil
@@ -129,7 +141,8 @@ private final class MarkdownTableAccessibilityCell: UIAccessibilityElement, UIAc
 /// cell was a text view. The text view paints the cell's own background opaque
 /// and covers the drawn cell, so the drawn layer is never invalidated for a
 /// touch: a redisplay swaps `contents` (or blanks whole 512pt tiles) and the
-/// cells around the touch would flicker.
+/// cells around the touch would flicker. A flush grid has no color under its
+/// cells, so its text view is clear and a mask hides the drawn cell under it.
 final class MarkdownTableGridView: UIView {
     /// Backing store above this area (in points squared) is tiled: a plain layer
     /// of 400k pt² is about 14 MB at 3x.
@@ -260,6 +273,7 @@ final class MarkdownTableGridView: UIView {
             CATransaction.setDisableActions(true)
             contentLayer.frame = bounds
             CATransaction.commit()
+            if contentLayer.mask != nil { updateActiveCellMask() }
             // New area has no content yet.
             contentLayer.setNeedsDisplay()
         }
@@ -315,12 +329,13 @@ final class MarkdownTableGridView: UIView {
         textView.isScrollEnabled = false
         textView.isSelectable = true
         // Opaque, the color the grid shows under the cell, so it covers the drawn
-        // text without the grid redrawing.
+        // text without the grid redrawing. A flush grid has no color of its own
+        // under the cell: its text view is clear, and the drawn cell is masked out.
         textView.backgroundColor = layout.style.cellBackground(row: row)
         textView.textContainerInset = UIEdgeInsets(
-            top: MarkdownTableGridLayout.cellVerticalInset,
+            top: layout.style.cellVerticalInset,
             left: 0,
-            bottom: MarkdownTableGridLayout.cellVerticalInset,
+            bottom: layout.style.cellVerticalInset,
             right: 0
         )
         textView.textContainer.lineFragmentPadding = 0
@@ -342,6 +357,7 @@ final class MarkdownTableGridView: UIView {
 
         activeCell = (row, column)
         activeTextView = textView
+        updateActiveCellMask()
     }
 
     func deactivateCell() {
@@ -349,6 +365,31 @@ final class MarkdownTableGridView: UIView {
         textView.removeFromSuperview()
         activeTextView = nil
         activeCell = nil
+        updateActiveCellMask()
+    }
+
+    /// On a flush grid, hides the drawn text under the mounted (clear) text view so
+    /// it is not painted twice. A mask, not a redisplay, for the flicker a redisplay
+    /// would cause. The row's hairline at its foot stays drawn.
+    private func updateActiveCellMask() {
+        guard let contentLayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let layout, let activeCell, layout.style.isFlush else {
+            contentLayer.mask = nil
+            return
+        }
+        var hole = layout.cellFrame(row: activeCell.row, column: activeCell.column)
+        hole.size.height -= layout.separatorHeight
+        let path = CGMutablePath()
+        path.addRect(contentLayer.bounds)
+        path.addRect(hole)
+        let mask = contentLayer.mask as? CAShapeLayer ?? CAShapeLayer()
+        mask.frame = contentLayer.bounds
+        mask.fillRule = .evenOdd
+        mask.path = path
+        contentLayer.mask = mask
     }
 
     // MARK: Header taps

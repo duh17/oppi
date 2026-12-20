@@ -144,6 +144,14 @@ final class NativeTableBlockView: UIView {
     var surface: Surface = .message {
         didSet { applySurface() }
     }
+    /// Draws the rows straight on the surface under the table, as a grouped list's
+    /// rows: no card, border or padding of its own, no header band or stripes, a
+    /// hairline under every row, columns as wide as their values while that fits
+    /// (`TablePlanning.isFlush`) and the last one out to the edge, and no fade or
+    /// column chip while it scrolls. For a document on a plugin page's card.
+    var isFlush = false {
+        didSet { if isFlush != oldValue { applySurface() } }
+    }
     /// The cells' size relative to the message body: the viewer's text size.
     var fontScale: CGFloat = 1
     /// The card the rows are drawn in: a caption lines up with it, a pinned
@@ -527,9 +535,16 @@ final class NativeTableBlockView: UIView {
 
     private func applySurface() {
         let viewer = surface == .viewer
-        planning.drawsGridOnly = viewer
-        planning.gutters = viewer ? .viewer : .message
-        chrome.offersViewer = !viewer
+        planning.drawsGridOnly = viewer || isFlush
+        planning.gutters = viewer ? .viewer : isFlush ? .flush : .message
+        planning.isFlush = isFlush
+        cardView.layer.cornerRadius = isFlush ? 0 : 8
+        cardView.layer.borderWidth = isFlush ? 0 : 1
+        // A flush table has no fade for the chip to sit in, so the chip would cover
+        // the cut column's header: the partly shown column is the cue, and View Full
+        // Screen stays in the menu and the VoiceOver actions.
+        chrome.offersViewer = !viewer && !isFlush
+        chrome.drawsFade = !isFlush
         cardLeading.isActive = !viewer
         cardCentered.isActive = viewer
         updateGridInteractivity()
@@ -629,7 +644,7 @@ final class NativeTableBlockView: UIView {
         hasLinks = Self.containsLink(headers) || rows.contains { Self.containsLink($0) }
         updateGridInteractivity()
 
-        cardView.backgroundColor = palette.ui.bgDark
+        cardView.backgroundColor = isFlush ? .clear : palette.ui.bgDark
         cardView.layer.borderColor = palette.ui.mdCodeBlockBorder.withAlphaComponent(0.5).cgColor
 
         planning.natural = Self.naturalColumnMetrics(
@@ -869,7 +884,8 @@ final class NativeTableBlockView: UIView {
             palette: palette,
             traits: traitCollection,
             fonts: measuredFonts ?? .current,
-            gutters: gutters
+            gutters: gutters,
+            flush: isFlush
         )
         let scale = max(traitCollection.displayScale, 1)
 

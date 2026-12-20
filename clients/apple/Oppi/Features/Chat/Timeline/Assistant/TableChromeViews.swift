@@ -59,8 +59,12 @@ final class TableOverflowOverlayView: UIView {
     /// Whether the fade is showing.
     private(set) var isCueVisible = false
     /// Whether the chip shows with the fade: off on the full-screen viewer,
-    /// which already shows the whole table.
+    /// which already shows the whole table, and on a flush table, which has no
+    /// fade to hold it.
     var offersViewer = true
+    /// Whether the fade shows with the chip: off for a table drawn straight on a
+    /// surface whose color it does not know (a flush table).
+    var drawsFade = true
 
     /// The overlay sits exactly over the scroller, so its layout pass is the
     /// scroller's resize: the owner refreshes the cue from it.
@@ -116,7 +120,7 @@ final class TableOverflowOverlayView: UIView {
         let showsButton = visible && offersViewer
         if showsButton { moreColumnsButton.isHidden = false }
         let changes = {
-            self.fadeView.alpha = visible ? 1 : 0
+            self.fadeView.alpha = visible && self.drawsFade ? 1 : 0
             self.moreColumnsButton.alpha = showsButton ? 1 : 0
         }
         let settle: (Bool) -> Void = { _ in
@@ -359,6 +363,12 @@ final class TableChrome {
     var offersViewer: Bool {
         get { overlay.offersViewer }
         set { overlay.offersViewer = newValue }
+    }
+
+    /// Whether the trailing fade shows while columns reach past the edge.
+    var drawsFade: Bool {
+        get { overlay.drawsFade }
+        set { overlay.drawsFade = newValue }
     }
 
     init(card: UIView, scrollView: UIScrollView, open: @escaping () -> Void, copy: @escaping (TableCopyFormat) -> Void) {

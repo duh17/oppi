@@ -2,7 +2,8 @@ import UIKit
 
 /// A plugin page's `markdown` row: the chat's own Markdown renderer (`AssistantMarkdownContentView`)
 /// drawn bare on the page, so its charts, tables and layout rows are the blocks a note shows, and
-/// they link with each other by column name. Relative data and embeds read host files in the
+/// they link with each other by column name. Its tables are rows on the row's card, not cards of
+/// their own (`flushTables`). Relative data and embeds read host files in the
 /// row's `folder`, through the server's host-file route.
 ///
 /// The page rewrites the row in place: a changed document applies over the drawn one (a chart
@@ -94,6 +95,7 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
                 sourceFilePath: sourceFilePath,
                 renderingMode: .staticReader,
                 wrapsCodeBlocks: true,
+                flushTables: true,
                 holdsDrawnCharts: true
             ))
             model.loadChoices(access: reading)

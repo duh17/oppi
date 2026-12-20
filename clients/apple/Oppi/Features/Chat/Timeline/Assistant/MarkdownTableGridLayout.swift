@@ -15,6 +15,13 @@ struct MarkdownTableGridStyle: Equatable, @unchecked Sendable {
     let code: UIColor
     let fonts: TableInlineText.Fonts
     let gutters: MarkdownTableColumnLayout.Gutters
+    /// Rows drawn straight on the surface under them, as a list's rows are: no
+    /// header band or stripes, and a hairline under every row (a plugin page).
+    let isFlush: Bool
+    /// Space above and below a cell's text.
+    let cellVerticalInset: CGFloat
+    /// Space above the header and below the last row.
+    let verticalPadding: CGFloat
     /// Formula ink. Not compared: the resolved colors above change with it.
     let palette: ThemePalette
     /// What the grid shows under a cell, composited over the card it sits on: an
@@ -27,13 +34,18 @@ struct MarkdownTableGridStyle: Equatable, @unchecked Sendable {
         palette: ThemePalette,
         traits: UITraitCollection,
         fonts: TableInlineText.Fonts,
-        gutters: MarkdownTableColumnLayout.Gutters = .message
+        gutters: MarkdownTableColumnLayout.Gutters = .message,
+        flush: Bool = false
     ) {
         let highlight = palette.ui.bgHighlight.resolvedColor(with: traits)
         headerBackground = highlight
         zebraBackground = highlight.withAlphaComponent(0.45)
         separator = palette.ui.comment.resolvedColor(with: traits).withAlphaComponent(0.25)
-        headerText = palette.ui.cyan.resolvedColor(with: traits)
+        headerText = (flush ? palette.ui.comment : palette.ui.cyan).resolvedColor(with: traits)
+        isFlush = flush
+        // A list row's height around one line of body text.
+        cellVerticalInset = flush ? 11 : MarkdownTableGridLayout.cellVerticalInset
+        verticalPadding = flush ? 0 : MarkdownTableGridLayout.verticalPadding
         bodyText = palette.ui.fg.resolvedColor(with: traits)
         link = palette.ui.blue.resolvedColor(with: traits)
         code = palette.ui.mdCode.resolvedColor(with: traits)
@@ -47,8 +59,10 @@ struct MarkdownTableGridStyle: Equatable, @unchecked Sendable {
     }
 
     /// The opaque color behind row `row`'s text, as drawn by the grid: row 0 is
-    /// the header, then body rows alternate plain and striped.
+    /// the header, then body rows alternate plain and striped. A flush grid draws
+    /// no background of its own: clear.
     func cellBackground(row: Int) -> UIColor {
+        if isFlush { return .clear }
         if row == 0 { return headerCellBackground }
         return (row - 1) % 2 == 1 ? zebraCellBackground : plainCellBackground
     }
@@ -87,7 +101,8 @@ struct MarkdownTableGridStyle: Equatable, @unchecked Sendable {
         lhs.headerBackground == rhs.headerBackground && lhs.zebraBackground == rhs.zebraBackground
             && lhs.separator == rhs.separator && lhs.headerText == rhs.headerText
             && lhs.bodyText == rhs.bodyText && lhs.link == rhs.link && lhs.code == rhs.code
-            && lhs.fonts == rhs.fonts && lhs.gutters == rhs.gutters && lhs.plainCellBackground == rhs.plainCellBackground
+            && lhs.fonts == rhs.fonts && lhs.gutters == rhs.gutters && lhs.isFlush == rhs.isFlush
+            && lhs.plainCellBackground == rhs.plainCellBackground
             && lhs.headerCellBackground == rhs.headerCellBackground
             && lhs.zebraCellBackground == rhs.zebraCellBackground
     }
@@ -102,9 +117,11 @@ struct MarkdownTableGridStyle: Equatable, @unchecked Sendable {
 /// a sliver of slack. A streamed table grows a row at a time, so rows can be
 /// dropped from the end and appended without touching the rows before them.
 struct MarkdownTableGridLayout: @unchecked Sendable {
-    /// Space above the header and below the last row.
+    /// Space above the header and below the last row in a message
+    /// (`MarkdownTableGridStyle.verticalPadding`).
     static let verticalPadding: CGFloat = 6
-    /// Space above and below a cell's text.
+    /// Space above and below a cell's text in a message
+    /// (`MarkdownTableGridStyle.cellVerticalInset`).
     static let cellVerticalInset: CGFloat = 5
     /// How a cell's text is measured and drawn. The body font has leading (the
     /// system font's is about 1.7pt at 17pt), and the text view mounted on a
@@ -177,12 +194,12 @@ struct MarkdownTableGridLayout: @unchecked Sendable {
         guard let lastOrigin = rowOrigins.last, let lastHeight = rowHeights.last else { return 0 }
         // A header-only table still shows the separator under the header.
         let end = cells.count == 1 ? lastOrigin + lastHeight + separatorHeight : lastOrigin + lastHeight
-        return end + Self.verticalPadding
+        return end + style.verticalPadding
     }
 
     /// Y of the separator line.
     var separatorOrigin: CGFloat {
-        (rowOrigins.first ?? Self.verticalPadding) + (rowHeights.first ?? 0)
+        (rowOrigins.first ?? style.verticalPadding) + (rowHeights.first ?? 0)
     }
 
     /// The header row alone, as drawn here: a copy to pin above the rows.
@@ -220,7 +237,7 @@ struct MarkdownTableGridLayout: @unchecked Sendable {
             let text = Self.cellText(cell, isHeader: isHeader, alignment: alignment, style: style)
             rowCells.append(text)
             drawnRow.append(Self.withoutLinks(text))
-            tallest = max(tallest, Self.cellHeight(text, width: width))
+            tallest = max(tallest, Self.cellHeight(text, width: width, inset: style.cellVerticalInset))
         }
         // Round each row up to the pixel grid.
         let height = ceil(tallest * scale) / scale
@@ -228,7 +245,7 @@ struct MarkdownTableGridLayout: @unchecked Sendable {
         if let lastOrigin = rowOrigins.last, let lastHeight = rowHeights.last {
             origin = lastOrigin + lastHeight + (cells.count == 1 ? separatorHeight : 0)
         } else {
-            origin = Self.verticalPadding
+            origin = style.verticalPadding
         }
         cells.append(rowCells)
         drawnCells.append(drawnRow)
@@ -295,13 +312,13 @@ struct MarkdownTableGridLayout: @unchecked Sendable {
     }
 
     @MainActor
-    private static func cellHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+    private static func cellHeight(_ text: NSAttributedString, width: CGFloat, inset: CGFloat) -> CGFloat {
         let bounds = text.boundingRect(
             with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
             options: cellDrawingOptions,
             context: nil
         )
-        return ceil(bounds.height) + cellVerticalInset * 2
+        return ceil(bounds.height) + inset * 2
     }
 
     // MARK: Geometry queries

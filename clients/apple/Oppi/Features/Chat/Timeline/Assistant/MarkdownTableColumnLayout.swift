@@ -29,6 +29,13 @@ enum MarkdownTableColumnLayout {
 
         static let message = Self(inset: 8, column: 8)
         static let viewer = Self(inset: 12, column: 16)
+        /// Rows drawn straight on the surface under them (a plugin page's card): the
+        /// cells start where the text around the table does.
+        static let flush = Self(inset: 0, column: 16)
+
+        /// The spacing a table takes when this spacing alone would make it scroll:
+        /// the message's column gap, and no more inset than this one.
+        var tight: Self { Self(inset: min(inset, Self.message.inset), column: Self.message.column) }
     }
 
     /// Where a long column starts wrapping, in digits of the cell font: its
@@ -48,6 +55,11 @@ enum MarkdownTableColumnLayout {
     /// table is fit: it holds a value (a time, a date, a number) that must stay
     /// on one line.
     static let protectedCharacterCount: CGFloat = 10
+
+    /// `protectedCharacterCount` for a table drawn as rows on a page: a value such as
+    /// "147 GB of 512 GB" stays on one line, as a list row's value does, while the
+    /// table fits that way (`TablePlanning.isFlush`). Longer cells still wrap.
+    static let pageProtectedCharacterCount: CGFloat = 20
 
     /// One-column wrap start shared by chat and Reader. Not viewport-derived.
     static var maxReadableColumnWidth: CGFloat {
@@ -152,6 +164,7 @@ enum MarkdownTableColumnLayout {
     ///   - gutters: the grid's padding and column gaps.
     ///   - breaksLines: a cell holds a line break (`NaturalColumns.breaksLines`),
     ///     so the table draws as a grid at any width.
+    ///   - protectedCount: `protectedCharacterCount`, or the page's.
     static func plan(
         naturalWidths: [CGFloat],
         longestWordWidths: [CGFloat],
@@ -162,14 +175,15 @@ enum MarkdownTableColumnLayout {
         displayScale: CGFloat,
         characterWidth unit: CGFloat = characterWidth,
         gutters: Gutters = .message,
-        breaksLines: Bool = false
+        breaksLines: Bool = false,
+        protectedCharacterCount protectedCount: CGFloat = protectedCharacterCount
     ) -> Plan {
         let capped = clampedColumnWidths(naturalWidths: naturalWidths, characterWidth: unit)
         let needsGrid = breaksLines || needsGridMode(naturalWidths: naturalWidths, characterWidth: unit)
         // The narrowest each column may be: a short column its whole width, a
         // longer one `minimumFitColumnWidth` or its longest word, never past its
         // content. A word can be longer than the cap (a commit hash).
-        let protected = ceil(protectedCharacterCount * unit)
+        let protected = ceil(protectedCount * unit)
         let minimum = ceil(minimumFitCharacterCount * unit)
         let floors = capped.indices.map { index -> CGFloat in
             guard capped[index] > protected else { return capped[index] }
@@ -329,8 +343,15 @@ struct TablePlanning {
     /// a grid at the same, natural, column widths (the full-screen viewer).
     var drawsGridOnly = false
     /// The spacing to plan with when the table fits with it; a table that
-    /// would scroll only because of it takes the message's tighter spacing.
+    /// would scroll with it takes its tighter spacing (`Gutters.tight`) when that
+    /// is narrower (a flush table: only when that makes it fit).
     var gutters = MarkdownTableColumnLayout.Gutters.message
+    /// A table drawn as rows on a page (`NativeTableBlockView.isFlush`). It keeps
+    /// values up to `pageProtectedCharacterCount` on one line, scrolls only when it
+    /// cannot fit any way (tighter gaps, then values wrapped past the chat's
+    /// `protectedCharacterCount`), and widens its last column to the view's width,
+    /// so its row lines run across the surface as a list's do.
+    var isFlush = false
 
     /// The plan for this view's width. While it has none (not laid out yet), the
     /// last width planned or measured at, else `hint`: a table measured at a
@@ -355,10 +376,46 @@ struct TablePlanning {
 
     @MainActor
     private func plan(availableWidth: CGFloat?, displayScale: CGFloat) -> MarkdownTableColumnLayout.Plan {
-        let roomy = plan(availableWidth: availableWidth, displayScale: displayScale, gutters: gutters)
-        guard gutters != .message, let availableWidth, Self.contentWidth(of: roomy) > availableWidth else { return roomy }
-        let tight = plan(availableWidth: availableWidth, displayScale: displayScale, gutters: .message)
+        let chat = MarkdownTableColumnLayout.protectedCharacterCount
+        let page = MarkdownTableColumnLayout.pageProtectedCharacterCount
+        let roomy = plan(
+            availableWidth: availableWidth, displayScale: displayScale, gutters: gutters, protectedCount: isFlush ? page : chat
+        )
+        guard let availableWidth, Self.contentWidth(of: roomy) > availableWidth else {
+            return filled(roomy, availableWidth: availableWidth, displayScale: displayScale)
+        }
+        if isFlush {
+            // The first that fits; when none does, the rows scroll with every
+            // short value on one line and the roomy gaps.
+            for (fallbackGutters, protectedCount) in [(gutters.tight, page), (gutters, chat), (gutters.tight, chat)] {
+                let fallback = plan(
+                    availableWidth: availableWidth, displayScale: displayScale,
+                    gutters: fallbackGutters, protectedCount: protectedCount
+                )
+                if Self.contentWidth(of: fallback) <= availableWidth {
+                    return filled(fallback, availableWidth: availableWidth, displayScale: displayScale)
+                }
+            }
+            return roomy
+        }
+        guard gutters != gutters.tight else { return roomy }
+        let tight = plan(availableWidth: availableWidth, displayScale: displayScale, gutters: gutters.tight, protectedCount: chat)
         return Self.contentWidth(of: tight) < Self.contentWidth(of: roomy) ? tight : roomy
+    }
+
+    /// `plan` with its last column widened to `availableWidth` on a flush table.
+    private func filled(
+        _ plan: MarkdownTableColumnLayout.Plan,
+        availableWidth: CGFloat?,
+        displayScale: CGFloat
+    ) -> MarkdownTableColumnLayout.Plan {
+        guard isFlush, plan.presentation == .grid, let availableWidth, !plan.columnWidths.isEmpty else { return plan }
+        let scale = max(displayScale, 1)
+        let spare = ((availableWidth - Self.contentWidth(of: plan)) * scale).rounded(.down) / scale
+        guard spare > 0 else { return plan }
+        var widths = plan.columnWidths
+        widths[widths.count - 1] += spare
+        return MarkdownTableColumnLayout.Plan(presentation: .grid, columnWidths: widths, gutters: plan.gutters)
     }
 
     private static func contentWidth(of plan: MarkdownTableColumnLayout.Plan) -> CGFloat {
@@ -369,7 +426,8 @@ struct TablePlanning {
     private func plan(
         availableWidth: CGFloat?,
         displayScale: CGFloat,
-        gutters: MarkdownTableColumnLayout.Gutters
+        gutters: MarkdownTableColumnLayout.Gutters,
+        protectedCount: CGFloat
     ) -> MarkdownTableColumnLayout.Plan {
         let plan = MarkdownTableColumnLayout.plan(
             naturalWidths: natural.columnWidths,
@@ -381,7 +439,8 @@ struct TablePlanning {
             displayScale: displayScale,
             characterWidth: characterWidth,
             gutters: gutters,
-            breaksLines: natural.breaksLines
+            breaksLines: natural.breaksLines,
+            protectedCharacterCount: protectedCount
         )
         guard drawsGridOnly, plan.presentation == .clip else { return plan }
         return MarkdownTableColumnLayout.Plan(presentation: .grid, columnWidths: plan.columnWidths, gutters: plan.gutters)

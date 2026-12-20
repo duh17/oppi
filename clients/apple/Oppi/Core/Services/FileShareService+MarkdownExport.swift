@@ -81,12 +81,14 @@ extension FileShareService {
     /// tables' files through the export's reads of `resourceAccess` — the access
     /// the document's reader has (`exportReads`) — and keeps no media providers:
     /// a video, audio strip or 3D scene is the deterministic static card in an
-    /// export, whatever its reader shows.
+    /// export, whatever its reader shows. On the `page` surface its code wraps and
+    /// its tables are flush, as a plugin page's `markdown` row draws them.
     static func makeMarkdownExportView(
         _ source: String,
         sourceFilePath: String? = nil,
         resourceAccess: MarkdownResourceAccess = .empty,
-        width: CGFloat = markdownExportContentWidth
+        width: CGFloat = markdownExportContentWidth,
+        surface: RenderPreviewDeviceReport.Surface = .chat
     ) -> AssistantMarkdownContentView {
         let view = AssistantMarkdownContentView()
         view.backgroundColor = currentBackgroundColor
@@ -100,7 +102,9 @@ extension FileShareService {
             textSelectionEnabled: false,
             resourceAccess: exportReads(resourceAccess),
             sourceFilePath: sourceFilePath,
-            renderingMode: .export
+            renderingMode: .export,
+            wrapsCodeBlocks: surface == .page,
+            flushTables: surface == .page
         ))
         return view
     }
@@ -136,7 +140,8 @@ extension FileShareService {
         window: CGFloat
     ) async -> MarkdownExportPages {
         let laidOut = await layOutMarkdownExport(
-            document: document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, page: page
+            document: document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, page: page,
+            surface: surface
         )
         // Layout ran in preparation's last turn; each page's drawing is on the
         // main thread too, its PNG encoding is not.
@@ -271,7 +276,8 @@ extension FileShareService {
         document: String,
         sourceFilePath: String?,
         resourceAccess: MarkdownResourceAccess,
-        page: MarkdownExportPage
+        page: MarkdownExportPage,
+        surface: RenderPreviewDeviceReport.Surface = .chat
     ) async -> LaidOutExport {
         let prepared = await MarkdownExportPreparation.prepare(
             document: document,
@@ -283,7 +289,8 @@ extension FileShareService {
         )
         let preparedAt = ContinuousClock.now
         let view = makeMarkdownExportView(
-            document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, width: page.contentWidth
+            document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, width: page.contentWidth,
+            surface: surface
         )
         view.translatesAutoresizingMaskIntoConstraints = false
         let host = UIView(frame: CGRect(x: 0, y: 0, width: page.contentWidth, height: 10000))

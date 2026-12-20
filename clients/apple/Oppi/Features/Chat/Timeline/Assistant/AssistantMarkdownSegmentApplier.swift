@@ -418,13 +418,15 @@ final class AssistantMarkdownSegmentApplier {
     }
 
     /// Chat folds a long table behind "Show N more rows"; the reader and export
-    /// render every row. The hint lets the table plan its columns for the width it
-    /// will be laid out at instead of redrawing once it has one.
+    /// render every row. A page's table draws flush on its card. The hint lets the
+    /// table plan its columns for the width it will be laid out at instead of
+    /// redrawing once it has one.
     private func configureTableChrome(
         _ tableView: NativeTableBlockView,
         config: AssistantMarkdownContentView.Configuration
     ) {
         tableView.rowFoldLimit = config.renderingMode == .live ? NativeTableBlockView.chatFoldRowLimit : nil
+        tableView.isFlush = config.flushTables
         tableView.availableWidthHint = preparationWidth
     }
 
