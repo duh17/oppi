@@ -172,6 +172,8 @@ private final class FakeCohereCapture: DictationAudioSource {
     /// True once the microphone is gone: each start or rebuild then fails, as a real one would.
     private let microphoneLost: @MainActor () -> Bool
     private var feed: (any DictationCaptureFeed)?
+    /// Holds `start` until released, as a headset route settling or a slow engine start does.
+    var holdStart: HeldCohereLoad?
 
     init(
         samplesToDeliver: [Float],
@@ -192,6 +194,7 @@ private final class FakeCohereCapture: DictationAudioSource {
         feeding makeFeed: @escaping @MainActor (AVAudioFormat) throws -> any DictationCaptureFeed,
         format _: DictationCaptureFormat
     ) async throws -> DictationStartTimings {
+        await holdStart?.wait()
         guard !microphoneLost() else { throw VoiceInputError.audioCaptureUnavailable }
         self.feed = try makeFeed(try DictationMicrophone.speechFormat())
         levelContinuation.yield(DictationLevelFrame(level: 0.4, bands: .zero))
@@ -267,6 +270,11 @@ private final class HeldCohereLoad: Sendable {
     }
 
     func load(_ engine: FakeCohereEngine) async -> FakeCohereEngine {
+        await wait()
+        return engine
+    }
+
+    func wait() async {
         state.withLock { $0.started = true }
         while !state.withLock({ $0.released }) {
             await withCheckedContinuation { continuation in
@@ -276,7 +284,6 @@ private final class HeldCohereLoad: Sendable {
             }
         }
         state.withLock { $0.finished = true }
-        return engine
     }
 }
 
@@ -3147,6 +3154,61 @@ struct CohereSessionTests {
             capture.pushSamples(Self.loudChunk)
             try await Task.sleep(for: .milliseconds(30))
         }
+    }
+
+    @Test("An unload while capture starts holds for the take: live text does not reload the model, stop does")
+    func unloadWhileCaptureStartsIsNotUndoneByLiveText() async throws {
+        let dir = try makeTempDir(prefix: "cohere-unload-capture-start")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let loads = Mutex(0)
+        let captureStart = HeldCohereLoad()
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: {
+                loads.withLock { $0 += 1 }
+                return FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+                    CohereWindowResult(text: "live words", tokens: [1, 2])
+                }
+            },
+            apple: { _ in Issue.record("Apple's pass should not run when the reload fits") }
+        ) { capture in
+            capture.holdStart = captureStart
+            activeCapture = capture
+        }
+        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
+        try await provider.prewarm(request)
+        #expect(provider.isEngineLoaded)
+
+        let prep = try await provider.prepare(request)
+        let session = try #require(
+            provider.makeSession(request, preparation: prep, clock: SystemDictationClock()) as? CohereSession
+        )
+        let starting = Task { try await session.start() }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { captureStart.started })
+        provider.handleDidEnterBackground()
+        #expect(!provider.isEngineLoaded)
+        captureStart.release()
+        _ = try await starting.value
+        let events = Task<[DictationEvent], Error> {
+            var collected: [DictationEvent] = []
+            for try await event in session.events { collected.append(event) }
+            return collected
+        }
+        try await push(activeCapture, chunks: 3)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { !provider.isEngineLoaded })
+        #expect(loads.withLock { $0 } == 1)
+
+        await session.stop()
+        let collected = try await events.value
+        #expect(loads.withLock { $0 } == 2)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Reloaded batch text.")
+        } else {
+            Issue.record("Expected the reloaded batch pass text at stop")
+        }
+        #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
     @Test("A memory warning mid-take frees the engine the take was using, and stop loads the model once")

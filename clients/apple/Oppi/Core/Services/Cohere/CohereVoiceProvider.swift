@@ -673,7 +673,7 @@ final class CohereSession: DictationEngineSession {
     private var liveSession: CohereLiveSession?
     private var liveLoopTask: Task<Void, Never>?
     private var liveWakeupContinuation: AsyncStream<Void>.Continuation?
-    /// Loads the engine and starts live text while capture runs.
+    /// Loads the engine and starts live text once capture is ready.
     private var livePipelineStartTask: Task<Void, Never>?
     private var recordingStartedAt: ContinuousClock.Instant?
     /// Take sample where capture went ready and the app's ready haptic plays.
@@ -774,32 +774,24 @@ final class CohereSession: DictationEngineSession {
 
     func start() async throws -> DictationStartTimings {
         takeHealth.start(thermal: thermalState())
+        let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
+        recordingStartedAt = ContinuousClock.now
+        // The app plays its ready haptic as this returns.
+        readySample = audioSource.hearsReadyHaptic ? sampleBuffer.count : nil
+        // Live text starts only now, so its setup never holds the main actor while capture
+        // waits for first audio. The take buffer already keeps every sample: the live session
+        // takes what came before it as backlog, with the ready mark, as after a cold load.
         livePipelineStartTask = Task { [weak self] in
             await self?.startLivePipeline()
         }
-        do {
-            let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
-            let recordingStarted = ContinuousClock.now
-            recordingStartedAt = recordingStarted
-            // The app plays its ready haptic as this returns.
-            readySample = audioSource.hearsReadyHaptic ? sampleBuffer.count : nil
-            if let liveSession {
-                await liveSession.markRecordingStarted(at: recordingStarted, readySample: readySample)
-            }
-            return DictationStartTimings(
-                analyzerStartMs: 0,
-                audioStartMs: captureTimings.audioStartMs,
-                routeSettleMs: captureTimings.routeSettleMs,
-                retryMs: captureTimings.retryMs,
-                engineStartMs: captureTimings.engineStartMs,
-                firstAudioWaitMs: captureTimings.firstAudioWaitMs
-            )
-        } catch {
-            // A take cancelled while starting returns at once; a real capture failure still waits so
-            // its live pipeline can't start after it and never be stopped.
-            await stopLiveLoop(waitingForPipelineStart: !stopped)
-            throw error
-        }
+        return DictationStartTimings(
+            analyzerStartMs: 0,
+            audioStartMs: captureTimings.audioStartMs,
+            routeSettleMs: captureTimings.routeSettleMs,
+            retryMs: captureTimings.retryMs,
+            engineStartMs: captureTimings.engineStartMs,
+            firstAudioWaitMs: captureTimings.firstAudioWaitMs
+        )
     }
 
     func rebuildCapture() async throws {
@@ -1040,7 +1032,7 @@ final class CohereSession: DictationEngineSession {
     // MARK: - Live Pipeline
 
     private func startLivePipeline() async {
-        guard liveSession == nil, !stopped else { return }
+        guard liveSession == nil, liveEnd == nil, !stopped else { return }
         let engine: any CohereTranscribing
         do {
             engine = try await engineProvider()
@@ -1056,7 +1048,7 @@ final class CohereSession: DictationEngineSession {
             liveEnd = Self.missedMemoryGate(error) ? .memory : .engineError
             return
         }
-        guard !stopped else { return }
+        guard liveEnd == nil, !stopped else { return }
         // Without the word timer, live commits could not be placed and would repeat or drop
         // words at the window cap: the take runs batch-only.
         guard let wordTimer = engine.liveWordTimer else {
@@ -1067,7 +1059,7 @@ final class CohereSession: DictationEngineSession {
         // The first take loads the voice-activity model: off the main actor.
         let voiceActivityFactory = voiceActivityFactory
         let voiceActivity = await Task.detached(priority: .userInitiated) { voiceActivityFactory() }.value
-        guard !stopped else { return }
+        guard liveEnd == nil, !stopped else { return }
 
         let buffer = sampleBuffer
         let live = CohereLiveSession(
@@ -1169,7 +1161,13 @@ final class CohereSession: DictationEngineSession {
     /// and this take lets go of the engine, so the unload frees it. The take keeps recording,
     /// and stop reloads the model under the memory gate or finishes through Apple.
     func releaseEngine() {
-        guard liveSession != nil else { return }
+        // Before live text started (capture still starting, or the pipeline awaiting its setup),
+        // the pipeline must not reload or keep the model the provider just let go of: stop
+        // reloads it under the memory gate.
+        guard liveSession != nil else {
+            if !stopped { endLiveDecoding(.paused) }
+            return
+        }
         endLiveDecoding(.paused)
         liveWakeupContinuation?.finish()
         liveWakeupContinuation = nil
