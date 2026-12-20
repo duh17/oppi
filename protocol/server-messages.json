@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical ServerMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 80
+    "messageCount": 81
   },
   "messages": {
     "connected": {
@@ -273,6 +273,69 @@
         },
         "parentSessionId": "parent-session-1",
         "engine": "durable"
+      }
+    },
+    "session_summary_mirror_host": {
+      "type": "session_summary",
+      "summary": {
+        "id": "test-session-1",
+        "workspaceId": "ws-1",
+        "workspaceName": "My Workspace",
+        "name": "Test Session",
+        "status": "ready",
+        "createdAt": 1739750400000,
+        "lastActivity": 1739750460000,
+        "programStatus": {
+          "state": "blocked",
+          "kind": "question",
+          "message": "Which database?",
+          "since": 1739750455000
+        },
+        "model": "anthropic/claude-sonnet-4-20250514",
+        "messageCount": 5,
+        "tokens": {
+          "input": 1500,
+          "output": 800,
+          "cacheRead": 250,
+          "cacheWrite": 100
+        },
+        "cost": 0.012,
+        "changeStats": {
+          "mutatingToolCalls": 3,
+          "filesChanged": 6,
+          "changedFiles": [
+            "src/main.ts",
+            "README.md"
+          ],
+          "changedFilesOverflow": 4
+        },
+        "contextTokens": 2300,
+        "contextWindow": 200000,
+        "lastMessage": "I've updated the README with the new API docs.",
+        "thinkingLevel": "high",
+        "agentId": "agent-reviewer",
+        "agentIcon": {
+          "kind": "symbol",
+          "name": "checkmark.shield"
+        },
+        "parentSessionId": "parent-session-1",
+        "runtime": "pi-tui",
+        "mirror": {
+          "status": "connected",
+          "capabilities": [
+            "input_preflight:v1"
+          ],
+          "protocolVersion": 2,
+          "host": {
+            "id": "pi-roam",
+            "name": "Pi Roam",
+            "sessionUrl": "https://roam.example/s/1"
+          },
+          "terminal": {
+            "bridgeId": "bridge-1",
+            "connectedAt": 1739750400000
+          }
+        }
       }
     },
     "state_stopped_error": {

@@ -18,9 +18,10 @@ extension ServerConnection {
     /// The server runs classic sessions, Incognito included (`capabilities.sessionEngines.engines`).
     /// On until capabilities load, and on every server that lists no engines.
     var classicSessionsAvailable: Bool { serverCapabilities?.offersClassicSessions ?? true }
-    /// Whether `session` can be resumed here: durable always, classic while the server runs it.
+    /// Whether `session` can be resumed here: durable always, classic while the server runs it,
+    /// and never a mirror of a named host (`mirror.host`), which belongs to that host.
     func resumes(_ session: Session) -> Bool {
-        serverCapabilities?.resumes(session) ?? true
+        session.mirror?.host == nil && (serverCapabilities?.resumes(session) ?? true)
     }
     /// The server takes attachment uploads (`uploadProtocol`): the composers offer attach, image
     /// paste, and file drop. On until capabilities load.

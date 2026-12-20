@@ -50,6 +50,10 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Experimental credential vault (login vault): off by default; the flag turns the experimental feature on. Once the root-owned vault marker is installed, the vault stays on and visible regardless of this flag, keeps vault mode enforced and fails closed even if this is off or removed (restart)",
   },
+  "experimental.mirrorHosts": {
+    type: "boolean",
+    desc: "Mirror hosts: true lets a mirror bridge name the host it mirrors (such as Pi Roam), shown in place of the terminal mark; off (default false) refuses such a bridge. Terminal Pi mirrors work either way (restart)",
+  },
   profile: {
     type: "string",
     desc: "Server profile: durable-only runs only durable sessions and turns off classic, Incognito, terminal Pi session import, and Oppi Mirror (default unset: everything; restart)",

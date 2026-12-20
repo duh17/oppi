@@ -244,6 +244,39 @@ struct ProtocolSnapshotTests {
         #expect(summary.session.launch?.agentIcon == .symbol("checkmark.shield"))
     }
 
+    /// A host-described mirror shows the host's name in place of the terminal glyph, and is
+    /// read-only while its host is offline; a terminal Pi mirror keeps the glyph, its own words,
+    /// and its composer.
+    @Test func mirrorHostDecodesAndNamesTheMirrorMark() throws {
+        guard case .sessionSummary(let summary) = try decodeMessage("session_summary_mirror_host") else {
+            Issue.record("Expected .sessionSummary")
+            return
+        }
+        var session = summary.session
+        #expect(session.runtime == .piTui)
+        #expect(session.mirror?.host == PiTuiMirrorHostInfo(
+            id: "pi-roam", name: "Pi Roam", sessionUrl: "https://roam.example/s/1"
+        ))
+        let live = try #require(TerminalMirrorIndicatorPresentation(session: session))
+        #expect(live.hostName == "Pi Roam")
+        #expect(live.accessibilityLabel == "Pi Roam live")
+        #expect(session.status != .stopped)
+        #expect(session.offlineMirrorHost == nil)
+        #expect(!session.isReadOnly)
+
+        session.mirror?.status = "disconnected"
+        #expect(TerminalMirrorIndicatorPresentation(session: session)?.accessibilityLabel == "Pi Roam offline")
+        #expect(session.offlineMirrorHost?.name == "Pi Roam")
+        #expect(session.isReadOnly)
+
+        session.mirror?.host = nil
+        let terminal = try #require(TerminalMirrorIndicatorPresentation(session: session))
+        #expect(terminal.hostName == nil)
+        #expect(terminal.accessibilityLabel == "pi-tui offline")
+        #expect(session.offlineMirrorHost == nil)
+        #expect(!session.isReadOnly)
+    }
+
     @Test func engineDecodesFromFullSessionEnrollmentAndSummaryField() throws {
         func stateEngine(_ key: String) throws -> SessionEngine? {
             guard case .state(let session) = try decodeMessage(key) else { return nil }

@@ -360,6 +360,13 @@ export class SessionLifecycleService {
     workspace: Workspace;
     restoreChildWorktree?: boolean;
   }): Promise<OpenSessionResult> {
+    const host = params.session.mirror?.host;
+    if (host && !this.deps.sessionRuntimes.isSessionConnected(params.session.id)) {
+      throw new SessionLifecycleError(
+        `This session belongs to ${host.name}; continue it in ${host.name}, which reconnects it here`,
+        409,
+      );
+    }
     const binding = await this.ensureManagedWorktreeBinding(params.session, params.workspace, {
       restoreChildWorktree: params.restoreChildWorktree === true,
     });

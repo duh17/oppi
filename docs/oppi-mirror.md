@@ -40,6 +40,8 @@ Set `OPPI_MIRROR_SOCKET=/path/to/oppi.sock` for another socket and `OPPI_MIRROR_
 
 A mirror session is in the normal session list, with a terminal icon: green while connected, grey when not. A stopped mirror session can be resumed as an Oppi-owned session.
 
+With the experimental `experimental.mirrorHosts` server setting on, a bridge for another host (not a terminal) can mirror that host's sessions; they show the host's name instead of the terminal icon, and only that host can continue them: Oppi shows their history but never resumes them.
+
 | From Oppi | Terminal only |
 |---|---|
 | Prompts, steering, follow-ups, stop | Creating a new session |

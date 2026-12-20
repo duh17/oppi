@@ -281,6 +281,14 @@ export interface ServerConfig {
      * still reports it.
      */
     credentialVault?: boolean;
+    /**
+     * Mirror hosts, on only when `true`: a mirror bridge hello may describe the host it mirrors
+     * (`host: { id, name, sessionUrl? }`, such as Pi Roam); the server saves it as
+     * `session.mirror.host` and the app shows the host's name. Off (the default, unset included),
+     * a hello with `host` is refused with `mirror_host_disabled`; terminal Pi mirrors work either
+     * way. Needs a server restart.
+     */
+    mirrorHosts?: boolean;
   };
 
   /** Provider quota display options. */

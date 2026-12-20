@@ -235,7 +235,7 @@ final class ChatFooterAboveView: UIView {
 
     override func updateProperties() {
         super.updateProperties()
-        guard let chat, !chat.isStopped else {
+        guard let chat, !chat.isReadOnly else {
             setHiddenIfChanged(true)
             return
         }
@@ -618,7 +618,7 @@ final class ChatFooterBelowView: UIView {
 
     override func updateProperties() {
         super.updateProperties()
-        guard let chat, !chat.isStopped, !chat.hasBlockingExtensionInput,
+        guard let chat, !chat.isReadOnly, !chat.hasBlockingExtensionInput,
               chat.extensionSurfaceState.hasVisibleContent(in: .belowEditor) else {
             setHiddenIfChanged(true)
             return
@@ -638,11 +638,15 @@ final class ChatFooterBelowView: UIView {
 
 // MARK: - Stopped session
 
-/// A stopped session's footer, in place of the composer: a rule, "Session
-/// ended" with its token and cost totals, and Resume Session when the server can resume it.
+/// A read-only session's footer, in place of the composer: a rule, "Session
+/// ended" with its token and cost totals for a stopped session, and Resume Session
+/// when the server can resume it, or "Continue in <host>" while its host is offline.
 final class ChatStoppedFooterView: UIView {
     weak var chat: ChatViewController?
     private var resumeRow: UIView?
+    private var summaryRow: UIView?
+    private var continueRow: UIView?
+    private let continueLabel = ExtensionChromeFont.label(.subheadline)
     private let rule = UIView()
     private let icon = UIImageView()
     private let endedLabel = ExtensionChromeFont.label(.subheadline)
@@ -672,8 +676,14 @@ final class ChatStoppedFooterView: UIView {
         resumeButton.addAction(UIAction { [weak chat] _ in chat?.resumeSession() }, for: .touchUpInside)
         let resumeRow = footerInset(resumeButton)
         self.resumeRow = resumeRow
+        summaryRow = summary
 
-        let stack = UIStackView(arrangedSubviews: [rule, summary, resumeRow])
+        continueLabel.textAlignment = .center
+        continueLabel.numberOfLines = 0
+        let continueRow = footerInset(continueLabel, top: 8)
+        self.continueRow = continueRow
+
+        let stack = UIStackView(arrangedSubviews: [rule, summary, resumeRow, continueRow])
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 6
@@ -693,7 +703,7 @@ final class ChatStoppedFooterView: UIView {
 
     override func updateProperties() {
         super.updateProperties()
-        guard let chat, chat.isStopped else {
+        guard let chat, chat.isReadOnly else {
             setHiddenIfChanged(true)
             return
         }
@@ -711,7 +721,12 @@ final class ChatStoppedFooterView: UIView {
         tokensLabel.isHidden = totalTokens <= 0
         costLabel.text = session.map { SessionFormatting.costString($0.cost) }
         costLabel.isHidden = (session?.cost ?? 0) <= 0
+        summaryRow?.setHiddenIfChanged(session?.status != .stopped)
         resumeRow?.setHiddenIfChanged(!chat.resumesHere)
+        let offlineHost = session?.offlineMirrorHost
+        continueLabel.text = offlineHost.map { "Continue in \($0.name)" }
+        continueLabel.textColor = comment
+        continueRow?.setHiddenIfChanged(offlineHost == nil)
 
         let isResuming = chat.actionHandler.isResuming
         let onGreen = ThemeColorContrast.foreground(for: palette.green)

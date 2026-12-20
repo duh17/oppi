@@ -501,6 +501,7 @@ export function normalizeConfig(
           key !== "serverDurableRevision" &&
           key !== "durableExtensions" &&
           key !== "credentialVault" &&
+          key !== "mirrorHosts" &&
           strictUnknown
         ) {
           errors.push(`config.experimental.${key}: unknown key`);
@@ -536,6 +537,13 @@ export function normalizeConfig(
           errors.push("config.experimental.credentialVault: expected boolean");
         } else {
           experimental.credentialVault = obj.experimental.credentialVault;
+        }
+      }
+      if ("mirrorHosts" in obj.experimental) {
+        if (typeof obj.experimental.mirrorHosts !== "boolean") {
+          errors.push("config.experimental.mirrorHosts: expected boolean");
+        } else {
+          experimental.mirrorHosts = obj.experimental.mirrorHosts;
         }
       }
       if (Object.keys(experimental).length > 0) {

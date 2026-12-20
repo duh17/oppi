@@ -4,9 +4,11 @@ export function mirrorSessionResumeFile(session: Session): string | undefined {
   return session.piSessionFile ?? session.piSessionFiles?.[session.piSessionFiles.length - 1];
 }
 
+/** A mirror whose bridge named a host belongs to that host and never becomes Oppi-owned. */
 export function canResumeStoppedMirrorAsOppi(session: Session, mirrorConnected: boolean): boolean {
   return (
     session.runtime === "pi-tui" &&
+    session.mirror?.host === undefined &&
     (session.status === "stopped" || session.status === "ready") &&
     session.mirror?.status === "disconnected" &&
     !mirrorConnected &&

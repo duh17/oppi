@@ -125,6 +125,21 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
     type: "session_summary",
     summary: { ...TEST_SESSION_SUMMARY, engine: "durable" },
   },
+  // A mirror whose bridge named the host it mirrors (`experimental.mirrorHosts`).
+  session_summary_mirror_host: {
+    type: "session_summary",
+    summary: {
+      ...TEST_SESSION_SUMMARY,
+      runtime: "pi-tui",
+      mirror: {
+        status: "connected",
+        capabilities: ["input_preflight:v1"],
+        protocolVersion: 2,
+        host: { id: "pi-roam", name: "Pi Roam", sessionUrl: "https://roam.example/s/1" },
+        terminal: { bridgeId: "bridge-1", connectedAt: 1739750400000 },
+      },
+    },
+  },
   // A session that stopped on an error keeps its first line until it is dismissed.
   // A top-level session: a subagent's stopped error lists only on its thread's strip.
   state_stopped_error: {
@@ -916,6 +931,7 @@ const SERVER_MESSAGE_ORDER = [
   "session_summary",
   "state_durable",
   "session_summary_durable",
+  "session_summary_mirror_host",
   "state_stopped_error",
   "state_icon_default",
   "state_icon_emoji",
