@@ -22,7 +22,7 @@ final class SessionHistoryE2ETests: E2ETestCase {
         } else if name.contains("testLocalPiSessionImportOpensImportedChat") {
             localImportFixture = try createLocalPiSessionFixture(
                 directoryName: "history-local-import",
-                cwd: "/private/tmp",
+                cwd: try e2eWorkspaceRealPath(),
                 name: localImportTitle,
                 firstMessage: localImportFirstMessage
             )
@@ -225,7 +225,7 @@ final class SessionHistoryE2ETests: E2ETestCase {
         let workspaceId = try e2eWorkspaceId()
         let fixture = try createLocalPiSessionFixture(
             directoryName: directoryName,
-            cwd: "/private/tmp",
+            cwd: try e2eWorkspaceRealPath(),
             name: name,
             firstMessage: firstMessage,
             userEntryId: userEntryId
@@ -240,6 +240,17 @@ final class SessionHistoryE2ETests: E2ETestCase {
         )
         let session = try XCTUnwrap(response["session"] as? [String: Any], "Import response missing session")
         return try XCTUnwrap(session["id"] as? String, "Import response missing session id")
+    }
+
+    /// The e2e workspace folder as Pi records a session's cwd there: the real path
+    /// (`/private/tmp/…` for e2e.sh's `/tmp/…` folder), which is what an import checks.
+    private func e2eWorkspaceRealPath() throws -> String {
+        let path = try E2ELabServerContext.workspaceDirectory().path
+        guard let real = realpath(path, nil) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: path])
+        }
+        defer { free(real) }
+        return String(cString: real)
     }
 
     private func waitForImportedSession(

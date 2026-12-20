@@ -491,6 +491,13 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         XCTAssertEqual(promptMode.value as? String, "Replace")
         XCTAssertTrue(app.buttons["agent.nativeEdit.model"].exists, "Model picker did not appear")
         XCTAssertTrue(app.buttons["agent.nativeEdit.thinking"].exists, "Thinking picker did not appear")
+        // Thinking and the prompt sit above the Tools section: set them before the editor
+        // scrolls down to Tools and carries them off screen.
+        tap(app.buttons["agent.nativeEdit.thinking"], named: "Agent thinking picker")
+        tap(app.buttons["Max"], named: "Max Agent thinking")
+        replaceText(in: app.textViews["agent.nativeEdit.prompt"], with: "Use only native instructions.")
+        try saveLabScreenshot(name: "iphone-native-agent-editor-e2e")
+
         // The Tools section: a capability switch, off on a bare Agent, turned on, so the
         // editor's Save proves the capabilities it holds reach the server.
         let askMe = app.switches["agent.nativeEdit.askMe"]
@@ -502,11 +509,6 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         tap(askMe, named: "Ask me switch")
         XCTAssertEqual(askMe.value as? String, "1", "Ask me turned on")
         try saveLabScreenshot(name: "iphone-native-agent-tools-e2e")
-
-        tap(app.buttons["agent.nativeEdit.thinking"], named: "Agent thinking picker")
-        tap(app.buttons["Max"], named: "Max Agent thinking")
-        replaceText(in: app.textViews["agent.nativeEdit.prompt"], with: "Use only native instructions.")
-        try saveLabScreenshot(name: "iphone-native-agent-editor-e2e")
         tap(app.buttons["agent.nativeEdit.save"], named: "Save native Agent edit")
         XCTAssertTrue(app.navigationBars[agentName].waitForExistence(timeout: 10))
 
@@ -571,7 +573,12 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         tap(app.buttons["agent.nativeEdit.save"], named: "Save native Agent edit")
         XCTAssertTrue(app.navigationBars[agentName].waitForExistence(timeout: 10), "The editor did not close")
 
-        tap(app.buttons["agents.detail.launch"], named: "Agent Start Session row", timeout: 10)
+        // The detail's Tools section puts Start Session below the fold until the list scrolls.
+        let startSession = app.buttons["agents.detail.launch"]
+        for _ in 0..<3 where !startSession.exists {
+            app.swipeUp()
+        }
+        tap(startSession, named: "Agent Start Session row", timeout: 10)
         let selectedAgent = app.buttons["quickSession.agentPicker"]
         XCTAssertTrue(selectedAgent.waitForExistence(timeout: 10), "Quick Session did not open")
         XCTAssertTrue(

@@ -25,6 +25,15 @@ final class PinnedSessionsE2ETests: E2ETestCase {
             "-dev.chenda.Oppi.theme.mode", "manual",
             "-dev.chenda.Oppi.theme.id", "dark",
         ]
+        // In a full run, sessions earlier cases left on the shared server finish or ask, which
+        // makes the one-time push card due; above Pinned it would push Your Turn below the fold.
+        // Start with it answered (`PushDiscovery`, keyed by the server's fingerprint).
+        do {
+            let fingerprint = try E2ELabServerContext.serverFingerprint()
+            application.launchArguments += ["-dev.chenda.Oppi.push.discovery.\(fingerprint)", "closed"]
+        } catch {
+            XCTFail("The lab invite names no server fingerprint: \(error)")
+        }
     }
 
     override func seedE2EFixtures() throws {

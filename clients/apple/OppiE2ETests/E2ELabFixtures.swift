@@ -751,6 +751,15 @@ enum E2ELabServerContext {
         return baseURL
     }
 
+    /// The server's identity key fingerprint, which the app keys per-server state by.
+    static func serverFingerprint() throws -> String {
+        guard let fingerprint = try signedInvitePayload(inviteURLString())["fingerprint"] as? String,
+              !fingerprint.isEmpty else {
+            throw E2ELabAPIError.invalidInvite
+        }
+        return fingerprint
+    }
+
     private static func signedInvitePayload(_ inviteURLString: String) throws -> [String: Any] {
         guard let url = URL(string: inviteURLString),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),

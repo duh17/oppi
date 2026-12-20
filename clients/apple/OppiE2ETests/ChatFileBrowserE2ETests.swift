@@ -55,7 +55,8 @@ final class WriteCurrentFileNavigationE2ETests: E2ETestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15), "Write row did not appear")
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.16)).tap()
         if emptyWrite {
-            let affordance = app.staticTexts["Open current file"].firstMatch
+            // The status line is a read-only text view, so XCUITest sees a TextView, not a StaticText.
+            let affordance = app.textViews["Open current file"].firstMatch
             XCTAssertTrue(affordance.waitForExistence(timeout: 10), "Empty write has no reachable expanded surface")
             affordance.doubleTap()
         } else {
