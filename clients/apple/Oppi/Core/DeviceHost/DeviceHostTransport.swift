@@ -512,7 +512,7 @@ final class DeviceHostTransport {
         let mcpServers: @Sendable () async -> [PiMCPServer] = {
             await PhoneToolsService.shared.inProcessMCPServers()
         }
-        // The network MCP servers the owner added, while the MCP Servers experiment is on when a session opens.
+        // The network MCP servers the owner added, checked when a session opens.
         let remoteMCPServers: @Sendable () async -> [PiRemoteMCPServer] = {
             await DeviceMcpService.shared.remoteServers()
         }

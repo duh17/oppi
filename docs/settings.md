@@ -30,7 +30,7 @@ The server switcher at the top changes servers and opens **Providers**, **Models
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
-| **Experiments** | **Live Voice**, **Live Activity**, **Calendar Events**, **This iPhone** (Pi on this device with no server; iPhone and iPad), **MCP Servers** (servers you add for This iPhone's sessions; see [MCP servers](mcp.md#this-iphone)) (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. After **Continue Without a Computer**, only **This iPhone** and **MCP Servers** show; turned on, **Use This iPhone** on the dictation screen opens it |
+| **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules**, **Run Agents on This iPhone** (**Run Agents on This iPad** on iPad: Pi on this device with no server, with [MCP servers](mcp.md#this-iphone) you add by URL; its **MCP Servers** row opens them) (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. After **Continue Without a Computer**, only **Run Agents on This iPhone** shows; turned on, **Use This iPhone** on the dictation screen opens it |
 | **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 
 ### Chat

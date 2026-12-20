@@ -32,7 +32,7 @@ struct AppRootEnvironment {
     let liveVoiceCalls: LiveVoiceCallCenter
     /// The one owner of every open: a link, a notification, a system control.
     let opener: AppOpener
-    /// This device's calendar events for Schedules (the Calendar Events experiment).
+    /// This device's calendar events for Schedules (the Calendar in Schedules experiment).
     let deviceCalendar: DeviceCalendar
 
     /// The app passes its own opener, the one `AppDelegate` wires to the

@@ -7,13 +7,13 @@ import UIKit
 /// - a paired server: its own MCP Servers view, the view it lists for `ServerFeature.mcp`, drawn by
 ///   `PluginScreenViewController` (its servers, Add, sign-in) under the Phone row; while it lists none, the Phone row
 ///   and why (`McpServersStatePageViewController`);
-/// - This iPhone: the servers its own sessions call (`SettingsDeviceMcpViewController`), only while the MCP Servers
-///   experiment is on (`SettingsCatalog.experimentDeviceMcp`); the Phone row always. Its sidebar always lists this page
-///   (`DeviceHostServer.deviceHostSidebar`).
+/// - This iPhone: the Phone row and the servers its own sessions call (`SettingsDeviceMcpViewController`). Its sidebar
+///   always lists this page (`DeviceHostServer.deviceHostSidebar`).
 ///
 /// The page is a sidebar place and follows the window's server (`PinnedServerRouteViewController`): its switcher
-/// changes the window's server, and the new host's sidebar row is then the page's place. Settings › Experiments › MCP
-/// Servers makes This iPhone the window's server and opens its row (`DeviceHostServer.mcpServersViewId`).
+/// changes the window's server, and the new host's sidebar row is then the page's place. MCP Servers under Settings ›
+/// Experiments › Run Agents on This iPhone makes This iPhone the window's server and opens its row
+/// (`DeviceHostServer.mcpServersViewId`).
 @MainActor
 final class McpServersRouteViewController: PinnedServerRouteViewController<UIViewController> {
     private let switcher = PinnedServerSwitcher()
@@ -30,7 +30,7 @@ final class McpServersRouteViewController: PinnedServerRouteViewController<UIVie
         }
     }
 
-    /// Settings › Experiments › MCP Servers: makes This iPhone the window's server, as the host switcher does (from
+    /// MCP Servers under Settings › Experiments › Run Agents on This iPhone: makes This iPhone the window's server, as the host switcher does (from
     /// the local home, as its This iPhone button does), then opens This iPhone's MCP Servers row. Nothing while
     /// This iPhone is off.
     static func openOnThisDevice(root: AppRootEnvironment, fromLocalHome: Bool) {
@@ -70,7 +70,7 @@ final class McpServersRouteViewController: PinnedServerRouteViewController<UIVie
     }
 
     /// A server's page is stale once the view it lists for MCP Servers changes (turned off, or its plugins loaded).
-    /// This iPhone's page reads its experiment itself.
+    /// This iPhone's page is always the same.
     override func shouldReplace(_ page: UIViewController, for server: PairedServer) -> Bool {
         if DeviceHostIdentity.isDeviceHost(server.id) { return false }
         let listed = Self.connection(of: server, root: root)?.pluginEntry(for: .mcp, scope: "server")?.id

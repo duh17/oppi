@@ -595,7 +595,7 @@ actor DeviceHostServer {
 
     /// The host's sidebar views: MCP Servers, the page the app draws for any host's `ServerFeature.mcp` view
     /// (`McpServersRouteViewController`), so This iPhone's sidebar has the row a server's has. Always listed: it
-    /// leads with the Phone row (phone tools); the servers added on the device wait for the MCP Servers experiment.
+    /// leads with the Phone row (phone tools), then the servers added on the device.
     static let deviceHostSidebar = [PluginScreenSidebarEntry(
         id: mcpServersViewId, title: String(localized: "MCP Servers"), icon: IconRole.entityMcpServer.appleName,
         order: 50, scopes: ["server"], feature: ServerFeature.mcp.rawValue, at: "sidebar"

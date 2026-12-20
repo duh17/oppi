@@ -59,12 +59,6 @@ enum PlatformCapabilities {
         phoneToolsAvailable && AppPreferenceStore.PhoneTools.isEnabled
     }
 
-    /// MCP servers the owner added are offered to This iPhone's sessions: the build runs This iPhone
-    /// (`deviceHostAvailable`) and its experiment is on (`SettingsCatalog.experimentDeviceMcp`, off by default).
-    static var deviceMcp: Bool {
-        deviceHostAvailable && AppPreferenceStore.Experiments.deviceMcpEnabled
-    }
-
     /// Where a link the person consented to open in an Ask card goes. iOS shows
     /// Safari's own sheet over the app, which cannot read the page; a Mac opens
     /// the default browser, because that is where a Mac opens a page and its

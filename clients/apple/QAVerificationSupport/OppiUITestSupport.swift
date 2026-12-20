@@ -389,7 +389,8 @@ extension PreviewUITestCase where Self: XCTestCase {
     /// the simulator's Keychain, which the launch reset leaves, so an earlier test may have set it: then Providers
     /// shows Anthropic connected and there is nothing to do.
     func setPlaceholderProviderKey() {
-        let hostPill = app.buttons["server.switcher"]
+        // While a place over All Sessions pops, its bar's switcher and the list's are both in the tree for a moment.
+        let hostPill = app.buttons.matching(identifier: "server.switcher").firstMatch
         XCTAssertTrue(hostPill.waitUntilExists(timeout: 10), "This iPhone's sessions have no host pill")
         hostPill.tap()
         let providers = app.buttons["workspace.modelProviders.open"]

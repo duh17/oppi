@@ -10,7 +10,7 @@ import UIKit
 /// `SCREENSHOT_SCHEDULES_OPEN=1` opens Schedules at launch; without it a test opens it
 /// from the sidebar. `SCREENSHOT_COLOR_SCHEME` picks the theme.
 ///
-/// `SCREENSHOT_CALENDAR_EVENTS=1` turns the Calendar Events experiment on over a week of
+/// `SCREENSHOT_CALENDAR_EVENTS=1` turns the Calendar in Schedules experiment on over a week of
 /// this device's meetings (`PreviewDeviceCalendarStore`); `denied` turns it on with calendar
 /// access refused. Both are held in the launch's argument domain, never saved.
 final class ScheduleCalendarPreviewController: PreviewRootController {

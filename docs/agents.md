@@ -94,4 +94,4 @@ A schedule runs on your server, so its prompt goes to its model provider each ti
 
 ### Calendar events
 
-**Settings → Experiments → Calendar Events** (off by default) shows this device's calendar events beside the runs. Touch and hold an event for **Schedule Agent…**, which creates a one-time schedule with the event's details in its prompt. Events stay on the device until you save one ([Privacy](privacy.md#calendar)).
+**Settings → Experiments → Calendar in Schedules** (off by default) shows this device's calendar events beside the runs. Touch and hold an event for **Schedule Agent…**, which creates a one-time schedule with the event's details in its prompt. Events stay on the device until you save one ([Privacy](privacy.md#calendar)).

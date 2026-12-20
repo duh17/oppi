@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// The Calendar Events experiment's reader and its switch: nothing is read while it is off,
+/// The Calendar in Schedules experiment's reader and its switch: nothing is read while it is off,
 /// access is asked for once, and only from the switch, refused access reads nothing and
 /// says so, and hidden calendars stay out.
 @MainActor

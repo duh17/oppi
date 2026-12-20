@@ -9,7 +9,7 @@ import UIKit
 /// merged runs it opens a popover listing them; a long press offers the Day agenda's menu
 /// (`ScheduleCalendarActions`). A day's header opens that day in the Day agenda.
 ///
-/// With the Calendar Events experiment on, this device's timed events sit behind the runs
+/// With the Calendar in Schedules experiment on, this device's timed events sit behind the runs
 /// across their real duration, and all-day ones in a strip under the day headers
 /// (`ScheduleCalendarEventViews`); a tap or a long press on one offers Schedule Agent….
 ///

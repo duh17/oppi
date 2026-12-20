@@ -7,7 +7,7 @@ import UIKit
 @testable import Oppi
 
 /// MCP servers for This iPhone (`DeviceMcpService`): what the owner may add, where it is kept, who a session gets
-/// (the experiment, the switch, the consent for the server's origin), the approval of each call that is not
+/// (This iPhone running, the switch, the consent for the server's origin), the approval of each call that is not
 /// read-only, and the OAuth sign-in against a fake authorization server (discovery, dynamic registration, PKCE, the
 /// redirect's `state` and `iss`, refresh).
 @MainActor
@@ -18,8 +18,8 @@ struct DeviceMcpTests {
     private let consent: AISharingConsent
     private let secrets = MemorySecrets()
     private let credentials: DeviceMcpCredentials
-    /// The MCP Servers experiment, which a test may turn off while a session is open.
-    private let experiment = Locked(true)
+    /// This iPhone running (`PlatformCapabilities.onDeviceHost`), which a test may turn off while a session is open.
+    private let deviceHost = Locked(true)
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("DeviceMcpTests-\(UUID().uuidString)")
@@ -34,13 +34,13 @@ struct DeviceMcpTests {
         active: Bool = true,
         approvals: ApprovalQueue<DeviceMcpApprovalRequest> = ApprovalQueue()
     ) -> DeviceMcpService {
-        let experiment = experiment
+        let deviceHost = deviceHost
         return DeviceMcpService(
             store: DeviceMcpServerStore(directory: directory),
             credentials: credentials,
             approvals: approvals,
             consent: consent,
-            environment: .init(isEnabled: { enabled && experiment.value }, isActive: { active }, machine: "This iPhone"),
+            environment: .init(isEnabled: { enabled && deviceHost.value }, isActive: { active }, machine: "This iPhone"),
             session: FakeOAuth.session()
         )
     }
@@ -66,8 +66,8 @@ struct DeviceMcpTests {
 
     // MARK: - Page
 
-    @Test("This iPhone's MCP Servers page shows only the Phone row until the experiment is on, then its servers and Add, following a flip while it shows")
-    func pageShowsServersOnlyWithTheExperiment() async throws {
+    @Test("This iPhone's MCP Servers page shows the Phone row, its servers and Add Server")
+    func pageShowsServersAndAdd() throws {
         let settings = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let page = SettingsDeviceMcpViewController(service: service(), settings: settings)
@@ -82,15 +82,9 @@ struct DeviceMcpTests {
             let add = page.navigationItem.rightBarButtonItems?.contains { $0.accessibilityIdentifier == "settings.deviceMcp.add" } == true
             return (page.dataSource?.snapshot().sectionIdentifiers ?? [], add)
         }
-        let off = shown()
-        #expect(off.sections == [.phone])
-        #expect(!off.add, "Add Server waits for the experiment")
-        _ = await settings.set(SettingsCatalog.experimentDeviceMcp, true).value
-        let on = shown()
-        #expect(on.sections == [.phone, .servers])
-        #expect(on.add)
-        _ = await settings.set(SettingsCatalog.experimentDeviceMcp, false).value
-        #expect(shown().sections == [.phone], "turning it off while the page shows hides the servers again")
+        let shownPage = shown()
+        #expect(shownPage.sections == [.phone, .servers])
+        #expect(shownPage.add)
     }
 
     // MARK: - Store
@@ -178,7 +172,7 @@ struct DeviceMcpTests {
         #expect(servers.map(\.name) == ["docs"])
         #expect(servers.first?.url == docs.url)
         #expect(try await servers.first?.authorization?.headers(for: docs.url, method: "POST") == [:], "no credentials, no header")
-        #expect(self.service(enabled: false).remoteServers().isEmpty, "the experiment is off")
+        #expect(self.service(enabled: false).remoteServers().isEmpty, "This iPhone is off")
 
         consent.withdraw(try #require(DeviceMcpService.recipient(docs)), serverId: DeviceHostIdentity.serverId)
         #expect(service.remoteServers().isEmpty, "the consent was withdrawn")
@@ -204,7 +198,7 @@ struct DeviceMcpTests {
         #expect(consent.grants.isEmpty, "the last server on the origin takes its consent along")
     }
 
-    /// Every call, read-only too, is checked when it is made: the experiment, the server, its switch and its
+    /// Every call, read-only too, is checked when it is made: This iPhone, the server, its switch and its
     /// consent. A read-only call then goes out without a sheet.
     @Test func everyCallChecksTheServerIsStillOnAndAllowed() async throws {
         let approvals = ApprovalQueue<DeviceMcpApprovalRequest>()
@@ -227,9 +221,9 @@ struct DeviceMcpTests {
         #expect(await approve(read)?.contains("isn't allowed") == true)
         consent.grant(recipient, serverId: DeviceHostIdentity.serverId)
 
-        experiment.mutate { $0 = false }
-        #expect(await approve(read)?.contains("MCP Servers is off") == true)
-        experiment.mutate { $0 = true }
+        deviceHost.mutate { $0 = false }
+        #expect(await approve(read)?.contains("Run Agents on This iPhone is off") == true)
+        deviceHost.mutate { $0 = true }
         #expect(await approve(read) == nil)
 
         try await service.remove(docs)
@@ -319,9 +313,9 @@ struct DeviceMcpTests {
         #expect(await service.approve(call, on: linear.id) == nil && approvals.presented == nil, "Always Allow asks no more")
     }
 
-    /// What changed while the sheet waited holds: a server removed, turned off or no longer allowed, or MCP Servers
+    /// What changed while the sheet waited holds: a server removed, turned off or no longer allowed, or This iPhone
     /// turned off, refuses the call the owner then allowed, and Always Allow saves no grant.
-    @Test(arguments: ["removed", "turned off", "isn't allowed", "MCP Servers is off"])
+    @Test(arguments: ["removed", "turned off", "isn't allowed", "Run Agents on This iPhone is off"])
     func aChangeWhileTheSheetWaitsRefusesTheAllowedCall(_ change: String) async throws {
         let approvals = ApprovalQueue<DeviceMcpApprovalRequest>()
         let service = service(approvals: approvals)
@@ -336,7 +330,7 @@ struct DeviceMcpTests {
         case "removed": try await service.remove(linear)
         case "turned off": service.store.setEnabled(linear.id, false)
         case "isn't allowed": consent.withdraw(try #require(DeviceMcpService.recipient(linear)), serverId: DeviceHostIdentity.serverId)
-        default: experiment.mutate { $0 = false }
+        default: deviceHost.mutate { $0 = false }
         }
         approvals.answer(request.id, .alwaysAllow)
         let refusal = await pending.value

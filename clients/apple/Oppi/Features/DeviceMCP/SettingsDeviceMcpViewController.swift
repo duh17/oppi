@@ -1,10 +1,9 @@
 import UIKit
 
-/// MCP Servers on This iPhone (`McpServersRouteViewController`): the Phone row (`PhoneToolsEntry`), then, while the
-/// MCP Servers experiment is on (`SettingsCatalog.experimentDeviceMcp`), the network MCP servers This iPhone's
-/// sessions use, each with its status (`DeviceMcpService.status`), opening its page. The bar holds the route's host
-/// switcher and, with the experiment, Add Server, as a server's MCP Servers view does. The experiment is read through
-/// the settings store, so a flip while the page shows redraws it.
+/// MCP Servers on This iPhone (`McpServersRouteViewController`): the Phone row (`PhoneToolsEntry`), then the network
+/// MCP servers This iPhone's sessions use, each with its status (`DeviceMcpService.status`), opening its page. The bar
+/// holds the route's host switcher and Add Server, as a server's MCP Servers view does. This iPhone runs whenever the
+/// page shows: the page is its host's, and the host exists only while Run Agents on This iPhone is on.
 final class SettingsDeviceMcpViewController: ListScreenController<SettingsDeviceMcpViewController.Section, SettingsDeviceMcpViewController.Item> {
     enum Section: Hashable, Sendable { case phone, servers }
     enum Item: Hashable, Sendable {
@@ -25,14 +24,6 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
         )
     }
 
-    /// The MCP Servers experiment, where This iPhone runs (`PlatformCapabilities.deviceHostAvailable`).
-    private var experimentOn: Bool {
-        PlatformCapabilities.deviceHostAvailable && settings?.read(SettingsCatalog.experimentDeviceMcp).current == true
-    }
-
-    /// What the page last showed of the experiment: a flip asks the servers again.
-    private var shownExperiment: Bool?
-
     private lazy var addItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
             title: String(localized: "Add Server"), image: UIImage.icon(.actionAdd),
@@ -45,11 +36,7 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     override func updateProperties() {
         super.updateProperties()
         let switcher = (parent as? any PinnedServerRouting)?.hostSwitcherItem
-        let on = experimentOn
-        let add = on ? addItem : nil
-        ListScreen.setBarItems(trailing: [switcher, add].compactMap(\.self), leading: [], on: pinnedRouteNavigationItem)
-        if isShowing, let shown = shownExperiment, shown != on { refreshStatuses() }
-        shownExperiment = on
+        ListScreen.setBarItems(trailing: [switcher, addItem].compactMap(\.self), leading: [], on: pinnedRouteNavigationItem)
     }
 
     private func presentAdd() {
@@ -68,10 +55,10 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
         probes = []
     }
 
-    /// Every server shows Checking… until its own answer arrives. None is asked while the experiment is off.
+    /// Every server shows Checking… until its own answer arrives.
     private func refreshStatuses() {
         for probe in probes { probe.cancel() }
-        let servers = experimentOn ? service.store.servers : []
+        let servers = service.store.servers
         statuses = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, .checking) })
         setNeedsUpdateProperties()
         probes = servers.map { server in
@@ -86,7 +73,6 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     override func sections() -> [ListSection<Section, Item>] {
         let phone = PhoneToolsEntry.shows
             ? [ListSection<Section, Item>(.phone, footer: PhoneToolsEntry.footer, items: [.phone])] : []
-        guard experimentOn else { return phone }
         let servers = service.store.servers
         return phone + [
             ListSection(

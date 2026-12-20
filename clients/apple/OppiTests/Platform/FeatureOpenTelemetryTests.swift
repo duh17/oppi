@@ -223,7 +223,7 @@ struct FeatureOpenTelemetryTests {
         #expect(capture.featureOpens == [.herdr])
     }
 
-    @Test("Calendar Events counts when a calendar shows the device's events, once per appearance")
+    @Test("Calendar in Schedules counts when a calendar shows the device's events, once per appearance")
     func deviceCalendarOpens() async throws {
         let suite = "FeatureOpenCalendar-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

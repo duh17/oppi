@@ -364,7 +364,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         capture("landscape-schedules-sidebar-hidden")
     }
 
-    /// Calendar Events: the day's meetings sit between the runs, an all-day event above them,
+    /// Calendar in Schedules: the day's meetings sit between the runs, an all-day event above them,
     /// and touching and holding one offers Schedule Agent…, which opens a one-time schedule
     /// at the meeting's offset (30 minutes before it, until the device clock passes that)
     /// with its details in the prompt.
@@ -438,7 +438,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         }
     }
 
-    /// Calendar Events on without calendar access: the Day says why it shows no events.
+    /// Calendar in Schedules on without calendar access: the Day says why it shows no events.
     func testCalendarEventsWithoutAccessSaysWhy() {
         launch(calendarEvents: "denied")
         openSchedules()

@@ -63,7 +63,7 @@ enum DeviceMcpServerInput {
 }
 
 /// The servers and Always Allow grants, in `Application Support/<app>/DeviceMCP/servers.json`: outside every
-/// workspace folder an agent's tools reach, and never sent anywhere. Settings › Experiments › MCP Servers edits it.
+/// workspace folder an agent's tools reach, and never sent anywhere. This iPhone's MCP Servers page edits it.
 @MainActor @Observable
 final class DeviceMcpServerStore {
     private struct Saved: Codable {

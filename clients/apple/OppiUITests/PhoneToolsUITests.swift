@@ -1,7 +1,7 @@
 import XCTest
 
 /// Phone tools on This iPhone in the real app, from a fresh install with This iPhone switched on: phone tools start
-/// off, and the switch on the Phone page (MCP Servers › Phone, with no MCP Servers experiment) turns them on. Then a
+/// off, and the switch on the Phone page (MCP Servers › Phone) turns them on. Then a
 /// chat whose model (the faux provider, scripted) runs one code mode script that lists the calendars, reads next
 /// week, adds an event with an idempotency key, and reads the day back. Each call shows the approval sheet (read
 /// and create are captured); the first allowed call asks iOS for calendar access; the script's result shows the
@@ -60,7 +60,6 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
         // MCP Servers › Phone: off from a fresh install, turned on by its switch.
         let phone = openPhoneRow()
         XCTAssertEqual(phone.value as? String, "Off", "Phone tools must start off")
-        XCTAssertFalse(app.buttons["settings.deviceMcp.add"].exists, "Add Server shows without the MCP Servers experiment")
         phone.tap()
         let phoneToolsSwitch = app.switches["settings.phoneTools.enabled"]
         XCTAssertTrue(phoneToolsSwitch.waitUntilExists(timeout: 10), "The Phone page did not open")

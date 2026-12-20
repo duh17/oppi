@@ -1,0 +1,1 @@
+- **Client:** **Settings → Experiments → Calendar Events** is now **Calendar in Schedules**. It works as before and keeps your choice.

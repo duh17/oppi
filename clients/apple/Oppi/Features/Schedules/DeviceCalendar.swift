@@ -30,7 +30,7 @@ protocol DeviceCalendarStore: AnyObject {
     func events(in interval: DateInterval, hiddenCalendarIds: Set<String>) -> [ScheduleCalendarEvent]
 }
 
-/// The Calendar Events experiment's reader: this device's events for the Schedules
+/// The Calendar in Schedules experiment's reader: this device's events for the Schedules
 /// calendar, and only while the experiment is on (`SettingsCatalog.experimentCalendarEvents`)
 /// and the person gave access. Access is asked for only when the person turns the
 /// experiment on (Settings → Experiments), never at launch.

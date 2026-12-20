@@ -237,7 +237,7 @@ private struct GenerationTokens: OAuthTokenStorage {
 /// A session's authorizer: refreshing is all it may do.
 private struct RefusingAuthorizationDelegate: OAuthAuthorizationDelegate {
     struct SignInNeeded: LocalizedError {
-        var errorDescription: String? { String(localized: "Sign in again in Settings › Experiments › MCP Servers.") }
+        var errorDescription: String? { String(localized: "Sign in again in MCP Servers.") }
     }
 
     func presentAuthorizationURL(_ url: URL, redirectURI: URL) async throws -> URL {

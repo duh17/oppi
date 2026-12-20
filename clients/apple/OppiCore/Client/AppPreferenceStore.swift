@@ -322,14 +322,13 @@ enum AppPreferenceStore {
         static let calendarEventsKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents"
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
         static let deviceHostKey = "\(AppIdentifiers.subsystem).experiments.deviceHost"
-        static let deviceMcpKey = "\(AppIdentifiers.subsystem).experiments.deviceMcp"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
         static let calendarEventsHiddenKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents.hidden"
         /// What nothing stored means; both declarations use it.
         static let enabledDefault = false
 
-        /// Calendar Events: this device's events in the Schedules calendar.
+        /// Calendar in Schedules: this device's events in the Schedules calendar.
         static var calendarEventsEnabled: Bool { flag(calendarEventsKey) }
 
         /// Live Activity: the Lock Screen card and each server's switch for it. While off,
@@ -342,9 +341,6 @@ enum AppPreferenceStore {
         /// host). While off, it is hidden and never built; its sessions, workspaces and
         /// keys stay on the device for when it is turned on again.
         static var deviceHostEnabled: Bool { flag(deviceHostKey) }
-
-        /// MCP Servers: network MCP servers the owner adds for This iPhone's sessions.
-        static var deviceMcpEnabled: Bool { flag(deviceMcpKey) }
 
         /// Nothing stored means the default; anything stored reads as a bool, so a
         /// launch argument's `-key YES` (a test's switch) counts too.

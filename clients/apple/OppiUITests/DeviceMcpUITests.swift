@@ -2,7 +2,7 @@ import Network
 import XCTest
 
 /// MCP servers on This iPhone in the real app, from a fresh install, against test servers in this test's process on
-/// loopback (no outside network): MCP Servers switched on in Experiments; `notes` added with a pasted token (Ready),
+/// loopback (no outside network): This iPhone's MCP Servers opened from Experiments; `notes` added with a pasted token (Ready),
 /// `locked` without the token its server wants (Needs Sign-In), `blocked` whose origin's permission is then withdrawn
 /// in Privacy & Security (Not Allowed, and Allow… grants it again), and `paused` switched off (Off). A chat whose
 /// model (the faux provider, scripted) runs one code mode script that reads a note (read-only: no sheet) and writes
@@ -56,7 +56,7 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
         let start = app.buttons["workspace.quickSession.start"]
         XCTAssertTrue(start.waitUntilExists(timeout: 30), "This iPhone's sessions did not appear")
 
-        // Settings › Experiments › MCP Servers: four servers.
+        // Settings › Experiments › Run Agents on This iPhone › MCP Servers: four servers.
         openMcpServers()
         addServer(name: "notes", url: notes.url, token: Self.token, formShot: "3-add-sheet")
         addServer(name: "locked", url: locked.url, token: nil)
@@ -93,6 +93,7 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
         let page = app.buttons["settings.experiments.deviceMcp.page"]
         for _ in 0..<4 where !page.exists { app.swipeUp() }
         XCTAssertTrue(page.waitUntilExists(timeout: 10), "Experiments has no MCP Servers page")
+        attachScreenshot("0-experiments")
         page.tap()
 
         // One status each, from the servers' own answers.
@@ -202,7 +203,7 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
         settings.tap()
     }
 
-    /// Settings › Experiments: MCP Servers on, then its page, which opens This iPhone's sidebar row.
+    /// Settings › Experiments: the MCP Servers row under Run Agents on This iPhone, which opens This iPhone's sidebar row.
     private func openMcpServers() {
         openSettings()
         let experiments = app.buttons["settings.row.experiments"]
@@ -210,14 +211,9 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
         experiments.tap()
         // The first tap can land while Settings still animates in.
         if !app.switches["settings.experiments.deviceHost"].waitUntilExists(timeout: 4) { experiments.tap() }
-        let toggle = app.switches["settings.experiments.deviceMcp"]
-        for _ in 0..<4 where !toggle.exists { app.swipeUp() }
-        XCTAssertTrue(toggle.waitUntilExists(timeout: 5), "Experiments has no MCP Servers switch")
-        XCTAssertEqual(toggle.value as? String, "0", "MCP Servers must start off")
-        toggle.tap()
         let page = app.buttons["settings.experiments.deviceMcp.page"]
-        for _ in 0..<3 where !page.exists { app.swipeUp() }
-        XCTAssertTrue(page.waitUntilExists(timeout: 5), "MCP Servers on shows no page row")
+        for _ in 0..<4 where !page.exists { app.swipeUp() }
+        XCTAssertTrue(page.waitUntilExists(timeout: 5), "This iPhone on shows no MCP Servers row")
         page.tap()
         XCTAssertTrue(app.buttons["settings.deviceMcp.add"].waitUntilExists(timeout: 10), "The MCP Servers page did not open")
     }

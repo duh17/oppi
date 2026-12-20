@@ -11,7 +11,7 @@ import UIKit
 /// A horizontal swipe across the day pages to the next or previous day, and the week strip
 /// follows.
 ///
-/// With the Calendar Events experiment on, the day's events from this device's calendar sit
+/// With the Calendar in Schedules experiment on, the day's events from this device's calendar sit
 /// between the runs by time (all-day ones first), drawn as neutral context
 /// (`ScheduleCalendarEventViews`); a tap or a long press offers Schedule Agent…. When the
 /// experiment is on but calendar access was refused, one row says so and opens Settings.
@@ -37,7 +37,7 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
         /// A calendar event, by its id.
         case event(String)
         case allDayEvent(String)
-        /// Calendar Events is on but the calendar cannot be read.
+        /// Calendar in Schedules is on but the calendar cannot be read.
         case calendarAccess
     }
 
@@ -602,7 +602,7 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
             }
             configureEvent(cell, event)
         case .calendarAccess:
-            let text = String(localized: "Calendar Events is on, but Oppi can't read your calendar. Allow access in Settings.")
+            let text = String(localized: "Calendar in Schedules is on, but Oppi can't read your calendar. Allow access in Settings.")
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 4, leading: 0, bottom: 4, trailing: 0)) {
                 ControlRowViews.label(text, style: .footnote, color: palette.ui.fgDim)
             }

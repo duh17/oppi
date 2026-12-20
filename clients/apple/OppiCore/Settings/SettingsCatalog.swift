@@ -342,7 +342,7 @@ enum SettingsCatalog {
 
     // MARK: - Experiments
 
-    /// Calendar Events: this device's events beside runs in the Schedules calendar. Turning
+    /// Calendar in Schedules: this device's events beside runs in the Schedules calendar. Turning
     /// it on asks for calendar access (`DeviceCalendar`); events stay on this device.
     static let experimentCalendarEvents = SettingDeclaration<Bool>(
         id: "settings.experiments.calendarEvents",
@@ -350,7 +350,7 @@ enum SettingsCatalog {
         storage: .device(perServer: false),
         default: AppPreferenceStore.Experiments.enabledDefault,
         copy: SettingCopy(
-            title: String(localized: "Calendar Events"),
+            title: String(localized: "Calendar in Schedules"),
             footer: String(localized: "Shows this device's calendar events beside runs in Schedules. Events stay on this device; touch and hold one to schedule an agent for it, which sends its details to your server in that schedule's prompt.")
         )
     )
@@ -385,10 +385,10 @@ enum SettingsCatalog {
         )
     )
 
-    /// This iPhone (This iPad on iPad, `deviceName`): Pi running inside the app with no
-    /// server. Off, the host is hidden and never built, and its data stays on the device;
-    /// the coordinator follows a flip at once (`SettingsStore.liveAfterWrite`). The Mac
-    /// has no in-process host, so its page leaves the row out.
+    /// Run Agents on This iPhone (This iPad on iPad, `deviceName`): Pi running inside the app with no
+    /// server, and the network MCP servers the owner adds for its sessions (`DeviceMcpService`). Off, the host is
+    /// hidden and never built, and its data stays on the device; the coordinator follows a flip at once
+    /// (`SettingsStore.liveAfterWrite`). The Mac has no in-process host, so its page leaves the row out.
     static func experimentDeviceHost(deviceName: String) -> SettingDeclaration<Bool> {
         SettingDeclaration(
             id: experimentDeviceHostId,
@@ -396,8 +396,8 @@ enum SettingsCatalog {
             storage: .device(perServer: false),
             default: AppPreferenceStore.Experiments.enabledDefault,
             copy: SettingCopy(
-                title: deviceName,
-                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key or your signed-in ChatGPT plan. While off, \(deviceName) is hidden; its sessions, workspaces, keys, and sign-ins stay on this device for when you turn it on again.")
+                title: String(localized: "Run Agents on \(deviceName)"),
+                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key or your signed-in ChatGPT plan. Its agents can also use MCP servers you add by URL: a tool's arguments, which can include your files and conversation, go to that server, and tools that change something ask you first unless you chose Always Allow. While off, \(deviceName) is hidden; its sessions, workspaces, keys, sign-ins, and servers stay on this device for when you turn it on again.")
             )
         )
     }
@@ -422,20 +422,6 @@ enum SettingsCatalog {
     }
 
     static let phoneToolsId = "settings.phoneTools.enabled"
-
-    /// MCP Servers: network MCP servers (Streamable HTTP) the owner adds for This iPhone's sessions, whose tools its
-    /// scripts call. Only where This iPhone runs (`PlatformCapabilities.deviceHostAvailable`); read as each session
-    /// opens.
-    static let experimentDeviceMcp = SettingDeclaration<Bool>(
-        id: "settings.experiments.deviceMcp",
-        key: AppPreferenceStore.Experiments.deviceMcpKey,
-        storage: .device(perServer: false),
-        default: AppPreferenceStore.Experiments.enabledDefault,
-        copy: SettingCopy(
-            title: String(localized: "MCP Servers"),
-            footer: String(localized: "Lets This iPhone's sessions use MCP servers you add by URL, signing in where a server asks. A tool's arguments, which can include your files and conversation, go to that server. Tools that change something ask you each time unless you chose Always Allow.")
-        )
-    )
 
     /// The calendars whose events Schedules leaves out. Stored as the hidden ones, so a
     /// calendar added later shows until it is hidden.
@@ -568,7 +554,6 @@ enum SettingsCatalog {
         experimentLiveActivity.descriptor,
         experimentDeviceHost(deviceName: String(localized: "This iPhone")).descriptor,
         phoneTools(deviceName: String(localized: "This iPhone")).descriptor,
-        experimentDeviceMcp.descriptor,
         calendarEventsHiddenCalendars.descriptor,
         serverMetricsEnabled.descriptor,
         mobileOutputGuideEnabled.descriptor,

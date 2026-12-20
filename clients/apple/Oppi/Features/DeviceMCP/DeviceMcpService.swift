@@ -36,7 +36,7 @@ enum DeviceMcpServerStatus: Hashable, Sendable {
 
 /// MCP servers for This iPhone's sessions, in one order, checked when a session opens and again at every tool call:
 ///
-/// 1. The MCP Servers experiment is on, the server is switched on, and the owner allowed its origin to receive tool
+/// 1. This iPhone runs (`PlatformCapabilities.onDeviceHost`), the server is switched on, and the owner allowed its origin to receive tool
 ///    calls (`AISharingConsent`, kind `mcpServer`, asked when the server is added): only then does a session get it,
 ///    and only then does a call go out.
 /// 2. Its credentials (a sign-in or a pasted token) stay in this app; the session's runtime adds them to requests for
@@ -46,7 +46,7 @@ enum DeviceMcpServerStatus: Hashable, Sendable {
 @MainActor
 final class DeviceMcpService {
     struct Environment {
-        /// The MCP Servers experiment is on and this device runs This iPhone.
+        /// This device runs This iPhone (`PlatformCapabilities.onDeviceHost`).
         var isEnabled: @MainActor () -> Bool
         /// Oppi is in front and active.
         var isActive: @MainActor () -> Bool
@@ -125,7 +125,7 @@ final class DeviceMcpService {
     }
 
     /// Nil lets the call go out; otherwise the refusal the script reads. Every call is checked against what holds now
-    /// (the experiment, the server, its switch and its consent), so a change in Settings reaches sessions already
+    /// (This iPhone, the server, its switch and its consent), so a change in Settings reaches sessions already
     /// open; a read-only call then goes out, any other asks the owner.
     func approve(_ call: PiMCPToolCall, on serverId: UUID) async -> String? {
         let server: DeviceMcpServer
@@ -168,10 +168,10 @@ final class DeviceMcpService {
         let message: String
     }
 
-    /// The server, while the experiment is on and the server is still added, on and allowed; else the refusal.
+    /// The server, while This iPhone runs and the server is still added, on and allowed; else the refusal.
     private func usable(_ call: PiMCPToolCall, on serverId: UUID) -> Result<DeviceMcpServer, Refusal> {
         guard environment.isEnabled() else {
-            return .failure(Refusal(message: String(localized: "MCP Servers is off on \(environment.machine). Nothing was sent.")))
+            return .failure(Refusal(message: String(localized: "Run Agents on \(environment.machine) is off. Nothing was sent.")))
         }
         guard let server = store.server(serverId) else {
             return .failure(Refusal(message: String(localized: "The MCP server \(call.server) was removed from this device. Nothing was sent.")))
@@ -262,7 +262,7 @@ final class DeviceMcpService {
 extension DeviceMcpService.Environment {
     @MainActor static var live: Self {
         Self(
-            isEnabled: { PlatformCapabilities.deviceMcp },
+            isEnabled: { PlatformCapabilities.onDeviceHost },
             isActive: { UIApplication.shared.applicationState == .active },
             machine: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
         )
