@@ -502,6 +502,7 @@ export function normalizeConfig(
           key !== "durableExtensions" &&
           key !== "credentialVault" &&
           key !== "mirrorHosts" &&
+          key !== "localPhoneMcp" &&
           strictUnknown
         ) {
           errors.push(`config.experimental.${key}: unknown key`);
@@ -544,6 +545,13 @@ export function normalizeConfig(
           errors.push("config.experimental.mirrorHosts: expected boolean");
         } else {
           experimental.mirrorHosts = obj.experimental.mirrorHosts;
+        }
+      }
+      if ("localPhoneMcp" in obj.experimental) {
+        if (typeof obj.experimental.localPhoneMcp !== "boolean") {
+          errors.push("config.experimental.localPhoneMcp: expected boolean");
+        } else {
+          experimental.localPhoneMcp = obj.experimental.localPhoneMcp;
         }
       }
       if (Object.keys(experimental).length > 0) {

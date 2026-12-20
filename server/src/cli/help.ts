@@ -2496,15 +2496,37 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "MCP servers",
     summary:
       "List one mcp.json's MCP servers and change a server's settings, as the app's MCP Servers screen does.",
-    usage: "oppi mcp <list|set> [server] [--workspace <id>] [--json]",
+    usage: "oppi mcp <list|set|phone> [server] [--workspace <id>] [--json]",
     subcommands: [
       { name: "list", summary: "show the servers and their settings" },
       { name: "set", summary: "change one server's settings" },
+      { name: "phone", summary: "serve your iPhone's phone tools to an MCP client over stdio" },
     ],
     notes: [
       "Without --workspace: the global ~/.pi/agent/mcp.json. With it: that host workspace's .pi/mcp.json. Add, remove, and sign in with pi mcp on the host, or from MCP Servers in the app.",
     ],
     examples: [{ command: "oppi mcp list" }, { command: "oppi mcp set gmail --elicitation form" }],
+  },
+  {
+    path: ["mcp", "phone"],
+    title: "Phone tools for a local MCP client",
+    summary:
+      "Serve your iPhone's phone tools as an MCP server over stdio, for an MCP client on this Mac.",
+    usage: "oppi mcp phone [--client <label>]",
+    flags: [
+      {
+        name: "--client",
+        value: "<label>",
+        summary: "the name the iPhone's approval sheet shows for the client (or OPPI_MCP_CLIENT)",
+      },
+      { name: "--json", summary: "accepted and ignored: stdout is MCP JSON-RPC already" },
+    ],
+    notes: [
+      "Needs experimental.localPhoneMcp on the server ('oppi config set experimental.localPhoneMcp true', then restart); while it is off, the first request fails and the command exits 1 with the reason on stderr.",
+      "Each request goes to the running server over the owner's local socket, never the network. The iPhone asks about every call as a local MCP client on this machine, with the label you gave, and Always Allow there covers only local MCP clients.",
+      'In an MCP client\'s mcp.json: {"mcpServers":{"oppi-phone":{"command":"oppi","args":["mcp","phone","--client","Pi Roam"]}}}',
+    ],
+    examples: [{ command: "oppi mcp phone --client 'Pi Roam'" }],
   },
   {
     path: ["mcp", "list"],

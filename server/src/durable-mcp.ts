@@ -90,7 +90,7 @@ import {
   runAsPhoneCaller,
   type PhoneTools,
 } from "./phone-tools.js";
-import type { PhoneToolsCaller } from "./types.js";
+import type { PhoneToolsSessionCaller } from "./types.js";
 import { elicitationOf } from "./mcp-config.js";
 import { mcpErrorCode, mcpReplay, mcpScriptSchema, mcpScriptValue } from "./mcp-tool-mapping.js";
 import {
@@ -196,7 +196,7 @@ export interface DurableMcpOptions {
   phone?: {
     tools: PhoneTools;
     /** Who is calling, read at each call; the call's model is added from its agent. */
-    caller: () => Omit<PhoneToolsCaller, "model">;
+    caller: () => Omit<PhoneToolsSessionCaller, "model">;
   };
 }
 
@@ -514,7 +514,7 @@ function liveResourceWait(live: LiveCell): BeforeExecute {
 }
 
 /** A `phone` tool's call names its caller: the session's names, and the model making the call. */
-function phoneCallScope(caller: () => Omit<PhoneToolsCaller, "model">): CallScope {
+function phoneCallScope(caller: () => Omit<PhoneToolsSessionCaller, "model">): CallScope {
   return async (api, context, run) => {
     // Read per call: after a model switch the call names the new model.
     const model = (await api.agent(context)).model;

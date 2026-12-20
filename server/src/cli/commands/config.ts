@@ -54,6 +54,10 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Mirror hosts: true lets a mirror bridge name the host it mirrors (such as Pi Roam), shown in place of the terminal mark; off (default false) refuses such a bridge. Terminal Pi mirrors work either way (restart)",
   },
+  "experimental.localPhoneMcp": {
+    type: "boolean",
+    desc: "Phone tools for local MCP clients: true lets a program of yours on this Mac call your iPhone's phone tools through 'oppi mcp phone' over the owner's local socket, each call approved on the phone; off (default false) refuses it (restart)",
+  },
   profile: {
     type: "string",
     desc: "Server profile: durable-only runs only durable sessions and turns off classic, Incognito, terminal Pi session import, and Oppi Mirror (default unset: everything; restart)",

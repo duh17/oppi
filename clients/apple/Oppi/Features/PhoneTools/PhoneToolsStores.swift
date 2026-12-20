@@ -3,11 +3,12 @@ import OSLog
 
 private let storeLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "PhoneTools")
 
-/// Who calls a phone tool: this device's own Pi (This iPhone) or a paired server's session. Always Allow is kept
-/// per tool and per kind, so one never covers the other.
+/// Who calls a phone tool: this device's own Pi (This iPhone), a paired server's session, or a local MCP client on a
+/// paired server's machine (`oppi mcp phone`). Always Allow is kept per tool and per kind, so one never covers another.
 enum PhoneToolCallerKind: String, Codable, Sendable, CaseIterable {
     case thisIPhone
     case server
+    case localClient
 }
 
 /// Where phone tools keep what the owner decided: `Application Support/<app>/PhoneTools/`, outside every

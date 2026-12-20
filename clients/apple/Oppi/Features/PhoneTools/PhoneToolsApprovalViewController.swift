@@ -2,7 +2,7 @@ import UIKit
 
 /// The sheet that asks the owner about one phone tool call, at full height so nothing that matters needs a scroll:
 /// the verb as its title ("Add an event to your calendar?"); a header with who asks (the session, then its Agent and
-/// model on which machine) and the countdown; exactly what will be read or added; the caller again row by row; and
+/// model on which machine; or a local MCP client, by the label it gave, on which machine) and the countdown; exactly what will be read or added; the caller again row by row; and
 /// Allow Once, Always Allow (naming the kind of caller it covers), and Deny pinned under the list with what Always
 /// Allow and leaving Oppi do. A read's primary answer is Always Allow (ask once, then remember); a write's is Allow
 /// Once.
@@ -15,7 +15,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
     enum Section: Hashable, Sendable { case header, caller, details }
     enum Item: Hashable, Sendable {
         case header
-        case machine, session, agent, model
+        case machine, client, session, agent, model
         case detail(String)
     }
 
@@ -33,6 +33,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
 
     override func sections() -> [ListSection<Section, Item>] {
         var caller: [Item] = [.machine]
+        if request.caller.kind == .localClient { caller.append(.client) }
         if request.caller.sessionName != nil { caller.append(.session) }
         if request.caller.agent != nil { caller.append(.agent) }
         if request.caller.model != nil { caller.append(.model) }
@@ -53,7 +54,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
         guard let self else { return }
         cell.configure(
             icon: request.tool.icon,
-            title: request.caller.sessionName ?? request.caller.machine,
+            title: Self.callerTitle(request.caller),
             caller: Self.callerLine(request.caller),
             expiresAt: request.expiresAt,
             now: Date(),
@@ -68,7 +69,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .header: collectionView.dequeueConfiguredReusableCell(using: headerRow, for: indexPath, item: item)
-        case .machine, .session, .agent, .model, .detail: super.dequeue(item, at: indexPath)
+        case .machine, .client, .session, .agent, .model, .detail: super.dequeue(item, at: indexPath)
         }
     }
 
@@ -79,6 +80,9 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
         case .machine:
             content.text = String(localized: "Machine")
             content.secondaryText = caller.machine
+        case .client:
+            content.text = String(localized: "Local MCP Client")
+            content.secondaryText = caller.client ?? String(localized: "Unnamed")
         case .session:
             content.text = String(localized: "Session")
             content.secondaryText = caller.sessionName
@@ -100,6 +104,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
         cell.accessibilityIdentifier = switch item {
         case .detail(let key): "phoneTools.approval.detail.\(key)"
         case .machine: "phoneTools.approval.caller.machine"
+        case .client: "phoneTools.approval.caller.client"
         case .session: "phoneTools.approval.caller.session"
         case .agent: "phoneTools.approval.caller.agent"
         case .model: "phoneTools.approval.caller.model"
@@ -107,8 +112,18 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
         }
     }
 
-    /// "Planner · anthropic/claude-sonnet-5-5 on studio": the Agent and model when known, and the machine.
+    /// The header's name for the caller: the session, a local client's label, or the machine.
+    static func callerTitle(_ caller: PhoneToolCaller) -> String {
+        switch caller.kind {
+        case .localClient: caller.client ?? String(localized: "Local MCP Client")
+        case .server, .thisIPhone: caller.sessionName ?? caller.machine
+        }
+    }
+
+    /// "Planner · anthropic/claude-sonnet-5-5 on studio": the Agent and model when known, and the machine. A local
+    /// client's is "Local MCP client on studio": never a session's words, since it is none.
     static func callerLine(_ caller: PhoneToolCaller) -> String {
+        if caller.kind == .localClient { return String(localized: "Local MCP client on \(caller.machine)") }
         let who = [caller.agent, caller.model.map { "\($0.provider)/\($0.id)" }].compactMap(\.self).joined(separator: " · ")
         return who.isEmpty ? caller.machine : String(localized: "\(who) on \(caller.machine)")
     }
@@ -121,9 +136,11 @@ extension ApprovalActionBar {
         let alwaysTitle = switch request.caller.kind {
         case .server: String(localized: "Always Allow from Servers")
         case .thisIPhone: String(localized: "Always Allow on \(request.caller.machine)")
+        case .localClient: String(localized: "Always Allow from Local Clients")
         }
         let note = switch (request.tool.isWrite, request.caller.kind) {
         case (true, .server): String(localized: "Always Allow adds without asking from any server session.") + "\n" + leaving
+        case (true, .localClient): String(localized: "Always Allow adds without asking from any local MCP client on a paired server.") + "\n" + leaving
         case (true, .thisIPhone): String(localized: "Always Allow adds without asking from any \(request.caller.machine) chat.") + "\n" + leaving
         case (false, _): leaving
         }

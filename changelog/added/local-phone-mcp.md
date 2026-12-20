@@ -1,0 +1,2 @@
+- **Server:** With the experimental `experimental.localPhoneMcp` setting, `oppi mcp phone` gives an MCP client on the server's Mac, such as Pi Roam, your iPhone's [phone tools](docs/phone-tools.md#local-mcp-clients) over the owner's local socket.
+- **Client:** The phone tools approval sheet names a local MCP client's call as its own kind, with the label it gave, and its **Always Allow from Local Clients** never covers server sessions, nor theirs it.

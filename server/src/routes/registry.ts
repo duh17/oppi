@@ -1,5 +1,6 @@
 // The file browse/read rows live in their own module.
 import { fileRouteSpecs } from "../file-route-specs.js";
+import { localPhoneMcpRouteSpec } from "../local-phone-mcp-route-spec.js";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type RouteSurface = "core" | "admin" | "internal";
@@ -645,6 +646,7 @@ const rawApiRouteSpecs = [
     auth: "owner",
     transport: "websocket",
   },
+  localPhoneMcpRouteSpec,
   {
     method: "GET",
     path: "/media/v1/streams",

@@ -11,11 +11,14 @@ import Foundation
 /// `phone_tools_provider`: whether this app serves phone tools now. Sent on the
 /// app-event stream when it opens and again on every change (the experiment
 /// switch, the app's phase); the server keeps the last one, and a closed socket
-/// withdraws it. Fits the stream's 1,024-byte client frame.
+/// withdraws it. Fits the stream's 1,024-byte client frame. `localClients` says this app
+/// tells a local MCP client's call (`oppi/caller` `kind: "local_client"`) apart from a
+/// session's; the server sends such calls to no app that leaves it out.
 struct PhoneToolsProviderFrame: Codable, Equatable, Sendable {
     var type = "phone_tools_provider"
     var enabled: Bool
     var phase: Phase
+    var localClients = true
 
     enum Phase: String, Codable, Sendable {
         case active, inactive, background

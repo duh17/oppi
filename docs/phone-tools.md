@@ -40,12 +40,30 @@ Each call shows its own sheet, a script's too, unless you chose **Always Allow**
 Each call shows a sheet on the device with what is asked ("Add an event to your calendar?"), who asks (the machine, the session, its Agent, and its model), and exactly what will be read or added. The machine is **This iPhone** or the name you gave the server in Oppi.
 
 - **Allow Once** runs this call.
-- **Always Allow from Servers** (or **Always Allow on This iPhone**) runs it and stops asking for that tool from that kind of caller: every session on every paired server, or every This iPhone chat. An Always Allow for reads covers neither adding events nor the other kind of caller.
+- **Always Allow from Servers** (or **Always Allow on This iPhone**, or **Always Allow from Local Clients**) runs it and stops asking for that tool from that kind of caller: every session on every paired server, every This iPhone chat, or every [local MCP client](#local-mcp-clients) on every paired server. An Always Allow for reads covers neither adding events nor another kind of caller.
 - **Deny** refuses it.
 
 Sheets come one at a time. A sheet not answered within 2 minutes is refused, and so is every sheet waiting when Oppi goes to the background: the sheet says so. iOS's own alerts, such as the calendar access prompt, do not end a call. A call that arrives while Oppi is not open fails at once with "Open Oppi on the iPhone and try again."
 
 To take back an Always Allow, open **MCP Servers → Phone** and swipe the tool away under **Always Allowed**.
+
+## Local MCP clients
+
+With the experimental server setting `experimental.localPhoneMcp` on, any MCP client running as you on the server's Mac (such as Pi Roam) can use the same tools through `oppi mcp phone`, an MCP server over stdio that passes each request to the running Oppi server over its owner-only local socket. It never listens on the network. Turn it on and restart the server:
+
+```sh
+oppi config set experimental.localPhoneMcp true
+```
+
+Then add it to the client's MCP servers, with the name the iPhone should show for it:
+
+```json
+{"mcpServers": {"oppi-phone": {"command": "oppi", "args": ["mcp", "phone", "--client", "Pi Roam"]}}}
+```
+
+The label can also come from the `OPPI_MCP_CLIENT` environment variable. The client calls the tools by their own names (`calendar_events` and so on).
+
+The approval sheet names such a call as a **Local MCP Client** on that server's machine, with the label the client gave; the label is the client's own claim, not something Oppi checks. Its **Always Allow from Local Clients** covers only local MCP clients: a server session's Always Allow never covers them, and theirs never covers a session. The grant follows how a call arrives, not who made it: any program running as you on that Mac, an agent in an Oppi host session included, can call as a local MCP client under any label. A version of Oppi on the iPhone that cannot tell such a call apart is not sent one: the call fails and asks you to update Oppi. While the setting is off, `oppi mcp phone` exits with an error that says how to turn it on.
 
 ## Calendar access
 

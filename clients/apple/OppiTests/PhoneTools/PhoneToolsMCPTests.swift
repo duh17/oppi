@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import Oppi
 
@@ -94,6 +95,18 @@ struct PhoneToolsMCPTests {
         #expect(refused["isError"] as? Bool == true)
         let error = (refused["structuredContent"] as? [String: Any])?["error"] as? [String: Any]
         #expect(error?["code"] as? String == "invalid_args", "\(refused)")
+    }
+
+    @Test("a paired server's local MCP client call is its own kind, named by its label and the server, with no session")
+    func localClientCaller() {
+        var meta = Metadata()
+        meta["oppi/caller"] = PhoneToolsMCPSession.value(["kind": "local_client", "client": "Pi\u{202E} Roam\n", "sessionName": "Plan the week"])
+        let caller = PhoneToolsMCPCaller.read(meta, peer: .server(id: "studio-id", name: "studio"))
+        #expect(caller == PhoneToolCaller(kind: .localClient, machine: "studio", serverId: "studio-id", client: "Pi Roam"))
+        #expect(PhoneToolsApprovalViewController.callerTitle(caller) == "Pi Roam")
+        #expect(PhoneToolsApprovalViewController.callerLine(caller) == "Local MCP client on studio")
+        // Only a paired server's connection has local clients: This iPhone's payload cannot claim one.
+        #expect(PhoneToolsMCPCaller.read(meta, peer: .thisIPhone(machine: "iPhone")).kind == .thisIPhone)
     }
 
     @Test("This iPhone's in-process connection serves the same tools and names this device, whatever the payload says")

@@ -100,9 +100,10 @@ nonisolated final class PhoneToolsMCPSession: Sendable {
     }
 }
 
-/// Who calls, from a `tools/call`'s `_meta["oppi/caller"]`:
-/// `{ sessionId?, sessionName?, workspaceId?, workspaceName?, agent?, model?: { provider, id } }`. The kind of caller
-/// and its machine come from the connection, never from the payload.
+/// Who calls, from a `tools/call`'s `_meta["oppi/caller"]`: a session's
+/// `{ sessionId?, sessionName?, workspaceId?, workspaceName?, agent?, model?: { provider, id } }`, or a local MCP
+/// client's `{ kind: "local_client", client? }`. The machine comes from the connection, never from the payload, and
+/// only a paired server's connection may say `local_client`.
 enum PhoneToolsMCPCaller {
     nonisolated static func read(_ meta: Metadata?, peer: PhoneToolsMCPSession.Peer) -> PhoneToolCaller {
         let caller = meta?["oppi/caller"].map(PhoneToolsMCPSession.json)?.objectValue ?? [:]
@@ -114,8 +115,13 @@ enum PhoneToolsMCPCaller {
         let machine: String
         let serverId: String?
         switch peer {
-        case let .server(id, name): (kind, machine, serverId) = (.server, name, id)
+        case let .server(id, name):
+            let local = caller["kind"]?.stringValue == "local_client"
+            (kind, machine, serverId) = (local ? .localClient : .server, name, id)
         case let .thisIPhone(name): (kind, machine, serverId) = (.thisIPhone, name, nil)
+        }
+        if kind == .localClient {
+            return PhoneToolCaller(kind: kind, machine: machine, serverId: serverId, client: label(caller["client"]?.stringValue))
         }
         return PhoneToolCaller(
             kind: kind,

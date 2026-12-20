@@ -25,6 +25,7 @@ import { createHostFileRoutes } from "./host-files.js";
 import { createProviderAuthRoutes } from "./provider-auth.js";
 import { createModelJobRoutes } from "./model-jobs.js";
 import { createMcpRoutes } from "./mcp.js";
+import { createPhoneToolsRoutes } from "./phone-tools.js";
 import { createScheduleRoutes } from "./schedules.js";
 import { createPinRoutes } from "./pins.js";
 import { createLiveStreamRoutes } from "./live-streams.js";
@@ -68,6 +69,7 @@ export class RouteHandler {
       createProviderAuthRoutes(this.ctx, this.helpers),
       createModelJobRoutes(this.ctx, this.helpers),
       createMcpRoutes(this.ctx, this.helpers),
+      createPhoneToolsRoutes(this.ctx, this.helpers),
       createScheduleRoutes(this.ctx, this.helpers),
       createPinRoutes(this.ctx, this.helpers),
       createLiveStreamRoutes(this.ctx, this.helpers),

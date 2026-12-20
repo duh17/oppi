@@ -131,13 +131,18 @@ struct PhoneToolsServiceTests {
         }
 
         static func caller(_ kind: PhoneToolCallerKind, serverId: String = "studio-id") -> PhoneToolCaller {
-            PhoneToolCaller(
-                kind: kind,
-                machine: kind == .server ? "studio" : "This iPhone",
-                sessionName: "Plan the week",
-                model: .init(provider: "anthropic", id: "claude-sonnet-5-5"),
-                serverId: kind == .server ? serverId : nil
-            )
+            switch kind {
+            case .localClient:
+                PhoneToolCaller(kind: kind, machine: "studio", serverId: serverId, client: "Pi Roam")
+            case .server, .thisIPhone:
+                PhoneToolCaller(
+                    kind: kind,
+                    machine: kind == .server ? "studio" : "This iPhone",
+                    sessionName: "Plan the week",
+                    model: .init(provider: "anthropic", id: "claude-sonnet-5-5"),
+                    serverId: kind == .server ? serverId : nil
+                )
+            }
         }
     }
 
@@ -196,6 +201,26 @@ struct PhoneToolsServiceTests {
         _ = try await harness.answer(.allowOnce)
         #expect(await again.value.isError == false)
         #expect(!harness.grants.allows(.calendarEvents, for: .server))
+    }
+
+    @Test("a local MCP client's calls are their own kind: a server's Always Allow never covers them, nor theirs a server's")
+    func localClientGrantsAreTheirOwn() async throws {
+        let harness = Harness()
+        _ = try await harness.allowed(.calendarEvents, Self.week, caller: .server, answer: .alwaysAllow)
+
+        let local = harness.start(.calendarEvents, Self.week, caller: .localClient)
+        let sheet = try await harness.answer(.alwaysAllow)
+        #expect(sheet.caller.kind == .localClient && sheet.caller.client == "Pi Roam" && sheet.caller.sessionName == nil)
+        #expect(await local.value.isError == false)
+        #expect(harness.grants.allows(.calendarEvents, for: .localClient))
+        #expect(await harness.call(.calendarEvents, Self.week, caller: .localClient).isError == false)
+
+        // Revoking the servers' grant leaves the local clients' in place, and the server asks again.
+        harness.grants.revoke(.init(tool: .calendarEvents, caller: .server))
+        #expect(harness.grants.allows(.calendarEvents, for: .localClient))
+        let server = harness.start(.calendarEvents, Self.week, caller: .server)
+        #expect(try await harness.answer(.deny).caller.kind == .server)
+        #expect(await server.value.errorCode == .notApproved)
     }
 
     @Test("the sheet names the caller and every field the create adds")

@@ -17,6 +17,12 @@ export interface PhoneToolsProviderFrame {
   type: "phone_tools_provider";
   enabled: boolean;
   phase: PhoneToolsPhase;
+  /**
+   * The app tells a local MCP client's call (`PhoneToolsLocalClientCaller`) apart from a session's:
+   * it names it so and keeps its Always Allow apart. The server sends such a call to no phone that
+   * leaves this out, since that app would take it for a session's.
+   */
+  localClients?: boolean;
 }
 
 /**
@@ -31,10 +37,13 @@ export interface PhoneMcpClientFrame {
 
 /**
  * `params._meta["oppi/caller"]` of every `tools/call` the server forwards: who is calling, read
- * when the call starts. Names are the server's own records. The server only passes these along:
- * the phone shows them and its owner decides.
+ * when the call starts. The server only passes these along: the phone shows them and its owner
+ * decides.
  */
-export interface PhoneToolsCaller {
+export type PhoneToolsCaller = PhoneToolsSessionCaller | PhoneToolsLocalClientCaller;
+
+/** One of the server's sessions. Names are the server's own records. */
+export interface PhoneToolsSessionCaller {
   sessionId: string;
   sessionName?: string;
   workspaceId?: string;
@@ -43,6 +52,16 @@ export interface PhoneToolsCaller {
   agent?: string;
   /** The model that made the call. */
   model?: { provider: string; id: string };
+}
+
+/**
+ * A program of the owner's on the server's machine that reached the tools as an MCP client over
+ * the owner's local socket (`oppi mcp phone`), not an Oppi session.
+ */
+export interface PhoneToolsLocalClientCaller {
+  kind: "local_client";
+  /** The label the client gave itself (`oppi mcp phone --client`), unverified: one line, at most 80 characters. */
+  client?: string;
 }
 
 /**

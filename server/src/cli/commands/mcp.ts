@@ -10,6 +10,7 @@ import {
   writeStderrLine,
 } from "../output.js";
 import { apiStatus } from "../resources.js";
+import { serveLocalPhoneMcp } from "./mcp-phone.js";
 
 function serversPath(scope: string): string {
   return `/mcp/scopes/${encodeURIComponent(scope)}/servers`;
@@ -35,7 +36,7 @@ function listingLine(server: McpServerSummary): string {
 }
 
 /**
- * `oppi mcp list|set`: one scope's MCP servers (the global `mcp.json`, or a host workspace's
+ * `oppi mcp phone` serves the iPhone's phone tools over stdio (`mcp-phone.ts`). `oppi mcp list|set`: one scope's MCP servers (the global `mcp.json`, or a host workspace's
  * own with `--workspace`) and their per-server settings, through the server's MCP management, as
  * the app's MCP Servers screen reads and writes them.
  */
@@ -46,6 +47,10 @@ export async function cmdMcp(
   flags: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (action === "phone" && positional.length === 0) {
+    await serveLocalPhoneMcp(connection, flags);
+    return;
+  }
   const json = flags.json === "true";
   const { call, output } = createLocalApiCommandContext(connection, json, signal);
   const scope = flags.workspace ?? "global";
@@ -64,7 +69,7 @@ export async function cmdMcp(
     const elicitation = flags.elicitation as McpElicitation | undefined;
     if (action !== "set" || !name || positional.length !== 1 || elicitation === undefined)
       throw new Error(
-        "Usage: oppi mcp list [--workspace <id>] | set <server> --elicitation <off|form|form-and-links> [--workspace <id>]",
+        "Usage: oppi mcp list [--workspace <id>] | set <server> --elicitation <off|form|form-and-links> [--workspace <id>] | phone [--client <label>]",
       );
     await call(`${serversPath(scope)}/${encodeURIComponent(name)}`, {
       method: "PATCH",

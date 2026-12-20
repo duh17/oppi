@@ -1131,6 +1131,22 @@ export const PHONE_TOOLS_APP_EVENTS = {
       },
     },
   },
+  // A local MCP client's call (`oppi mcp phone --client "Pi Roam"`), sent only to a phone whose
+  // `phone_tools_provider` says `localClients: true`.
+  phone_mcp_local_client: {
+    type: "phone_mcp",
+    emittedAt: 1_764_400_000_000,
+    message: {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "calendar_list",
+        arguments: {},
+        _meta: { "oppi/caller": { kind: "local_client", client: "Pi Roam" } },
+      },
+    },
+  },
 } as const satisfies Record<string, AppEventMessage>;
 
 const APP_EVENT_CANONICAL_EXAMPLES = {
@@ -1395,6 +1411,7 @@ const APP_EVENT_MESSAGE_ORDER = [
   "render_requested",
   "render_settled",
   "phone_mcp",
+  "phone_mcp_local_client",
 ] as const satisfies readonly (
   keyof typeof APP_EVENT_CANONICAL_EXAMPLES | keyof typeof APP_EVENT_COMPATIBILITY_EXAMPLES
 )[];

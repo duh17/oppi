@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import Oppi
 
@@ -43,6 +44,16 @@ struct PhoneToolsWireTests {
         // The caller rides the forwarded call's `_meta`.
         let caller = message.objectValue?["params"]?.objectValue?["_meta"]?.objectValue?["oppi/caller"]
         #expect(caller?.objectValue?["sessionName"] == .string("Plan the week"))
+    }
+
+    @Test func localClientCallerReadsAsItsOwnKind() throws {
+        let message = try Self.json(Self.section("events", "phone_mcp_local_client", "message"))
+        var meta = Metadata()
+        meta["oppi/caller"] = PhoneToolsMCPSession.value(
+            try #require(message.objectValue?["params"]?.objectValue?["_meta"]?.objectValue?["oppi/caller"])
+        )
+        let caller = PhoneToolsMCPCaller.read(meta, peer: .server(id: "studio-id", name: "studio"))
+        #expect(caller == PhoneToolCaller(kind: .localClient, machine: "studio", serverId: "studio-id", client: "Pi Roam"))
     }
 
     @Test func everyAnswerFrameEncodesAsTheServerReadsIt() throws {

@@ -28,6 +28,12 @@
  *   `tools/call` here with the caller (`params._meta["oppi/caller"]`) the session's tool call put
  *   in scope (`runAsPhoneCaller`). The server never decides by provider or model: it only passes
  *   who is calling along, and the phone's owner decides.
+ * - **Local MCP clients.** With `experimental.localPhoneMcp`, a program of the owner's on this
+ *   machine reaches the same tools through `oppi mcp phone`, which posts each JSON-RPC request to
+ *   `POST /phone-tools/mcp` on the owner's local socket (`localRequest`; never the network
+ *   listener). Its calls name a `local_client` caller with the label the client gave, and go only
+ *   to a phone whose `phone_tools_provider` says `localClients: true`: an older app would take the
+ *   call for a session's and let a session's Always Allow cover it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -61,6 +67,7 @@ import type {
   PhoneToolsCaller,
   PhoneToolsError,
   PhoneToolsErrorCode,
+  PhoneToolsLocalClientCaller,
   PhoneToolsPhase,
   PhoneToolsProviderFrame,
 } from "./types.js";
@@ -85,6 +92,8 @@ const CLOSED_TEXT =
   "The iPhone disconnected before it answered. Open Oppi on the iPhone and try again.";
 const TIMEOUT_TEXT = `The iPhone did not answer within ${PHONE_CALL_TIMEOUT_MS / 1000} seconds.`;
 const TOO_LARGE_TEXT = `The iPhone's answer is larger than ${MAX_PHONE_MCP_FRAME_BYTES / 1024} KiB.`;
+const NO_LOCAL_CLIENTS_TEXT =
+  "This version of Oppi on the iPhone does not take calls from local MCP clients. Update Oppi on the iPhone and try again.";
 
 export type PhoneMcpEvent = Extract<AppEventMessage, { type: "phone_mcp" }>;
 
@@ -222,6 +231,8 @@ interface PhoneSocket {
   send: (event: PhoneMcpEvent) => boolean;
   enabled: boolean;
   phase: PhoneToolsPhase;
+  /** The app tells local MCP clients' calls apart (`PhoneToolsProviderFrame.localClients`). */
+  localClients: boolean;
   /** Order in which sockets last became active; the highest is the active phone. */
   activeSeq: number;
   relay?: Relay;
@@ -274,6 +285,7 @@ export class PhoneTools implements PhoneToolsPort {
       send,
       enabled: false,
       phase: "background",
+      localClients: false,
       activeSeq: 0,
       calls: new Set(),
     };
@@ -325,6 +337,8 @@ export class PhoneTools implements PhoneToolsPort {
   ): Promise<CallToolResult> {
     const socket = this.activePhone();
     if (!socket?.relay) return phoneToolsError("phone_offline", OFFLINE_TEXT);
+    if ("kind" in caller && !socket.localClients)
+      return phoneToolsError("phone_error", NO_LOCAL_CLIENTS_TEXT);
     const relay = socket.relay;
     const pending: PendingCall = { controller: new AbortController() };
     const onAbort = (): void => pending.controller.abort(signal?.reason);
@@ -342,7 +356,7 @@ export class PhoneTools implements PhoneToolsPort {
       log.info("phone_tools.call", {
         tool: name,
         deviceRef: deviceLogRef(socket.deviceId),
-        sessionId: caller.sessionId,
+        ...("kind" in caller ? { caller: caller.kind } : { sessionId: caller.sessionId }),
         durationMs: Date.now() - startedAt,
         isError: isRecord(result) && result.isError === true,
       });
@@ -365,6 +379,40 @@ export class PhoneTools implements PhoneToolsPort {
     } finally {
       signal?.removeEventListener("abort", onAbort);
       socket.calls.delete(pending);
+    }
+  }
+
+  /**
+   * One JSON-RPC message from a local MCP client (`POST /phone-tools/mcp`): the answer to a
+   * request, or undefined for a notification. `initialize` and `tools/list` come from the cache as
+   * a session's do; `tools/call` goes to the active phone as `caller`. The exchange is one request
+   * at a time, so the server sends the client no notifications (`listChanged: false`).
+   */
+  async localRequest(
+    message: unknown,
+    caller: PhoneToolsLocalClientCaller,
+    signal: AbortSignal,
+  ): Promise<JsonRpcMessage | undefined> {
+    if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string")
+      return jsonRpcReply(null, { error: { code: -32600, message: "Invalid Request" } });
+    const id = message.id;
+    if (typeof id !== "string" && typeof id !== "number") return undefined;
+    const params = isRecord(message.params) ? message.params : {};
+    switch (message.method) {
+      case "initialize":
+        return jsonRpcReply(id, { result: initializeResult(this, params, false) });
+      case "ping":
+        return jsonRpcReply(id, { result: {} });
+      case "tools/list":
+        return jsonRpcReply(id, { result: { tools: this.tools() } });
+      case "tools/call": {
+        if (typeof params.name !== "string")
+          return jsonRpcReply(id, { error: { code: -32602, message: "tools/call needs a name" } });
+        const args = isRecord(params.arguments) ? params.arguments : {};
+        return jsonRpcReply(id, { result: await this.call(params.name, args, caller, signal) });
+      }
+      default:
+        return jsonRpcReply(id, { error: { code: -32601, message: "Method not found" } });
     }
   }
 
@@ -420,7 +468,7 @@ export class PhoneTools implements PhoneToolsPort {
       if (isRecord(message)) socket.relay?.transport.deliver(message as unknown as JsonRpcMessage);
       return;
     }
-    const { type, enabled, phase } = record as Partial<PhoneToolsProviderFrame>;
+    const { type, enabled, phase, localClients } = record as Partial<PhoneToolsProviderFrame>;
     if (
       type !== "phone_tools_provider" ||
       typeof enabled !== "boolean" ||
@@ -431,6 +479,7 @@ export class PhoneTools implements PhoneToolsPort {
     const wasActive = socket.enabled && socket.phase === "active";
     socket.enabled = enabled;
     socket.phase = phase;
+    socket.localClients = localClients === true;
     const active = socket.enabled && socket.phase === "active";
     if (active && !wasActive) socket.activeSeq = ++this.activeSeq;
     // `inactive` is often the phone's own alert (calendar access) over a call it is running.
@@ -559,6 +608,28 @@ export class PhoneTools implements PhoneToolsPort {
 
 type Reply = { result: unknown } | { error: { code: number; message: string } };
 
+function jsonRpcReply(id: JsonRpcId | null, reply: Reply): JsonRpcMessage {
+  return { jsonrpc: "2.0", id, ...reply } as JsonRpcMessage;
+}
+
+/** The `initialize` answer of the `phone` server, as a session or a local client sees it. */
+function initializeResult(
+  hub: PhoneTools,
+  params: Record<string, unknown>,
+  listChanged: boolean,
+): Record<string, unknown> {
+  const asked = params.protocolVersion;
+  const instructions = hub.instructions();
+  return {
+    protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(asked as never)
+      ? asked
+      : LATEST_PROTOCOL_VERSION,
+    capabilities: { tools: { listChanged } },
+    serverInfo: { name: "oppi-phone", version: "1" },
+    ...(instructions ? { instructions } : {}),
+  };
+}
+
 /**
  * An in-process MCP server for one session: `initialize` and `tools/list` from the cache,
  * `tools/call` forwarded to the active phone with the caller in scope, and
@@ -589,21 +660,9 @@ class PhoneToolsSessionTransport implements McpTransport {
     const id = "id" in message ? message.id : undefined;
     const params = isRecord(message.params) ? message.params : {};
     switch (message.method) {
-      case "initialize": {
-        const asked = params.protocolVersion;
-        const instructions = this.hub.instructions();
-        this.answer(id, {
-          result: {
-            protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(asked as never)
-              ? asked
-              : LATEST_PROTOCOL_VERSION,
-            capabilities: { tools: { listChanged: true } },
-            serverInfo: { name: "oppi-phone", version: "1" },
-            ...(instructions ? { instructions } : {}),
-          },
-        });
+      case "initialize":
+        this.answer(id, { result: initializeResult(this.hub, params, true) });
         return;
-      }
       case "ping":
         this.answer(id, { result: {} });
         return;
@@ -647,7 +706,7 @@ class PhoneToolsSessionTransport implements McpTransport {
 
   private answer(id: JsonRpcId | undefined, reply: Reply): void {
     if (id === undefined) return;
-    this.emit({ jsonrpc: "2.0", id, ...reply } as JsonRpcMessage);
+    this.emit(jsonRpcReply(id, reply));
   }
 
   private emit(message: JsonRpcMessage): void {

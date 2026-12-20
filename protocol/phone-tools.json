@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream. events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"]). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
+    "description": "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream (localClients: the app tells local MCP clients' calls apart). events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"], a session's or a local MCP client's, kind local_client). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
     "source": "server/src/phone-tools.ts, server/src/types/phone-tools.ts, server/src/mobile-renderer-display.ts"
   },
   "capability": {
@@ -9,7 +9,8 @@
   "provider": {
     "type": "phone_tools_provider",
     "enabled": true,
-    "phase": "active"
+    "phase": "active",
+    "localClients": true
   },
   "events": {
     "phone_mcp": {
@@ -36,6 +37,25 @@
                 "provider": "anthropic",
                 "id": "claude-opus-4-5"
               }
+            }
+          }
+        }
+      }
+    },
+    "phone_mcp_local_client": {
+      "type": "phone_mcp",
+      "emittedAt": 1764400000000,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+          "name": "calendar_list",
+          "arguments": {},
+          "_meta": {
+            "oppi/caller": {
+              "kind": "local_client",
+              "client": "Pi Roam"
             }
           }
         }

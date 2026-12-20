@@ -289,6 +289,13 @@ export interface ServerConfig {
      * way. Needs a server restart.
      */
     mirrorHosts?: boolean;
+    /**
+     * Phone tools for local MCP clients, on only when `true`: a program of the owner's on this
+     * machine reaches the `phone` MCP server with `oppi mcp phone` over the owner's local socket
+     * (`POST /phone-tools/mcp`), and the phone asks about each call as a local MCP client's. Off
+     * (the default, unset included), the route answers 404. Needs a server restart.
+     */
+    localPhoneMcp?: boolean;
   };
 
   /** Provider quota display options. */

@@ -3,11 +3,13 @@
  * its app-event socket, and durable sessions with a faux model whose codemode scripts call
  * `mcp__phone__*`. Proves the tool list served from the cache while no phone is open, routing to
  * the active phone, the caller each call names, structured results and typed failures for
- * scripts, and the fast failures when no phone is open or a phone goes away mid-call.
+ * scripts, and the fast failures when no phone is open or a phone goes away mid-call. A local MCP
+ * client reaches the same tools over the owner's local socket (`POST /phone-tools/mcp`) only.
  */
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket, type RawData } from "ws";
@@ -110,9 +112,13 @@ class FakePhone {
   }
 
   /** Say `phone_tools_provider`, and wait until the server read it: `auth_renew` answers in order. */
-  async provide(enabled: boolean, phase: "active" | "inactive" | "background"): Promise<void> {
+  async provide(
+    enabled: boolean,
+    phase: "active" | "inactive" | "background",
+    localClients = true,
+  ): Promise<void> {
     await this.opened;
-    this.ws.send(JSON.stringify({ ...PHONE_PROVIDER_FRAME, enabled, phase }));
+    this.ws.send(JSON.stringify({ ...PHONE_PROVIDER_FRAME, enabled, phase, localClients }));
     const answered = this.frames.length;
     this.ws.send(JSON.stringify({ type: "auth_renew", token: "at_not_a_token" }));
     await until(
@@ -131,23 +137,67 @@ async function until(predicate: () => boolean, what: string, timeoutMs = 15_000)
 }
 
 /** A `DELETE` as the owner, on the local socket only the owner's processes reach. */
-function ownerDelete(path: string): Promise<number> {
+async function ownerDelete(path: string): Promise<number> {
+  return (await ownerRequest("DELETE", path)).status;
+}
+
+/**
+ * A request as the owner on the local socket, or over the network listener with `network` (as
+ * `token`, a paired device's, since the listener refuses the owner token).
+ */
+function ownerRequest(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: { network?: boolean; token?: string; signal?: AbortSignal } = {},
+): Promise<{ status: number; body: string }> {
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  const headers = {
+    Authorization: `Bearer ${options.token ?? ownerToken}`,
+    ...(payload ? { "Content-Type": "application/json" } : {}),
+  };
   return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        socketPath: localApiSocketPath(dataDir),
-        path,
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${ownerToken}`, Host: "localhost" },
-      },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode ?? 0);
-      },
-    );
+    const answered = (res: import("node:http").IncomingMessage): void => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => (text += chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+    };
+    const req = options.network
+      ? httpsRequest(`${baseUrl}${path}`, { method, headers, signal: options.signal }, answered)
+      : httpRequest(
+          {
+            socketPath: localApiSocketPath(dataDir),
+            path,
+            method,
+            headers: { ...headers, Host: "localhost" },
+            signal: options.signal,
+          },
+          answered,
+        );
     req.on("error", reject);
-    req.end();
+    req.end(payload);
   });
+}
+
+/** One JSON-RPC message of a local MCP client named Pi Roam. */
+function localMcp(
+  message: Record<string, unknown>,
+  options?: { network?: boolean; token?: string; signal?: AbortSignal },
+): Promise<{ status: number; body: string }> {
+  return ownerRequest(
+    "POST",
+    "/phone-tools/mcp?client=Pi%20Roam",
+    { jsonrpc: "2.0", ...message },
+    options,
+  );
+}
+
+function localPhoneMcp(on: boolean): void {
+  storage.mutateConfig((config) => ({
+    ...config,
+    experimental: { ...config.experimental, localPhoneMcp: on },
+  }));
 }
 
 function enroll(name: string): string {
@@ -605,6 +655,116 @@ describe("phone tools on a real server", { timeout: 60_000 }, () => {
       ),
     ).toEqual([]);
     expect(phone.calls).toEqual([]);
+  });
+
+  it("serves a local MCP client on the owner's local socket only, and only while experimental.localPhoneMcp is on", async () => {
+    const phone = await enabledPhone("Sam's iPhone");
+    const call = {
+      id: 1,
+      method: "tools/call",
+      params: { name: "calendar_events", arguments: WEEK },
+    };
+
+    const off = await localMcp(call);
+    expect(off.status).toBe(404);
+    expect(JSON.parse(off.body)).toEqual({
+      error: expect.stringContaining("experimental.localPhoneMcp"),
+    });
+
+    localPhoneMcp(true);
+    try {
+      // The network listener never serves it: not to the owner token, nor to a paired device.
+      expect((await localMcp(call, { network: true })).status).toBe(401);
+      expect(await localMcp(call, { network: true, token: enroll("Sam's iPad") })).toEqual({
+        status: 404,
+        body: JSON.stringify({ error: "Not found" }),
+      });
+      expect(phone.calls).toEqual([]);
+
+      const initialize = await localMcp({
+        id: 0,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "roam", version: "1" },
+        },
+      });
+      expect(JSON.parse(initialize.body)).toMatchObject({
+        id: 0,
+        result: {
+          protocolVersion: "2025-06-18",
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: "oppi-phone" },
+        },
+      });
+      expect(await localMcp({ method: "notifications/initialized" })).toEqual({
+        status: 204,
+        body: "",
+      });
+      expect(JSON.parse((await localMcp({ id: "list", method: "tools/list" })).body)).toEqual({
+        jsonrpc: "2.0",
+        id: "list",
+        result: { tools: PHONE_TOOLS },
+      });
+
+      const answered = await localMcp(call);
+      expect(JSON.parse(answered.body)).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        result: PHONE_EVENTS_RESULT,
+      });
+      // The phone hears who calls: a local MCP client and the label it gave, never a session.
+      expect(phone.calls.map((forwarded) => forwarded.params)).toEqual([
+        {
+          name: "calendar_events",
+          arguments: WEEK,
+          _meta: { "oppi/caller": { kind: "local_client", client: "Pi Roam" } },
+        },
+      ]);
+    } finally {
+      localPhoneMcp(false);
+    }
+  });
+
+  it("cancels a local MCP client's call on the phone when the client hangs up", async () => {
+    const phone = await enabledPhone("Sam's iPhone");
+    phone.answer = () => undefined;
+    localPhoneMcp(true);
+    try {
+      const hangUp = new AbortController();
+      const request = localMcp(
+        { id: 7, method: "tools/call", params: { name: "calendar_list", arguments: {} } },
+        { signal: hangUp.signal },
+      ).catch(() => undefined);
+      await until(() => phone.calls.length === 1, "the forwarded call");
+      hangUp.abort();
+      await request;
+      await until(() => phone.cancelled.length === 1, "notifications/cancelled");
+      expect(phone.cancelled).toEqual([phone.calls[0]!.id]);
+    } finally {
+      localPhoneMcp(false);
+    }
+  });
+
+  it("sends no local MCP client's call to a phone that would take it for a session's", async () => {
+    const phone = await enabledPhone("Sam's iPhone");
+    await phone.provide(true, "active", false);
+    localPhoneMcp(true);
+    try {
+      const refused = await localMcp({
+        id: 2,
+        method: "tools/call",
+        params: { name: "calendar_list", arguments: {} },
+      });
+      expect(JSON.parse(refused.body)).toMatchObject({
+        id: 2,
+        result: { isError: true, structuredContent: { error: { code: "phone_error" } } },
+      });
+      expect(phone.calls).toEqual([]);
+    } finally {
+      localPhoneMcp(false);
+    }
   });
 
   it("turning phone tools off removes the phone server from new sessions", async () => {

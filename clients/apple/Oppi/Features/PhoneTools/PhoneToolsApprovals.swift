@@ -17,14 +17,17 @@ struct PhoneToolCaller: Equatable, Sendable {
     /// The saved Agent the session runs, if any.
     var agent: String?
     var model: Model?
-    /// The paired server's id in this app, for a server's call.
+    /// The paired server's id in this app, for a server's or a local client's call.
     var serverId: String?
+    /// The label a local MCP client gave itself: its own claim, which the server does not check.
+    var client: String?
 
-    /// Whose idempotency keys a create's key is among: This iPhone's, or one paired server's.
+    /// Whose idempotency keys a create's key is among: This iPhone's, one paired server's sessions', or the local
+    /// clients' on one paired server.
     var idempotencyScope: String {
         switch kind {
         case .thisIPhone: kind.rawValue
-        case .server: "\(kind.rawValue):\(serverId ?? "")"
+        case .server, .localClient: "\(kind.rawValue):\(serverId ?? "")"
         }
     }
 }

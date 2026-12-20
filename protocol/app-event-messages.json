@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical AppEventMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 37
+    "messageCount": 38
   },
   "messages": {
     "app_events_connected": {
@@ -765,6 +765,25 @@
                 "provider": "anthropic",
                 "id": "claude-opus-4-5"
               }
+            }
+          }
+        }
+      }
+    },
+    "phone_mcp_local_client": {
+      "type": "phone_mcp",
+      "emittedAt": 1764400000000,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+          "name": "calendar_list",
+          "arguments": {},
+          "_meta": {
+            "oppi/caller": {
+              "kind": "local_client",
+              "client": "Pi Roam"
             }
           }
         }

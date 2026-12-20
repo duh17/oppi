@@ -10,8 +10,8 @@ import { PHONE_TOOLS_APP_EVENTS, PROTOCOL_DIR } from "./protocol-fixtures.js";
  *
  * - `capability`: `capabilities.phoneTools` of `/server/info`.
  * - `provider`: the `phone_tools_provider` frame an app sends on its app-event stream.
- * - `events`: `phone_mcp`, as in `app-event-messages.json`: a forwarded `tools/call` with its
- *   `oppi/caller`.
+ * - `events`: `phone_mcp`, as in `app-event-messages.json`: forwarded `tools/call`s with their
+ *   `oppi/caller`, a session's and a local MCP client's.
  * - `clientFrames`: the phone's `phone_mcp` frames: a `tools/list` answer (each tool with its
  *   `inputSchema`, `outputSchema` and annotations) and `tools/call` answers, a structured result
  *   and a refusal.
@@ -29,6 +29,7 @@ export const PHONE_PROVIDER_FRAME = {
   type: "phone_tools_provider",
   enabled: true,
   phase: "active",
+  localClients: true,
 } as const satisfies PhoneToolsProviderFrame;
 
 const EVENT_SCHEMA = {
@@ -151,7 +152,7 @@ export function buildPhoneToolsFixture(): Record<string, unknown> {
   return {
     _meta: {
       description:
-        "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream. events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"]). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
+        "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream (localClients: the app tells local MCP clients' calls apart). events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"], a session's or a local MCP client's, kind local_client). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
       source:
         "server/src/phone-tools.ts, server/src/types/phone-tools.ts, server/src/mobile-renderer-display.ts",
     },

@@ -3,7 +3,7 @@ import UIKit
 /// The Phone page, opened from the Phone row at the top of every host's MCP Servers page (`PhoneToolsEntry`): the
 /// switch that offers phone tools (`SettingsCatalog.phoneTools(deviceName:)`); the tools the device's built-in `phone` server
 /// offers; iOS calendar access with the way to Oppi's page in the system Settings, where it is changed; and the
-/// tools the owner chose Always Allow for, per caller (This iPhone, or servers), each removable with a swipe or its
+/// tools the owner chose Always Allow for, per kind of caller (This iPhone, servers, or local clients), each removable with a swipe or its
 /// context menu.
 final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhoneToolsViewController.Section, SettingsPhoneToolsViewController.Item> {
     enum Section: Hashable, Sendable { case enabled, tools, access, approvals }
@@ -164,6 +164,7 @@ final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhone
         switch caller {
         case .thisIPhone: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
         case .server: String(localized: "Servers")
+        case .localClient: String(localized: "Local Clients")
         }
     }
 }
