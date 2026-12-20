@@ -365,6 +365,8 @@ BOOTSTRAP_CREDENTIAL_FILE="$RUN_DIR/bootstrap-device.json"
 E2E_WORKSPACE_DIR=$(mktemp -d /tmp/oppi-e2e-workspace-XXXXXX)
 # Isolated Pi agent files for the model lane (inside RUN_DIR).
 MODEL_LANE_DIR=""
+# The lane's <provider>/<model> for the UI tests; empty on the faux lane.
+E2E_LANE_MODEL=""
 SERVER_PID=""
 APPROVER_PID=""
 DATA_DIR=""
@@ -431,6 +433,7 @@ else
         echo "[e2e] ERROR: could not prepare the model lane"
         exit 1
     }
+    E2E_LANE_MODEL="$E2E_MODEL"
     echo "[e2e] Model: $E2E_MODEL"
     # The Docker lane mounts only auth.json and settings.json.
     if ! $NATIVE_MODE && [ -f "$MODEL_LANE_DIR/models.json" ]; then
@@ -786,6 +789,7 @@ TEST_RUNNER_PI_E2E_INVITE_URL="$INVITE_PAYLOAD" \
 TEST_RUNNER_OPPI_E2E_DEVICE_TOKEN="$APP_DEVICE_TOKEN" \
 TEST_RUNNER_OPPI_E2E_SESSION_ENGINE="$E2E_SESSION_ENGINE" \
 TEST_RUNNER_OPPI_E2E_FAUX_PROVIDER="$E2E_FAUX_PROVIDER" \
+TEST_RUNNER_OPPI_E2E_MODEL="$E2E_LANE_MODEL" \
 OPPI_SIM_POOL_VIDEO_POLICY="$E2E_RECORD_VIDEO" \
   "$IOS_DIR/scripts/sim-pool.sh" run -- xcodebuild "${xcodebuild_args[@]}"
 TEST_EXIT=$?

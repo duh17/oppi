@@ -2,9 +2,6 @@ import XCTest
 
 /// Focused Quick Session coverage kept outside the release gate.
 final class QuickSessionE2ETests: E2ETestCase {
-    /// The E2E server's model lane (server/e2e/model-lane.ts).
-    private static let e2eModel = "opencode-go/deepseek-v4.1-flash"
-
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
 
     @MainActor
@@ -23,21 +20,23 @@ final class QuickSessionE2ETests: E2ETestCase {
         XCTAssertTrue(waitForElementToExist(workspaceRow, timeout: 10), "E2E workspace did not appear in Quick Session picker")
         tap(workspaceRow, named: "e2e workspace quick session row", timeout: 1)
         let expectedWorkspaceId = try e2eWorkspaceId()
+        let lane = try e2eLaneModel()
 
         tap(app.buttons["session.toolbar.model"], named: "quick session model picker", timeout: 5)
         let modelSearch = app.searchFields["Search models\u{2026}"]
         if !modelSearch.exists { app.swipeDown() }
         tap(modelSearch, named: "search models")
-        modelSearch.typeText("DeepSeek V4.1")
-        let selectedModel = Self.e2eModel
+        modelSearch.typeText(lane.searchText)
+        let selectedModel = lane.id
         let modelRow = app.descendants(matching: .any)["model.picker.row.\(selectedModel)"].firstMatch
-        XCTAssertTrue(waitForElementToExist(modelRow, timeout: 20), "Model picker did not show the E2E DeepSeek model")
-        tap(modelRow, named: "E2E DeepSeek model row", timeout: 1)
+        XCTAssertTrue(waitForElementToExist(modelRow, timeout: 20), "Model picker did not show the E2E lane model \(selectedModel)")
+        tap(modelRow, named: "E2E lane model row", timeout: 1)
         XCTAssertTrue(waitForElementToExist(input, timeout: 10), "Quick Session input did not return after model selection")
 
+        let thinking = lane.strongestThinking
         tap(app.buttons["session.toolbar.thinking"], named: "quick session thinking menu", timeout: 5)
-        assertThinkingMenuRunsFromMaxToLow()
-        tap(thinkingOption("high"), named: "High thinking option", timeout: 5)
+        assertThinkingMenuShows(lane.thinkingMenu)
+        tap(thinkingOption(thinking), named: "\(thinking) thinking option", timeout: 5)
 
         let marker = "E2E_QUICK_SESSION_SEND_OK"
         typeIntoTextView(input, text: marker)
@@ -55,8 +54,8 @@ final class QuickSessionE2ETests: E2ETestCase {
             "Normal chat keyboard did not appear before opening the thinking picker"
         )
         tap(app.buttons["session.toolbar.thinking"], named: "normal chat thinking menu", timeout: 5)
-        assertThinkingMenuRunsFromMaxToLow()
-        tap(thinkingOption("high"), named: "current High thinking option", timeout: 5)
+        assertThinkingMenuShows(lane.thinkingMenu)
+        tap(thinkingOption(thinking), named: "current \(thinking) thinking option", timeout: 5)
 
         let session = try e2eSession(sessionId: sessionId)
         XCTAssertEqual(session["workspaceId"] as? String, expectedWorkspaceId)
@@ -65,7 +64,7 @@ final class QuickSessionE2ETests: E2ETestCase {
             actualModel == selectedModel || selectedModel.hasSuffix("/\(actualModel)"),
             "Quick Session model mismatch. selected=\(selectedModel), actual=\(actualModel)"
         )
-        XCTAssertEqual(session["thinkingLevel"] as? String, "high")
+        XCTAssertEqual(session["thinkingLevel"] as? String, thinking)
     }
 
     /// With Durable Sessions on, a device that never chose starts Quick Session on Durable.
@@ -99,11 +98,9 @@ final class QuickSessionE2ETests: E2ETestCase {
     @MainActor
     func testQuickSessionStarSavesPiOrSelectedAgentDefault() throws {
         XCTAssertTrue(waitForElementToExist(app.collectionViews["workspace.sessionList"], timeout: 20))
+        let lane = try e2eLaneModel()
+        let modelId = lane.id
         let initialModels = try e2eLabAPIJSON(method: "GET", path: "/models")["models"] as? [[String: Any]] ?? []
-        let modelId = try XCTUnwrap(
-            initialModels.compactMap { $0["id"] as? String }.first { $0 == Self.e2eModel },
-            "The isolated E2E server must expose the DeepSeek model lane"
-        )
         let originalPiDefault = initialModels.first(where: { $0["isDefault"] as? Bool == true })?["id"] as? String
         XCTAssertNil(originalPiDefault, "The isolated E2E Pi settings must have no default before this test")
 
@@ -119,8 +116,8 @@ final class QuickSessionE2ETests: E2ETestCase {
         tap(app.buttons["session.toolbar.model"], named: "Agent model picker")
         let agentModelSearch = app.searchFields["Search models…"]
         if !agentModelSearch.exists { app.swipeDown() }
-        tap(agentModelSearch, named: "search for the DeepSeek Agent model")
-        agentModelSearch.typeText("DeepSeek V4.1")
+        tap(agentModelSearch, named: "search for the lane Agent model")
+        agentModelSearch.typeText(lane.searchText)
         let agentStar = app.buttons["model.picker.star.\(modelId)"]
         if !waitForElementToExist(agentStar, timeout: 5) {
             print("[e2e] Agent model picker accessibility: \(app.debugDescription)")
@@ -144,8 +141,8 @@ final class QuickSessionE2ETests: E2ETestCase {
         tap(app.buttons["session.toolbar.model"], named: "Pi model picker")
         let piModelSearch = app.searchFields["Search models…"]
         if !piModelSearch.exists { app.swipeDown() }
-        tap(piModelSearch, named: "search for the DeepSeek Pi model")
-        piModelSearch.typeText("DeepSeek V4.1")
+        tap(piModelSearch, named: "search for the lane Pi model")
+        piModelSearch.typeText(lane.searchText)
         let piStar = app.buttons["model.picker.star.\(modelId)"]
         if !waitForElementToExist(piStar, timeout: 5) {
             print("[e2e] Pi model picker accessibility: \(app.debugDescription)")
@@ -500,28 +497,22 @@ final class QuickSessionE2ETests: E2ETestCase {
         XCTAssertEqual(element.value as? String, text)
     }
 
+    /// The picker shows exactly the levels the lane model advertises, strongest at the top.
     @MainActor
-    private func assertThinkingMenuRunsFromMaxToLow() {
-        // The E2E model is DeepSeek V4.1 Flash, whose Pi metadata maps only Max,
-        // High, and Low; the picker shows exactly the levels it advertises.
-        let expectedOptions = [
-            (id: "max", label: "Max"),
-            (id: "high", label: "High"),
-            (id: "low", label: "Low"),
-        ]
-        let options = expectedOptions.map { thinkingOption($0.id) }
-        for (option, expected) in zip(options, expectedOptions) {
-            XCTAssertTrue(
-                option.waitForExistence(timeout: 5),
-                "Thinking option \(expected.label) did not appear"
-            )
-            XCTAssertEqual(option.label, expected.label)
+    private func assertThinkingMenuShows(_ levels: [String]) {
+        let options = levels.map(thinkingOption)
+        for (option, level) in zip(options, levels) {
+            XCTAssertTrue(option.waitForExistence(timeout: 5), "Thinking option \(level) did not appear")
         }
+        let shown = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "session.toolbar.thinking.option.")
+        ).allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(Set(shown), Set(options.map(\.identifier)), "Thinking menu levels differ from the lane model's")
         for (upper, lower) in zip(options, options.dropFirst()) {
             XCTAssertLessThan(
                 upper.frame.midY,
                 lower.frame.midY,
-                "Thinking menu must run from Max at the top to Low at the bottom"
+                "Thinking menu must run from the strongest level at the top to the weakest at the bottom"
             )
         }
     }

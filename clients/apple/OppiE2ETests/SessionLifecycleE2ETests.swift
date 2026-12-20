@@ -110,20 +110,27 @@ final class SessionLifecycleE2ETests: E2ETestCase {
     @MainActor
     func testBusyModePickerUsesStablePopoverOrderAndSelection() throws {
         createAndEnterSession()
+        waitForRequiredSplitStreamCapabilities()
+        waitForWebSocketConnected()
+        waitForSessionStreamEndpoint()
+        let sessionId = waitForFocusedSessionId(timeout: 20)
+        waitForAckedSubscription(sessionId: sessionId, level: "full")
 
-        let chatInput = focusChatInput()
-        chatInput.typeText("Write a detailed 500 word essay about the history of computing")
-        tap(app.buttons["chat.send"], named: "send button", timeout: 3)
-        allowAISharingIfAsked()
+        // The busy turn comes from the harness, as in the slash-command case above: a real
+        // model can finish its reply before the picker is checked, and the pill leaves with it.
+        try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_start"])
+        defer {
+            _ = try? sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_end"])
+            _ = try? sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_settled"])
+        }
 
         let stopButton = app.buttons["chat.stop"]
         XCTAssertTrue(
-            stopButton.waitForExistence(timeout: 30),
-            "Streaming did not start before checking the busy mode picker"
+            waitForElementToExist(stopButton, timeout: 10),
+            "Busy state did not reach the composer before checking the busy mode picker"
         )
 
-        // A successful send dismisses the keyboard, and the action row that
-        // holds the busy-mode pill follows focus. Focus the composer again.
+        // The action row that holds the busy-mode pill follows focus.
         focusChatInput()
         let picker = app.buttons["chat.busyMode"]
         tap(picker, named: "busy mode picker", timeout: 5)
@@ -143,8 +150,6 @@ final class SessionLifecycleE2ETests: E2ETestCase {
 
         tap(followUp, named: "Follow-up busy mode", timeout: 5)
         XCTAssertEqual(picker.value as? String, "Follow-up")
-
-        tap(stopButton, named: "stop button")
     }
 
     @MainActor

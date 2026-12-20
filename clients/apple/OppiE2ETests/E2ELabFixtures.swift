@@ -52,6 +52,36 @@ struct E2ELabSurplus {
     var isEmpty: Bool { sessions.isEmpty && workspaceIds.isEmpty }
 }
 
+/// The model every model-backed case runs on, from `E2ETestCase.e2eLaneModel()`.
+struct E2ELaneModel {
+    /// `<provider>/<model>`, as the catalog and the picker rows name it.
+    let id: String
+    /// The catalog's display name, which the picker row shows.
+    let name: String
+    /// Thinking levels top to bottom, as the picker lists them: strongest first. A model
+    /// that advertises none gets every level, as in the app.
+    let thinkingMenu: [String]
+
+    init(id: String, name: String, advertisedThinking: [String]?) {
+        self.id = id
+        self.name = name
+        let all = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+        let advertised = Set(advertisedThinking ?? [])
+        thinkingMenu = all.filter { advertised.isEmpty || advertised.contains($0) }.reversed()
+    }
+
+    /// Finds the model in the picker's search: the picker matches ids, and the id is stable
+    /// where display names get revised.
+    var searchText: String {
+        String(id.split(separator: "/", maxSplits: 1).last ?? Substring(id))
+    }
+
+    /// The strongest thinking level the model offers.
+    var strongestThinking: String {
+        thinkingMenu.first ?? "off"
+    }
+}
+
 enum E2ELabBaseline {
     /// Ids of rows the reset failed to delete or found orphaned, for the rest of the run.
     nonisolated(unsafe) static var undeletable: Set<String> = []
@@ -189,6 +219,28 @@ extension E2ETestCase {
             "Workspace \(name) not found"
         )
         return try XCTUnwrap(workspace["id"] as? String, "Workspace \(name) missing id")
+    }
+
+    /// The run's model lane as the E2E server's catalog lists it. Fails on the faux lane,
+    /// which has none.
+    nonisolated func e2eLaneModel() throws -> E2ELaneModel {
+        let ref = try XCTUnwrap(
+            E2ELabServerContext.laneModel,
+            "No model lane: run e2e.sh without --faux-model"
+        )
+        let models = try XCTUnwrap(
+            e2eLabAPIJSON(method: "GET", path: "/models")["models"] as? [[String: Any]],
+            "Models response missing models"
+        )
+        let entry = try XCTUnwrap(
+            models.first { $0["id"] as? String == ref },
+            "The isolated E2E server does not list the lane model \(ref)"
+        )
+        return E2ELaneModel(
+            id: ref,
+            name: try XCTUnwrap(entry["name"] as? String, "Lane model \(ref) has no name"),
+            advertisedThinking: entry["thinkingLevels"] as? [String]
+        )
     }
 
     /// Returns a session snapshot from the E2E server.
@@ -778,6 +830,12 @@ enum E2ELabServerContext {
     /// harness creates ask for the durable engine. Otherwise they stay classic.
     static var durableSessions: Bool {
         environmentValue(for: ["OPPI_E2E_SESSION_ENGINE"]) == "durable"
+    }
+
+    /// `e2e.sh`'s model lane (`TEST_RUNNER_OPPI_E2E_MODEL`): the `<provider>/<model>`
+    /// server/e2e/model-lane.ts resolved from `E2E_MODEL`. Nil on the faux lane.
+    static var laneModel: String? {
+        environmentValue(for: ["OPPI_E2E_MODEL"])
     }
 
     /// `e2e.sh --no-provider`: the server starts with no model provider signed in, as a new

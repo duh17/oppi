@@ -708,28 +708,25 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "iphone-simple-schedules-e2e")
 
         let expectedWorkspaceId = try e2eWorkspaceId()
+        let lane = try e2eLaneModel()
         tap(app.buttons["session.toolbar.model"], named: "schedule model picker")
         let modelSearch = app.searchFields["Search models…"]
         if !modelSearch.exists { app.swipeDown() }
         tap(modelSearch, named: "search schedule models")
-        modelSearch.typeText("DeepSeek V4.1")
-        let selectedModel = "opencode-go/deepseek-v4.1-flash"
+        modelSearch.typeText(lane.searchText)
+        let selectedModel = lane.id
         let modelRow = app.buttons["model.picker.row.\(selectedModel)"]
-        XCTAssertTrue(modelRow.waitForExistence(timeout: 20), "Schedule model picker had no DeepSeek model")
+        XCTAssertTrue(modelRow.waitForExistence(timeout: 20), "Schedule model picker had no lane model \(selectedModel)")
         // The row shows the server catalog's display name, which the live catalog may revise.
-        let catalog = try XCTUnwrap(e2eLabAPIJSON(method: "GET", path: "/models")["models"] as? [[String: Any]])
-        let catalogName = try XCTUnwrap(
-            catalog.first { $0["id"] as? String == selectedModel }?["name"] as? String,
-            "Server catalog has no \(selectedModel)"
-        )
-        XCTAssertEqual(modelRow.label, catalogName)
+        XCTAssertEqual(modelRow.label, lane.name)
         XCTAssertFalse(
             selectedModel.hasSuffix(modelRow.label),
             "Model picker row shows the model id, not its display name: \(modelRow.label)"
         )
         tap(modelRow, named: "schedule model")
         tap(app.buttons["session.toolbar.thinking"], named: "schedule thinking picker")
-        tap(app.buttons["session.toolbar.thinking.option.high"], named: "High schedule thinking")
+        let thinking = lane.strongestThinking
+        tap(app.buttons["session.toolbar.thinking.option.\(thinking)"], named: "\(thinking) schedule thinking")
 
         let composer = app.textViews["chat.input"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "Schedule prompt composer did not appear")
@@ -747,7 +744,7 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         let session = try e2eSession(sessionId: sessionId)
         // The selected workspace is a host workspace, so the session runs there too.
         XCTAssertEqual(session["workspaceId"] as? String, expectedWorkspaceId)
-        XCTAssertEqual(session["thinkingLevel"] as? String, "high")
+        XCTAssertEqual(session["thinkingLevel"] as? String, thinking)
         let actualModel = try XCTUnwrap(session["model"] as? String)
         XCTAssertTrue(actualModel == selectedModel || selectedModel.hasSuffix("/\(actualModel)"))
         XCTAssertTrue(

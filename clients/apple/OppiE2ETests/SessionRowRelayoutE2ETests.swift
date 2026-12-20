@@ -16,7 +16,13 @@ final class SessionRowRelayoutE2ETests: E2ETestCase {
         guard name.contains("testRowsKeepTheirHeightAfterChatBack") else { return }
 
         let workspaceId = try createLabWorkspace(named: "Row Relayout \(UUID().uuidString.prefix(6))")
-        let nowMs = Date().timeIntervalSince1970 * 1_000
+        let now = Date()
+        let nowMs = now.timeIntervalSince1970 * 1_000
+        // The stopped row must land in today's group, which opens expanded; an older one folds
+        // into a collapsed group and is never built. Three hours back crosses midnight in a run
+        // after midnight, so stay inside today.
+        let sinceMidnightMs = now.timeIntervalSince(Calendar.current.startOfDay(for: now)) * 1_000
+        let stoppedActivityOffsetMs = -min(10_800_000, sinceMidnightMs / 2)
         let response = try e2eLabAPIJSON(
             method: "POST",
             path: "/e2e/ui/fixtures/session-threads",
@@ -41,7 +47,7 @@ final class SessionRowRelayoutE2ETests: E2ETestCase {
                         "name": "start server",
                         "status": "stopped",
                         "createdAtOffsetMs": -28_800_000,
-                        "lastActivityOffsetMs": -10_800_000,
+                        "lastActivityOffsetMs": stoppedActivityOffsetMs,
                         "model": "openai-codex/gpt-6-luna",
                         "cost": 2.4,
                         "contextTokens": 87_000,

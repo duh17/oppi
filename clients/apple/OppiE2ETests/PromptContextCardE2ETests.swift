@@ -186,7 +186,7 @@ final class PromptContextCardE2ETests: E2ETestCase {
 
     /// A classic session keeps the block in the message text; its transcript still shows the typed
     /// text and each place, and a relaunch that rebuilds the timeline from the server's history
-    /// keeps them. Runs on the plain `--native` lane, whose model is the DeepSeek lane: the faux
+    /// keeps them. Runs on the plain `--native` lane, whose model is the E2E model lane: the faux
     /// model serves durable sessions only.
     func testAClassicSessionShowsTheCardsLiveAndAfterAReload() throws {
         guard !E2ELabServerContext.durableSessions else {
