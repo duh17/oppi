@@ -254,7 +254,8 @@ export async function mcpServerFacts(input: {
 
 /** The user's own `mcp.json` names a `phone` server, which takes the built-in's place. */
 function configuresPhone(internals: PiMcpInternals, entries: readonly McpServerEntry[]): boolean {
-  return entries.some((entry) => internals.mcpNamespace(entry.name) === PHONE_TOOLS_SERVER);
+  const phone = internals.mcpNamespace(PHONE_TOOLS_SERVER);
+  return entries.some((entry) => internals.mcpNamespace(entry.name) === phone);
 }
 
 /** The built-in `phone` server's entry; its transport is in process, so `command` never runs. */
@@ -624,7 +625,7 @@ export class DurableMcp {
       !options.sandbox &&
       options.phone?.tools.available() === true &&
       !configuresPhone(internals, loaded.servers) &&
-      (admitted === undefined || admitted.has(PHONE_TOOLS_SERVER));
+      (admitted === undefined || admitted.has(internals.mcpNamespace(PHONE_TOOLS_SERVER)));
     if (phone) entries.push(phoneEntry());
     if (!entries.length && !loaded.errors.length) return undefined;
     const mcp = new DurableMcp(

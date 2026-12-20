@@ -26,6 +26,8 @@ import { DurableHarness, SessionHost } from "../src/durable-harness.js";
 import { DurableMcp } from "../src/durable-mcp.js";
 import { McpToolCache, mcpToolCachePath } from "../src/mcp-tool-cache.js";
 import { loadPiMcpInternals, type McpTool } from "../src/pi-mcp-internals.js";
+import { PhoneTools, type PhoneMcpEvent } from "../src/phone-tools.js";
+import { PHONE_TOOLS } from "./phone-tools-fixtures.js";
 import { collected } from "./helpers/collected.js";
 import { panelWholePrompt, type PromptRow } from "./helpers/whole-prompt.js";
 import { PROJECT_TRUST_OPTIONS } from "../src/project-trust.js";
@@ -1230,4 +1232,122 @@ describe("DurableMcp tool offers", () => {
       await mcp!.close();
     }
   }, 30_000);
+});
+
+describe("DurableMcp built-in phone server", () => {
+  /** Phone tools with one enabled, active phone that lists the fixture's tools. */
+  async function pairedPhone(): Promise<PhoneTools> {
+    const hub = new PhoneTools(
+      { getDataDir: () => agentDir, listDevices: () => [{ id: "dev-phone" }] },
+      "test",
+    );
+    const link = hub.attach("dev-phone", (event: PhoneMcpEvent) => {
+      const message = event.message;
+      const reply = (result: unknown): void =>
+        queueMicrotask(() =>
+          link.frame({ type: "phone_mcp", message: { jsonrpc: "2.0", id: message.id, result } }),
+        );
+      if (message.method === "initialize")
+        reply({
+          protocolVersion: (message.params as { protocolVersion: string }).protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "phone", version: "1" },
+        });
+      else if (message.method === "tools/list") reply({ tools: PHONE_TOOLS });
+      return true;
+    });
+    link.frame({ type: "phone_tools_provider", enabled: true, phase: "active" });
+    await waitFor(() => hub.tools().length === PHONE_TOOLS.length, "the phone's tool list");
+    return hub;
+  }
+
+  function openWithPhone(phone: PhoneTools, servers?: string[]) {
+    return DurableMcp.open({
+      sessionId: "s1",
+      cwd: agentDir,
+      agentDir,
+      projectTrusted: false,
+      piTools: new Set(),
+      providerToken: async () => undefined,
+      toolCache: new McpToolCache(mcpToolCachePath(agentDir), "host"),
+      install: () => {},
+      uninstall: () => {},
+      phone: { tools: phone, caller: () => ({ sessionId: "s1" }) },
+      ...(servers ? { servers } : {}),
+    });
+  }
+
+  function phoneNamespaces(mcp: DurableMcp | undefined) {
+    return (mcp?.selection ?? []).flatMap((extension) =>
+      extension.namespace?.name === "mcp__phone" ? [extension] : [],
+    );
+  }
+
+  it("offers the phone's tools to an Agent whose MCP allow-list names phone", async () => {
+    writeMcpJson(agentDir, {
+      docs: { command: join(agentDir, "missing-mcp-server"), exposure: "codemode" },
+    });
+    const mcp = await openWithPhone(await pairedPhone(), ["docs", "phone"]);
+    try {
+      expect(phoneNamespaces(mcp)).toHaveLength(1);
+      const agent = { tools: [] as string[], modelTools: [] as string[] };
+      mcp!.attach({
+        id: "c1",
+        commit: async (run: (tx: unknown) => Promise<unknown>) =>
+          run({ doc: async () => agent }),
+        agent: async () => ({ tools: agent.tools.map((name) => ({ name })) }),
+      } as never);
+      await waitFor(
+        () =>
+          phoneNamespaces(mcp).some((extension) =>
+            extension.tools?.some((tool) => tool.name === "mcp__phone__calendar_events"),
+          ),
+        "the phone's tools",
+      );
+    } finally {
+      await mcp?.close();
+    }
+  }, 30_000);
+
+  it("leaves the phone out for an Agent whose MCP allow-list does not name it", async () => {
+    writeMcpJson(agentDir, {
+      docs: { command: join(agentDir, "missing-mcp-server"), exposure: "codemode" },
+    });
+    const mcp = await openWithPhone(await pairedPhone(), ["docs"]);
+    try {
+      expect(mcp).toBeDefined();
+      expect(phoneNamespaces(mcp)).toEqual([]);
+    } finally {
+      await mcp?.close();
+    }
+  });
+
+  it("offers the phone to a session with no MCP allow-list", async () => {
+    const mcp = await openWithPhone(await pairedPhone());
+    try {
+      expect(phoneNamespaces(mcp)).toHaveLength(1);
+    } finally {
+      await mcp?.close();
+    }
+  });
+
+  it("lets a phone server in mcp.json take the built-in's place", async () => {
+    writeMcpJson(agentDir, {
+      phone: {
+        command: join(agentDir, "missing-mcp-server"),
+        exposure: "codemode",
+        description: "My own phone bridge",
+      },
+    });
+    for (const servers of [undefined, ["phone"]]) {
+      const mcp = await openWithPhone(await pairedPhone(), servers);
+      try {
+        expect(phoneNamespaces(mcp).map((extension) => extension.namespace?.description)).toEqual(
+          ["My own phone bridge"],
+        );
+      } finally {
+        await mcp?.close();
+      }
+    }
+  });
 });
