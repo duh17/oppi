@@ -15,8 +15,11 @@
 # The commit is checked out detached in a worktree of its own ($STATE/worktree), never in the
 # repo's main checkout. Lanes run one after another, each through scripts/heavy.sh's slot class
 # where one applies (sim-pool takes its own slots for E2E), so a run never competes with itself; the
-# full server suite also boots VMs that time out under load. A failed e2e lane runs once more before
-# it counts (its model lane can flake); the lane's reason then says which attempt decided it.
+# full server suite also boots VMs that time out under load. Each lane runs once. The e2e lane starts
+# e2e.sh without this machine's provider credentials (every *_API_KEY, *_AUTH_TOKEN, *_OAUTH_TOKEN,
+# *_IDENTITY_TOKEN and AWS_* variable, COPILOT_GITHUB_TOKEN, HF_TOKEN and
+# GOOGLE_APPLICATION_CREDENTIALS, but OPENCODE_API_KEY, the E2E model lane's credential): any other
+# provider credential reaching the E2E server makes the app refuse sends.
 #
 # Results: each lane and each run appends one row to $STATE/results.jsonl
 #   {"kind":"lane"|"run","runId","sha","name"?,"status","startedAt","finishedAt","seconds","log","reason"?,...}
@@ -130,29 +133,19 @@ disk_block() {
   fi
 }
 
-run_lane() { # name need_gb attempts command...  (the command sees LANE_ATTEMPT=1, 2, ...)
-  local name="$1" need="$2" attempts="$3" reason started t0 status rc try=1 note=""
-  shift 3
+run_lane() { # name need_gb command...
+  local name="$1" need="$2" reason started t0 status rc note=""
+  shift 2
   reason="$(disk_block "$need")" || reason="disk: check failed"
   [[ -z "$reason" ]] || { skip_lane "$name" "$reason"; return; }
   started="$(now)"; t0=$SECONDS
   echo "[extended-suite] $name: started $started"
-  : >"$DIR/$name.log"
-  while :; do
-    (cd "$WT" && LANE_ATTEMPT=$try "$@") >>"$DIR/$name.log" 2>&1
-    rc=$?
-    (( rc == 0 || try >= attempts )) && break
-    reason="$(disk_block "$need")" || reason="disk: check failed"
-    [[ -z "$reason" ]] || { note="; no retry: $reason"; break; }
-    echo "[extended-suite] $name: exit $rc on attempt $try, running it again" | tee -a "$DIR/$name.log"
-    try=$((try + 1))
-  done
+  (cd "$WT" && "$@") >"$DIR/$name.log" 2>&1
+  rc=$?
   if [[ $rc -eq 0 ]]; then
     status=pass; ANY_PASS=1
-    (( try > 1 )) && note="passed on attempt $try"
   else
-    status=fail; ANY_FAIL=1
-    note="exit $rc$( (( try > 1 )) && echo " on attempt $try")$note"
+    status=fail; ANY_FAIL=1; note="exit $rc"
   fi
   lane_row "$name" "$status" "$started" "$(now)" $((SECONDS - t0)) "$DIR/$name.log" "$note"
 }
@@ -169,8 +162,17 @@ ios_release() {
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build/extended-release CODE_SIGNING_ALLOWED=NO build
 }
 
+# Runs in run_lane's subshell, so the unset credentials stay set for the rest of the run. The
+# names are the provider credentials Pi reads; only OpenCode Go's key reaches the test server.
 e2e() {
-  E2E_ARTIFACT_DIR="$DIR/e2e-$LANE_ATTEMPT" clients/apple/scripts/e2e.sh --native --group full-regression
+  local key
+  for key in $(compgen -e); do
+    case "$key" in
+      OPENCODE_API_KEY) ;;
+      *_API_KEY | *_AUTH_TOKEN | *_OAUTH_TOKEN | *_IDENTITY_TOKEN | AWS_* | COPILOT_GITHUB_TOKEN | HF_TOKEN | GOOGLE_APPLICATION_CREDENTIALS) unset "$key" ;;
+    esac
+  done
+  E2E_ARTIFACT_DIR="$DIR/e2e" clients/apple/scripts/e2e.sh --native --group full-regression
 }
 
 finish() { # status [reason]
@@ -201,16 +203,16 @@ fi
 xcode_app="$(head -n 1 "$WT/clients/apple/scripts/xcode-toolchain.txt" | tr -d '[:space:]')"
 for lane in $LANES; do
   case "$lane" in
-    server-coverage) run_lane server-coverage 1 1 bash -c 'cd server && ../scripts/heavy.sh server-full -- npm run test:gate:ci-coverage' ;;
+    server-coverage) run_lane server-coverage 1 bash -c 'cd server && ../scripts/heavy.sh server-full -- npm run test:gate:ci-coverage' ;;
     ios-release)
       if [[ ! -d "$xcode_app" ]]; then skip_lane ios-release "no $xcode_app on this machine"
-      else run_lane ios-release 10 1 ios_release; fi
+      else run_lane ios-release 10 ios_release; fi
       ;;
     e2e)
       if [[ ! -d "$xcode_app" ]]; then skip_lane e2e "no $xcode_app on this machine"
       elif [[ -z "${OPENCODE_API_KEY:-}" ]] && ! jq -e '."opencode-go"' "$HOME/.pi/agent/auth.json" >/dev/null 2>&1; then
         skip_lane e2e "no OpenCode Go credential on this machine (the E2E model lane needs one)"
-      else run_lane e2e 15 2 e2e; fi
+      else run_lane e2e 15 e2e; fi
       ;;
     *) skip_lane "$lane" "unknown lane" ;;
   esac

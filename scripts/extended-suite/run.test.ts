@@ -25,7 +25,7 @@ beforeEach(() => {
   file("clients/apple/scripts/xcode-toolchain.txt", `${join(dir, "xcode")}\n`);
   file(
     "clients/apple/scripts/e2e.sh",
-    '#!/usr/bin/env bash\nn=$(( $(cat "$FAKE_DIR/e2e-count" 2>/dev/null || echo 0) + 1 ))\necho $n >"$FAKE_DIR/e2e-count"\nsleep "${FAKE_E2E_SLEEP:-0}"\n[ "$n" -ge "${FAKE_E2E_PASS_ON:-1}" ]\n',
+    '#!/usr/bin/env bash\nenv | grep -E "_(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|IDENTITY_TOKEN)=|^(AWS_|COPILOT_GITHUB_TOKEN=|HF_TOKEN=|GOOGLE_APPLICATION_CREDENTIALS=)" | sort\nn=$(( $(cat "$FAKE_DIR/e2e-count" 2>/dev/null || echo 0) + 1 ))\necho $n >"$FAKE_DIR/e2e-count"\nsleep "${FAKE_E2E_SLEEP:-0}"\n[ "$n" -ge "${FAKE_E2E_PASS_ON:-1}" ]\n',
     0o755,
   );
   const git = (...args: string[]) => spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, encoding: "utf8" }).stdout.trim();
@@ -75,10 +75,17 @@ describe("extended-suite run.sh", () => {
     expect(runOnce({ OPENCODE_API_KEY: "", FAKE_COVERAGE_EXIT: "1" })).toMatchObject({ status: "fail", lanes: { "server-coverage": { status: "fail", reason: "exit 1" } } });
   });
 
-  test("a failed e2e lane runs once more before it counts", () => {
-    expect(runOnce({ FAKE_E2E_PASS_ON: "2" }).lanes.e2e).toEqual({ status: "pass", seconds: expect.any(Number), reason: "passed on attempt 2" });
-    rmSync(join(dir, "e2e-count"));
-    expect(runOnce({ FAKE_E2E_PASS_ON: "3" }).lanes.e2e).toMatchObject({ status: "fail", reason: "exit 1 on attempt 2" });
+  test("a failed e2e lane counts at once, without a second attempt", () => {
+    expect(runOnce({ FAKE_E2E_PASS_ON: "2" }).lanes.e2e).toEqual({ status: "fail", seconds: expect.any(Number), reason: "exit 1" });
+    expect(readFileSync(join(dir, "e2e-count"), "utf8").trim()).toBe("1");
+  });
+
+  test("e2e.sh sees no provider credential from the machine but OpenCode Go's key", () => {
+    runOnce({
+      GEMINI_API_KEY: "g", DEEPSEEK_API_KEY: "d", OPENROUTER_API_KEY: "o", ANTHROPIC_OAUTH_TOKEN: "a", ANTHROPIC_AUTH_TOKEN: "a",
+      AWS_PROFILE: "p", AWS_WEB_IDENTITY_TOKEN_FILE: "/w", COPILOT_GITHUB_TOKEN: "c", HF_TOKEN: "h", GOOGLE_APPLICATION_CREDENTIALS: "/g", OPENCODE_API_KEY: "oc",
+    });
+    expect(readFileSync(join(dir, "state/runs/run-1/e2e.log"), "utf8").trim()).toBe("OPENCODE_API_KEY=oc");
   });
 
   test("without room for a step's growth plus the margin every lane is skipped and the run is an error", () => {
