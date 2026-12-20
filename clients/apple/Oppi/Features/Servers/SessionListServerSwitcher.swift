@@ -62,6 +62,7 @@ final class SessionListServerSwitcher {
         return Self.liveSection(model) + ServerSwitchMenu(
             coordinator: model.coordinator,
             currentServerId: model.current.id,
+            omitting: model.listsDeviceHost ? nil : DeviceHostIdentity.serverId,
             extras: {
                 let connection = model.connection
                 let connectionRow = UIAction(

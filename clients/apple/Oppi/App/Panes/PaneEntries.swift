@@ -192,8 +192,9 @@ enum PaneEntries {
             // A panel opens beside its chat, so it is there when its session is.
             return connection.sessionStore.session(id: sessionId) != nil ? .present : lookedUp
         case .panel(nil, _, _, _):
-            // A view beside no chat is its page, which says itself when the server has none.
-            return .present
+            // A view beside no chat is its page, which says itself when the server has none. This iPhone serves no
+            // plugin page (`PluginViewScreens`): a link to one of its views finds nothing.
+            return DeviceHostIdentity.isDeviceHost(entry.serverId) ? .absent : .present
         case .session, .file(.session, _, _):
             return lookedUp
         case .sessions(let workspaceId?), .files(let workspaceId, _), .file(.workspace(let workspaceId, _), _, _):

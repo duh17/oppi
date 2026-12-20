@@ -49,6 +49,9 @@ struct WorkspaceSidebarPlace: Equatable {
     var order: Double = 0
     /// A logo asset drawn instead of `systemImage`, at a symbol's size (`SymbolSizedLogo`).
     var logo: String?
+    /// The server switch a plugin entry belongs to (`PluginScreenSidebarEntry.feature`): the layout keeps the
+    /// entry by it, so every host's entry for one feature (MCP Servers) shares its spot.
+    var feature: String?
 }
 
 enum WorkspaceSidebarPlaces {
@@ -172,7 +175,8 @@ enum WorkspaceSidebarPlaces {
                 accessibilityLabel: "Open \(entry.title)",
                 accessibilityIdentifier: "workspace.plugin.\(entry.id).open",
                 accessibilityHint: nil,
-                order: entry.order
+                order: entry.order,
+                feature: entry.feature
             ))
         }
         return (native + added).sorted { ($0.item.order, $0.rank) < ($1.item.order, $1.rank) }.map(\.item)
@@ -184,16 +188,16 @@ enum WorkspaceSidebarPlaces {
     static func arranged(_ offered: [WorkspaceSidebarPlace], by layout: WorkspaceSidebarLayout) -> [WorkspaceSidebarPlace] {
         let ids = layoutIDs(offered)
         let byID = Dictionary(
-            offered.compactMap { place in WorkspaceSidebarPlaceID(place.place).map { ($0, place) } },
+            offered.compactMap { place in WorkspaceSidebarPlaceID(place).map { ($0, place) } },
             uniquingKeysWith: { first, _ in first }
         )
-        let fixed = offered.filter { WorkspaceSidebarPlaceID($0.place) == nil }
+        let fixed = offered.filter { WorkspaceSidebarPlaceID($0) == nil }
         return fixed + layout.placingUnseen(ids).bar(available: Set(ids)).compactMap { byID[$0] }
     }
 
     /// The layout ids of `places`, in their order; All Sessions has none.
     static func layoutIDs(_ places: [WorkspaceSidebarPlace]) -> [WorkspaceSidebarPlaceID] {
-        places.compactMap { WorkspaceSidebarPlaceID($0.place) }
+        places.compactMap { WorkspaceSidebarPlaceID($0) }
     }
 
     /// This device's sidebar layout (Edit Sidebar): one for every server and window on the
@@ -222,10 +226,12 @@ typealias WorkspaceSidebarLayout = BarLayout<WorkspaceSidebarPlaceID>
 /// first and always shown.
 ///
 /// The raw values are stored: renaming one loses that place's spot and switch on every device. A
-/// plugin place is `plugin.<entry id>`, so a plugin renaming its entry id does the same.
+/// plugin place is `plugin.<entry id>`, so a plugin renaming its entry id does the same; an entry
+/// that belongs to a server switch is `feature.<feature>`, one spot for every host's entry for it.
 enum WorkspaceSidebarPlaceID: BarLayoutAction {
     case pinned, agents, schedules, extensions, terminal, rex
     case plugin(String)
+    case feature(String)
 
     /// The built-in places in their default order (`WorkspaceSidebarPlaces.builtIn`). Plugin
     /// places are not cases: the sidebar passes the server's to `placingUnseen`.
@@ -237,6 +243,18 @@ enum WorkspaceSidebarPlaceID: BarLayoutAction {
     static let unseen = BarLayoutUnseenRule.shownInDefaultPlace
 
     private static let pluginPrefix = "plugin."
+    private static let featurePrefix = "feature."
+
+    /// A sidebar row's id: its feature's for an entry that has one, else its place's. A host lists at
+    /// most one sidebar entry per feature (`ServerFeature.mcp`: its MCP Servers view), so the feature
+    /// names one row; two entries for one feature on a host would share a spot and switch.
+    init?(_ item: WorkspaceSidebarPlace) {
+        if let feature = item.feature, case .utility(.pluginScreen) = item.place {
+            self = .feature(feature)
+        } else {
+            self.init(item.place)
+        }
+    }
 
     init?(_ place: NavigationPlace) {
         guard case .utility(let utility) = place else { return nil }
@@ -261,12 +279,15 @@ enum WorkspaceSidebarPlaceID: BarLayoutAction {
         case .terminal: "terminal"
         case .rex: "rex"
         case .plugin(let id): Self.pluginPrefix + id
+        case .feature(let feature): Self.featurePrefix + feature
         }
     }
 
     init?(rawValue: String) {
         if rawValue.hasPrefix(Self.pluginPrefix) {
             self = .plugin(String(rawValue.dropFirst(Self.pluginPrefix.count)))
+        } else if rawValue.hasPrefix(Self.featurePrefix) {
+            self = .feature(String(rawValue.dropFirst(Self.featurePrefix.count)))
         } else if let builtIn = Self.allCases.first(where: { $0.rawValue == rawValue }) {
             self = builtIn
         } else {

@@ -73,9 +73,9 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(statusRow(is: "Off"), "Use in Sessions off does not show Off")
         back()
 
-        // Withdraw the permission for the origin of `blocked`.
-        back()
-        back()
+        // Withdraw the permission for the origin of `blocked`. MCP Servers is a place of its own, so Settings opens
+        // from the sidebar again.
+        openSettings()
         let privacy = app.buttons["settings.row.privacy"]
         for _ in 0..<4 where !privacy.isHittable { app.swipeUp() }
         privacy.tap()
@@ -189,15 +189,22 @@ final class DeviceMcpUITests: XCTestCase, PreviewUITestCase {
 
     // MARK: - Steps
 
-    private func openMcpServers() {
+    private func openSettings() {
         let settings = app.buttons["workspace.settings.open"]
         if !settings.waitUntilExists(timeout: 5) {
             let sidebar = app.buttons["workspace.sidebar.open"]
+            // A place over All Sessions (MCP Servers) has Back where the list has the sidebar button.
+            if !sidebar.waitUntilExists(timeout: 3), app.buttons["BackButton"].firstMatch.exists { back() }
             XCTAssertTrue(sidebar.waitUntilExists(timeout: 10), "No sidebar in This iPhone's shell")
             sidebar.tap()
         }
         XCTAssertTrue(settings.waitUntilExists(timeout: 10), "No Settings button in This iPhone's shell")
         settings.tap()
+    }
+
+    /// Settings › Experiments: MCP Servers on, then its page, which opens This iPhone's sidebar row.
+    private func openMcpServers() {
+        openSettings()
         let experiments = app.buttons["settings.row.experiments"]
         XCTAssertTrue(experiments.waitUntilExists(timeout: 10), "Settings has no Experiments")
         experiments.tap()

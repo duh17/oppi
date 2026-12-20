@@ -18,7 +18,7 @@ This iPhone can also use servers you add on the device: see [This iPhone](#this-
 
 ## The MCP Servers screen
 
-- **MCP Servers** in the sidebar lists the global servers.
+- **MCP Servers** in the sidebar lists the global servers. The host switcher in its bar chooses the host, as on Providers and Models; This iPhone is one of the hosts while its MCP Servers experiment is on (see [This iPhone](#this-iphone)).
 - **Workspace Settings → MCP Servers** lists the workspace's servers and, read-only under **From Global**, the global servers that also load there.
 
 The list shows each server's status from a live probe; pull to refresh for a new one. **Connected** means the server accepted its stored credentials.
@@ -71,7 +71,7 @@ From the host: `oppi mcp set <server> --elicitation off|form|form-and-links` (ad
 
 ## This iPhone
 
-**This iPhone** (**This iPad** on iPad) can use MCP servers you add on the device, over Streamable HTTP. It is an experiment: turn on **Settings → Experiments → MCP Servers**, then open **MCP Servers** under it. Servers you add here are kept on the device, not in a workspace, and only This iPhone's sessions use them; a paired server's `mcp.json` is separate.
+**This iPhone** (**This iPad** on iPad) can use MCP servers you add on the device, over Streamable HTTP. It is an experiment: turn on **Settings → Experiments → MCP Servers**, then open **MCP Servers** under it, which switches to This iPhone and opens its MCP Servers. **MCP Servers** in This iPhone's sidebar opens the same page, and on a server's MCP Servers you can pick This iPhone in the host switcher. Servers you add here are kept on the device, not in a workspace, and only This iPhone's sessions use them; a paired server's `mcp.json` is separate.
 
 - **Add Server** takes a name and the server's URL: `https`, or `http` to this device or a Tailscale address. Scripts call its tools as `mcp__<name>__<tool>`, from code mode only, in sessions opened after you add it. **Advanced** holds a token and a pre-registered client's **Client ID** and **Client Secret**; most servers need none of them.
 - Before it adds the server, the app asks once whether This iPhone may send tool calls to the server's origin, since a tool's arguments can include your files and conversation. **Settings → Privacy & Security → AI Services** lists the answer. Withdraw it and sessions stop using that server, including sessions already open; the server's page then shows **Not Allowed**, and **Allow…** asks again.

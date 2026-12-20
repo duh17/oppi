@@ -19,7 +19,9 @@ final class AppPlaceRouteViewController: PinnedServerRouteViewController<UIViewC
         super.init(root: root, openedServerId: nil, title: title) { server in
             let connection = Self.connection(of: server, root: root)
             guard let entry = connection?.placeView(for: place) else {
-                return AppPlaceUnavailableViewController(title: title, connection: connection, root: root)
+                return LoadStatePageViewController(root: root) { [weak connection] in
+                    LoadStatePageViewController.serverView(title: title, connection: connection, root: root)
+                }
             }
             return PluginScreenViewController(
                 entry: entry.id, page: "list", title: entry.title, root: root, connection: connection
@@ -31,52 +33,5 @@ final class AppPlaceRouteViewController: PinnedServerRouteViewController<UIViewC
     override func shouldReplace(_ page: UIViewController, for server: PairedServer) -> Bool {
         let listed = Self.connection(of: server, root: root)?.placeView(for: place)?.id
         return listed != (page as? PluginScreenViewController)?.entry
-    }
-
-    /// The window's connection, while it is `server`'s: the route follows the window's server.
-    private static func connection(of server: PairedServer, root: AppRootEnvironment) -> ServerConnection? {
-        let connection = root.windowConnection
-        return connection?.currentServerId == server.id ? connection : nil
-    }
-}
-
-/// The place on a server that lists no view for it: loading until its capabilities arrive, then
-/// why there is nothing to show.
-@MainActor
-private final class AppPlaceUnavailableViewController: UIViewController {
-    private weak var connection: ServerConnection?
-    private let root: AppRootEnvironment
-    private let placeTitle: String
-
-    init(title: String, connection: ServerConnection?, root: AppRootEnvironment) {
-        self.connection = connection
-        self.root = root
-        placeTitle = title
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func updateProperties() {
-        super.updateProperties()
-        let palette = root.themeStore.activeThemeID.palette
-        let state: LoadState
-        if let connection, let unpaired = UnpairedServerState.loadState(connection: connection, root: root) {
-            // No capabilities and no pairing: the place has no view to ask for, and
-            // "update the server" would be the wrong reason.
-            state = unpaired
-        } else if connection?.serverCapabilities == nil {
-            state = .loading(nil)
-        } else {
-            state = .empty(
-                title: String(localized: "\(placeTitle) Isn\u{2019}t Available"),
-                systemImage: "exclamationmark.triangle",
-                message: String(localized: "Update Oppi on this server to open \(placeTitle).")
-            )
-        }
-        contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(
-            state, palette: palette, background: root.themeStore.backgroundColor
-        )
     }
 }

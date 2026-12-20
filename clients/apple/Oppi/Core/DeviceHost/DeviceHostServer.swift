@@ -507,7 +507,8 @@ actor DeviceHostServer {
             pushNotifications: nil,
             conversationStream: .init(version: 3),
             promptContext: nil,
-            screens: nil,
+            // Its sidebar lists views the app draws natively (`deviceHostSidebar`); it serves no plugin page.
+            screens: .init(v: PluginScreens.version),
             pins: nil,
             internalUrlViews: nil,
             renderPreview: nil,
@@ -556,9 +557,9 @@ actor DeviceHostServer {
                 skillCount: 0,
                 modelCount: modelCount
             ),
-            sidebar: [],
+            sidebar: Self.deviceHostSidebar,
             serverMenu: [],
-            chat: [],
+            chat: nil,
             places: [],
             features: Self.deviceHostFeatures
         )
@@ -588,13 +589,28 @@ actor DeviceHostServer {
         )
     }
 
+    /// The id of This iPhone's MCP Servers view. The host serves no plugin page (`/screens/stream`): the app draws
+    /// the view itself.
+    static let mcpServersViewId = "device.mcpServers"
+
+    /// The host's sidebar views: MCP Servers while its experiment is on, the page the app draws for any host's
+    /// `ServerFeature.mcp` view (`McpServersRouteViewController`), so This iPhone's sidebar has the row a server's has.
+    static var deviceHostSidebar: [PluginScreenSidebarEntry] {
+        guard PlatformCapabilities.deviceMcp else { return [] }
+        return [PluginScreenSidebarEntry(
+            id: mcpServersViewId, title: String(localized: "MCP Servers"), icon: IconRole.entityMcpServer.appleName,
+            order: 50, scopes: ["server"], feature: ServerFeature.mcp.rawValue, at: "sidebar"
+        )]
+    }
+
     /// Feature switches advertised by the in-process device host (strictly the shared `ServerFeature` keys).
-    static let deviceHostFeatures: [String: Bool] = [
+    static var deviceHostFeatures: [String: Bool] { [
         ServerFeature.schedules.rawValue: false,
-        ServerFeature.mcp.rawValue: false,
+        // On while its MCP Servers view is listed (`deviceHostSidebar`).
+        ServerFeature.mcp.rawValue: PlatformCapabilities.deviceMcp,
         ServerFeature.liveStreams.rawValue: false,
         ServerFeature.providerAuth.rawValue: true,
-    ]
+    ] }
 
     private func handleListWorkspaces() async -> DeviceHostHTTPResponse {
         struct Response: Encodable {

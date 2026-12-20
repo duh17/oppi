@@ -95,7 +95,10 @@ struct HostSwitcherModel {
     let serverStore: ServerStore
     let navigation: SceneNavigation
     let current: PairedServer
-    let destination: HostSwitcherDestination
+    /// The destination the screen shows; nil on a page that is none of them (MCP Servers).
+    let destination: HostSwitcherDestination?
+    /// Whether This iPhone is among the servers: on every page but MCP Servers while its experiment is off.
+    var listsDeviceHost = true
     var onSwitch: ((PairedServer) -> Void)?
 
     private var locks: ScopedLockService { .shared }
@@ -186,7 +189,7 @@ struct HostSwitcherModel {
     }
 
     func open(_ item: HostSwitcherDestination) {
-        guard item.shouldNavigate(from: destination) else { return }
+        if let destination, !item.shouldNavigate(from: destination) { return }
         navigation.open(.serverJob(item, serverId: current.id))
     }
 

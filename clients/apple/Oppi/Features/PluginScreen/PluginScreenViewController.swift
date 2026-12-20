@@ -600,8 +600,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// The server menu's pill (on the Duo's rail, its symbol) for a page that is one of that
-    /// menu's destinations: the shared switcher, with its servers and destinations.
+    /// menu's destinations: the shared switcher, with its servers and destinations. A route that
+    /// owns the switcher for its pages gives its own.
     private func serverPill() -> [UIBarButtonItem] {
+        if let routed = (parent as? any PinnedServerRouting)?.hostSwitcherItem {
+            switcher = nil
+            return [routed]
+        }
         guard let serverMenu, let server = hostServer else {
             switcher = nil
             return []

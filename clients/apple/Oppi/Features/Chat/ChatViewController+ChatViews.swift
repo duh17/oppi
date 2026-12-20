@@ -6,10 +6,10 @@ import UIKit
 // opens beside the chat instead, where the chat has a pane. Every path reads the index and
 // `/server/info` `chat`, never a view's id.
 extension ChatViewController {
-    /// Watches this chat's index while it shows a durable session on a server that draws this
-    /// app's plugin pages; a Classic chat has no views.
+    /// Watches this chat's index while it shows a durable session on a server that lists chat views
+    /// (`/server/info` `chat`; This iPhone lists none); a Classic chat has no views.
     func followChatViews() {
-        let shows = hasAppeared && session?.engine == .durable && connection.serverCapabilities?.pluginSidebar != nil
+        let shows = hasAppeared && session?.engine == .durable && connection.serverCapabilities?.pluginChat != nil
         chatViews.follow(connection, sessionId: sessionId, shows: shows)
     }
 

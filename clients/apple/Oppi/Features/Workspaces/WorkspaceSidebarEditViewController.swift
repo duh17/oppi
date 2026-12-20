@@ -31,7 +31,7 @@ final class WorkspaceSidebarEditViewController: BarCustomizeViewController<Works
             defaultLayout: { WorkspaceSidebarLayout.defaultValue.placingUnseen(ids()) },
             save: { preference.save($0, in: defaults) },
             reset: { preference.reset(in: defaults) },
-            row: { id in Self.row(offered().first { WorkspaceSidebarPlaceID($0.place) == id }) },
+            row: { id in Self.row(offered().first { WorkspaceSidebarPlaceID($0) == id }) },
             isListed: { ids().contains($0) }
         ))
         // A popover's size; a sheet takes its detents.

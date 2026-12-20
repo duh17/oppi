@@ -44,6 +44,26 @@ struct WorkspaceSidebarLayoutTests {
         #expect(!readerBar.isShown(.find))
     }
 
+    /// Two hosts list their MCP Servers under different entries, both for the `mcp` feature: the
+    /// layout keeps one spot and switch for them, so hiding it on one host hides it on the other.
+    @Test func entriesForOneFeatureShareTheirSpotAndSwitchAcrossHosts() {
+        var server = Self.mcp
+        server.feature = ServerFeature.mcp.rawValue
+        let device = PluginScreenSidebarEntry(
+            id: "device.mcpServers", title: "MCP Servers", icon: "network", order: 50, scopes: ["server"],
+            feature: ServerFeature.mcp.rawValue, at: "sidebar"
+        )
+        let ids = WorkspaceSidebarPlaces.layoutIDs(WorkspaceSidebarPlaces.offered(plugins: [server], places: Self.pinned) { _ in true })
+        let hidden = WorkspaceSidebarLayout.defaultValue.placingUnseen(ids).setting(.feature("mcp"), shown: false)
+        let stored = WorkspaceSidebarLayout(storedOrder: hidden.storedOrder, storedShown: hidden.storedShown)
+        #expect(stored.storedOrder.contains("feature.mcp"))
+
+        #expect(!places(stored, plugins: [server]).contains(.utility(.pluginScreen("oppi-mcp-screen"))))
+        #expect(!places(stored, plugins: [device]).contains(.utility(.pluginScreen("device.mcpServers"))))
+        let shown = stored.setting(.feature("mcp"), shown: true)
+        #expect(places(shown, plugins: [device]).contains(.utility(.pluginScreen("device.mcpServers"))))
+    }
+
     /// A plugin page the server lists in Settings has no sidebar place, and none in Edit Sidebar.
     @Test func aPluginPageListedInSettingsHasNoSidebarPlace() {
         var settingsPage = PluginScreenSidebarEntry(

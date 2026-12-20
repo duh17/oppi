@@ -29,7 +29,8 @@ import UIKit
 /// Mac leaves it out (`PlatformCapabilities.phoneToolsAvailable`).
 ///
 /// MCP Servers (`SettingsCatalog.experimentDeviceMcp`) offers network MCP servers the owner adds to This iPhone's
-/// sessions; while on, its section opens the MCP Servers page. Only where This iPhone runs.
+/// sessions; while on, its section makes This iPhone the window's server and opens its MCP Servers page
+/// (`McpServersRouteViewController`), its sidebar row. Only where This iPhone runs.
 ///
 /// From the local home (no server paired) the page lists This iPhone, Phone Tools and MCP Servers alone: Live Voice
 /// needs a server's voice backend, Calendar Events shows beside runs in Schedules, and
@@ -41,7 +42,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         case liveVoice, calendarEvents, liveActivity, deviceHost, phoneTools, deviceMcp
         /// Opens the Phone Tools page; while Phone Tools is on.
         case phoneToolsPage
-        /// Opens the MCP Servers page; while MCP Servers is on.
+        /// Opens This iPhone's MCP Servers page; while MCP Servers and This iPhone are on.
         case deviceMcpPage
         /// Which calendars Schedules shows; with access only.
         case calendars
@@ -168,10 +169,14 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         guard PlatformCapabilities.deviceHostAvailable else { return [] }
         let deviceMcp = SettingsCatalog.experimentDeviceMcp
         let on = settings?.read(deviceMcp).current == true
+        // Its servers are for This iPhone's sessions: with This iPhone off, the switch alone does nothing yet.
+        let deviceOff = PlatformCapabilities.onDeviceHost
+            ? nil : String(localized: "Turn on This \(PlatformCapabilities.deviceName) to add servers.")
         return [ListSection(
             .deviceMcp,
-            footer: deviceMcp.copy.footer,
-            items: settingRows(deviceMcp, .deviceMcp) { .failure($0) } + (on ? [.deviceMcpPage] : [])
+            footer: [deviceMcp.copy.footer, deviceOff].compactMap(\.self).joined(separator: " "),
+            // The page row opens This iPhone's MCP Servers, so it needs This iPhone running too.
+            items: settingRows(deviceMcp, .deviceMcp) { .failure($0) } + (on && PlatformCapabilities.onDeviceHost ? [.deviceMcpPage] : [])
         )]
     }
 
@@ -309,8 +314,8 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             value: nil,
             identifier: "settings.experiments.deviceMcp.page"
         ) { [weak self] in
-            guard let self else { return }
-            Router.push(SettingsDeviceMcpViewController(service: .shared), from: self)
+            guard let self, let root = AppRootEnvironment.near(self) else { return }
+            McpServersRouteViewController.openOnThisDevice(root: root, fromLocalHome: isLocal)
         }
     }
 

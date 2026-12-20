@@ -1,13 +1,13 @@
 import UIKit
 
-/// Settings › Experiments › MCP Servers: the network MCP servers This iPhone's sessions use, each with its status
-/// (`DeviceMcpService.status`), opening its page; and Add Server.
+/// MCP Servers on This iPhone (`McpServersRouteViewController`): the network MCP servers This iPhone's sessions use,
+/// each with its status (`DeviceMcpService.status`), opening its page. The bar holds the route's host switcher and
+/// Add Server, as a server's MCP Servers view does.
 final class SettingsDeviceMcpViewController: ListScreenController<SettingsDeviceMcpViewController.Section, SettingsDeviceMcpViewController.Item> {
-    enum Section: Hashable, Sendable { case servers, add }
+    enum Section: Hashable, Sendable { case servers }
     enum Item: Hashable, Sendable {
         case server(UUID)
         case none
-        case add
     }
 
     private let service: DeviceMcpService
@@ -17,6 +17,26 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     init(service: DeviceMcpService) {
         self.service = service
         super.init(title: String(localized: "MCP Servers"), listIdentifier: "settings.deviceMcp.list", headers: true, footers: true)
+    }
+
+    private lazy var addItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            title: String(localized: "Add Server"), image: UIImage.icon(.actionAdd),
+            primaryAction: UIAction { [weak self] _ in self?.presentAdd() }
+        )
+        item.accessibilityIdentifier = "settings.deviceMcp.add"
+        return item
+    }()
+
+    override func updateProperties() {
+        super.updateProperties()
+        let switcher = (parent as? any PinnedServerRouting)?.hostSwitcherItem
+        ListScreen.setBarItems(trailing: [switcher, addItem].compactMap(\.self), leading: [], on: pinnedRouteNavigationItem)
+    }
+
+    private func presentAdd() {
+        let sheet = DeviceMcpAddServerViewController(service: service) { [weak self] in self?.refreshStatuses() }
+        Router.present(sheet, presentation: .sheet.inNavigation(), from: self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -50,10 +70,9 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
-                footer: String(localized: "Scripts in This iPhone's sessions call a server's tools as mcp__<name>__<tool>. A tool's arguments go to the server you added; sign-in tokens stay on this device."),
+                footer: String(localized: "Scripts in This \(PlatformCapabilities.deviceName)'s sessions call a server's tools as mcp__<name>__<tool>. A tool's arguments go to the server you added; sign-in tokens stay on this device."),
                 items: servers.isEmpty ? [.none] : servers.map { .server($0.id) }
             ),
-            ListSection(.add, items: [.add]),
         ]
     }
 
@@ -75,22 +94,13 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
         }
     }
 
-    private lazy var addRow = UICollectionView.CellRegistration<SettingsActionRowCell, Item> { [weak self] cell, _, _ in
-        cell.configure(title: String(localized: "Add Server"), systemImage: IconRole.actionAdd.appleName, identifier: "settings.deviceMcp.add") { [weak self] in
-            guard let self else { return }
-            let sheet = DeviceMcpAddServerViewController(service: service) { [weak self] in self?.refreshStatuses() }
-            Router.present(sheet, presentation: .sheet.inNavigation(), from: self)
-        }
-    }
-
     override func prepareRegistrations() {
-        _ = (serverRow, addRow)
+        _ = serverRow
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .server: collectionView.dequeueConfiguredReusableCell(using: serverRow, for: indexPath, item: item)
-        case .add: collectionView.dequeueConfiguredReusableCell(using: addRow, for: indexPath, item: item)
         case .none: super.dequeue(item, at: indexPath)
         }
     }
