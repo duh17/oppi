@@ -16,6 +16,12 @@ import UIKit
 /// added a todo, read and added calendar events, and has waited on an ask for
 /// 2m 12s.
 ///
+/// Around them, the rest of a chat's icons in one place: a compacted-context row and a
+/// system row above the turn, a thinking row, a top-level SQL read with its language
+/// badge, a call naming an icon the chat has no drawing for (`brain`, the wrench), and
+/// the strip above the composer: a running Jobs pill (working mark), a Subagents pill
+/// counting up, and a notice chip.
+///
 /// `SCREENSHOT_CODEMODE_EXPANDED`: `done`, `running`, or `all` expands those
 /// rows; any other value leaves both collapsed.
 final class CodemodeCallsPreviewController: PreviewRootController {
@@ -46,6 +52,8 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
     private let payloadStore = ChatReaderPayloadStore()
     private let navigation = SceneNavigation()
     private var collectionView: UICollectionView?
+    private let strip = ExtensionSurfacePanelView(placement: .aboveEditor, actions: ExtensionSurfaceDrawerActions(openReader: { _ in }))
+    private let notice = ExtensionNotifyChipView()
 
     init(root: AppRootEnvironment) {
         self.root = root
@@ -64,6 +72,8 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .themeBg
+        FeatureEducationTips.markToolOutputShortcutUsed()
+        FeatureEducationTips.markToolDetailsOpened()
         seed()
         switch ProcessInfo.processInfo.environment["SCREENSHOT_CODEMODE_EXPANDED"] {
         case "done": reducer.expandedItemIDs.insert(Self.doneID)
@@ -76,12 +86,18 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
         let collectionView = timeline.makeCollectionView(configuration: makeConfiguration(), contentRoot: root)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(strip)
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
+            strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
+        applyStrip()
         self.collectionView = collectionView
         timeline.update(configuration: makeConfiguration(), collectionView: collectionView)
     }
@@ -89,10 +105,22 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
     // MARK: Fixture
 
     private func seed() {
+        reducer.process(.compactionStart(sessionId: Self.sessionID, reason: "threshold"))
+        reducer.process(.compactionEnd(
+            sessionId: Self.sessionID, aborted: false, willRetry: false,
+            summary: "Earlier: the nested call rows, the phone calendar tools, and the toolcull worker's brief.",
+            tokensBefore: 182_400
+        ))
+        reducer.appendSystemEvent("Model changed to claude-sonnet-5-5")
         _ = reducer.appendUserMessage(
             "Fix the image read match, check the Cloudflare docs, and get a worker on the nested call titles."
         )
         reducer.process(.agentStart(sessionId: Self.sessionID))
+        reducer.process(.thinkingDelta(
+            sessionId: Self.sessionID,
+            delta: "The read match lives in the tool's renderer; check upstream before the worker starts."
+        ))
+        topLevel("top-sql", tool: "read", path: "server/db/migrations/0042_tool_calls.sql", output: "CREATE TABLE tool_calls (id TEXT PRIMARY KEY);\n")
         startScript(Self.doneID, code: Self.doneCode)
         reducer.toolDetailsStore.setNestedCalls(Self.doneCalls, for: Self.doneID)
         reducer.process(.toolOutput(ToolOutputEventPayload(
@@ -167,6 +195,7 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
     await tools.read({ path: "clients/apple/Oppi/Features/Chat/Timeline/Tool/NotebookCellView.swift" });
     await tools.notebook_todo({ text: "Re-capture the call rows" }).catch((error) => console.log(error.message));
     tools.subagent__wait({ names: ["toolcull-app"] });
+    await tools.remember({ note: "Nested call titles land after review." });
     """
 
     private static let doneCalls = NestedToolCalls(calls: [
@@ -186,6 +215,8 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
         .init(id: "d12", name: "notebook_todo", arguments: ["text": "Re-capture the call rows"], status: "error", durationMs: 22, error: "Notebook is locked by another session."),
         // Still running when the script ended.
         .init(id: "d13", name: "subagent__wait", display: icon("person.2"), arguments: ["names": ["toolcull-app"]], status: "unfinished", durationMs: 30),
+        // A third-party tool whose icon the chat has no drawing for: the chat's wrench.
+        .init(id: "d14", name: "remember", display: icon("brain"), arguments: ["note": "Nested call titles land after review."], status: "ok", durationMs: 120),
     ], complete: true)
 
     private static let runningCode = """
@@ -209,6 +240,48 @@ private final class CodemodeCallsTimelineController: UIViewController, Navigatio
             "allowCustom": true,
         ], status: "running", startedAt: (Date().timeIntervalSince1970 - 132) * 1000),
     ], complete: true)
+
+    // MARK: Strip
+
+    /// The strip above the composer: a background-jobs surface with running rows (its working mark), a
+    /// Subagents chat view counting up, and an extension's notice.
+    private func applyStrip() {
+        let now = Date().timeIntervalSince1970 * 1000
+        // Every state but error and warning, which would turn the pill from running to their own tone.
+        let jobStates: [(title: String, state: String)] = [
+            ("sim-pool test", "running"), ("bun run check", "running"), ("swift build", "success"),
+            ("deploy relay", "queued"), ("nightly audit", "inactive"),
+        ]
+        let jobRows = jobStates.enumerated().map { index, job in
+            ExtensionUIActivityRow(
+                id: "job-\(index)", title: job.title, subtitle: nil, detail: nil, state: job.state, progress: nil,
+                link: nil, children: nil, since: now - Double(index + 1) * 40_000
+            )
+        }
+        let jobs = ExtensionUINativeSurface(
+            version: 1, id: "background-jobs", source: "widget",
+            presentation: ExtensionUINativePresentation(style: "surfacePanel", title: "Jobs", subtitle: "2 running"),
+            blocks: [.activityList(base: ExtensionUIBlockBase(id: "jobs", accessibility: nil), rows: jobRows)],
+            fallback: nil
+        )
+        let subagents = ChatViewPill(
+            id: "subagents", title: "Subagents", symbol: "person.2",
+            status: .init(text: "2 running", tone: "accent"), since: now - 252_000
+        )
+        notice.apply(.init(entries: [.init(
+            id: UUID(), message: "Deploy finished: oppi-relay v41 is live.", notifyType: "info",
+            source: .extensionNotify(name: "Deploys")
+        )], isExpanded: false), palette: root.themeStore.selectedThemeID.palette)
+        // Leading rather than the chat's trailing place, so a phone-width capture shows it beside the pills.
+        strip.setStripAccessories(leading: [notice], trailing: [])
+        strip.apply(.init(
+            surface: ExtensionSurfaceState(nativeSurfaces: ["jobs": ExtensionNativeSurfaceState(key: "jobs", surface: jobs)]),
+            messageQueue: nil,
+            themeID: root.themeStore.selectedThemeID,
+            collapseRequestID: 0,
+            chatViews: [subagents]
+        ))
+    }
 
     // MARK: Timeline
 

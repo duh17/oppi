@@ -711,6 +711,45 @@ struct NotebookCellPresentationTests {
         #expect(expanded(tool: "lookup", args: [:], output: "").glyph == nil)
     }
 
+    /// A call whose producer names an icon the chat has no drawing for, even one that is no SF Symbol, leads with
+    /// the chat's wrench rather than Apple's art or nothing.
+    @Test @MainActor func aCallWithAnUndrawnIconLeadsWithTheWrench() throws {
+        let config = expanded(
+            tool: "codemode",
+            args: ["code": .string("await tools.remember({})")],
+            output: "",
+            hints: codeHints(),
+            calls: NestedToolCalls(calls: [
+                .init(id: "1", name: "remember", display: .init(title: "", icon: "brain"), status: "ok", durationMs: 4),
+                .init(id: "2", name: "plugin", display: .init(title: "", icon: "not.a.symbol"), status: "ok", durationMs: 4),
+            ], complete: true)
+        )
+        guard case .notebook(let plan) = config.expandedContent else {
+            Issue.record("A code-role call paints a notebook cell")
+            return
+        }
+        let view = NotebookCellView()
+        view.apply(plan)
+        view.frame = CGRect(x: 0, y: 0, width: 340, height: 400)
+        view.layoutIfNeeded()
+        let rows = views(in: view, id: "tool.notebook.call").compactMap { $0 as? UIStackView }
+        let wrench = try #require(UIImage(named: IconSet.chatFallback)?.imageAsset)
+        #expect(rows.count == 2)
+        for row in rows {
+            let lead = try #require(row.arrangedSubviews.first?.subviews.first as? UIImageView)
+            #expect(!(lead is WorkingMarkView))
+            #expect(lead.image?.imageAsset === wrench)
+        }
+    }
+
+    /// A blank icon name from the wire is no icon: the row shows none rather than the wrench.
+    @Test func aBlankDisplayIconDecodesAsMissing() throws {
+        for icon in ["", "  ", "\n"] {
+            let json = try JSONSerialization.data(withJSONObject: ["title": "t", "icon": icon])
+            #expect(try JSONDecoder().decode(ToolDisplay.self, from: json).icon == nil)
+        }
+    }
+
     private func allLabels(in view: UIView) -> [UILabel] {
         var found: [UILabel] = (view as? UILabel).map { [$0] } ?? []
         for subview in view.subviews { found.append(contentsOf: allLabels(in: subview)) }

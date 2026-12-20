@@ -25,6 +25,9 @@ struct ExtensionNativeBlockContext {
     /// The host's menu for a session an activity row links to (`url`), read when the menu
     /// opens; `rowState` is the row's protocol state. Nil, or a nil menu, offers no menu.
     var sessionMenu: (@MainActor (_ sessionId: String, _ url: URL, _ rowState: String?) -> UIMenu?)?
+    /// The surface shows in a chat (the drawer above the composer): its status marks draw the chat's Sketch art
+    /// (`UIImage.chatIcon`). Panes and full-screen surfaces keep Apple's.
+    var inChat = false
 
     var palette: ThemePalette { themeID.palette }
 

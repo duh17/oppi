@@ -5,12 +5,12 @@ import UIKit
 /// (`CustomTimelineRowContent`) and the chat style's line (`QuietCardTimelineRowContent`)
 /// both read it, so an event carries the same mark whichever row draws it.
 enum TraceEventCardChrome {
-    static func symbolName(for accent: String?) -> String {
+    static func icon(for accent: String?) -> IconRole {
         switch accent {
-        case "success": "checkmark.circle.fill"
-        case "warning": "exclamationmark.triangle.fill"
-        case "error": "xmark.circle.fill"
-        default: "info.circle.fill"
+        case "success": .statusDone
+        case "warning": .statusWarning
+        case "error": .statusFailed
+        default: .statusInfo
         }
     }
 

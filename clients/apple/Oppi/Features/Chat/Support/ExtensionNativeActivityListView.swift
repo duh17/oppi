@@ -107,7 +107,7 @@ final class ExtensionNativeActivityRowView: UIView, UIContextMenuInteractionDele
     private let control = ActivityRowControl()
     /// The state symbol, on the title's first line rather than centered on the row.
     private let marker = UIImageView()
-    /// A running row's state: the app's static working icon, in the symbol's place.
+    /// A running row's state: the working mark, in the symbol's place; the chat's pulsing mark in a chat.
     private let workingMark = WorkingMarkView(textStyle: .body)
     private let titleLabel = UILabel()
     private let subtitleLabel = ExtensionNativeBlockStyle.label(.footnote)
@@ -296,10 +296,14 @@ final class ExtensionNativeActivityRowView: UIView, UIContextMenuInteractionDele
 
         let titleFont = ExtensionNativeBlockStyle.font(.subheadline, weight: .semibold)
         let working = tone == .running
-        marker.image = Self.markerSymbol(tone).flatMap {
-            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+        let markerConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        marker.image = Self.markerSymbol(tone).flatMap { name in
+            context.inChat
+                ? .chatIcon(.symbol(name), markerConfiguration)
+                : UIImage(systemName: name, withConfiguration: markerConfiguration)
         }
         marker.tintColor = ExtensionNativeBlockStyle.activityColor(tone, palette: palette)
+        workingMark.inChat = context.inChat
         workingMark.isHidden = !working
         if working {
             workingMark.apply(palette: palette)

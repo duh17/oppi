@@ -436,8 +436,8 @@ private extension ExtensionSurfacePlacementGroup {
 private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     private let marker = UIImageView()
     private let dot = UIView()
-    /// The tone dot's place while the surface's most urgent row is running: the app's static working icon.
-    private let workingMark = WorkingMarkView(textStyle: .caption1)
+    /// The tone dot's place while the surface's most urgent row is running: the chat's pulsing working mark.
+    private let workingMark = WorkingMarkView(textStyle: .caption1, inChat: true)
     private let titleLabel = ExtensionChromeFont.label(.caption1, .semibold)
     private let subtitleLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private let mediaLabel = ExtensionChromeFont.label(.caption2, .semibold)
@@ -463,6 +463,8 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
             row.addArrangedSubview(view)
         }
         scalesWithPill(marker, .caption1, .bold)
+        // Bold like the pill's other icons, so the mark does not read fainter than they do.
+        workingMark.symbolWeight = .bold
         scalesWithPill(workingMark, .caption1)
         scalesWithPill(titleLabel, .caption1, .semibold)
         scalesWithPill(subtitleLabel, .caption2, .semibold)
@@ -492,8 +494,8 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         palette: ThemePalette
     ) {
         let tone = entry.stateTone.color(palette)
-        if let image = entry.leadingSystemImage {
-            marker.image = UIImage(systemName: image)
+        if let icon = entry.leadingIcon {
+            marker.image = .chatIcon(icon)
             marker.tintColor = tone
             marker.isHidden = false
             dot.isHidden = true
@@ -502,7 +504,7 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
             dot.isHidden = false
             marker.isHidden = true
         }
-        let working = entry.leadingSystemImage == nil && entry.stateTone == .running
+        let working = entry.leadingIcon == nil && entry.stateTone == .running
         if working {
             dot.isHidden = true
             workingMark.apply(palette: palette)
@@ -749,7 +751,8 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             linkContext: actions.linkContext,
             onOpenURL: actions.onOpenURL,
             sessionLiveTails: sessionLiveTails,
-            sessionMenu: actions.sessionMenu
+            sessionMenu: actions.sessionMenu,
+            inChat: true
         )
         switch entry {
         case .native(let nativeSurface, _):

@@ -644,8 +644,8 @@ final class NotebookCellView: UIView {
         // or unsuccessful outcome beside its elapsed time too, so it never rests on colour alone.
         let glyph: UIView
         var trailingMark: UIView?
-        if let toolImage = call.icon.flatMap({
-            UIImage.icon(.symbol($0), UIImage.SymbolConfiguration(font: codeFont, scale: .medium)
+        if let toolImage = call.icon.map({
+            UIImage.chatIcon(.symbol($0), UIImage.SymbolConfiguration(font: codeFont, scale: .medium)
                 .applying(UIImage.SymbolConfiguration(weight: .semibold)))
         }) {
             let image = UIImageView(image: toolImage)
@@ -815,10 +815,10 @@ final class NotebookCellView: UIView {
         return label
     }
 
-    /// The app's static working icon; it sizes itself to caption type, but gives way to the
+    /// The chat's pulsing working mark; it sizes itself to caption type, but gives way to the
     /// first code line's height and the leading slot, scaling to fit.
     private func workingMark(palette: ThemePalette) -> UIView {
-        let mark = WorkingMarkView(textStyle: .caption2)
+        let mark = WorkingMarkView(textStyle: .caption2, inChat: true)
         mark.apply(palette: palette)
         mark.isAccessibilityElement = false
         mark.contentMode = .scaleAspectFit
@@ -830,7 +830,7 @@ final class NotebookCellView: UIView {
     }
 
     private func statusMark(_ status: String, palette: ThemePalette) -> UIView {
-        let mark = UIImageView(image: .icon(statusIcon(status), UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
+        let mark = UIImageView(image: .chatIcon(statusIcon(status), UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
         mark.tintColor = statusColor(status, palette: palette)
         mark.contentMode = .center
         return mark

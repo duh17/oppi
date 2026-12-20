@@ -266,7 +266,7 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         scrollView.isUserInteractionEnabled = false
 
         brainIcon.translatesAutoresizingMaskIntoConstraints = false
-        brainIcon.image = UIImage(systemName: "sparkle")
+        brainIcon.image = .chatIcon(.statusThinking)
         brainIcon.contentMode = .scaleAspectFit
 
         textLabel.translatesAutoresizingMaskIntoConstraints = false

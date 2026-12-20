@@ -100,7 +100,9 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ### Icons
 
-`Shared/Icons` owns icons as the theme owns colours. A call site names an `IconRole` (`UIImage.icon(.statusDone, configuration)`); `IconCatalog.swift` maps each role to its SF Symbol in one exhaustive switch, and `IconSet.swift`, the one static set, lays the Sketch symbols (`tool-*` in `Shared/Icons/Icons.xcassets`, which the app and each icon-drawing extension bundle) over SF Symbols by symbol name. One edit there swaps an icon or the set everywhere. A model carries `IconRef`: a role, or `.symbol(name)` for a server or plugin name (`ToolDisplay.icon`), resolved through the same set; the app never picks an icon by tool name. `scripts/icon-registry-guard.ts` ratchets raw symbol names outside `Shared/Icons` against `scripts/icon-registry-baseline.json` (`--update` lowers it after a migration).
+`Shared/Icons` owns icons as the theme owns colours. A call site names an `IconRole` (`UIImage.icon(.statusDone, configuration)`); `IconCatalog.swift` maps each role to its SF Symbol in one exhaustive switch, and `IconSet.swift` lays the Sketch symbols (`sketch-*` in `Shared/Icons/Icons.xcassets`, which the app and each icon-drawing extension bundle) over SF Symbols by symbol name. One edit there swaps an icon or set. A model carries `IconRef`: a role, or `.symbol(name)` for a server or plugin name (`ToolDisplay.icon`), resolved through the same set; the app never picks an icon by tool name. `scripts/icon-registry-guard.ts` ratchets raw symbol names outside `Shared/Icons` against `scripts/icon-registry-baseline.json` (`--update` lowers it after a migration).
+
+Chat surfaces draw `UIImage.chatIcon` (`IconSet.chat`; undrawn names get a wrench); motion: `ChatIconMotion`.
 
 SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents images take only literals; tests hold them to their roles.
 

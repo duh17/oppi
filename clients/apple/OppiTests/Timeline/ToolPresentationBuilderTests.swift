@@ -56,7 +56,8 @@ struct ToolPresentationBuilderTests {
 
         #expect(config.isInterrupted)
         #expect(config.trailing == "Interrupted")
-        #expect(appearance.symbolName == "exclamationmark.circle.fill")
+        #expect(appearance.icon == .statusInterrupted)
+        #expect(appearance.motion == .none)
     }
 
     // MARK: - Bash

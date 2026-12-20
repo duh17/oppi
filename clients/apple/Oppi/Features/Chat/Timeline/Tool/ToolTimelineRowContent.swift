@@ -189,7 +189,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         case imagePreview
     }
 
-    private let statusImageView = UIImageView()
+    private let statusImageView = ChatIconView()
     private let toolImageView = UIImageView()
     private let titleLabel = UILabel()
     private let trailingStack = UIStackView()
@@ -2552,8 +2552,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
     }
 
     private func applyToolIcon(_ icon: IconRef?, toolNameColor: UIColor) {
-        guard let icon,
-              let configuredImage = UIImage.icon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) else {
+        guard let icon else {
             toolImageView.image = nil
             toolImageView.isHidden = true
             toolLeadingConstraint?.constant = 0
@@ -2563,7 +2562,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
             return
         }
 
-        toolImageView.image = configuredImage
+        toolImageView.image = .chatIcon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
         toolImageView.tintColor = toolNameColor
         toolImageView.isHidden = false
         toolLeadingConstraint?.constant = 5

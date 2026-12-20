@@ -810,7 +810,6 @@ enum ToolTimelineRowPresentationHelpers {
 @MainActor
 enum ToolTimelineRowUIHelpers {
     private static let autoFollowBottomThreshold: CGFloat = 18
-    private static let genericLanguageBadgeSymbolName = "chevron.left.forwardslash.chevron.right"
 
     static func clampScrollOffsetIfNeeded(_ scrollView: UIScrollView) {
         let inset = scrollView.adjustedContentInset
@@ -1107,10 +1106,8 @@ enum ToolTimelineRowUIHelpers {
         return distance <= autoFollowBottomThreshold
     }
 
-    /// Resolve a language badge string to either an asset catalog image or an SF Symbol.
-    ///
-    /// Prefers custom language icons from the asset catalog (`lang-*`),
-    /// falls back to SF Symbols for languages without a custom icon.
+    /// Resolve a language badge string to either a language logo (`lang-*` in the asset catalog) or the chat's
+    /// drawing for the file's kind.
     static func languageBadgeImage(for badge: String?) -> UIImage? {
         guard let badge, !badge.isEmpty else {
             return nil
@@ -1118,7 +1115,7 @@ enum ToolTimelineRowUIHelpers {
 
         let normalized = badge.lowercased()
         if normalized.contains("⚠︎media") || normalized.contains("media") {
-            return UIImage(systemName: "exclamationmark.triangle")
+            return .chatIcon(.statusWarning)
         }
 
         // Check for a custom asset catalog icon first (lang-nodejs, lang-python, etc.)
@@ -1138,23 +1135,13 @@ enum ToolTimelineRowUIHelpers {
             return image
         }
 
-        // SF Symbol fallbacks
-        if normalized == "swift", let img = UIImage(systemName: "swift") {
-            return img
+        let kind: IconRole = switch normalized {
+        case "sql": .fileData
+        case "image": .fileImage
+        case "audio": .fileAudio
+        case "video": .fileVideo
+        default: .fileCode
         }
-        if normalized == "sql" {
-            return UIImage(systemName: "cylinder")
-        }
-        if normalized == "image" {
-            return UIImage(systemName: "photo.fill")
-        }
-        if normalized == "audio" {
-            return UIImage(systemName: "waveform")
-        }
-        if normalized == "video" {
-            return UIImage(systemName: "video.fill")
-        }
-
-        return UIImage(systemName: genericLanguageBadgeSymbolName)
+        return .chatIcon(kind)
     }
 }

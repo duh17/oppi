@@ -21,7 +21,7 @@ struct ToolDisplay: Codable, Equatable, Sendable {
         title = (try? c?.decode(String.self, forKey: .title)) ?? ""
         group = try? c?.decodeIfPresent(String.self, forKey: .group)
         verbatim = (try? c?.decode(Bool.self, forKey: .verbatim)) ?? false
-        icon = (try? c?.decodeIfPresent(String.self, forKey: .icon)).flatMap { $0.isEmpty ? nil : $0 }
+        icon = (try? c?.decodeIfPresent(String.self, forKey: .icon)).trimmedNonEmpty
     }
     func label(fallback: String) -> String {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }

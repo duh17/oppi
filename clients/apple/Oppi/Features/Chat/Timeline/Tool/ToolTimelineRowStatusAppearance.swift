@@ -1,7 +1,9 @@
 import UIKit
 
 struct ToolTimelineRowStatusAppearance {
-    let symbolName: String
+    let icon: IconRole
+    /// A running call's icon pulses.
+    var motion: ChatIconMotion { icon == .statusRunning ? .pulse : .none }
     let statusColor: UIColor
     let borderBackgroundColor: UIColor
     let borderColor: CGColor
@@ -10,7 +12,7 @@ struct ToolTimelineRowStatusAppearance {
         let palette = ThemeRuntimeState.currentPalette()
         if !isDone {
             return .init(
-                symbolName: "play.circle.fill",
+                icon: .statusRunning,
                 statusColor: palette.ui.blue,
                 borderBackgroundColor: palette.ui.toolPendingBg,
                 borderColor: palette.ui.blue.withAlphaComponent(0.25).cgColor
@@ -19,7 +21,7 @@ struct ToolTimelineRowStatusAppearance {
 
         if isInterrupted {
             return .init(
-                symbolName: "exclamationmark.circle.fill",
+                icon: .statusInterrupted,
                 statusColor: palette.ui.orange,
                 borderBackgroundColor: palette.ui.orange.withAlphaComponent(0.08),
                 borderColor: palette.ui.orange.withAlphaComponent(0.25).cgColor
@@ -28,7 +30,7 @@ struct ToolTimelineRowStatusAppearance {
 
         if isError {
             return .init(
-                symbolName: "xmark.circle.fill",
+                icon: .statusFailed,
                 statusColor: palette.ui.red,
                 borderBackgroundColor: palette.ui.toolErrorBg,
                 borderColor: palette.ui.red.withAlphaComponent(0.25).cgColor
@@ -36,7 +38,7 @@ struct ToolTimelineRowStatusAppearance {
         }
 
         return .init(
-            symbolName: "checkmark.circle.fill",
+            icon: .statusDone,
             statusColor: palette.ui.green,
             borderBackgroundColor: palette.ui.toolSuccessBg,
             borderColor: palette.ui.comment.withAlphaComponent(0.2).cgColor

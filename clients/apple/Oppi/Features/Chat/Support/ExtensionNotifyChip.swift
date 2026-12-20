@@ -33,11 +33,11 @@ enum ExtensionNotifyChip {
         return scheme == "http" || scheme == "https"
     }
 
-    fileprivate static func iconName(for notifyType: String?) -> String {
+    fileprivate static func icon(for notifyType: String?) -> IconRole {
         switch notifyType {
-        case "error": "exclamationmark.circle.fill"
-        case "warning": "exclamationmark.triangle.fill"
-        default: "bell"
+        case "error": .statusInterrupted
+        case "warning": .statusWarning
+        default: .statusNotice
         }
     }
 
@@ -77,7 +77,7 @@ final class ExtensionNotifyChipView: ExtensionStripPillControl {
     func apply(_ state: ExtensionNotifyChipStore.SessionState, palette: ThemePalette) {
         let newest = state.newest
         let tint = ExtensionNotifyChip.tint(for: newest.notifyType, palette: palette)
-        icon.image = UIImage(systemName: ExtensionNotifyChip.iconName(for: newest.notifyType))
+        icon.image = .chatIcon(ExtensionNotifyChip.icon(for: newest.notifyType))
         icon.tintColor = tint
         nameLabel.text = newest.title
         nameLabel.textColor = palette.ui.fg

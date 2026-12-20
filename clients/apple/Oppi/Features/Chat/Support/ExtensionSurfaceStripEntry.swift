@@ -130,10 +130,11 @@ enum ExtensionSurfaceStripEntry: Equatable {
         }
     }
 
-    var leadingSystemImage: String? {
+    /// The pill's leading icon in place of its tone dot; a chat view's name without a drawing shows the chat's wrench.
+    var leadingIcon: IconRef? {
         switch self {
-        case .messageQueue: "text.append"
-        case .chatView(let pill, _): pill.symbol.flatMap { UIImage(systemName: $0) == nil ? nil : $0 }
+        case .messageQueue: .role(.entityMessageQueue)
+        case .chatView(let pill, _): pill.symbol?.trimmedNonEmpty.map(IconRef.symbol)
         default: nil
         }
     }

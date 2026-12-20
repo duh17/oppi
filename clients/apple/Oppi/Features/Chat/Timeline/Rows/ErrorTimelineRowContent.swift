@@ -72,7 +72,7 @@ final class ErrorTimelineRowContentView: UIView, UIContentView, TimelineRowInter
         stackView.spacing = 8
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
-        iconImageView.image = UIImage(systemName: "exclamationmark.triangle.fill")
+        iconImageView.image = .chatIcon(.statusError)
         iconImageView.contentMode = .scaleAspectFit
 
         messageLabel.translatesAutoresizingMaskIntoConstraints = false

@@ -88,7 +88,7 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         let palette = ThemeRuntimeState.currentPalette()
         let font = foldLine.applyTypography(compatibleWith: traitCollection)
         let isStacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        foldLine.markView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.accent))
+        foldLine.markView.image = .chatIcon(TraceEventCardChrome.icon(for: configuration.accent))
         foldLine.markView.tintColor = TraceEventCardChrome.color(for: configuration.accent, palette: palette)
 
         let status = configuration.status?.trimmingCharacters(in: .whitespacesAndNewlines)

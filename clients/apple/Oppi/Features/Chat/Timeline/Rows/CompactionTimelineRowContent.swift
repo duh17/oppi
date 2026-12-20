@@ -41,7 +41,7 @@ struct CompactionTimelineRowConfiguration: UIContentConfiguration {
 
 final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRowInteractionProvider {
     private struct Style {
-        let icon: String
+        let icon: IconRole
         let title: String
         let color: UIColor
         let backgroundAlpha: CGFloat
@@ -191,7 +191,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
         let palette = ThemeRuntimeState.currentPalette()
         let style = Self.style(for: configuration.presentation.phase, palette: palette)
 
-        iconImageView.image = UIImage(systemName: style.icon)
+        iconImageView.image = .chatIcon(style.icon)
         iconImageView.tintColor = style.color
 
         titleLabel.text = style.title
@@ -293,7 +293,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
         switch phase {
         case .inProgress:
             return Style(
-                icon: "arrow.triangle.2.circlepath",
+                icon: .statusCompacting,
                 title: "Compacting context...",
                 color: palette.ui.blue,
                 backgroundAlpha: 0.12
@@ -301,7 +301,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
 
         case .completed:
             return Style(
-                icon: "arrow.triangle.2.circlepath",
+                icon: .statusCompacting,
                 title: "Context compacted",
                 color: palette.ui.comment,
                 backgroundAlpha: 0.18
@@ -309,7 +309,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
 
         case .retrying:
             return Style(
-                icon: "arrow.clockwise.circle",
+                icon: .statusRetrying,
                 title: "Compacted — retrying",
                 color: palette.ui.orange,
                 backgroundAlpha: 0.14
@@ -317,7 +317,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
 
         case .cancelled:
             return Style(
-                icon: "xmark.circle",
+                icon: .statusFailed,
                 title: "Compaction cancelled",
                 color: palette.ui.red,
                 backgroundAlpha: 0.16
@@ -325,7 +325,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
 
         case .failed:
             return Style(
-                icon: "exclamationmark.triangle",
+                icon: .statusError,
                 title: "Compaction failed",
                 color: palette.ui.red,
                 backgroundAlpha: 0.16
@@ -333,7 +333,7 @@ final class CompactionTimelineRowContentView: UIView, UIContentView, TimelineRow
 
         case .branchSummary:
             return Style(
-                icon: "arrow.triangle.branch",
+                icon: .entityBranch,
                 title: "Branch summary",
                 color: palette.ui.green,
                 backgroundAlpha: 0.14

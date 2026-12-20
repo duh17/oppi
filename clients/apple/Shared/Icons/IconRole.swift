@@ -18,6 +18,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case toolScript = "tool.script"
     case toolCalendar = "tool.calendar"
     case toolCalendarAdd = "tool.calendarAdd"
+    /// A run of tool calls folded into one line in the chat.
+    case toolCalls = "tool.calls"
 
     // MARK: Status: sessions, runs, calls, connections
 
@@ -38,6 +40,18 @@ enum IconRole: String, CaseIterable, Sendable {
     /// A caution that is not yet an error.
     case statusWarning = "status.warning"
     case statusSkipped = "status.skipped"
+    /// A call the session stopped before it finished; an error notice.
+    case statusInterrupted = "status.interrupted"
+    /// A note that is neither good nor bad news: a system or trace card.
+    case statusInfo = "status.info"
+    /// The model thinking, in the chat's thinking row.
+    case statusThinking = "status.thinking"
+    /// Context being compacted, or compacted.
+    case statusCompacting = "status.compacting"
+    /// A compacted turn being tried again.
+    case statusRetrying = "status.retrying"
+    /// An extension's notice, in the chip above the composer.
+    case statusNotice = "status.notice"
     case statusQueued = "status.queued"
     case statusIdle = "status.idle"
     case statusStopped = "status.stopped"
@@ -95,6 +109,15 @@ enum IconRole: String, CaseIterable, Sendable {
     case entityMcpServer = "entity.mcpServer"
     case fileDocument = "file.document"
     case fileImage = "file.image"
+    /// A file's kind in a tool row's language badge, for kinds without their own logo.
+    case fileData = "file.data"
+    case fileAudio = "file.audio"
+    case fileVideo = "file.video"
+    case fileCode = "file.code"
+    /// A session's branch, as its summary in the chat.
+    case entityBranch = "entity.branch"
+    /// The follow-ups and steering messages waiting to send.
+    case entityMessageQueue = "entity.messageQueue"
 
     // MARK: Education: what a feature tip teaches
 

@@ -214,7 +214,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         containerView.backgroundColor = palette.ui.bgHighlight.withAlphaComponent(0.55)
         containerView.layer.borderColor = palette.ui.comment.withAlphaComponent(0.22).cgColor
 
-        iconImageView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.presentation.accent))
+        iconImageView.image = .chatIcon(TraceEventCardChrome.icon(for: configuration.presentation.accent))
         iconImageView.tintColor = accent
 
         titleLabel.textColor = palette.ui.fg

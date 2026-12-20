@@ -111,7 +111,7 @@ struct CollapsedToolTimelineRowConfiguration: UIContentConfiguration {
 /// elapsed, and the feature-education tip. No expanded surfaces, fetchers,
 /// or output descriptors.
 final class CollapsedToolTimelineRowContentView: UIView, UIContentView {
-    private let statusImageView = UIImageView()
+    private let statusImageView = ChatIconView()
     private let toolImageView = UIImageView()
     private let titleLabel = UILabel()
     private let trailingStack = UIStackView()
@@ -352,8 +352,7 @@ final class CollapsedToolTimelineRowContentView: UIView, UIContentView {
     }
 
     private func applyToolIcon(_ icon: IconRef?, toolNameColor: UIColor) {
-        guard let icon,
-              let configuredImage = UIImage.icon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) else {
+        guard let icon else {
             toolImageView.image = nil
             toolImageView.isHidden = true
             toolLeadingConstraint?.constant = 0
@@ -363,7 +362,7 @@ final class CollapsedToolTimelineRowContentView: UIView, UIContentView {
             return
         }
 
-        toolImageView.image = configuredImage
+        toolImageView.image = .chatIcon(icon, UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
         toolImageView.tintColor = toolNameColor
         toolImageView.isHidden = false
         toolLeadingConstraint?.constant = 5

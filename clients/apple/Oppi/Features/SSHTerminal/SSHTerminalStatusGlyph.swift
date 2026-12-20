@@ -2,8 +2,9 @@ import GhosttyVt
 import UIKit
 
 /// One program-status symbol for the terminal's floating controls, the
-/// blocked card, Herdr rows, and the status list. A working program draws the
-/// app's static working icon (`WorkingMarkView`).
+/// blocked card, Herdr rows, and the status list, in the chat's Sketch art
+/// (`UIImage.chatIcon`). A working program draws the chat's pulsing working
+/// mark (`WorkingMarkView`).
 ///
 /// The floating copy is a button that opens the record list. Settle timing for a
 /// just-finished root lives here, so the timer does not invalidate the terminal
@@ -23,16 +24,16 @@ final class SSHTerminalStatusMarkView: UIView {
     let style: Style
     private let imageView = UIImageView()
     /// Stands in for the symbol while the program works.
-    let workingMark = WorkingMarkView(textStyle: .body)
+    let workingMark = WorkingMarkView(textStyle: .body, inChat: true)
     /// The OSC 9;4 ring around the symbol; only the floating controls draw it.
     let ring = SSHTerminalProgressRingView()
     private var progress: SSHTerminalProgressReport?
     private var hold: SSHTerminalStatusHold?
     private var holdTask: Task<Void, Never>?
-    private var checkTask: Task<Void, Never>?
     private var headline: SessionStatusKind?
     private var shown: SessionStatusKind = .idle
-    private var checkDrawn = false
+    /// The state whose motion the symbol runs; nil until a state shows.
+    private var movingFor: SessionStatusKind?
     private var reduceMotion = false
     private var lastRoot: SSHTerminalStatusHold.Root?
     private var themeID: ThemeID?
@@ -108,14 +109,12 @@ final class SSHTerminalStatusMarkView: UIView {
     func reset() {
         holdTask?.cancel()
         holdTask = nil
-        checkTask?.cancel()
-        checkTask = nil
         hold = nil
         lastRoot = nil
         headline = nil
         progress = nil
         shown = .idle
-        checkDrawn = false
+        movingFor = nil
         imageView.removeAllSymbolEffects()
         imageView.image = nil
         showWorkingMark(false)
@@ -134,44 +133,41 @@ final class SSHTerminalStatusMarkView: UIView {
         guard let next = hold?.kind ?? headline else {
             // Progress alone: the ring is the whole glyph.
             shown = .idle
-            checkDrawn = false
-            checkTask?.cancel()
+            movingFor = nil
             imageView.removeAllSymbolEffects()
             imageView.image = nil
             showWorkingMark(false)
             return
         }
-        let previous = shown
         shown = next
-        if previous != next { noteEntry(of: next) }
 
-        let drawsCheck = style == .toolbar && shown == .done && !reduceMotion
         imageView.tintColor = shown.tint(themeID.appTheme)
         showWorkingMark(shown == .working)
         if shown == .working { workingMark.apply(palette: palette) }
         let scale: UIImage.SymbolScale = shown == .idle && style == .toolbar ? .small : .medium
         imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: scale)
-        imageView.removeAllSymbolEffects()
+        imageView.image = shown == .working ? nil : .chatIcon(shown.terminalIcon)
+        // A new state starts its motion; a repeat report leaves a running one alone.
+        if movingFor != next {
+            movingFor = next
+            imageView.runChatMotion(Self.motion(entering: next, style: style), reduceMotion: reduceMotion)
+        } else if reduceMotion {
+            imageView.removeAllSymbolEffects()
+        }
+    }
 
-        if drawsCheck {
-            imageView.image = .icon(SessionStatusKind.done.terminalIcon)
-            imageView.addSymbolEffect(.drawOn, options: .nonRepeating, animated: !checkDrawn)
-            checkTask?.cancel()
-            if !checkDrawn {
-                checkTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(60))
-                    guard !Task.isCancelled else { return }
-                    self?.checkDrawn = true
-                    self?.imageView.addSymbolEffect(.drawOn, options: .nonRepeating, animated: false)
-                }
-            }
-        } else {
-            checkDrawn = false
-            checkTask?.cancel()
-            imageView.image = shown == .working ? nil : .icon(shown.terminalIcon)
-            if style == .banner && !reduceMotion {
-                imageView.addSymbolEffect(.wiggle, options: .repeat(.periodic(delay: 3)), animated: true)
-            }
+    /// The motion a mark in `style` runs as it starts showing `kind`, before Reduce Motion: the floating
+    /// controls bounce a finished check and a new block once and wiggle a new error once; the blocked card
+    /// wiggles every 3 seconds; rows and the status list stay still.
+    static func motion(entering kind: SessionStatusKind, style: Style) -> ChatIconMotion {
+        switch style {
+        case .toolbar:
+            if kind == .done || kind.isBlocked { return .bounce }
+            return kind == .error ? .wiggle : .none
+        case .banner:
+            return kind == .working ? .none : .periodicWiggle
+        case .row, .detail:
+            return .none
         }
     }
 
@@ -183,15 +179,6 @@ final class SSHTerminalStatusMarkView: UIView {
         }
     }
 
-    private func noteEntry(of kind: SessionStatusKind) {
-        guard style == .toolbar, !reduceMotion else { return }
-        if kind.isBlocked {
-            imageView.addSymbolEffect(.bounce, options: .nonRepeating, animated: true)
-        }
-        if kind == .error {
-            imageView.addSymbolEffect(.wiggle, options: .nonRepeating, animated: true)
-        }
-    }
 }
 
 /// Status item in the trailing glass pill; opens the list. The pill widens
@@ -247,7 +234,7 @@ final class SSHTerminalStatusGlyphButton: UIButton {
         progress: SSHTerminalProgressReport?
     ) {
         mark.apply(status: status, themeID: themeID, reduceMotion: reduceMotion, root: root, progress: progress)
-        largeContentImage = status.map { UIImage.icon($0.terminalIcon) } ?? UIImage(systemName: "progress.indicator")
+        largeContentImage = status.map { UIImage.chatIcon($0.terminalIcon) } ?? UIImage(systemName: "progress.indicator")
         let statusText = status.map { summary.isEmpty ? $0.label : "\($0.label), \(summary)" }
         accessibilityValue = [statusText, progress?.spokenValue].compactMap { $0 }.joined(separator: ", ")
         isUserInteractionEnabled = status != nil

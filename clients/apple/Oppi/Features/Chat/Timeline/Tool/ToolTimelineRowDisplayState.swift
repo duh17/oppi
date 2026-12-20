@@ -224,7 +224,7 @@ enum ToolTimelineRowDisplayState {
         isDone: Bool,
         isError: Bool,
         isInterrupted: Bool = false,
-        statusImageView: UIImageView,
+        statusImageView: ChatIconView,
         borderView: UIView
     ) {
         let statusAppearance = ToolTimelineRowStatusAppearance.make(
@@ -233,7 +233,7 @@ enum ToolTimelineRowDisplayState {
             isInterrupted: isInterrupted
         )
 
-        statusImageView.image = UIImage(systemName: statusAppearance.symbolName)
+        statusImageView.show(statusAppearance.icon, motion: statusAppearance.motion)
         statusImageView.tintColor = statusAppearance.statusColor
         borderView.backgroundColor = statusAppearance.borderBackgroundColor
         borderView.layer.borderColor = statusAppearance.borderColor

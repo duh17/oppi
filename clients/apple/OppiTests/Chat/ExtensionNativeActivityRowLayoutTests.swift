@@ -63,7 +63,7 @@ struct ExtensionNativeActivityRowLayoutTests {
         host.view.addSubview(drawer)
         drawer.update(
             content: ExtensionNativeBlockContent(surface: try surface()),
-            context: context(),
+            context: context(inChat: true),
             sizing: .fill,
             contentInsets: NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
             spacing: 10,
@@ -185,6 +185,32 @@ struct ExtensionNativeActivityRowLayoutTests {
         try assertAligned(in: reader.view)
     }
 
+    /// The chat's drawer draws every row state in the chat's Sketch art, the working mark included; a pane, sharing
+    /// the list, keeps Apple's.
+    @Test func onlyTheChatsDrawerDrawsSketchStateMarks() throws {
+        let states = ["running", "success", "warning", "error", "queued", "inactive", "other"]
+        let rows = states.map {
+            ExtensionUIActivityRow(
+                id: $0, title: $0, subtitle: nil, detail: nil, state: $0, progress: nil, link: nil, children: nil, since: nil
+            )
+        }
+        let wrench = try #require(UIImage(named: IconSet.chatFallback)?.imageAsset)
+        let chatAssets = Set(IconSet.chat.values).compactMap { UIImage(named: $0)?.imageAsset }
+        for inChat in [true, false] {
+            let list = ExtensionNativeActivityListView()
+            list.apply(rows: rows, context: context(inChat: inChat))
+            for state in states {
+                let control = try #require(rowControl(state, in: list), "row \(state) is shown")
+                let icon = try #require(stateIcon(in: control), "row \(state) draws its state")
+                let asset = try #require(icon.image?.imageAsset)
+                let drawn = chatAssets.contains { $0 === asset }
+                #expect(drawn == inChat, "row \(state) in chat \(inChat): drawn \(drawn)")
+                #expect(asset !== wrench, "row \(state) has no drawing of its own")
+                #expect((icon as? WorkingMarkView).map { $0.inChat == inChat } ?? (state != "running"))
+            }
+        }
+    }
+
     // MARK: - Checks
 
     private func expandEarlier(in root: UIView) throws {
@@ -298,11 +324,12 @@ struct ExtensionNativeActivityRowLayoutTests {
         try JSONDecoder().decode(ExtensionUINativeSurface.self, from: Data(Self.surfaceJSON.utf8))
     }
 
-    private func context() -> ExtensionNativeBlockContext {
+    private func context(inChat: Bool = false) -> ExtensionNativeBlockContext {
         ExtensionNativeBlockContext(
             themeID: .dark,
             linkContext: ExtensionSurfaceLinkContext(serverID: "server-1", workspaceID: "ws-1", sessionID: "parent"),
-            onOpenURL: { _ in true }
+            onOpenURL: { _ in true },
+            inChat: inChat
         )
     }
 }

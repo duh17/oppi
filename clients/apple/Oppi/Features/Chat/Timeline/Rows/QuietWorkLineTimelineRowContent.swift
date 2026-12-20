@@ -81,7 +81,7 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
     }
 
     /// The mark that leads the line: this work made tool calls.
-    private static let glyphImage = UIImage(systemName: "apple.terminal")
+    private static let glyphImage = UIImage.chatIcon(.toolCalls)
 
     /// The width of one space in `font`, so the verb and its detail read as one
     /// phrase whatever the text size.

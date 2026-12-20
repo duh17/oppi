@@ -83,11 +83,11 @@ final class SystemTimelineRowContentView: UIView, UIContentView {
         let palette = ThemeRuntimeState.currentPalette()
         switch configuration.style {
         case .informational:
-            iconImageView.image = UIImage(systemName: "info.circle")
+            iconImageView.image = .chatIcon(.statusInfo)
             iconImageView.tintColor = palette.ui.comment
             messageLabel.textColor = palette.ui.comment
         case .warning:
-            iconImageView.image = UIImage(systemName: "exclamationmark.triangle.fill")
+            iconImageView.image = .chatIcon(.statusWarning)
             iconImageView.tintColor = palette.ui.orange
             messageLabel.textColor = palette.ui.orange
         }
