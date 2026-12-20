@@ -118,15 +118,15 @@ private struct CountsRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if state.isDone {
-                Label(LiveActivityPresentation.done(finished: state.finished), systemImage: LiveActivityPresentation.doneSymbol)
+                Label { Text(LiveActivityPresentation.done(finished: state.finished)) } icon: { Icons.symbol(.statusDone).image }
                     .foregroundStyle(LiveActivityPresentation.doneColor)
             } else {
                 if state.running > 0 {
-                    Label(LiveActivityPresentation.running(state.running), systemImage: LiveActivityPresentation.runningSymbol)
+                    Label { Text(LiveActivityPresentation.running(state.running)) } icon: { Icons.symbol(.statusAgentsWorking).image }
                         .foregroundStyle(LiveActivityPresentation.runningColor)
                 }
                 if state.needsYou > 0 {
-                    Label(LiveActivityPresentation.needsYou(state.needsYou), systemImage: LiveActivityPresentation.needsYouSymbol)
+                    Label { Text(LiveActivityPresentation.needsYou(state.needsYou)) } icon: { Icons.symbol(.statusNeedsYou).image }
                         .foregroundStyle(LiveActivityPresentation.needsYouColor)
                 }
             }
@@ -199,13 +199,13 @@ private struct CompactCounts: View {
     var body: some View {
         HStack(spacing: 5) {
             if state.isDone {
-                CompactCount(symbol: LiveActivityPresentation.doneSymbol, value: state.finished, color: LiveActivityPresentation.doneColor)
+                CompactCount(icon: .statusDone, value: state.finished, color: LiveActivityPresentation.doneColor)
             } else {
                 if state.running > 0 {
-                    CompactCount(symbol: LiveActivityPresentation.runningSymbol, value: state.running, color: LiveActivityPresentation.runningColor)
+                    CompactCount(icon: .statusAgentsWorking, value: state.running, color: LiveActivityPresentation.runningColor)
                 }
                 if state.needsYou > 0 {
-                    CompactCount(symbol: LiveActivityPresentation.needsYouSymbol, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
+                    CompactCount(icon: .statusNeedsYou, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
                 }
             }
         }
@@ -219,24 +219,24 @@ private struct MinimalCount: View {
 
     var body: some View {
         if state.needsYou > 0 {
-            CompactCount(symbol: LiveActivityPresentation.needsYouSymbol, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
+            CompactCount(icon: .statusNeedsYou, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
         } else if state.running > 0 {
-            CompactCount(symbol: LiveActivityPresentation.runningSymbol, value: state.running, color: LiveActivityPresentation.runningColor)
+            CompactCount(icon: .statusAgentsWorking, value: state.running, color: LiveActivityPresentation.runningColor)
         } else {
-            Image(systemName: LiveActivityPresentation.doneSymbol)
+            Icons.symbol(.statusDone).image
                 .foregroundStyle(LiveActivityPresentation.doneColor)
         }
     }
 }
 
 private struct CompactCount: View {
-    let symbol: String
+    let icon: IconRole
     let value: Int?
     let color: Color
 
     var body: some View {
         HStack(spacing: 2) {
-            Image(systemName: symbol)
+            Icons.symbol(icon).image
                 .imageScale(.small)
             if let value {
                 Text(value, format: .number)

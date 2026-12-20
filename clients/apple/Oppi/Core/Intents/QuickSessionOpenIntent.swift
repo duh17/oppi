@@ -13,6 +13,8 @@ enum QuickSessionMode: String, AppEnum {
     case liveVoice
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Mode"
+    /// Xcode reads these images at build time and drops one that is not a literal, so the names are spelled here;
+    /// `AppIntentsIconTests` holds each to its `IconRole` in the built metadata.
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .message: DisplayRepresentation(title: "Message", image: .init(systemName: "plus.message")),
         .dictation: DisplayRepresentation(title: "Dictation", image: .init(systemName: "mic")),

@@ -57,10 +57,6 @@ enum LiveActivityPresentation {
     static let runningColor = Color(red: 0.48, green: 0.64, blue: 0.97)
     static let needsYouColor = Color(red: 0.98, green: 0.52, blue: 0.18)
     static let doneColor = Color(red: 0.35, green: 0.86, blue: 0.62)
-
-    static let runningSymbol = "circle.lefthalf.filled"
-    static let needsYouSymbol = "exclamationmark.triangle.fill"
-    static let doneSymbol = "checkmark.circle.fill"
 }
 
 /// The app icon's pixel pi as a logo mark, drawn without a container (HIG: logo marks in a

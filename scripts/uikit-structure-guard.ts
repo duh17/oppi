@@ -20,11 +20,12 @@ import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-ru
  *    hosts SwiftUI.
  *  - `import SwiftUI` is an allow-list (`swiftUIImporters` below), and it counts
  *    `import Charts`, `import TipKit` and `import struct SwiftUI.X` too, because
- *    both frameworks re-export SwiftUI. Exactly four files of the app target
+ *    both frameworks re-export SwiftUI. Exactly five files of the app target
  *    may import it: the framework leaves (`USDZRealityCanvas`,
  *    `ObjectCaptureCanvas`), the TipKit file
- *    (`FeatureEducationTips`), and the Live Activity surface
- *    (`LiveActivityPresentation`). The iOS app target is UIKit everywhere else,
+ *    (`FeatureEducationTips`), the Live Activity surface
+ *    (`LiveActivityPresentation`), and the icon registry's SwiftUI face
+ *    (`IconSymbol+SwiftUI`). The iOS app target is UIKit everywhere else,
  *    and the debug harness is UIKit too. The theme itself is UIKit-side
  *    (`ThemeColor` is `UIColor`), so no theme file imports SwiftUI:
  *    `providerIconTint` returns `ThemeColor`.
@@ -327,6 +328,10 @@ const swiftUIImporters: { file: string; reason: string }[] = [
   {
     file: "clients/apple/Shared/Activity/LiveActivityPresentation.swift",
     reason: "The Live Activity surface (Apple requires it in SwiftUI); shared with the widget extension.",
+  },
+  {
+    file: "clients/apple/Shared/Icons/IconSymbol+SwiftUI.swift",
+    reason: "The icon registry's SwiftUI face: a resolved icon as an `Image` for the surfaces Apple draws only in SwiftUI (Live Activity, controls, TipKit).",
   },
 ];
 const swiftUIImporterFiles = swiftUIImporters.map((entry) => entry.file);

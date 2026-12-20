@@ -7,6 +7,9 @@ import AppIntents
 /// - Siri ("Hey Siri, start a session in Oppi")
 /// - Shortcuts app (as pre-configured actions)
 /// - Action Button set to a Shortcut
+///
+/// Xcode reads each `systemImageName` at build time and takes only a literal, so the names are spelled here;
+/// `AppIntentsIconTests` holds each to its `IconRole` in the built metadata.
 struct OppiShortcutsProvider: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         // One tap or phrase to talk to Pi. The Agent phrases below name who answers; to

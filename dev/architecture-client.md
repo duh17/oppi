@@ -74,7 +74,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 
 ### The SwiftUI allow-list
 
-- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the four app-target files allowed to import SwiftUI (`USDZRealityCanvas.swift`, `ObjectScan/ObjectCaptureCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `USDZRealityCanvasHost` and `ObjectCaptureCanvasHost` (Scan Object's capture view) are the only `UIHostingController`s in the app; a framework leaf takes plain values (no `@Environment` or app services).
+- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the five app-target files allowed to import SwiftUI (`USDZRealityCanvas.swift`, `ObjectScan/ObjectCaptureCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Activity/LiveActivityPresentation.swift`, `Shared/Icons/IconSymbol+SwiftUI.swift`). `USDZRealityCanvasHost` and `ObjectCaptureCanvasHost` (Scan Object's capture view) are the only `UIHostingController`s in the app; a framework leaf takes plain values (no `@Environment` or app services).
 
 ### App services
 
@@ -100,7 +100,9 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ### Icons
 
-`Shared/Icons` owns icons as the theme owns colours. A call site names an `IconRole` (`UIImage.icon(.statusDone, configuration)`); `IconCatalog.swift` maps each role to its SF Symbol in one exhaustive switch, and `IconSet.swift`, the one static set, lays the Sketch symbols (`tool-*` assets) over SF Symbols by symbol name. One edit there swaps an icon or the set. A model carries `IconRef`: a role, or `.symbol(name)` for a server or plugin name (`ToolDisplay.icon`), resolved through the same set; the app never picks an icon by tool name. `scripts/icon-registry-guard.ts` ratchets raw symbol names outside `Shared/Icons` against `scripts/icon-registry-baseline.json` (`--update` lowers it after a migration).
+`Shared/Icons` owns icons as the theme owns colours. A call site names an `IconRole` (`UIImage.icon(.statusDone, configuration)`); `IconCatalog.swift` maps each role to its SF Symbol in one exhaustive switch, and `IconSet.swift`, the one static set, lays the Sketch symbols (`tool-*` in `Shared/Icons/Icons.xcassets`, which the app and each icon-drawing extension bundle) over SF Symbols by symbol name. One edit there swaps an icon or the set everywhere. A model carries `IconRef`: a role, or `.symbol(name)` for a server or plugin name (`ToolDisplay.icon`), resolved through the same set; the app never picks an icon by tool name. `scripts/icon-registry-guard.ts` ratchets raw symbol names outside `Shared/Icons` against `scripts/icon-registry-baseline.json` (`--update` lowers it after a migration).
+
+SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents images take only literals; tests hold them to their roles.
 
 ### Structure guard
 

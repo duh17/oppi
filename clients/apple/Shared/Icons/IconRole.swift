@@ -21,8 +21,13 @@ enum IconRole: String, CaseIterable, Sendable {
 
     // MARK: Status: sessions, runs, calls, connections
 
+    /// One thing in progress now: a working session, a scheduled run underway, a live page.
     case statusRunning = "status.running"
-    /// A run, call or check that succeeded.
+    /// How many agents are at work, as one aggregate count (a server's Live Activity).
+    case statusAgentsWorking = "status.agentsWorking"
+    /// Agents waiting on the person, counted together on a server's Live Activity.
+    case statusNeedsYou = "status.needsYou"
+    /// A run, call or check that succeeded; every agent finished.
     case statusDone = "status.done"
     /// A session whose agent finished, in the terminal and toolbar glyph.
     case statusSessionDone = "status.sessionDone"
@@ -60,4 +65,33 @@ enum IconRole: String, CaseIterable, Sendable {
     case providerSetKey = "provider.setKey"
     case providerRemoveKey = "provider.removeKey"
     case providerDelete = "provider.delete"
+
+    // MARK: Actions: what a control, shortcut or menu item starts
+
+    case actionNewSession = "action.newSession"
+    case actionNewAgentSession = "action.newAgentSession"
+    case actionLiveVoice = "action.liveVoice"
+    case actionDictate = "action.dictate"
+    /// Ask Pi something from Siri or a Shortcut.
+    case actionAsk = "action.ask"
+
+    // MARK: Navigation: places the app opens to
+
+    /// The Pinned list; the home-screen quick action names it in Info.plist, where `IconRegistryTests` checks it.
+    case navPinned = "nav.pinned"
+
+    // MARK: Entities and files
+
+    case entityWorkspace = "entity.workspace"
+    case fileDocument = "file.document"
+    case fileImage = "file.image"
+
+    // MARK: Education: what a feature tip teaches
+
+    case educationToolDetails = "education.toolDetails"
+    case educationOutputShortcuts = "education.outputShortcuts"
+    case educationAnswerPrompt = "education.answerPrompt"
+    case educationSendMode = "education.sendMode"
+    case educationCommentSelection = "education.commentSelection"
+    case educationMoreTools = "education.moreTools"
 }

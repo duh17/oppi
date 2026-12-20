@@ -6,7 +6,7 @@ struct FeatureEducationTipDescriptor: Hashable, Sendable {
     let id: String
     let title: String
     let message: String
-    let systemImageName: String
+    let icon: IconRole
 }
 
 final class FeatureEducationTipPresentationStore: @unchecked Sendable {
@@ -159,7 +159,7 @@ final class FeatureEducationTipBannerView: UIView {
 
     func configure(descriptor: FeatureEducationTipDescriptor, onClose: (() -> Void)?) {
         applyThemeColors()
-        iconView.image = UIImage(systemName: descriptor.systemImageName)
+        iconView.image = .icon(descriptor.icon)
         titleLabel.text = descriptor.title
         messageLabel.text = descriptor.message
         accessibilityIdentifier = "feature-tip.\(descriptor.id).tip"

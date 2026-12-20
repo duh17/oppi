@@ -94,7 +94,7 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
         ])
 
         workspaceButton.configuration = .tinted()
-        workspaceButton.configuration?.image = UIImage(systemName: "folder")
+        workspaceButton.configuration?.image = .icon(.entityWorkspace)
         workspaceButton.configuration?.imagePadding = 8
         workspaceButton.configuration?.title = "Loading workspaces…"
         workspaceButton.configuration?.cornerStyle = .medium
@@ -173,7 +173,7 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
         for (index, file) in payload.files.enumerated() {
             var configuration = UIButton.Configuration.tinted()
             configuration.title = file.name
-            configuration.image = UIImage(systemName: file.mimeType.hasPrefix("image/") ? "photo" : "doc")
+            configuration.image = .icon(file.mimeType.hasPrefix("image/") ? .fileImage : .fileDocument)
             configuration.imagePadding = 6
             configuration.cornerStyle = .capsule
             let pill = UIButton(configuration: configuration)
@@ -321,7 +321,7 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
         workspaceButton.menu = UIMenu(children: workspaces.map { workspace in
             UIAction(
                 title: showsServer ? "\(workspace.name) — \(workspace.server.name)" : workspace.name,
-                image: UIImage(systemName: "folder"),
+                image: .icon(.entityWorkspace),
                 state: workspace.id == selectedWorkspace?.id && workspace.server.id == selectedWorkspace?.server.id ? .on : .off
             ) { [weak self] _ in
                 Task { @MainActor in

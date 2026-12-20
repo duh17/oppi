@@ -18,7 +18,7 @@ struct QuickSessionControl: ControlWidget {
             kind: SharedConstants.quickSessionControlKind
         ) {
             ControlWidgetButton(action: QuickSessionOpenIntent(target: .message)) {
-                Label("New Session", systemImage: "plus.message")
+                Label { Text("New Session") } icon: { Icons.symbol(.actionNewSession).image }
             }
         }
         .displayName("New Session")
@@ -33,7 +33,7 @@ struct LiveVoiceControl: ControlWidget {
             kind: SharedConstants.liveVoiceControlKind
         ) {
             ControlWidgetButton(action: QuickSessionOpenIntent(target: .liveVoice)) {
-                Label("Live Voice", systemImage: "waveform")
+                Label { Text("Live Voice") } icon: { Icons.symbol(.actionLiveVoice).image }
             }
         }
         .displayName("Live Voice")

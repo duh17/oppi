@@ -41,35 +41,35 @@ enum FeatureEducationTips {
         id: "open-tool-details",
         title: "Open tool details",
         message: "Tap a tool row to inspect command, output, diff, or file content.",
-        systemImageName: "terminal"
+        icon: .educationToolDetails
     )
 
     static let toolOutputShortcuts = FeatureEducationTipDescriptor(
         id: "tool-output-shortcuts",
         title: "Use output shortcuts",
         message: "Double-tap or pinch expanded output. Touch and hold for copy actions.",
-        systemImageName: "arrow.up.left.and.arrow.down.right"
+        icon: .educationOutputShortcuts
     )
 
     static let answerPrompt = FeatureEducationTipDescriptor(
         id: "answer-prompt",
         title: "Answer prompts here",
         message: "Pick an option or type a response without returning to your computer.",
-        systemImageName: "checkmark.bubble"
+        icon: .educationAnswerPrompt
     )
 
     static let busySendMode = FeatureEducationTipDescriptor(
         id: "busy-send-mode",
         title: "Choose how to send",
         message: "Use Steer for this turn. Use Follow-up for the next instruction.",
-        systemImageName: "arrow.triangle.branch"
+        icon: .educationSendMode
     )
 
     static let reviewCommentSelection = FeatureEducationTipDescriptor(
         id: "review-selection",
         title: "Comment from code",
         message: "Select text, then tap Comment to add it to your next message.",
-        systemImageName: "text.bubble"
+        icon: .educationCommentSelection
     )
 
     /// The chat's default bar shows only the context ring; this points at the
@@ -81,7 +81,7 @@ enum FeatureEducationTips {
         id: "chat-top-bar-more",
         title: "Chat tools are in the menu",
         message: "Files, Git, and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar.",
-        systemImageName: "ellipsis.circle"
+        icon: .educationMoreTools
     )
 
 #if DEBUG
@@ -156,42 +156,42 @@ enum FeatureEducationTips {
     struct OpenToolDetailsTip: Tip {
         var title: Text { Text(FeatureEducationTips.openToolDetails.title) }
         var message: Text? { Text(FeatureEducationTips.openToolDetails.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.openToolDetails.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.openToolDetails.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 
     struct ToolOutputShortcutsTip: Tip {
         var title: Text { Text(FeatureEducationTips.toolOutputShortcuts.title) }
         var message: Text? { Text(FeatureEducationTips.toolOutputShortcuts.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.toolOutputShortcuts.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.toolOutputShortcuts.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 
     struct AnswerPromptTip: Tip {
         var title: Text { Text(FeatureEducationTips.answerPrompt.title) }
         var message: Text? { Text(FeatureEducationTips.answerPrompt.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.answerPrompt.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.answerPrompt.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 
     struct BusySendModeTip: Tip {
         var title: Text { Text(FeatureEducationTips.busySendMode.title) }
         var message: Text? { Text(FeatureEducationTips.busySendMode.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.busySendMode.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.busySendMode.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 
     struct TopBarMoreToolsTip: Tip {
         var title: Text { Text(FeatureEducationTips.topBarMoreTools.title) }
         var message: Text? { Text(FeatureEducationTips.topBarMoreTools.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.topBarMoreTools.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.topBarMoreTools.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 
     struct ReviewCommentSelectionTip: Tip {
         var title: Text { Text(FeatureEducationTips.reviewCommentSelection.title) }
         var message: Text? { Text(FeatureEducationTips.reviewCommentSelection.message) }
-        var image: Image? { Image(systemName: FeatureEducationTips.reviewCommentSelection.systemImageName) }
+        var image: Image? { Icons.symbol(FeatureEducationTips.reviewCommentSelection.icon).image }
         var options: [any TipOption] { MaxDisplayCount(1) }
     }
 }

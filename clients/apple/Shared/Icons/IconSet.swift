@@ -1,4 +1,4 @@
-/// The app's one icon set: its hand-drawn Sketch symbols (`tool-*` in Assets) laid over Apple's SF Symbols.
+/// The app's one icon set: its hand-drawn Sketch symbols (`tool-*` in `Icons.xcassets`, which the app and each extension that compiles this file ship) laid over Apple's SF Symbols.
 ///
 /// Keyed by SF Symbol name, never by tool or plugin name, so a role and a server-sent name for the same symbol
 /// (`ToolDisplay.icon`, a phone tool) draw the same art; a symbol the table does not name draws as itself.

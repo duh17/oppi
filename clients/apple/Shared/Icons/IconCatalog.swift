@@ -15,6 +15,8 @@ extension IconRole {
         case .toolCalendarAdd: "calendar.badge.plus"
 
         case .statusRunning: "play.circle.fill"
+        case .statusAgentsWorking: "circle.lefthalf.filled"
+        case .statusNeedsYou: "exclamationmark.triangle.fill"
         case .statusDone: "checkmark.circle.fill"
         case .statusSessionDone: "checkmark"
         case .statusFailed: "xmark.circle.fill"
@@ -42,6 +44,25 @@ extension IconRole {
         case .providerSetKey: "key"
         case .providerRemoveKey: "key.slash"
         case .providerDelete: "trash"
+
+        case .actionNewSession: "plus.message"
+        case .actionNewAgentSession: "person.crop.circle.badge.plus"
+        case .actionLiveVoice: "waveform"
+        case .actionDictate: "mic"
+        case .actionAsk: "paperplane"
+
+        case .navPinned: "pin"
+
+        case .entityWorkspace: "folder"
+        case .fileDocument: "doc"
+        case .fileImage: "photo"
+
+        case .educationToolDetails: "terminal"
+        case .educationOutputShortcuts: "arrow.up.left.and.arrow.down.right"
+        case .educationAnswerPrompt: "checkmark.bubble"
+        case .educationSendMode: "arrow.triangle.branch"
+        case .educationCommentSelection: "text.bubble"
+        case .educationMoreTools: "ellipsis.circle"
         }
     }
 }

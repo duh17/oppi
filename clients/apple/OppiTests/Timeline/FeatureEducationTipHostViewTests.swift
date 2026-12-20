@@ -12,7 +12,7 @@ struct FeatureEducationTipHostViewTests {
         id: "tip-host-test",
         title: "Hosted tip",
         message: "Hosted",
-        systemImageName: "star"
+        icon: .educationToolDetails
     )
 
     /// This suite is about the claim a host takes and gives back, not about

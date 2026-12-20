@@ -22,7 +22,18 @@ struct IconRegistryTests {
     @Test func everySketchOverrideReplacesARealSymbolWithASymbolAsset() {
         for (symbol, asset) in IconSet.overrides {
             #expect(UIImage(systemName: symbol) != nil, "\(symbol) is no SF Symbol, so nothing ever resolves to \(asset)")
-            #expect(UIImage(named: asset)?.isSymbolImage == true, "\(asset) is not a symbol image in the asset catalog")
+            #expect(UIImage(named: asset)?.isSymbolImage == true, "\(asset) is not a symbol image in the app's asset catalog")
+        }
+    }
+
+    /// The extensions that compile `IconSet` resolve an override from their own bundle, so each must ship the
+    /// Sketch symbols too (`Shared/Icons/Icons.xcassets`); without them a swapped icon draws nothing there.
+    @Test(arguments: ["OppiActivityExtension", "OppiControlWidget", "OppiShareExtension"])
+    func everySketchOverrideLoadsInsideTheExtension(_ name: String) throws {
+        let plugIns = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugIns.appendingPathComponent("\(name).appex")), "\(name) is not embedded")
+        for asset in IconSet.overrides.values {
+            #expect(UIImage(named: asset, in: bundle, with: nil)?.isSymbolImage == true, "\(asset) is not a symbol image in \(name)")
         }
     }
 
@@ -33,6 +44,14 @@ struct IconRegistryTests {
         let animated = Set(SessionStatusKind.allCases.map(\.terminalIcon) + [.statusRunning])
         let overridden = animated.filter { IconSet.overrides[$0.appleName] != nil }
         #expect(overridden.isEmpty, "roles drawn with a symbol effect that the Sketch set overrides: \(overridden)")
+    }
+
+    /// Info.plist cannot call the registry, so its home-screen quick action names the symbol itself; it must stay
+    /// the one its role names.
+    @Test func pinnedQuickActionDrawsItsRolesSymbol() throws {
+        let items = try #require(Bundle.main.object(forInfoDictionaryKey: "UIApplicationShortcutItems") as? [[String: Any]])
+        let pinned = try #require(items.first { ($0["UIApplicationShortcutItemType"] as? String)?.hasSuffix(".pinned") == true })
+        #expect(pinned["UIApplicationShortcutItemIconSymbolName"] as? String == IconRole.navPinned.appleName)
     }
 
     /// A server name this OS lacks draws no icon, so the row keeps its no-icon layout.

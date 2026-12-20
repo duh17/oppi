@@ -21,10 +21,19 @@ enum Icons {
 
     /// The door for names from outside the app (the wire, plugins): nil for a name that is no symbol on this OS.
     static func image(symbolNamed name: String, _ configuration: UIImage.SymbolConfiguration? = nil) -> UIImage? {
-        if let asset = IconSet.overrides[name] {
-            return UIImage(named: asset, in: nil, with: configuration)
+        switch symbol(named: name) {
+        case .custom(let asset): UIImage(named: asset, in: nil, with: configuration)
+        case .system(let name): UIImage(systemName: name, withConfiguration: configuration)
         }
-        return UIImage(systemName: name, withConfiguration: configuration)
+    }
+
+    /// The role's icon as a plain value, for a surface that takes a name or a SwiftUI image.
+    static func symbol(_ role: IconRole) -> IconSymbol {
+        symbol(named: role.appleName)
+    }
+
+    private static func symbol(named name: String) -> IconSymbol {
+        IconSet.overrides[name].map(IconSymbol.custom) ?? .system(name)
     }
 }
 

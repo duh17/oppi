@@ -641,6 +641,9 @@ targets:
         type: group
       - path: Shared/Constants
         type: group
+      # With Icons.xcassets, the Sketch symbols the icon set names.
+      - path: Shared/Icons
+        type: group
       - path: Shared/Logging
         type: group
       - path: Shared/Models
@@ -700,6 +703,11 @@ targets:
         type: file
       - path: Shared/Constants
         type: group
+      # With Icons.xcassets; UIKit only: the SwiftUI face stays out.
+      - path: Shared/Icons
+        type: group
+        excludes:
+          - "IconSymbol+SwiftUI.swift"
       - path: Shared/ShareQuickSession/Payload
         type: group
       - path: Shared/ShareQuickSession/Sender
@@ -788,6 +796,9 @@ targets:
       - path: Oppi/Core/Intents/QuickSessionOpenIntent.swift
         type: file
       - path: Shared/Constants
+        type: group
+      # With Icons.xcassets, the Sketch symbols the icon set names.
+      - path: Shared/Icons
         type: group
       - path: Shared/Logging
         type: group
