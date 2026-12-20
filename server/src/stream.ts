@@ -809,6 +809,8 @@ export class BoundSessionStreamMux {
         session: this.ctx.ensureSessionContextWindow(activeSession),
       });
 
+      for (const message of this.ctx.sessions.restartHold.statusReplay(sessionId))
+        sendForSession(message);
       const pendingUIMsgs = this.ctx.sessionRuntimes.getPendingUIRequestMessages(sessionId);
       for (const pendingUIMsg of pendingUIMsgs) {
         sendForSession(pendingUIMsg);

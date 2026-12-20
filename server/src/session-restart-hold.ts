@@ -11,6 +11,7 @@ import {
   type RuntimeCommandResultMessage,
 } from "./agent-runtime-transport.js";
 import { managedSessionMessageCaller } from "./cli/managed-session-message.js";
+import { buildExtensionUINotificationMessage } from "./extension-ui-contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { SessionBackendEvent } from "./pi-events.js";
@@ -19,7 +20,7 @@ import { canResumeAfterServerRestart } from "./session-lifecycle-service.js";
 import { turnRunning } from "./session-lifecycle-state.js";
 import { hasServerDurableBinding } from "./session-runtime-capabilities.js";
 import type { Storage } from "./storage.js";
-import type { ChatAttachmentRef, PromptContextItem, Session } from "./types.js";
+import type { ChatAttachmentRef, PromptContextItem, ServerMessage, Session } from "./types.js";
 
 const log = createLogger({ base: { component: "sessions" } });
 
@@ -171,6 +172,22 @@ export class SessionRestartHold {
       if (text !== undefined) this.announced.add(id);
     }
     if (text === undefined) this.announced.clear();
+  }
+
+  /**
+   * For a client that (re)subscribes to a session this process shows no restart status on: a
+   * clear of the status line. The clear `announce` sends as the process goes never reaches the
+   * app, which keeps the line across the restart until the server takes it down.
+   */
+  statusReplay(sessionId: string): ServerMessage[] {
+    if (this.announced.has(sessionId)) return [];
+    return [
+      buildExtensionUINotificationMessage({
+        id: "server-restart:clear",
+        method: "setStatus",
+        statusKey: RESTART_STATUS_KEY,
+      }),
+    ];
   }
 
   /**

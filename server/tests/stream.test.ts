@@ -19,6 +19,7 @@ import type { ClientMessage, ServerMessage, Session, Workspace } from "../src/ty
 import { SdkUiBridge } from "../src/sdk-ui-bridge.js";
 import { buildExtensionUIRequestMessage } from "../src/extension-ui-contract.js";
 import { SessionManager } from "../src/sessions.js";
+import { SessionRestartHold } from "../src/session-restart-hold.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { SdkBackend } from "../src/sdk-backend.js";
 import { makeSdkBackendStub } from "./sdk-backend.helpers.js";
@@ -181,6 +182,7 @@ function createMockContext(sessions: Session[]): {
         return session ? { events: [], currentSeq: 0, session, catchUpComplete: true } : null;
       },
       getPendingUIRequestMessages: () => [],
+      restartHold: { statusReplay: () => [] },
     } as unknown as StreamContext["sessions"],
     sessionRuntimes,
     ensureSessionContextWindow: (s: Session) => s,
@@ -1053,6 +1055,62 @@ describe("BoundSessionStreamMux", () => {
         widgetKey: "goal",
         widgetLines: ["0 of 4 tasks completed"],
       }),
+    ]);
+  });
+
+  it("takes down a restart status line an earlier server process left on the client", async () => {
+    const session = makeSession("sess-restarted", "w1");
+    const { ctx } = createMockContext([session]);
+    const live = {
+      session,
+      sdkBackend: {
+        isStreaming: false,
+        isCompacting: false,
+        holdsWorkLostOnRestart: false,
+        reportsLostWork: false,
+      },
+      pendingUIRequests: new Map(),
+    };
+    // The replay store holds what announce emitted, as SessionManager's does.
+    const replay: ServerMessage[] = [];
+    const hold = new SessionRestartHold({
+      liveSessions: () => [live],
+      emit: (_id: string, event: { statusKey: string; statusText?: string }) =>
+        replay.splice(0, replay.length, {
+          type: "extension_ui_notification",
+          method: "setStatus",
+          statusKey: event.statusKey,
+          ...(event.statusText ? { statusText: event.statusText } : {}),
+        }),
+    } as never);
+    Object.assign(ctx.sessions, {
+      restartHold: hold,
+      getPendingUIRequestMessages: () => replay,
+    });
+    const mux = new BoundSessionStreamMux(ctx);
+    const restartStatus = async () => {
+      const ws = new FakeWebSocket();
+      await mux.handleWebSocket("w1", session.id, ws as unknown as WebSocket);
+      await drain();
+      return ws
+        .sentOfType("extension_ui_notification", session.id)
+        .filter((message) => "statusKey" in message && message.statusKey === "oppi-server-restart");
+    };
+
+    // This process announced nothing: the client's leftover line is cleared.
+    expect(await restartStatus()).toEqual([
+      {
+        type: "extension_ui_notification",
+        method: "setStatus",
+        statusKey: "oppi-server-restart",
+        sessionId: session.id,
+      },
+    ]);
+
+    // While this process shows the line, its replay is the line itself, not a clear.
+    hold.announce("Server restart pending");
+    expect(await restartStatus()).toEqual([
+      expect.objectContaining({ method: "setStatus", statusText: "Server restart pending" }),
     ]);
   });
 

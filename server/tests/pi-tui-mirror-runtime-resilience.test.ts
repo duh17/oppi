@@ -225,6 +225,7 @@ function makeHarness(root: string) {
       async (sessionId: string) => sessions.get(sessionId) ?? makeSession(sessionId),
     ),
     refreshSessionState: vi.fn(async () => null),
+    restartHold: { statusReplay: () => [] },
   } as unknown as SessionManager & { startSession: ReturnType<typeof vi.fn> };
   const runtimes = new SessionRuntimes(storage, managed, mirror);
   const streamMux = new BoundSessionStreamMux({
