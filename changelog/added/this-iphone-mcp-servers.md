@@ -1,0 +1,1 @@
+- **Client:** This iPhone can use [MCP servers](docs/mcp.md#this-iphone) you add by URL (**Settings → Experiments → MCP Servers**), with OAuth sign-in or a pasted token kept in the Keychain. Code mode scripts call their tools; each call that is not read-only asks you first.

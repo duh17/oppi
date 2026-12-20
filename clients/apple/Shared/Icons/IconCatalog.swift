@@ -50,10 +50,17 @@ extension IconRole {
         case .actionLiveVoice: "waveform"
         case .actionDictate: "mic"
         case .actionAsk: "paperplane"
+        case .actionAdd: "plus"
+        case .actionRemove: "trash"
+        case .actionSignIn: "person.badge.key"
+        case .actionSignOut: "rectangle.portrait.and.arrow.right"
+        case .actionAllow: "checkmark.shield.fill"
+        case .actionEnterToken: "key"
 
         case .navPinned: "pin"
 
         case .entityWorkspace: "folder"
+        case .entityMcpServer: "network"
         case .fileDocument: "doc"
         case .fileImage: "photo"
 

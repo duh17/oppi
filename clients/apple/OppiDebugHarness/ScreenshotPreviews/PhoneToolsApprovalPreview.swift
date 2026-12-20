@@ -4,7 +4,7 @@ import UIKit
 // MARK: - Phone Tools Approval Preview
 
 /// `SCREENSHOT_SCREEN=phone-tools-approval`: the phone tools approval sheet for a `calendar_create_event` call from
-/// a paired server's session, presented through the real `PhoneToolsApprovalPresentation` over a blank stand-in
+/// a paired server's session, presented through the real `ApprovalPresentation` over a blank stand-in
 /// screen. `screenshot.ready` comes before the sheet, so a capture waits on `phoneTools.approval.allowOnce`
 /// (`OPPI_UI_VALIDATE_READY`).
 final class PhoneToolsApprovalPreviewController: PreviewRootController {
@@ -21,9 +21,9 @@ final class PhoneToolsApprovalPreviewController: PreviewRootController {
 }
 
 private final class PhoneToolsApprovalAnchorController: UIViewController {
-    private let approvals = PhoneToolsApprovals()
+    private let approvals = ApprovalQueue<PhoneToolsApprovalRequest>()
     private let root: AppRootEnvironment
-    private lazy var presentation = PhoneToolsApprovalPresentation(approvals: approvals, root: root, anchor: self)
+    private lazy var presentation = ApprovalPresentation(approvals: approvals, root: root, anchor: self)
 
     init(root: AppRootEnvironment) {
         self.root = root

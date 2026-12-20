@@ -65,7 +65,7 @@ struct PhoneToolsServiceTests {
     @MainActor
     final class Harness {
         let store: Store
-        let approvals: PhoneToolsApprovals
+        let approvals: ApprovalQueue<PhoneToolsApprovalRequest>
         let grants: PhoneToolsGrantStore
         let service: PhoneToolsService
         let directory: URL
@@ -82,7 +82,7 @@ struct PhoneToolsServiceTests {
         init(_ authorization: PhoneCalendarAuthorization = .full, answer: PhoneCalendarAuthorization = .full, timeout: Duration = .seconds(30)) {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent("PhoneToolsTests-\(UUID().uuidString)")
             store = Store(authorization, answer: answer)
-            approvals = PhoneToolsApprovals(timeout: timeout)
+            approvals = ApprovalQueue(timeout: timeout)
             grants = PhoneToolsGrantStore(directory: directory)
             let activity = Activity()
             self.activity = activity
@@ -109,7 +109,7 @@ struct PhoneToolsServiceTests {
         }
 
         /// Waits for the sheet and answers it.
-        func answer(_ answer: PhoneToolsApprovalAnswer) async throws -> PhoneToolsApprovalRequest {
+        func answer(_ answer: ApprovalAnswer) async throws -> PhoneToolsApprovalRequest {
             let request = try await presented()
             approvals.answer(request.id, answer)
             return request
@@ -124,7 +124,7 @@ struct PhoneToolsServiceTests {
         }
 
         /// Calls and allows once.
-        func allowed(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .thisIPhone, answer: PhoneToolsApprovalAnswer = .allowOnce) async throws -> PhoneToolResult {
+        func allowed(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .thisIPhone, answer: ApprovalAnswer = .allowOnce) async throws -> PhoneToolResult {
             let call = start(tool, arguments, caller: caller)
             _ = try await self.answer(answer)
             return await call.value

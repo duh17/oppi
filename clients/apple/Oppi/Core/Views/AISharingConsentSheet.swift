@@ -115,6 +115,8 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 String(localized: "Dictate Through Your Server?")
             case .liveVoice:
                 String(localized: "Start Live Voice?")
+            case .mcpServer:
+                String(localized: "Send Tool Calls to \(recipient.name)?")
             }
         }
 
@@ -138,6 +140,17 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                     recipient,
                     what: String(localized: "During a Live Voice call, Oppi streams your voice to your server, which sends it to \(name). What you say becomes messages to your agent, and the agent's spoken replies go back through it.")
                 ) + "\n\n" + settings
+            case .mcpServer:
+                let deviceName = switch host {
+                case .device(let name): name
+                case .pairedServer: String(localized: "This device")
+                }
+                let deviceRef = Host.midSentenceName(deviceName)
+                return String(localized: """
+                When a session on \(deviceRef) calls one of this server's tools, \(deviceName) sends the tool's arguments to \(recipient.id). Arguments can include your files, your conversation, and what the model writes. Sign-in tokens stay on \(deviceRef).
+
+                \(name) handles what it receives under its operator's terms and privacy policy.
+                """) + "\n\n" + String(localized: "Oppi asks once for each server origin. You can withdraw this in Settings > Privacy & Security.")
             }
         }
 
@@ -320,7 +333,12 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         view.backgroundColor = palette.ui.bg
         view.accessibilityIdentifier = "aiConsent.sheet"
 
-        let icon = UIImageView(image: UIImage(systemName: recipient.kind == .modelProvider ? "hand.raised" : "waveform"))
+        let image: UIImage? = switch recipient.kind {
+        case .modelProvider: UIImage(systemName: "hand.raised")
+        case .dictation, .liveVoice: UIImage(systemName: "waveform")
+        case .mcpServer: UIImage.icon(.entityMcpServer)
+        }
+        let icon = UIImageView(image: image)
         icon.tintColor = palette.ui.blue
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .largeTitle)
         icon.contentMode = .scaleAspectFit

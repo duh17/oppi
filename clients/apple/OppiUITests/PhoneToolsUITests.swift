@@ -56,7 +56,7 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
         let start = app.buttons["workspace.quickSession.start"]
         XCTAssertTrue(start.waitUntilExists(timeout: 30), "This iPhone's sessions did not appear")
         setPlaceholderProviderKey()
-        XCTAssertTrue(start.waitUntilExists(timeout: 10), "Model Providers did not return to the sessions")
+        XCTAssertTrue(start.waitUntilExists(timeout: 10), "Providers did not return to the sessions")
         start.tap()
         let input = app.textViews["chat.input"]
         XCTAssertTrue(input.waitUntilExists(timeout: 20), "Quick Session input did not appear")
@@ -177,27 +177,6 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
         application.resetAuthorizationStatus(for: .calendar)
         application.launch()
         app = application
-    }
-
-    /// The faux model answers every turn, but Quick Session sends only with a provider chosen: a placeholder
-    /// Anthropic key (never sent anywhere; the faux provider takes the requests) gives it the default model.
-    private func setPlaceholderProviderKey() {
-        let providers = app.buttons["workspace.providerSetup.open"]
-        XCTAssertTrue(providers.waitUntilExists(timeout: 10), "No Providers in This iPhone's shell")
-        providers.tap()
-        let addProvider = app.buttons["server.modelProviders.addProvider"]
-        XCTAssertTrue(addProvider.waitUntilExists(timeout: 10), "Providers has no Add Provider")
-        addProvider.tap()
-        let connect = app.buttons["server.modelProviders.anthropic.connect"]
-        XCTAssertTrue(connect.waitUntilExists(timeout: 10), "Add Provider has no Anthropic")
-        connect.tap()
-        let field = app.secureTextFields["server.modelProviders.apiKey.field"]
-        XCTAssertTrue(field.waitUntilExists(timeout: 5), "The key sheet did not open")
-        field.tap()
-        field.typeText("sk-ant-placeholder-for-faux-demo")
-        app.buttons["server.modelProviders.apiKey.save"].tap()
-        XCTAssertTrue(field.waitUntilGone(timeout: 10), "The key sheet did not close")
-        app.buttons["BackButton"].firstMatch.tap()
     }
 
     /// iOS asks for calendar access once the first call is allowed.

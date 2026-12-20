@@ -226,8 +226,8 @@ struct SettingsExperimentsPageTests {
         #expect(Self.shownSections(page).contains(.liveVoice))
     }
 
-    @Test("From the local home the page lists This iPhone and Phone Tools alone, and counts only them")
-    func localListsDeviceHostAndPhoneToolsOnly() throws {
+    @Test("From the local home the page lists This iPhone, Phone Tools and MCP Servers alone, and counts only them")
+    func localListsDeviceHostPhoneToolsAndMcpServersOnly() throws {
         let key = AppPreferences.Experiments.liveVoiceKey
         let before = UserDefaults.standard.object(forKey: key)
         defer {
@@ -238,13 +238,13 @@ struct SettingsExperimentsPageTests {
         let coordinator = ConnectionCoordinator(serverStore: ServerStore())
         #expect(
             SettingsExperimentsViewController.enabledCount(coordinator, isLocal: true)
-                == [PlatformCapabilities.onDeviceHost, PlatformCapabilities.phoneTools].count { $0 }
+                == [PlatformCapabilities.onDeviceHost, PlatformCapabilities.phoneTools, PlatformCapabilities.deviceMcp].count { $0 }
         )
         let defaults = try #require(UserDefaults(suiteName: "SettingsExperimentsPageTests-\(UUID().uuidString)"))
         let page = SettingsExperimentsViewController(defaults: defaults, coordinator: coordinator, isLocal: true)
         let window = try Self.host(page)
         defer { window.isHidden = true; window.rootViewController = nil }
-        #expect(Self.shownSections(page) == [.deviceHost] + (PlatformCapabilities.phoneToolsAvailable ? [.phoneTools] : []))
+        #expect(Self.shownSections(page) == [.deviceHost] + (PlatformCapabilities.phoneToolsAvailable ? [.phoneTools] : []) + [.deviceMcp])
     }
 
     private static func host(_ page: UIViewController) throws -> UIWindow {

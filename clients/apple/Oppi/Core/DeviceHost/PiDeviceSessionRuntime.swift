@@ -39,6 +39,9 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
         /// The MCP servers the app runs in process, read as each session opens; nil offers none
         /// (`PhoneToolsService.inProcessMCPServers`).
         var mcpServers: (@Sendable () async -> [PiMCPServer])?
+        /// The network MCP servers the owner added, read as each session opens; nil offers none
+        /// (`DeviceMcpService.remoteServers`).
+        var remoteMCPServers: (@Sendable () async -> [PiRemoteMCPServer])?
 
         init(
             credentials: PiCredentialStore = .app,
@@ -50,9 +53,11 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
             codemodeLimits: CodemodeLimits? = nil,
             fauxStepsJSON: String? = nil,
             deviceKind: String = "iPhone",
-            mcpServers: (@Sendable () async -> [PiMCPServer])? = nil
+            mcpServers: (@Sendable () async -> [PiMCPServer])? = nil,
+            remoteMCPServers: (@Sendable () async -> [PiRemoteMCPServer])? = nil
         ) {
             self.mcpServers = mcpServers
+            self.remoteMCPServers = remoteMCPServers
             self.credentials = credentials
             self.customEndpointsProvider = customEndpointsProvider
             self.proxyRouteProvider = proxyRouteProvider
@@ -875,6 +880,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
 
         let task = Task<OpenSessionHandle, Error> {
             let mcpServers = await config.mcpServers?() ?? []
+            let remoteMCPServers = await config.remoteMCPServers?() ?? []
             let fileManager = FileManager.default
             try fileManager.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -888,6 +894,7 @@ actor PiDeviceSessionRuntime: DeviceSessionRuntime {
                     proxyRouteProvider: config.proxyRouteProvider,
                     codemode: config.codemodeLimits,
                     mcpServers: mcpServers,
+                    remoteMCPServers: remoteMCPServers,
                     sessionName: { [weak runtimeSelf = self] in await runtimeSelf?.sessionName(sessionId) }
                 ),
                 onLog: Self.logHandler,

@@ -45,6 +45,9 @@ public final class PiRuntime: @unchecked Sendable {
         public var codemode: CodemodeLimits?
         /// MCP servers the host app runs in process, whose tools scripts call beside code mode (`js/mcp.ts`).
         public var mcpServers: [PiMCPServer]
+        /// MCP servers on the network the owner added, reached over Streamable HTTP beside code mode (`js/mcp.ts`);
+        /// `fetch` adds each one's credentials to requests for its own origin.
+        public var remoteMCPServers: [PiRemoteMCPServer]
         /// The host's name for this session, read at each MCP tool call: servers learn it as the caller.
         public var sessionName: (@Sendable () async -> String?)?
 
@@ -56,9 +59,11 @@ public final class PiRuntime: @unchecked Sendable {
             networkInterfacesProvider: @escaping @Sendable () -> [PiNetworkInterfaceAddress] = PiEndpointURLPolicy.currentNetworkInterfaces,
             codemode: CodemodeLimits? = nil,
             mcpServers: [PiMCPServer] = [],
+            remoteMCPServers: [PiRemoteMCPServer] = [],
             sessionName: (@Sendable () async -> String?)? = nil
         ) {
             self.mcpServers = mcpServers
+            self.remoteMCPServers = remoteMCPServers
             self.sessionName = sessionName
             self.workspace = workspace
             self.store = store
@@ -103,7 +108,7 @@ public final class PiRuntime: @unchecked Sendable {
     private var context: JSContext?
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 1
-    private var fetches: [Int: (task: URLSessionDataTask, callbacks: JSValue, proxyCacheKey: String?)] = [:]
+    private var fetches: [Int: Fetch] = [:]
     private var rejectedRedirects: Set<Int> = []
     private var session: URLSession?
     private var delegateQueue: OperationQueue?
@@ -126,6 +131,9 @@ public final class PiRuntime: @unchecked Sendable {
     private var nextHTTPRequest = 1
     private var mcpConnections: [Int: PiMCPServer.Connection] = [:]
     private var nextMCPConnection = 1
+    /// Remote MCP tool calls waiting for the host's answer (`mcpApprove`).
+    private var mcpApprovals: [Int: Task<Void, Never>] = [:]
+    private var nextMCPApproval = 1
 
     deinit {
         session?.invalidateAndCancel()
@@ -252,7 +260,7 @@ public final class PiRuntime: @unchecked Sendable {
                 self.timers.removeAll()
                 for worker in self.codemodeWorkers.values { worker.stop() }
                 self.codemodeWorkers.removeAll()
-                for fetch in self.fetches.values { fetch.task.cancel() }
+                for fetch in self.fetches.values { fetch.task?.cancel() }
                 self.fetches.removeAll()
                 self.taskToFetchId.removeAll()
                 self.rejectedRedirects.removeAll()
@@ -287,6 +295,8 @@ public final class PiRuntime: @unchecked Sendable {
                 self.httpRequests.removeAll()
                 for connection in self.mcpConnections.values { connection.close() }
                 self.mcpConnections.removeAll()
+                for approval in self.mcpApprovals.values { approval.cancel() }
+                self.mcpApprovals.removeAll()
                 self.context = nil
                 continuation.resume()
             }
@@ -707,22 +717,74 @@ public final class PiRuntime: @unchecked Sendable {
                 } else if !body.isNull, !body.isUndefined {
                     try Self.withBytes(of: body) { request.httpBody = Data($0) }
                 }
-                let task = resolved.session.dataTask(with: request)
+                // A request that names its own credentials keeps them.
+                let authorization = request.value(forHTTPHeaderField: "Authorization") == nil
+                    ? Self.remoteMCPAuthorization(for: target, in: self.configuration.remoteMCPServers)
+                    : nil
+                let fetch = Fetch(
+                    request: request,
+                    session: resolved.session,
+                    callbacks: callbacks,
+                    proxyCacheKey: resolved.proxyCacheKey,
+                    authorization: authorization
+                )
                 let fetchId = self.nextFetchId
                 self.nextFetchId += 1
-                self.fetches[fetchId] = (task, callbacks, resolved.proxyCacheKey)
-                self.taskToFetchId[ObjectIdentifier(task)] = fetchId
-                task.resume()
+                self.fetches[fetchId] = fetch
+                self.send(fetch, id: fetchId)
                 return fetchId
             } as? Int ?? 0
         } as @convention(block) (String, String, JSValue, JSValue, JSValue) -> Int)
 
         define(native, "fetchCancel", { [weak self] (id: Int) in
             guard let self, let entry = self.fetches.removeValue(forKey: id) else { return }
-            self.taskToFetchId.removeValue(forKey: ObjectIdentifier(entry.task))
+            if let task = entry.task { self.taskToFetchId.removeValue(forKey: ObjectIdentifier(task)) }
             self.rejectedRedirects.remove(id)
-            entry.task.cancel()
+            entry.task?.cancel()
         } as @convention(block) (Int) -> Void)
+    }
+
+    /// The credentials of the remote MCP server whose endpoint covers `url`: the same origin (scheme, host and port),
+    /// and a path that is the endpoint's or under it by whole segments; the longest such endpoint when several do.
+    /// A URL no server covers gets none.
+    static func remoteMCPAuthorization(for url: URL, in servers: [PiRemoteMCPServer]) -> (any PiMCPAuthorization)? {
+        let path = url.path(percentEncoded: true)
+        var best: (length: Int, server: PiRemoteMCPServer)?
+        for server in servers where sameOrigin(server.url, url) {
+            var prefix = server.url.path(percentEncoded: true)
+            while prefix.hasSuffix("/") { prefix.removeLast() }
+            guard path == prefix || path.hasPrefix(prefix + "/"), prefix.count > best?.length ?? -1 else { continue }
+            best = (prefix.count, server)
+        }
+        return best?.server.authorization
+    }
+
+    /// Starts `fetch`, first asking its server's credentials for their headers.
+    private func send(_ fetch: Fetch, id: Int) {
+        guard let authorization = fetch.authorization, let url = fetch.request.url else {
+            return resume(fetch, id: id, headers: [:])
+        }
+        let method = fetch.request.httpMethod ?? "GET"
+        let held = Unchecked(value: fetch)
+        Task {
+            // Without a usable credential the request goes out bare, and the server's 401 gets its one recovery.
+            let headers = (try? await authorization.headers(for: url, method: method)) ?? [:]
+            self.queue.async {
+                guard self.fetches[id] === held.value else { return }
+                self.resume(held.value, id: id, headers: headers)
+            }
+        }
+    }
+
+    /// Sends `fetch`'s request with `headers` added, on a new task.
+    private func resume(_ fetch: Fetch, id: Int, headers: [String: String]) {
+        var request = fetch.request
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        fetch.sentAuthorization = headers.first { $0.key.lowercased() == "authorization" }?.value
+        let task = fetch.session.dataTask(with: request)
+        fetch.task = task
+        taskToFetchId[ObjectIdentifier(task)] = id
+        task.resume()
     }
 
     private static func allowedFetchURL(_ url: URL) -> Bool {
@@ -782,17 +844,53 @@ public final class PiRuntime: @unchecked Sendable {
         completionHandler(request)
     }
 
-    fileprivate func fetchResponse(_ task: URLSessionTask, response: URLResponse) {
+    fileprivate func fetchResponse(
+        _ task: URLSessionTask,
+        response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
         guard let fetchId = taskToFetchId[ObjectIdentifier(task)],
-              let fetch = fetches[fetchId] else { return }
+              let fetch = fetches[fetchId] else { return completionHandler(.allow) }
         if rejectedRedirects.remove(fetchId) != nil {
             fetches.removeValue(forKey: fetchId)
             taskToFetchId.removeValue(forKey: ObjectIdentifier(task))
-            task.cancel()
+            completionHandler(.cancel)
             fetch.callbacks.invokeMethod("end", withArguments: ["redirect to an unsupported URL"])
             reportUncaught()
             return
         }
+        // A remote MCP server refused its credentials: renew them once and send the request again, or else hand JS
+        // the refusal.
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403,
+           let authorization = fetch.authorization, !fetch.replayed, let url = fetch.request.url {
+            fetch.replayed = true
+            var headers: [String: String] = [:]
+            for (name, value) in http.allHeaderFields { headers["\(name)"] = "\(value)" }
+            let sent = fetch.sentAuthorization
+            let method = fetch.request.httpMethod ?? "GET"
+            let held = Unchecked(value: (fetch, completionHandler))
+            Task {
+                let again = await authorization.recover(status: http.statusCode, headers: headers, url: url, sentAuthorization: sent)
+                let next: [String: String]? = again ? (try? await authorization.headers(for: url, method: method)) ?? [:] : nil
+                self.queue.async {
+                    let (fetch, completionHandler) = held.value
+                    guard self.fetches[fetchId] === fetch else { return completionHandler(.cancel) }
+                    guard let next else {
+                        self.deliverResponse(fetch, response)
+                        return completionHandler(.allow)
+                    }
+                    self.taskToFetchId.removeValue(forKey: ObjectIdentifier(task))
+                    completionHandler(.cancel)
+                    self.resume(fetch, id: fetchId, headers: next)
+                }
+            }
+            return
+        }
+        deliverResponse(fetch, response)
+        completionHandler(.allow)
+    }
+
+    private func deliverResponse(_ fetch: Fetch, _ response: URLResponse) {
         let http = response as? HTTPURLResponse
         var flat: [String] = []
         for (name, value) in http?.allHeaderFields ?? [:] {
@@ -1175,6 +1273,57 @@ public final class PiRuntime: @unchecked Sendable {
             self?.mcpConnections.removeValue(forKey: id)?.close()
         } as @convention(block) (Int) -> Void)
 
+        let remotes = configuration.remoteMCPServers
+        define(native, "mcpRemoteServers", {
+            func milliseconds(_ duration: Duration) -> Int64 {
+                duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000
+            }
+            let list: [[String: Any]] = remotes.map { server in
+                [
+                    "name": server.name,
+                    "url": server.url.absoluteString,
+                    "timeoutMs": milliseconds(server.requestTimeout),
+                    "connectTimeoutMs": milliseconds(server.connectTimeout),
+                ]
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: list) else { return "[]" }
+            return String(decoding: data, as: UTF8.self)
+        } as @convention(block) () -> String)
+
+        define(native, "mcpApprove", { [weak self] (server: String, tool: String, readOnly: Bool, argumentsJSON: String, callerJSON: String, callback: JSValue) -> Int in
+            guard let self else { return 0 }
+            let id = nextMCPApproval
+            nextMCPApproval += 1
+            let callback = Unchecked(value: callback)
+            let caller = (try? JSONSerialization.jsonObject(with: Data(callerJSON.utf8))) as? [String: Any]
+            let model = (caller?["model"] as? [String: Any]).flatMap { model -> String? in
+                guard let provider = model["provider"] as? String, let modelId = model["id"] as? String else { return nil }
+                return "\(provider)/\(modelId)"
+            }
+            let call = PiMCPToolCall(
+                server: server,
+                tool: tool,
+                readOnly: readOnly,
+                argumentsJSON: argumentsJSON,
+                sessionName: caller?["sessionName"] as? String,
+                model: model
+            )
+            let remote = remotes.first { $0.name == server }
+            mcpApprovals[id] = Task {
+                let refusal = if let remote { await remote.approve(call) } else { "No MCP server named \(server) was added on this device." }
+                self.queue.async {
+                    guard self.mcpApprovals.removeValue(forKey: id) != nil, self.context != nil else { return }
+                    callback.value.call(withArguments: [refusal ?? NSNull()])
+                    self.reportUncaught()
+                }
+            }
+            return id
+        } as @convention(block) (String, String, Bool, String, String, JSValue) -> Int)
+
+        define(native, "mcpApproveCancel", { [weak self] (id: Int) in
+            self?.mcpApprovals.removeValue(forKey: id)?.cancel()
+        } as @convention(block) (Int) -> Void)
+
         define(native, "sessionName", { [weak self] (callback: JSValue) in
             let callback = Unchecked(value: callback)
             Task {
@@ -1241,6 +1390,35 @@ private final class Unchecked<Value>: @unchecked Sendable {
     init(value: Value) { self.value = value }
 }
 
+/// One `fetch` of the JS context: its request as JS built it, and the task carrying it now. Owned by the JS queue.
+private final class Fetch {
+    let request: URLRequest
+    let session: URLSession
+    let callbacks: JSValue
+    let proxyCacheKey: String?
+    /// The credentials of the remote MCP server on the request's origin, which the runtime adds.
+    let authorization: (any PiMCPAuthorization)?
+    var task: URLSessionDataTask?
+    /// The `Authorization` the runtime added to the current task, which a refusal reports back.
+    var sentAuthorization: String?
+    /// The request was sent again after a refusal; it is never sent a third time.
+    var replayed = false
+
+    init(
+        request: URLRequest,
+        session: URLSession,
+        callbacks: JSValue,
+        proxyCacheKey: String?,
+        authorization: (any PiMCPAuthorization)?
+    ) {
+        self.request = request
+        self.session = session
+        self.callbacks = callbacks
+        self.proxyCacheKey = proxyCacheKey
+        self.authorization = authorization
+    }
+}
+
 /// URLSession delegate whose callbacks arrive on the runtime's queue (its delegate queue runs there).
 private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     weak var runtime: PiRuntime?
@@ -1255,8 +1433,8 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        runtime?.fetchResponse(dataTask, response: response)
-        completionHandler(.allow)
+        guard let runtime else { return completionHandler(.cancel) }
+        runtime.fetchResponse(dataTask, response: response, completionHandler: completionHandler)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

@@ -67,7 +67,7 @@ import {
 	scriptOnlyTools,
 } from "./codemode.ts";
 import { ConfinedEnv } from "./env.ts";
-import { connectMcpServer, type DeviceMcpConnection, inProcessMcpServers } from "./mcp.ts";
+import { connectMcpServer, type DeviceMcpConnection, inProcessMcpServers, remoteMcpServers } from "./mcp.ts";
 import { RUNTIME_RULES, runtimePreamble, runtimeTools } from "./prompt.ts";
 import { validateFetchURL } from "./runtime.ts";
 import { DeviceSessionStream } from "./session-stream.ts";
@@ -635,8 +635,7 @@ async function open(json: string): Promise<string> {
 		registry.install(scriptOnlyTools(Workspace));
 		registry.install(deviceCodemodeExtension(codemodeLimits));
 		// MCP servers' tools exist only where code mode runs, and only scripts call them.
-		const connected = await Promise.all(inProcessMcpServers().map(connectMcpServer));
-		mcpConnections = connected.filter((connection) => connection !== undefined);
+		mcpConnections = await Promise.all([...inProcessMcpServers(), ...remoteMcpServers()].map(connectMcpServer));
 		for (const connection of mcpConnections) registry.install(scriptOnlyTools(connection.extension));
 	} else {
 		registry.install(Workspace);
@@ -845,7 +844,7 @@ async function close(): Promise<string> {
 	const connections = mcpConnections;
 	mcpConnections = [];
 	await active.close(context);
-	await Promise.all(connections.map((connection) => connection.client.close()));
+	await Promise.all(connections.map((connection) => connection.client?.close()));
 	return "{}";
 }
 

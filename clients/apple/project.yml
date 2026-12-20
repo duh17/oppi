@@ -87,7 +87,8 @@ packages:
   # On-device Pi runtime in JavaScriptCore (the pinned pi-durable/pi-ai bundle).
   PiDeviceKit:
     path: PiDeviceKit
-  # Official MCP SDK: the phone's built-in `phone` MCP server for paired servers (PhoneToolsMCPSession).
+  # Official MCP SDK: the phone's built-in `phone` MCP server for paired servers (PhoneToolsMCPSession), and OAuth
+  # sign-in and Keychain token storage for the MCP servers This iPhone's sessions use (DeviceMcpAuth).
   # Brings swift-log (its Transport's Logger) and Yams; swift-crypto, swift-nio and swift-system are already pinned.
   swift-sdk:
     url: https://github.com/modelcontextprotocol/swift-sdk

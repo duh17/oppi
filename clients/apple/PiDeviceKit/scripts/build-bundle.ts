@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Builds PiDeviceKit's JavaScript bundle and built-in model catalog JSON files: pi-durable, pi-ai
-// (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers), pi-schema and pi-mcp's client at the versions
-// server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth, the Context
+// (Anthropic, OpenAI with Sign in with ChatGPT, OpenRouter, and faux providers), pi-schema and pi-mcp's client and
+// Streamable HTTP transport at the versions server/package-lock.json pins, the server's node-free modules it imports (server/src/provider-auth, the Context
 // panel's stats code, and the session socket's conversation stream, classic events and session protocol), and the
 // device runtime in ../js, as one classic script for JavaScriptCore. Also
 // builds the codemode worker (pi-codemode's VM driver and quickjs-wasi, run in a separate JSVirtualMachine) and
@@ -97,7 +97,9 @@ const builtInProviders: ReadonlyArray<{ id: string; factory: ProviderFactory }> 
 // both from the host (js/node-http.ts, js/node-crypto.ts). Only those modules' imports are mapped. pi-mcp's stdio
 // transport, which the device never runs (it has no processes), imports `cross-spawn`: it resolves to a stub that
 // throws, and the transport is tree-shaken out. pi-mcp's modules that use Node's `Buffer` bare get js/node-buffer.ts's
-// as an import; the device has no global `Buffer`, and other bundled code must keep seeing none.
+// as an import; the device has no global `Buffer`, and other bundled code must keep seeing none. pi-mcp's OAuth
+// (`oauth/*`, its token store and sign-in) must never be bundled: on the device the host app signs in and adds the
+// tokens, so this context never holds one (`refuseMcpOAuth`).
 const deviceNodeModules: Record<string, string> = {
 	"node:http": join(packageDir, "js", "node-http.ts"),
 	"node:crypto": join(packageDir, "js", "node-crypto.ts"),
@@ -108,7 +110,8 @@ const deviceNodeImporters = [
 	join("pi-mcp", "dist", "naming.js"),
 ];
 const crossSpawnImporter = join("pi-mcp", "dist", "transports", "stdio.js");
-const bufferUsers = /[\\/]pi-mcp[\\/]dist[\\/](model-content|output-limit|protocol[\\/]http-headers)\.js$/;
+const bufferUsers =
+	/[\\/]pi-mcp[\\/]dist[\\/](model-content|output-limit|protocol[\\/]http-headers|transports[\\/]streamable-http)\.js$/;
 const deviceNodeShims: import("esbuild").Plugin = {
 	name: "device-node-shims",
 	setup(builder) {
@@ -169,6 +172,12 @@ async function refuseServerNodeUse(metafile: import("esbuild").Metafile): Promis
 	if (offenders.length) fail(`bundled server modules use Node:\n  ${offenders.join("\n  ")}`);
 }
 
+/** pi-mcp's OAuth keeps tokens in JavaScript; the device's tokens stay in the host app. */
+function refuseMcpOAuth(metafile: import("esbuild").Metafile): void {
+	const bundled = Object.keys(metafile.inputs).filter((path) => /[\\/]pi-mcp[\\/]dist[\\/](oauth[\\/]|auth-provider\.js)/.test(path));
+	if (bundled.length) fail(`pi-mcp's OAuth must not be bundled:\n  ${bundled.join("\n  ")}`);
+}
+
 async function build(entry: string, minify: boolean): Promise<string> {
 	const result = await esbuild.build({
 		absWorkingDir: repoRoot,
@@ -193,6 +202,7 @@ async function build(entry: string, minify: boolean): Promise<string> {
 		charset: "utf8",
 	});
 	await refuseServerNodeUse(result.metafile);
+	refuseMcpOAuth(result.metafile);
 	return result.outputFiles[0]?.text ?? fail("esbuild produced no output");
 }
 

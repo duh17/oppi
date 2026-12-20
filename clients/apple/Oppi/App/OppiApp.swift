@@ -325,8 +325,11 @@ final class OppiApp {
         case .background: .background
         }
         RenderPreviewController.shared.scenePhaseChanged(renderPhase)
-        // Nobody can answer a phone tool's sheet from the background; servers hear the phase.
-        if phase == .background { PhoneToolsApprovals.shared.appEnteredBackground() }
+        // Nobody can answer a phone tool's or an MCP tool call's sheet from the background; servers hear the phase.
+        if phase == .background {
+            ApprovalQueues.phoneTools.appEnteredBackground()
+            ApprovalQueues.deviceMcp.appEnteredBackground()
+        }
         PhoneToolsRelay.shared.scenePhaseChanged(PhoneToolsProviderFrame.Phase(rawValue: renderPhase.rawValue) ?? .inactive)
     }
 

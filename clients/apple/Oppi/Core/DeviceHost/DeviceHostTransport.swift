@@ -512,6 +512,10 @@ final class DeviceHostTransport {
         let mcpServers: @Sendable () async -> [PiMCPServer] = {
             await PhoneToolsService.shared.inProcessMCPServers()
         }
+        // The network MCP servers the owner added, while the MCP Servers experiment is on when a session opens.
+        let remoteMCPServers: @Sendable () async -> [PiRemoteMCPServer] = {
+            await DeviceMcpService.shared.remoteServers()
+        }
         let runtime: any DeviceSessionRuntime
         #if DEBUG
         runtime = PiDeviceSessionRuntime(configuration: .init(
@@ -520,7 +524,8 @@ final class DeviceHostTransport {
             codemodeLimits: codemodeLimits,
             fauxStepsJSON: Self.fauxStepsJSON(),
             deviceKind: deviceKind,
-            mcpServers: mcpServers
+            mcpServers: mcpServers,
+            remoteMCPServers: remoteMCPServers
         ))
         #else
         runtime = PiDeviceSessionRuntime(configuration: .init(
@@ -528,7 +533,8 @@ final class DeviceHostTransport {
             proxyRouteProvider: proxyProvider,
             codemodeLimits: codemodeLimits,
             deviceKind: deviceKind,
-            mcpServers: mcpServers
+            mcpServers: mcpServers,
+            remoteMCPServers: remoteMCPServers
         ))
         #endif
         let server = DeviceHostServer(

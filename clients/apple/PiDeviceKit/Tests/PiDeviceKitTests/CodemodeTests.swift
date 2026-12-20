@@ -36,6 +36,7 @@ final class CodemodeSession {
         sandbox: Sandbox? = nil,
         waitForIdle: Bool = true,
         mcpServers: [PiMCPServer] = [],
+        remoteMCPServers: [PiRemoteMCPServer] = [],
         sessionName: String? = nil,
         beforeOpen: ((PiRuntime) async throws -> Void)? = nil
     ) async throws {
@@ -44,6 +45,7 @@ final class CodemodeSession {
         var configuration = self.sandbox.configuration
         configuration.codemode = limits
         configuration.mcpServers = mcpServers
+        configuration.remoteMCPServers = remoteMCPServers
         configuration.sessionName = { sessionName }
         runtime = try await PiRuntime(configuration: configuration, onLog: recorder.onLog, onEvent: recorder.onEvent)
         try await beforeOpen?(runtime)
@@ -223,12 +225,16 @@ struct CodemodeTests {
     @Test func scriptsReachNothingButTools() async throws {
         let outside = try Sandbox()
         defer { outside.remove() }
-        // An MCP server is on, so its native hooks exist in the Pi context; scripts still never see them.
+        let remote = try MCPHTTPStub()
+        defer { remote.stop() }
+        // An in-process and a remote MCP server are on, so their native hooks exist in the Pi context (the remote one's
+        // approval hook among them); scripts still never see them.
         let session = try await CodemodeSession(steps: [
             codemodeCall("""
             const names = ["fetch", "setTimeout", "setInterval", "WebAssembly", "require", "process", "WeakRef",
               "FinalizationRegistry", "__native", "__codemodeHost", "__codemodeWorker", "PiDevice", "credentialRead",
-              "XMLHttpRequest", "WebSocket", "mcpServers", "mcpConnect", "mcpSend", "mcpClose", "sessionName"];
+              "XMLHttpRequest", "WebSocket", "mcpServers", "mcpConnect", "mcpSend", "mcpClose", "sessionName",
+              "mcpRemoteServers", "mcpApprove", "mcpApproveCancel", "fetchStart"];
             const seen = {};
             const global = Function("return this")();
             for (const name of names) seen[name] = typeof global[name];
@@ -248,7 +254,7 @@ struct CodemodeTests {
             """, id: "cm-escape"),
             codemodeCall(#"return "still healthy";"#, id: "cm-after"),
             ["type": "text", "text": "Done."],
-        ], mcpServers: [MCPStub().server])
+        ], mcpServers: [MCPStub().server], remoteMCPServers: [remote.server])
         defer { Task { await session.close() } }
         try "top-secret\n".write(to: outside.outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
@@ -265,7 +271,7 @@ struct CodemodeTests {
         for name in ["fetch", "setTimeout", "setInterval", "WebAssembly", "require", "process", "WeakRef",
                      "FinalizationRegistry", "__native", "__codemodeHost", "__codemodeWorker", "PiDevice",
                      "credentialRead", "XMLHttpRequest", "WebSocket", "mcpServers", "mcpConnect", "mcpSend", "mcpClose",
-                     "sessionName"] {
+                     "sessionName", "mcpRemoteServers", "mcpApprove", "mcpApproveCancel", "fetchStart"] {
             #expect(globals.contains("\\\"\(name)\\\":\\\"undefined\\\"") || globals.contains("\"\(name)\":\"undefined\""), "\(name): \(globals)")
         }
         #expect(globals.contains("ReferenceError") || globals.contains("\"escape\":\"undefined\""), "\(globals)")

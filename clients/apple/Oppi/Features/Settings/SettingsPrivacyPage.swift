@@ -155,10 +155,15 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
 
     private lazy var aiServiceRow = UICollectionView.CellRegistration<SettingsEntryRowCell, Item> { [weak self] cell, _, item in
         guard let self, let grant = grant(for: item) else { return }
+        let systemImage = switch grant.recipient.kind {
+        case .modelProvider: "sparkles"
+        case .dictation, .liveVoice: "waveform"
+        case .mcpServer: IconRole.entityMcpServer.appleName
+        }
         cell.configure(
             title: SettingsPrivacyCopy.aiServiceTitle(grant.recipient),
             caption: SettingsPrivacyCopy.aiServiceCaption(grant.recipient, serverName: serverName(grant.serverId)),
-            systemImage: grant.recipient.kind == .modelProvider ? "sparkles" : "waveform",
+            systemImage: systemImage,
             identifier: "settings.aiServices.\(grant.recipient.kind.rawValue).\(grant.recipient.id)"
         ) { [weak self, weak cell] in
             self?.confirmWithdraw(grant, anchor: cell)
@@ -314,14 +319,17 @@ enum SettingsPrivacyCopy {
         case .modelProvider: recipient.name
         case .dictation: String(localized: "Dictation: \(recipient.name)")
         case .liveVoice: String(localized: "Live Voice: \(recipient.name)")
+        case .mcpServer: String(localized: "MCP Server: \(recipient.name)")
         }
     }
 
     static func aiServiceCaption(_ recipient: AISharingConsent.Recipient, serverName: String?) -> String {
         let server = serverName ?? String(localized: "a removed server")
-        return recipient.kind == .modelProvider
-            ? String(localized: "Model provider, through \(server)")
-            : String(localized: "Voice, through \(server)")
+        return switch recipient.kind {
+        case .modelProvider: String(localized: "Model provider, through \(server)")
+        case .dictation, .liveVoice: String(localized: "Voice, through \(server)")
+        case .mcpServer: String(localized: "Tool calls from \(server)")
+        }
     }
 
     static func authenticationPhrase(method: DeviceOwnerAuthentication.Method, deviceName: String) -> String {

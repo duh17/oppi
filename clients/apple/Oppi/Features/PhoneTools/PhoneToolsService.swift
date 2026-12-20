@@ -12,7 +12,7 @@ private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category
 ///    same idempotency key returns its first event at once; one whose key is still being created waits for that call
 ///    and then does the same. Keys are This iPhone's own, or one paired server's.
 /// 2. Oppi is open on screen (`phone_offline`): only someone looking at the phone can approve.
-/// 3. The owner approves on the sheet (`PhoneToolsApprovals`) unless they chose Always Allow for this tool and
+/// 3. The owner approves on the sheet (`ApprovalQueues.phoneTools`) unless they chose Always Allow for this tool and
 ///    this kind of caller (`not_approved` on deny, expiry, or background).
 /// 4. iOS calendar access, asked for here the first time (`permission_denied` when off, or write-only for a read).
 /// 5. The tool runs against the device's calendar, unless the caller gave up meanwhile (`not_approved`): a server
@@ -30,14 +30,14 @@ final class PhoneToolsService {
 
     static let shared = PhoneToolsService(
         calendar: EventKitCalendarStore(),
-        approvals: .shared,
+        approvals: ApprovalQueues.phoneTools,
         grants: PhoneToolsGrantStore(directory: PhoneToolsStorage.appDefault()),
         idempotency: PhoneToolsIdempotencyStore(directory: PhoneToolsStorage.appDefault()),
         environment: .live
     )
 
     let calendar: any PhoneCalendarStore
-    let approvals: PhoneToolsApprovals
+    let approvals: ApprovalQueue<PhoneToolsApprovalRequest>
     let grants: PhoneToolsGrantStore
     private let idempotency: PhoneToolsIdempotencyStore
     private let environment: Environment
@@ -46,7 +46,7 @@ final class PhoneToolsService {
 
     init(
         calendar: any PhoneCalendarStore,
-        approvals: PhoneToolsApprovals,
+        approvals: ApprovalQueue<PhoneToolsApprovalRequest>,
         grants: PhoneToolsGrantStore,
         idempotency: PhoneToolsIdempotencyStore,
         environment: Environment

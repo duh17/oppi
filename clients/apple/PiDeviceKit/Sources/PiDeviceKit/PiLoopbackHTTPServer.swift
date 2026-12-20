@@ -2,12 +2,13 @@ import Foundation
 import Network
 
 /// A minimal HTTP/1.1 listener on a loopback address, for OAuth sign-in callbacks (`node:http`'s `createServer`
-/// in the bundle). It reads each request's head, hands its method and target to `onRequest`, and closes the
-/// connection after the one response. Every callback runs on `queue`, the runtime's JS queue.
-final class PiLoopbackHTTPServer: @unchecked Sendable {
-    struct Failure: Error {
-        let code: String
-        let message: String
+/// in the bundle, and the host app's own sign-ins). It reads each request's head, hands its method and target to
+/// `onRequest`, and closes the connection after the one response. Every callback runs on `queue`, the runtime's JS
+/// queue or the app's.
+public final class PiLoopbackHTTPServer: @unchecked Sendable {
+    public struct Failure: Error {
+        public let code: String
+        public let message: String
     }
 
     private static let maxHeadBytes = 16 * 1024
@@ -20,9 +21,11 @@ final class PiLoopbackHTTPServer: @unchecked Sendable {
     private var reported = false
 
     /// Starts listening; `onReady` runs once, with nil when the port is open or the failure (EADDRINUSE when taken).
-    init(
+    /// `localOnly` (`acceptLocalOnly`) is off only for a test whose client is its own process, which iOS refuses.
+    public init(
         port: Int,
         host: String,
+        localOnly: Bool = true,
         queue: DispatchQueue,
         onRequest: @escaping (_ connection: NWConnection, _ method: String, _ target: String) -> Void,
         onReady: @escaping @Sendable (Failure?) -> Void
@@ -35,7 +38,7 @@ final class PiLoopbackHTTPServer: @unchecked Sendable {
             throw Failure(code: "EINVAL", message: "invalid port \(port)")
         }
         let parameters = NWParameters.tcp
-        parameters.acceptLocalOnly = true
+        parameters.acceptLocalOnly = localOnly
         parameters.requiredLocalEndpoint = .hostPort(
             host: NWEndpoint.Host(normalizedHost == "localhost" ? "127.0.0.1" : normalizedHost),
             port: nwPort
@@ -73,14 +76,14 @@ final class PiLoopbackHTTPServer: @unchecked Sendable {
         listener.start(queue: queue)
     }
 
-    func close() {
+    public func close() {
         listener.cancel()
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
     }
 
     /// Sends the one response and closes the connection.
-    static func respond(_ connection: NWConnection, status: Int, headers: [String], body: String) {
+    public static func respond(_ connection: NWConnection, status: Int, headers: [String], body: String) {
         let bodyData = Data(body.utf8)
         var head = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)\r\n"
         var index = 0

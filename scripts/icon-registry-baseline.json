@@ -220,7 +220,7 @@
     "clients/apple/Oppi/Features/Settings/SettingsExperimentsPage.swift": 3,
     "clients/apple/Oppi/Features/Settings/SettingsListCells.swift": 1,
     "clients/apple/Oppi/Features/Settings/SettingsModelRowCell.swift": 3,
-    "clients/apple/Oppi/Features/Settings/SettingsPrivacyPage.swift": 4,
+    "clients/apple/Oppi/Features/Settings/SettingsPrivacyPage.swift": 2,
     "clients/apple/Oppi/Features/Settings/SettingsRootViewController.swift": 4,
     "clients/apple/Oppi/Features/Settings/SettingsSelectionRowCell.swift": 4,
     "clients/apple/Oppi/Features/Settings/SettingsStoragePage.swift": 1,

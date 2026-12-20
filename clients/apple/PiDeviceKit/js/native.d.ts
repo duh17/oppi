@@ -121,6 +121,26 @@ interface PiDeviceNative {
 	mcpSend(id: number, json: string): void;
 	/** Closes a connection; its `onMessage` fires no more. */
 	mcpClose(id: number): void;
+	/**
+	 * The network MCP servers the owner added in the host app, as JSON `[{ name, url, timeoutMs, connectTimeoutMs }]`. `fetchStart` adds
+	 * each one's credentials to requests for its own origin; they never reach this context.
+	 */
+	mcpRemoteServers(): string;
+	/**
+	 * Asks the host whether a call of `tool` on the network server `server` may go out (`readOnly` whether the server
+	 * marks the tool read-only, `argsJson` its arguments, `callerJson` the session and model); every call asks.
+	 * `callback` gets null when the host allowed it, else the refusal. Returns the question's id for `mcpApproveCancel`.
+	 */
+	mcpApprove(
+		server: string,
+		tool: string,
+		readOnly: boolean,
+		argsJson: string,
+		callerJson: string,
+		callback: (refusal: string | null) => void,
+	): number;
+	/** Withdraws a question still waiting for the owner; its `callback` fires no more. */
+	mcpApproveCancel(id: number): void;
 	/** The host's name for this session, or null. */
 	sessionName(callback: (name: string | null) => void): void;
 }

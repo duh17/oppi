@@ -90,14 +90,26 @@ final class AnthropicStubServer: @unchecked Sendable {
     private var stopped = false
     private var responses: [ScriptedResponse]
     private var responseIndex = 0
+    /// Answers each request in place of the scripted list, from any thread.
+    private let handler: (@Sendable (RecordedRequest) -> ScriptedResponse)?
     private var recorded: [RecordedRequest] = []
     private var activeClients: Set<Int32> = []
     private var stallSemaphores: [DispatchSemaphore] = []
     private let acceptQueue = DispatchQueue(label: "PiDeviceKit.AnthropicStubServer.accept")
     private let workerQueue = DispatchQueue(label: "PiDeviceKit.AnthropicStubServer.worker", attributes: .concurrent)
 
-    init(responses: [ScriptedResponse]) throws {
+    convenience init(responses: [ScriptedResponse]) throws {
+        try self.init(responses: responses, handler: nil)
+    }
+
+    /// A server that answers every request with `handler`'s response.
+    convenience init(handler: @escaping @Sendable (RecordedRequest) -> ScriptedResponse) throws {
+        try self.init(responses: [], handler: handler)
+    }
+
+    private init(responses: [ScriptedResponse], handler: (@Sendable (RecordedRequest) -> ScriptedResponse)?) throws {
         self.responses = responses
+        self.handler = handler
 
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.posix("socket", errno) }
@@ -215,6 +227,7 @@ final class AnthropicStubServer: @unchecked Sendable {
         guard let request = readHTTPRequest(fd) else { return }
         let scripted: ScriptedResponse? = lock.withLock {
             recorded.append(request)
+            if let handler { return handler(request) }
             guard responseIndex < responses.count else { return nil }
             let next = responses[responseIndex]
             responseIndex += 1

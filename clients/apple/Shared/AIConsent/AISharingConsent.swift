@@ -55,6 +55,9 @@ struct AISharingConsent {
             case dictation
             /// The server's Live Voice backend: microphone audio during a call.
             case liveVoice
+            /// A network MCP server This iPhone's sessions call: tool arguments, which can hold workspace
+            /// content and the conversation. Kept under This iPhone's id (`DeviceHostIdentity.serverId`).
+            case mcpServer
         }
 
         let kind: Kind
@@ -166,6 +169,15 @@ struct AISharingConsent {
                 )
             }
             return Self(kind: kind, id: trimmed, name: host)
+        }
+
+        /// The MCP server at `url`, identified by its origin (scheme, host and port): a grant covers every server
+        /// the owner adds on that origin, and is named by its host.
+        static func mcpServer(_ url: URL) -> Self? {
+            guard let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased(),
+                  !host.isEmpty else { return nil }
+            let origin = url.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+            return Self(kind: .mcpServer, id: origin, name: host)
         }
 
         /// An IPv4 literal in 127.0.0.0/8; a DNS name such as `127.example.com` is not one.

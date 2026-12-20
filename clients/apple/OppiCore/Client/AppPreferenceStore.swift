@@ -305,6 +305,7 @@ enum AppPreferenceStore {
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
         static let deviceHostKey = "\(AppIdentifiers.subsystem).experiments.deviceHost"
         static let phoneToolsKey = "\(AppIdentifiers.subsystem).experiments.phoneTools"
+        static let deviceMcpKey = "\(AppIdentifiers.subsystem).experiments.deviceMcp"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
         static let calendarEventsHiddenKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents.hidden"
@@ -328,6 +329,9 @@ enum AppPreferenceStore {
         /// Phone Tools: calendar tools this device offers its own Pi and paired servers, each call approved on
         /// the device.
         static var phoneToolsEnabled: Bool { flag(phoneToolsKey) }
+
+        /// MCP Servers: network MCP servers the owner adds for This iPhone's sessions.
+        static var deviceMcpEnabled: Bool { flag(deviceMcpKey) }
 
         /// Nothing stored means the default; anything stored reads as a bool, so a
         /// launch argument's `-key YES` (a test's switch) counts too.
