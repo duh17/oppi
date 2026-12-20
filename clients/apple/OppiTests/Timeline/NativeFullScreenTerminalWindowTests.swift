@@ -200,7 +200,9 @@ struct NativeFullScreenTerminalWindowTests {
         root.view.layoutIfNeeded()
         let interaction = try #require(body.activeFindInteraction)
         #expect(body.becomeFirstResponder())
-        interaction.presentFindNavigator(showingReplace: false)
+        #expect(await Self.keyboardTransition(UIResponder.keyboardDidShowNotification) {
+            interaction.presentFindNavigator(showingReplace: false)
+        }, "the find bar finishes showing")
         let session = try #require(interaction.activeFindSession as? SegmentedFindSession)
 
         // The search starts once its text is built off the main thread.
@@ -225,6 +227,34 @@ struct NativeFullScreenTerminalWindowTests {
         session.performSearch(query: "needle", options: nil)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { session.resultCount == 4_000 },
                 "a search after the switch to chunks reads them")
+
+        // Close Find the way Done does before the window goes: ending editing
+        // and hiding the key window with the bar up makes UIKit pull the bar
+        // out of the keyboard window mid-transition, which crashes Auto Layout.
+        #expect(await Self.keyboardTransition(UIResponder.keyboardDidHideNotification) {
+            interaction.dismissFindNavigator()
+        }, "the find bar finishes hiding")
+    }
+
+    /// Runs `change` and waits for the keyboard notification that ends the
+    /// input-view transition it starts. The find bar rides in the keyboard
+    /// window, and taking it down mid-transition crashes Auto Layout.
+    private static func keyboardTransition(_ ended: Notification.Name, _ change: () -> Void) async -> Bool {
+        let flag = TransitionEnded()
+        let posts = NotificationCenter.default.notifications(named: ended)
+        let watcher = Task { @MainActor in
+            for await _ in posts {
+                flag.isSet = true
+                return
+            }
+        }
+        defer { watcher.cancel() }
+        change()
+        return await waitForMainActorCondition(timeout: .seconds(5)) { flag.isSet }
+    }
+
+    @MainActor private final class TransitionEnded {
+        var isSet = false
     }
 
     /// Whether a shown text view marks a "needle" as a Find match.
