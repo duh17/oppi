@@ -593,24 +593,22 @@ actor DeviceHostServer {
     /// the view itself.
     static let mcpServersViewId = "device.mcpServers"
 
-    /// The host's sidebar views: MCP Servers while its experiment is on, the page the app draws for any host's
-    /// `ServerFeature.mcp` view (`McpServersRouteViewController`), so This iPhone's sidebar has the row a server's has.
-    static var deviceHostSidebar: [PluginScreenSidebarEntry] {
-        guard PlatformCapabilities.deviceMcp else { return [] }
-        return [PluginScreenSidebarEntry(
-            id: mcpServersViewId, title: String(localized: "MCP Servers"), icon: IconRole.entityMcpServer.appleName,
-            order: 50, scopes: ["server"], feature: ServerFeature.mcp.rawValue, at: "sidebar"
-        )]
-    }
+    /// The host's sidebar views: MCP Servers, the page the app draws for any host's `ServerFeature.mcp` view
+    /// (`McpServersRouteViewController`), so This iPhone's sidebar has the row a server's has. Always listed: it
+    /// leads with the Phone row (phone tools); the servers added on the device wait for the MCP Servers experiment.
+    static let deviceHostSidebar = [PluginScreenSidebarEntry(
+        id: mcpServersViewId, title: String(localized: "MCP Servers"), icon: IconRole.entityMcpServer.appleName,
+        order: 50, scopes: ["server"], feature: ServerFeature.mcp.rawValue, at: "sidebar"
+    )]
 
     /// Feature switches advertised by the in-process device host (strictly the shared `ServerFeature` keys).
-    static var deviceHostFeatures: [String: Bool] { [
+    static let deviceHostFeatures: [String: Bool] = [
         ServerFeature.schedules.rawValue: false,
-        // On while its MCP Servers view is listed (`deviceHostSidebar`).
-        ServerFeature.mcp.rawValue: PlatformCapabilities.deviceMcp,
+        // Its MCP Servers view is always listed (`deviceHostSidebar`).
+        ServerFeature.mcp.rawValue: true,
         ServerFeature.liveStreams.rawValue: false,
         ServerFeature.providerAuth.rawValue: true,
-    ] }
+    ]
 
     private func handleListWorkspaces() async -> DeviceHostHTTPResponse {
         struct Response: Encodable {

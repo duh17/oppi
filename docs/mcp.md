@@ -12,13 +12,13 @@ A sandbox workspace loads only the global servers you pick for it ([MCP servers 
 
 A stdio server runs as a host process with your authority. Configure only servers you trust.
 
-The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, This iPhone sessions and durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json` or the MCP Servers screen, and an Agent gets it only when it lists `phone`.
+The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, This iPhone sessions and durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json`, and an Agent gets it only when it lists `phone`. On iPhone and iPad, the **Phone** row at the top of the MCP Servers screen, on every host, turns it on and off.
 
 This iPhone can also use servers you add on the device: see [This iPhone](#this-iphone).
 
 ## The MCP Servers screen
 
-- **MCP Servers** in the sidebar lists the global servers. The host switcher in its bar chooses the host, as on Providers and Models; This iPhone is one of the hosts while its MCP Servers experiment is on (see [This iPhone](#this-iphone)).
+- **MCP Servers** in the sidebar lists the global servers, under the **Phone** row on iPhone and iPad ([Phone tools](phone-tools.md#turn-them-on)). The host switcher in its bar chooses the host, as on Providers and Models; This iPhone is one of the hosts (see [This iPhone](#this-iphone)).
 - **Workspace Settings → MCP Servers** lists the workspace's servers and, read-only under **From Global**, the global servers that also load there.
 
 The list shows each server's status from a live probe; pull to refresh for a new one. **Connected** means the server accepted its stored credentials.
@@ -71,7 +71,9 @@ From the host: `oppi mcp set <server> --elicitation off|form|form-and-links` (ad
 
 ## This iPhone
 
-**This iPhone** (**This iPad** on iPad) can use MCP servers you add on the device, over Streamable HTTP. It is an experiment: turn on **Settings → Experiments → MCP Servers**, then open **MCP Servers** under it, which switches to This iPhone and opens its MCP Servers. **MCP Servers** in This iPhone's sidebar opens the same page, and on a server's MCP Servers you can pick This iPhone in the host switcher. Servers you add here are kept on the device, not in a workspace, and only This iPhone's sessions use them; a paired server's `mcp.json` is separate.
+**MCP Servers** in the sidebar of This iPhone (**This iPad** on iPad) always shows the **Phone** row; on a server's MCP Servers you can pick This iPhone in the host switcher.
+
+This iPhone can also use MCP servers you add on the device, over Streamable HTTP. It is an experiment: turn on **Settings → Experiments → MCP Servers**, then open **MCP Servers** under it, which switches to This iPhone and opens its MCP Servers, now with your servers under the **Phone** row and **Add Server** in the bar. Servers you add here are kept on the device, not in a workspace, and only This iPhone's sessions use them; a paired server's `mcp.json` is separate.
 
 - **Add Server** takes a name and the server's URL: `https`, or `http` to this device or a Tailscale address. Scripts call its tools as `mcp__<name>__<tool>`, from code mode only, in sessions opened after you add it. **Advanced** holds a token and a pre-registered client's **Client ID** and **Client Secret**; most servers need none of them.
 - Before it adds the server, the app asks once whether This iPhone may send tool calls to the server's origin, since a tool's arguments can include your files and conversation. **Settings → Privacy & Security → AI Services** lists the answer. Withdraw it and sessions stop using that server, including sessions already open; the server's page then shows **Not Allowed**, and **Allow…** asks again.

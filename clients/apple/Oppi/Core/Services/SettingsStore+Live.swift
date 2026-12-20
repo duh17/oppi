@@ -85,12 +85,9 @@ extension SettingsStore {
             case SettingsCatalog.experimentLiveActivity.id:
                 // Server Settings redraws from the store; the cards and servers follow here.
                 coordinator?.liveActivityExperimentChanged()
-            case SettingsCatalog.experimentPhoneTools.id:
+            case SettingsCatalog.phoneToolsId:
                 // Every server hears at once whether this device serves phone tools.
                 PhoneToolsRelay.shared.announce()
-            case SettingsCatalog.experimentDeviceMcp.id:
-                // This iPhone's sidebar gains or loses its MCP Servers row.
-                coordinator?.deviceMcpExperimentChanged()
             case SettingsCatalog.experimentDeviceHostId:
                 // This iPhone's host starts and joins the server list, or stops and leaves it.
                 coordinator?.deviceHostExperimentChanged()

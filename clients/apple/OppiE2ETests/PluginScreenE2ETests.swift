@@ -78,12 +78,17 @@ final class PluginScreenE2ETests: E2ETestCase {
         tap(app.buttons["workspace.sidebar.open"], named: "workspace sidebar button")
         tap(app.buttons["workspace.plugin.\(entry).open"], named: "MCP Servers entry")
         XCTAssertTrue(app.navigationBars["MCP Servers"].waitForExistence(timeout: 15), "MCP Servers did not open")
+        // The server's page leads with this device's own Phone row, off until it is turned on.
+        let phone = app.buttons["mcpServers.phone"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 15), "The server's MCP Servers has no Phone row")
+        XCTAssertEqual(phone.value as? String, "Off")
 
         addServer(name, on: "list")
 
         // The list probes again by itself and shows the new server.
         let row = app.buttons[id("list", "servers", "server.\(name)")]
         XCTAssertTrue(row.waitForExistence(timeout: 45), "The added server is not listed")
+        try saveLabScreenshot(name: "mcp-servers-phone-row")
 
         // A failed action: the server refuses the same name again, and the sheet stays open with
         // the server's words in a row VoiceOver reads.

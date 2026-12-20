@@ -1222,13 +1222,6 @@ final class ConnectionCoordinator {
 
     // MARK: - This iPhone Experiment
 
-    /// The MCP Servers experiment flipped: This iPhone's `/server/info` lists its MCP Servers view only while it is
-    /// on, so its sidebar reads it again.
-    func deviceMcpExperimentChanged() {
-        guard let connection = connections[DeviceHostIdentity.serverId] else { return }
-        Task { await connection.refreshStreamCapabilities() }
-    }
-
     /// The This iPhone experiment changed: on builds the host and lists it; off stops
     /// the host and takes it out of the list, keeping everything it stored. Flips apply
     /// in order; the returned task ends when this one has.

@@ -1,11 +1,12 @@
 import XCTest
 
-/// Phone tools on This iPhone in the real app, from a fresh install: Phone Tools and This iPhone switched on, a
+/// Phone tools on This iPhone in the real app, from a fresh install with This iPhone switched on: phone tools start
+/// off, and the switch on the Phone page (MCP Servers › Phone, with no MCP Servers experiment) turns them on. Then a
 /// chat whose model (the faux provider, scripted) runs one code mode script that lists the calendars, reads next
 /// week, adds an event with an idempotency key, and reads the day back. Each call shows the approval sheet (read
 /// and create are captured); the first allowed call asks iOS for calendar access; the script's result shows the
-/// event read back from the simulator's calendar; Settings › Experiments › Phone Tools lists the Always Allow
-/// given on the way. Dark theme for the captures.
+/// event read back from the simulator's calendar; the Phone page lists the Always Allow given on the way. Dark theme
+/// for the captures.
 @MainActor
 final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -55,6 +56,22 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
 
         let start = app.buttons["workspace.quickSession.start"]
         XCTAssertTrue(start.waitUntilExists(timeout: 30), "This iPhone's sessions did not appear")
+
+        // MCP Servers › Phone: off from a fresh install, turned on by its switch.
+        let phone = openPhoneRow()
+        XCTAssertEqual(phone.value as? String, "Off", "Phone tools must start off")
+        XCTAssertFalse(app.buttons["settings.deviceMcp.add"].exists, "Add Server shows without the MCP Servers experiment")
+        phone.tap()
+        let phoneToolsSwitch = app.switches["settings.phoneTools.enabled"]
+        XCTAssertTrue(phoneToolsSwitch.waitUntilExists(timeout: 10), "The Phone page did not open")
+        XCTAssertTrue(app.cells["settings.phoneTools.tool.calendarCreateEvent"].exists, "The Phone page does not list its tools")
+        phoneToolsSwitch.tap()
+        XCTAssertEqual(phoneToolsSwitch.value as? String, "1", "The switch did not turn on")
+        back()
+        XCTAssertTrue(waitForValue(phone, "On"), "The Phone row shows \(phone.value ?? "nothing"), not On")
+        back()
+
+        XCTAssertTrue(start.waitUntilExists(timeout: 10), "Back did not return to This iPhone's sessions")
         setPlaceholderProviderKey()
         XCTAssertTrue(start.waitUntilExists(timeout: 10), "Providers did not return to the sessions")
         start.tap()
@@ -109,37 +126,41 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
         sleep(1)
         attachScreenshot("4b-script-calls-and-output")
 
-        // Settings › Experiments › Phone Tools, and its page.
+        // MCP Servers › Phone lists the Always Allow.
         app.buttons["chat.toolbar.back"].firstMatch.tap()
-        let settings = app.buttons["workspace.settings.open"]
-        if !settings.waitUntilExists(timeout: 5) {
-            let sidebar = app.buttons["workspace.sidebar.open"]
-            XCTAssertTrue(sidebar.waitUntilExists(timeout: 10), "Back did not return to This iPhone's sessions")
-            sidebar.tap()
-        }
-        XCTAssertTrue(settings.waitUntilExists(timeout: 10), "No Settings button in This iPhone's shell")
-        settings.tap()
-        let experiments = app.buttons["settings.row.experiments"]
-        XCTAssertTrue(experiments.waitUntilExists(timeout: 10), "Settings has no Experiments")
-        experiments.tap()
-        let page = app.buttons["settings.experiments.phoneTools.page"]
-        let phoneToolsSwitch = app.switches["settings.experiments.phoneTools"]
-        let deviceHostSwitch = app.switches["settings.experiments.deviceHost"]
-        if !deviceHostSwitch.waitUntilExists(timeout: 4) { experiments.tap() }
-        XCTAssertTrue(deviceHostSwitch.waitUntilExists(timeout: 10), "Experiments did not open")
-        for _ in 0..<4 where !page.exists { app.swipeUp() }
-        XCTAssertEqual(phoneToolsSwitch.value as? String, "1", "Phone Tools is not on")
-        XCTAssertTrue(page.waitUntilExists(timeout: 5), "Experiments has no Phone Tools page")
-        attachScreenshot("5-experiments")
-        page.tap()
+        openPhoneRow().tap()
         XCTAssertTrue(app.cells["settings.phoneTools.grant.calendarEvents.thisIPhone"].waitUntilExists(timeout: 10),
                       "The Always Allow is not listed")
         XCTAssertTrue(app.cells["settings.phoneTools.access"].exists)
-        attachScreenshot("6-settings-phone-tools")
+        attachScreenshot("5-phone-page")
         assertRunning()
     }
 
     // MARK: - Steps
+
+    /// Opens MCP Servers from This iPhone's sidebar and returns its Phone row.
+    private func openPhoneRow() -> XCUIElement {
+        let sidebar = app.buttons["workspace.sidebar.open"]
+        XCTAssertTrue(sidebar.waitUntilExists(timeout: 10), "No sidebar in This iPhone's shell")
+        sidebar.tap()
+        let mcpServers = app.buttons["workspace.plugin.device.mcpServers.open"]
+        XCTAssertTrue(mcpServers.waitUntilExists(timeout: 10), "This iPhone's sidebar has no MCP Servers")
+        mcpServers.tap()
+        let phone = app.buttons["mcpServers.phone"]
+        XCTAssertTrue(phone.waitUntilExists(timeout: 10), "MCP Servers has no Phone row")
+        return phone
+    }
+
+    private func back() {
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitUntilExists(timeout: 5), "No Back button")
+        back.tap()
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 10) -> Bool {
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        return XCTWaiter().wait(for: [matches], timeout: timeout) == .completed
+    }
 
     /// The sheet as presented shows who asks, the countdown, and these rows, above the answers.
     private func assertShownWithoutScrolling(_ rows: [String]) {
@@ -170,7 +191,6 @@ final class PhoneToolsUITests: XCTestCase, PreviewUITestCase {
             "-dev.chenda.Oppi.theme.id", "dark",
             // Property-list booleans, so Settings reads them as stored switches, not strings.
             "-dev.chenda.Oppi.experiments.deviceHost", "<true/>",
-            "-dev.chenda.Oppi.experiments.phoneTools", "<true/>",
             "-oppi.deviceHostFauxSteps", quoted,
         ]
         // A pooled simulator keeps an earlier run's answer; iOS must ask again, as on a fresh install.

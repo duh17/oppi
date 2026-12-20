@@ -226,20 +226,18 @@ final class PinnedServerSwitcher {
     func item(
         server: PairedServer,
         destination: HostSwitcherDestination?,
-        listsDeviceHost: Bool = true,
         root: AppRootEnvironment,
         traits: UITraitCollection
     ) -> UIBarButtonItem {
         let coordinator = root.coordinator
         let joinsRail = SessionListBarItems.joinsRail(traits)
-        var model = HostSwitcherModel(
+        let model = HostSwitcherModel(
             coordinator: coordinator,
             serverStore: coordinator.serverStore,
             navigation: root.navigation,
             current: server,
             destination: destination
         )
-        model.listsDeviceHost = listsDeviceHost
         let switcher: SessionListServerSwitcher
         if let existing = self.switcher, existing.joinsRail == joinsRail {
             switcher = existing

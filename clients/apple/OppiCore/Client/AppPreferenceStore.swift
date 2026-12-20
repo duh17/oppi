@@ -261,6 +261,24 @@ enum AppPreferenceStore {
         }
     }
 
+    // MARK: - Phone tools
+
+    /// Whether this device offers its phone tools (calendar tools) to This iPhone's sessions and paired servers,
+    /// each call approved on the device; switched on the Phone page (`SettingsCatalog.phoneTools(deviceName:)`).
+    enum PhoneTools {
+        /// Kept under the name it had on the Experiments page, so that choice carries over.
+        static let enabledKey = "\(AppIdentifiers.subsystem).experiments.phoneTools"
+        /// Off until turned on; `SettingsCatalog.phoneTools(deviceName:)` uses this same constant.
+        static let enabledDefault = false
+
+        static var isEnabled: Bool { isEnabled(in: .standard) }
+
+        /// Anything stored reads as a bool, so a launch argument's `-key YES` (a test's switch) counts too.
+        static func isEnabled(in defaults: UserDefaults) -> Bool {
+            defaults.object(forKey: enabledKey) == nil ? enabledDefault : defaults.bool(forKey: enabledKey)
+        }
+    }
+
     // MARK: - Editor
 
     /// The code editor's Auto-Save, for every document the editor writes. Key
@@ -304,7 +322,6 @@ enum AppPreferenceStore {
         static let calendarEventsKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents"
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
         static let deviceHostKey = "\(AppIdentifiers.subsystem).experiments.deviceHost"
-        static let phoneToolsKey = "\(AppIdentifiers.subsystem).experiments.phoneTools"
         static let deviceMcpKey = "\(AppIdentifiers.subsystem).experiments.deviceMcp"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
@@ -325,10 +342,6 @@ enum AppPreferenceStore {
         /// host). While off, it is hidden and never built; its sessions, workspaces and
         /// keys stay on the device for when it is turned on again.
         static var deviceHostEnabled: Bool { flag(deviceHostKey) }
-
-        /// Phone Tools: calendar tools this device offers its own Pi and paired servers, each call approved on
-        /// the device.
-        static var phoneToolsEnabled: Bool { flag(phoneToolsKey) }
 
         /// MCP Servers: network MCP servers the owner adds for This iPhone's sessions.
         static var deviceMcpEnabled: Bool { flag(deviceMcpKey) }

@@ -147,6 +147,23 @@ struct PhoneToolsServiceTests {
         "location": "Cafe", "idempotencyKey": "lunch-1",
     ]
 
+    // MARK: - The switch
+
+    @Test("phone tools are off until turned on, and a device that turned them on in Experiments keeps them on")
+    func switchDefaultsOffAndKeepsTheExperimentsChoice() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PhoneToolsSwitch.\(UUID().uuidString)"))
+        let fresh = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
+        let setting = SettingsCatalog.phoneTools(deviceName: "This iPhone")
+        #expect(fresh.read(setting).current == false)
+        #expect(!AppPreferenceStore.PhoneTools.isEnabled(in: defaults))
+
+        // What Settings › Experiments › Phone Tools stored before the switch moved to the Phone page.
+        defaults.set(true, forKey: "\(AppIdentifiers.subsystem).experiments.phoneTools")
+        let upgraded = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
+        #expect(upgraded.read(setting).current == true)
+        #expect(AppPreferenceStore.PhoneTools.isEnabled(in: defaults))
+    }
+
     // MARK: - Approval and Always Allow
 
     @Test("Always Allow covers one tool for one kind of caller, and removing it asks again")

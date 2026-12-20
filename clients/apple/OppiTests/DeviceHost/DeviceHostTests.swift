@@ -990,7 +990,8 @@ struct DeviceHostTests {
 
             // All unsupported server features are hidden via capability metadata.
             #expect(!connection.offers(.schedules))
-            #expect(!connection.offers(.mcp))
+            // MCP Servers stays, with or without its experiment: its page leads with the Phone row.
+            #expect(connection.offers(.mcp))
             #expect(!connection.offers(.liveStreams))
             #expect(connection.offers(.providerAuth))
             #expect(!connection.offersAgents)

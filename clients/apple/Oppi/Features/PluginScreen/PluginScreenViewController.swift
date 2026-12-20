@@ -21,7 +21,8 @@ import UIKit
 /// pill instead, as the other server pages do. A page with `search` filters its item rows on the
 /// device; an item with `file` opens that host file in the app's own viewer (`HostFileScreen`).
 /// A page a pinned server route embeds (`PinnedServerRouting`) writes its bar into that route's
-/// item, and the route replaces it when its server changes.
+/// item, and the route replaces it when its server changes. Its holder may lead the page with one native row of its
+/// own (`leadRow`), above the server's sections.
 ///
 /// Running work: an item with `since` counts up, every such count on the page advanced by the
 /// page's one clock, which runs once a second only while the page shows one; `progress` is a
@@ -73,6 +74,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// What the holder adds to the page's … menu, read as it opens: a chat view's Pin or Unpin.
     /// The page shows no … without it.
     let pinMenu: (() -> [UIMenuElement])?
+    /// The holder's own row above the server's sections; nil for none.
+    let leadRow: PluginScreenLeadRow?
 
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
@@ -173,6 +176,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
+    private static let leadSection = "\u{1}lead"
+    private static let leadItem = "\u{1}lead"
     /// The page's `note`, its first row, above the host row and every section.
     static let noteSection = "\u{1}note"
     private static let noteRow = "\u{1}note"
@@ -188,6 +193,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
         showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
+        leadRow: PluginScreenLeadRow? = nil,
         onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil,
         memory: PluginScreenDeviceMemory = PluginScreenDeviceMemory()
     ) {
@@ -197,6 +203,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self.shownPage = page
         self.memory = memory
         self.showsHost = showsHost
+        self.leadRow = leadRow
         self.serverMenu = serverMenu
         self.pinned = connection
         self.onClose = onClose
@@ -707,6 +714,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let host = showsHost && serverMenu == nil && hostServer != nil
             ? ListSection(Self.hostSection, items: [Self.hostRow]) : nil
         if let host, !switcherInBand { sections.append(host) }
+        if let leadRow { sections.append(ListSection(Self.leadSection, footer: leadRow.footer, items: [Self.leadItem])) }
         guard let content else {
             let state: LoadState = problem.map { .failed(title: $0, message: nil, retry: nil) } ?? (stalled ? stalledState : .loading(nil))
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: state, identifier: stateRowIdentifier))]
@@ -881,6 +889,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// keeps its keyboard and selection.
     override func inputs(of item: String) -> AnyHashable {
         if item == Self.noteRow { return AnyHashable(content?.note) }
+        if item == Self.leadItem { return leadRow?.inputs() ?? AnyHashable(0) }
         if item == Self.hostRow {
             // A reconfigured host row would close the server menu it has open.
             let server = hostServer
@@ -971,6 +980,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     // MARK: - Rows
 
+    private lazy var leadCell = UICollectionView.CellRegistration<SettingsIndexRowCell, String> { [weak self] cell, _, _ in
+        guard let self else { return }
+        leadRow?.configure(cell, self)
+    }
+
     private lazy var hostCell = UICollectionView.CellRegistration<ServerCatalogServerRowCell, String> { [weak self] cell, _, _ in
         guard let self, let server = hostServer else { return }
         cell.configure(
@@ -1038,7 +1052,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func prepareRegistrations() {
-        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tileCell, sessionCell, dropCell)
+        _ = (hostCell, leadCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tileCell, sessionCell, dropCell)
     }
 
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -1074,13 +1088,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// The registrations a row can be drawn by.
     enum RowCell: Hashable {
-        case host, tile, session, drop, editor, field, segmented, menu, markdown, card, plain
+        case host, lead, tile, session, drop, editor, field, segmented, menu, markdown, card, plain
     }
 
     /// Which registration draws `item` now, from its kind and fields and its section: a text row
     /// is a card as a note and a plain row otherwise, so the same row can change between them.
     func rowCell(_ item: String) -> RowCell {
         if item == Self.hostRow { return .host }
+        if item == Self.leadItem { return .lead }
         if item.hasPrefix(Self.dropSlot) { return .drop }
         guard let (row, section) = locate(item) else { return .card }
         if let drawing = tileDrawing(of: item) {
@@ -1105,6 +1120,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private func dequeueRow(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         switch rowCell(item) {
         case .host: collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
+        case .lead: collectionView.dequeueConfiguredReusableCell(using: leadCell, for: indexPath, item: item)
         case .tile: collectionView.dequeueConfiguredReusableCell(using: tileCell, for: indexPath, item: item)
         case .session: collectionView.dequeueConfiguredReusableCell(using: sessionCell, for: indexPath, item: item)
         case .drop: collectionView.dequeueConfiguredReusableCell(using: dropCell, for: indexPath, item: item)
@@ -1432,4 +1448,15 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func holdsControlsInList() -> Bool {
         !switcherInBand
     }
+}
+
+/// A native row the page's holder puts above the server's sections, drawn as Settings' index rows are, with its own
+/// section footer. `inputs` is what it is drawn from, read on each pass, so a change redraws it.
+@MainActor
+struct PluginScreenLeadRow {
+    /// Draws the cell; the page is the screen a tap opens over.
+    var configure: (SettingsIndexRowCell, UIViewController) -> Void
+    var inputs: () -> AnyHashable
+    /// The line under the row's section; nil for none.
+    var footer: String?
 }

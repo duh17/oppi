@@ -405,18 +405,23 @@ enum SettingsCatalog {
     static let experimentDeviceHostId = "settings.experiments.deviceHost"
 
     /// Phone Tools: calendar tools this device offers its own Pi (This iPhone) and paired servers' sessions, each
-    /// call approved on the device. The Mac leaves the row out (`PlatformCapabilities.phoneToolsAvailable`); a flip
-    /// reaches the servers at once (`SettingsStore.liveAfterWrite`).
-    static let experimentPhoneTools = SettingDeclaration<Bool>(
-        id: "settings.experiments.phoneTools",
-        key: AppPreferenceStore.Experiments.phoneToolsKey,
-        storage: .device(perServer: false),
-        default: AppPreferenceStore.Experiments.enabledDefault,
-        copy: SettingCopy(
-            title: String(localized: "Phone Tools"),
-            footer: String(localized: "Lets agents list your calendars, read events, and add events on this device, from This iPhone's sessions and from your servers' sessions while Oppi is open here. Each call asks you first, unless you chose Always Allow for that tool. What a call reads goes to the session that asked and its model provider.")
+    /// call approved on the device; the switch at the top of the Phone page. The Mac has no Phone page
+    /// (`PlatformCapabilities.phoneToolsAvailable`); a flip reaches the servers at once (`SettingsStore.liveAfterWrite`).
+    /// The footer names this device (`deviceName`): This iPhone, or This iPad.
+    static func phoneTools(deviceName: String) -> SettingDeclaration<Bool> {
+        SettingDeclaration(
+            id: phoneToolsId,
+            key: AppPreferenceStore.PhoneTools.enabledKey,
+            storage: .device(perServer: false),
+            default: AppPreferenceStore.PhoneTools.enabledDefault,
+            copy: SettingCopy(
+                title: String(localized: "Phone Tools"),
+                footer: String(localized: "Lets agents list your calendars, read events, and add events on this device, from \(deviceName)'s sessions and from your servers' sessions while Oppi is open here. Each call asks you first, unless you chose Always Allow for that tool. What a call reads goes to the session that asked and its model provider.")
+            )
         )
-    )
+    }
+
+    static let phoneToolsId = "settings.phoneTools.enabled"
 
     /// MCP Servers: network MCP servers (Streamable HTTP) the owner adds for This iPhone's sessions, whose tools its
     /// scripts call. Only where This iPhone runs (`PlatformCapabilities.deviceHostAvailable`); read as each session
@@ -562,7 +567,7 @@ enum SettingsCatalog {
         experimentCalendarEvents.descriptor,
         experimentLiveActivity.descriptor,
         experimentDeviceHost(deviceName: String(localized: "This iPhone")).descriptor,
-        experimentPhoneTools.descriptor,
+        phoneTools(deviceName: String(localized: "This iPhone")).descriptor,
         experimentDeviceMcp.descriptor,
         calendarEventsHiddenCalendars.descriptor,
         serverMetricsEnabled.descriptor,

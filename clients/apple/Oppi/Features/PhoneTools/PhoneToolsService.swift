@@ -8,7 +8,7 @@ private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category
 /// Runs phone tool calls for both callers (This iPhone's sessions and a paired server's, each through the `phone` MCP
 /// server, `PhoneToolsMCPSession`), in one order:
 ///
-/// 1. The Phone Tools experiment is on, the arguments are valid (`invalid_args`), and a repeated create with the
+/// 1. Phone tools are on (the Phone page's switch), the arguments are valid (`invalid_args`), and a repeated create with the
 ///    same idempotency key returns its first event at once; one whose key is still being created waits for that call
 ///    and then does the same. Keys are This iPhone's own, or one paired server's.
 /// 2. Oppi is open on screen (`phone_offline`): only someone looking at the phone can approve.
@@ -20,7 +20,7 @@ private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category
 @MainActor
 final class PhoneToolsService {
     struct Environment {
-        /// The Phone Tools experiment is on and this device offers it.
+        /// Phone tools are on and this device offers them (`PlatformCapabilities.phoneTools`).
         var isEnabled: @MainActor () -> Bool
         /// Oppi is in front and active.
         var isActive: @MainActor () -> Bool

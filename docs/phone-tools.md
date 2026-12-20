@@ -11,7 +11,9 @@ The tools are never offered to the model directly: a script finds them with `api
 
 ## Turn them on
 
-**Settings → Experiments → Phone Tools** (off by default, iPhone and iPad only). While it is off, no session gets the tools and no server is told the device offers them. A This iPhone session opened before you flip the switch picks the change up the next time it opens.
+Open **MCP Servers** in the sidebar, tap **Phone** at the top, and turn on **Phone Tools** (off by default, iPhone and iPad only). The **Phone** row leads MCP Servers on every host, This iPhone and each paired server, and shows **On** or **Off**. If a server's sidebar has no **MCP Servers**, open **MCP Servers** on This iPhone or another server: its **Phone** row is the same switch. While it is off, no session gets the tools and no server is told the device offers them. A This iPhone session opened before you flip the switch picks the change up the next time it opens.
+
+The **Phone** page also lists the three tools, your calendar access, and the tools you chose **Always Allow** for.
 
 ## The tools
 
@@ -43,11 +45,11 @@ Each call shows a sheet on the device with what is asked ("Add an event to your 
 
 Sheets come one at a time. A sheet not answered within 2 minutes is refused, and so is every sheet waiting when Oppi goes to the background: the sheet says so. iOS's own alerts, such as the calendar access prompt, do not end a call. A call that arrives while Oppi is not open fails at once with "Open Oppi on the iPhone and try again."
 
-To take back an Always Allow, open **Settings → Experiments → Phone Tools**, open the **Phone Tools** page, and swipe the tool away.
+To take back an Always Allow, open **MCP Servers → Phone** and swipe the tool away under **Always Allowed**.
 
 ## Calendar access
 
-Oppi asks iOS for calendar access the first time you allow a calendar tool, not when you turn the experiment on. If access is off, the call fails and says where to turn it on: **iOS Settings → Apps → Oppi → Calendars**. Reading events needs **Full Access**; adding events works with **Add Events Only** too. The **Phone Tools** page shows the current access and opens Oppi's page in iOS Settings.
+Oppi asks iOS for calendar access the first time you allow a calendar tool, not when you turn phone tools on. If access is off, the call fails and says where to turn it on: **iOS Settings → Apps → Oppi → Calendars**. Reading events needs **Full Access**; adding events works with **Add Events Only** too. The **Phone** page shows the current access and opens Oppi's page in iOS Settings.
 
 ## Several phones
 

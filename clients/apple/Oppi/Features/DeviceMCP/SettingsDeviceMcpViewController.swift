@@ -1,11 +1,14 @@
 import UIKit
 
-/// MCP Servers on This iPhone (`McpServersRouteViewController`): the network MCP servers This iPhone's sessions use,
-/// each with its status (`DeviceMcpService.status`), opening its page. The bar holds the route's host switcher and
-/// Add Server, as a server's MCP Servers view does.
+/// MCP Servers on This iPhone (`McpServersRouteViewController`): the Phone row (`PhoneToolsEntry`), then, while the
+/// MCP Servers experiment is on (`SettingsCatalog.experimentDeviceMcp`), the network MCP servers This iPhone's
+/// sessions use, each with its status (`DeviceMcpService.status`), opening its page. The bar holds the route's host
+/// switcher and, with the experiment, Add Server, as a server's MCP Servers view does. The experiment is read through
+/// the settings store, so a flip while the page shows redraws it.
 final class SettingsDeviceMcpViewController: ListScreenController<SettingsDeviceMcpViewController.Section, SettingsDeviceMcpViewController.Item> {
-    enum Section: Hashable, Sendable { case servers }
+    enum Section: Hashable, Sendable { case phone, servers }
     enum Item: Hashable, Sendable {
+        case phone
         case server(UUID)
         case none
     }
@@ -14,10 +17,21 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     private var statuses: [UUID: DeviceMcpServerStatus] = [:]
     private var probes: [Task<Void, Never>] = []
 
-    init(service: DeviceMcpService) {
+    init(service: DeviceMcpService, settings: SettingsStore) {
         self.service = service
-        super.init(title: String(localized: "MCP Servers"), listIdentifier: "settings.deviceMcp.list", headers: true, footers: true)
+        super.init(
+            title: String(localized: "MCP Servers"), listIdentifier: "settings.deviceMcp.list",
+            settings: settings, headers: true, footers: true
+        )
     }
+
+    /// The MCP Servers experiment, where This iPhone runs (`PlatformCapabilities.deviceHostAvailable`).
+    private var experimentOn: Bool {
+        PlatformCapabilities.deviceHostAvailable && settings?.read(SettingsCatalog.experimentDeviceMcp).current == true
+    }
+
+    /// What the page last showed of the experiment: a flip asks the servers again.
+    private var shownExperiment: Bool?
 
     private lazy var addItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
@@ -31,7 +45,11 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     override func updateProperties() {
         super.updateProperties()
         let switcher = (parent as? any PinnedServerRouting)?.hostSwitcherItem
-        ListScreen.setBarItems(trailing: [switcher, addItem].compactMap(\.self), leading: [], on: pinnedRouteNavigationItem)
+        let on = experimentOn
+        let add = on ? addItem : nil
+        ListScreen.setBarItems(trailing: [switcher, add].compactMap(\.self), leading: [], on: pinnedRouteNavigationItem)
+        if isShowing, let shown = shownExperiment, shown != on { refreshStatuses() }
+        shownExperiment = on
     }
 
     private func presentAdd() {
@@ -50,12 +68,13 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
         probes = []
     }
 
-    /// Every server shows Checking… until its own answer arrives.
+    /// Every server shows Checking… until its own answer arrives. None is asked while the experiment is off.
     private func refreshStatuses() {
         for probe in probes { probe.cancel() }
-        statuses = Dictionary(uniqueKeysWithValues: service.store.servers.map { ($0.id, .checking) })
+        let servers = experimentOn ? service.store.servers : []
+        statuses = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, .checking) })
         setNeedsUpdateProperties()
-        probes = service.store.servers.map { server in
+        probes = servers.map { server in
             Task { [weak self] in
                 guard let status = await self?.service.status(of: server), !Task.isCancelled, let self else { return }
                 statuses[server.id] = status
@@ -65,8 +84,11 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     }
 
     override func sections() -> [ListSection<Section, Item>] {
+        let phone = PhoneToolsEntry.shows
+            ? [ListSection<Section, Item>(.phone, footer: PhoneToolsEntry.footer, items: [.phone])] : []
+        guard experimentOn else { return phone }
         let servers = service.store.servers
-        return [
+        return phone + [
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
@@ -77,6 +99,7 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
     }
 
     override func inputs(of item: Item) -> AnyHashable {
+        if item == .phone { return AnyHashable(PhoneToolsEntry.value) }
         guard case .server(let id) = item, let server = service.store.server(id) else { return AnyHashable(0) }
         return AnyHashable([AnyHashable(server), AnyHashable(statuses[id])])
     }
@@ -94,12 +117,18 @@ final class SettingsDeviceMcpViewController: ListScreenController<SettingsDevice
         }
     }
 
+    private lazy var phoneRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        PhoneToolsEntry.configure(cell, from: self)
+    }
+
     override func prepareRegistrations() {
-        _ = serverRow
+        _ = (phoneRow, serverRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
+        case .phone: collectionView.dequeueConfiguredReusableCell(using: phoneRow, for: indexPath, item: item)
         case .server: collectionView.dequeueConfiguredReusableCell(using: serverRow, for: indexPath, item: item)
         case .none: super.dequeue(item, at: indexPath)
         }

@@ -508,7 +508,7 @@ final class DeviceHostTransport {
         }
         let codemodeLimits = DeviceCodemodeLifecycle.limits
         let deviceKind = DeviceHostIdentity.deviceKind(deviceModel: model)
-        // The `phone` MCP server, while the Phone Tools experiment is on when a session opens.
+        // The `phone` MCP server, while phone tools are on (the Phone page's switch) when a session opens.
         let mcpServers: @Sendable () async -> [PiMCPServer] = {
             await PhoneToolsService.shared.inProcessMCPServers()
         }

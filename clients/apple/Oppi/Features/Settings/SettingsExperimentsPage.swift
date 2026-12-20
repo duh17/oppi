@@ -24,24 +24,18 @@ import UIKit
 /// the app with no server. The coordinator starts or stops its host as the switch
 /// flips; the Mac, which has no in-process host, leaves the row out.
 ///
-/// Phone Tools (`SettingsCatalog.experimentPhoneTools`) offers calendar tools to This iPhone's sessions and to
-/// paired servers; while on, its section opens the Phone Tools page (remembered approvals, calendar access). The
-/// Mac leaves it out (`PlatformCapabilities.phoneToolsAvailable`).
-///
 /// MCP Servers (`SettingsCatalog.experimentDeviceMcp`) offers network MCP servers the owner adds to This iPhone's
 /// sessions; while on, its section makes This iPhone the window's server and opens its MCP Servers page
 /// (`McpServersRouteViewController`), its sidebar row. Only where This iPhone runs.
 ///
-/// From the local home (no server paired) the page lists This iPhone, Phone Tools and MCP Servers alone: Live Voice
+/// From the local home (no server paired) the page lists This iPhone and MCP Servers alone: Live Voice
 /// needs a server's voice backend, Calendar Events shows beside runs in Schedules, and
 /// Live Activity is turned on per server, none of which the local home has. They come
 /// back in the shell, This iPhone's included.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
-    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, deviceHost, phoneTools, deviceMcp }
+    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, deviceHost, deviceMcp }
     enum Item: Hashable, Sendable {
-        case liveVoice, calendarEvents, liveActivity, deviceHost, phoneTools, deviceMcp
-        /// Opens the Phone Tools page; while Phone Tools is on.
-        case phoneToolsPage
+        case liveVoice, calendarEvents, liveActivity, deviceHost, deviceMcp
         /// Opens This iPhone's MCP Servers page; while MCP Servers and This iPhone are on.
         case deviceMcpPage
         /// Which calendars Schedules shows; with access only.
@@ -127,18 +121,17 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     /// How many experiments are currently on and shown, for the root row summary;
-    /// from the local home, only This iPhone is shown.
+    /// from the local home, only This iPhone and MCP Servers are shown.
     @MainActor
     static func enabledCount(_ coordinator: ConnectionCoordinator?, isLocal: Bool = false) -> Int {
         guard !isLocal else {
-            return [PlatformCapabilities.onDeviceHost, PlatformCapabilities.phoneTools, PlatformCapabilities.deviceMcp].count { $0 }
+            return [PlatformCapabilities.onDeviceHost, PlatformCapabilities.deviceMcp].count { $0 }
         }
         return [
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
             PlatformCapabilities.onDeviceHost,
-            PlatformCapabilities.phoneTools,
             PlatformCapabilities.deviceMcp,
         ].count { $0 }
     }
@@ -153,7 +146,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     override func sections() -> [ListSection<Section, Item>] {
-        guard !isLocal else { return deviceHostSection + phoneToolsSection + deviceMcpSection }
+        guard !isLocal else { return deviceHostSection + deviceMcpSection }
         let calendarEvents = SettingsCatalog.experimentCalendarEvents
         return liveVoiceSection + [
             ListSection(
@@ -161,7 +154,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
                 footer: calendarFooter,
                 items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
             ),
-        ] + liveActivitySection + deviceHostSection + phoneToolsSection + deviceMcpSection
+        ] + liveActivitySection + deviceHostSection + deviceMcpSection
     }
 
     /// Only where This iPhone runs (`PlatformCapabilities.deviceHostAvailable`).
@@ -177,18 +170,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             footer: [deviceMcp.copy.footer, deviceOff].compactMap(\.self).joined(separator: " "),
             // The page row opens This iPhone's MCP Servers, so it needs This iPhone running too.
             items: settingRows(deviceMcp, .deviceMcp) { .failure($0) } + (on && PlatformCapabilities.onDeviceHost ? [.deviceMcpPage] : [])
-        )]
-    }
-
-    /// The Mac has no phone tools (`PlatformCapabilities.phoneToolsAvailable`).
-    private var phoneToolsSection: [ListSection<Section, Item>] {
-        guard PlatformCapabilities.phoneToolsAvailable else { return [] }
-        let phoneTools = SettingsCatalog.experimentPhoneTools
-        let on = settings?.read(phoneTools).current == true
-        return [ListSection(
-            .phoneTools,
-            footer: phoneTools.copy.footer,
-            items: settingRows(phoneTools, .phoneTools) { .failure($0) } + (on ? [.phoneToolsPage] : [])
         )]
     }
 
@@ -258,8 +239,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         case .calendarEvents: settingInputs(SettingsCatalog.experimentCalendarEvents)
         case .liveActivity: settingInputs(SettingsCatalog.experimentLiveActivity)
         case .deviceHost: settingInputs(Self.deviceHost)
-        case .phoneTools: settingInputs(SettingsCatalog.experimentPhoneTools)
-        case .phoneToolsPage: AnyHashable(0)
         case .deviceMcp: settingInputs(SettingsCatalog.experimentDeviceMcp)
         case .deviceMcpPage: AnyHashable(0)
         case .calendars: AnyHashable([
@@ -295,18 +274,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         }
     }
 
-    private lazy var phoneToolsPageRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
-        cell.configure(
-            title: String(localized: "Phone Tools"),
-            image: .symbol("checkmark.shield"),
-            value: nil,
-            identifier: "settings.experiments.phoneTools.page"
-        ) { [weak self] in
-            guard let self else { return }
-            Router.push(SettingsPhoneToolsViewController(service: .shared), from: self)
-        }
-    }
-
     private lazy var deviceMcpPageRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
         cell.configure(
             title: String(localized: "MCP Servers"),
@@ -328,14 +295,13 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     override func prepareRegistrations() {
-        _ = (calendarsRow, calendarAccessRow, phoneToolsPageRow, deviceMcpPageRow)
+        _ = (calendarsRow, calendarAccessRow, deviceMcpPageRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
-        case .liveVoice, .calendarEvents, .liveActivity, .deviceHost, .phoneTools, .deviceMcp:
+        case .liveVoice, .calendarEvents, .liveActivity, .deviceHost, .deviceMcp:
             super.dequeue(item, at: indexPath)
-        case .phoneToolsPage: collectionView.dequeueConfiguredReusableCell(using: phoneToolsPageRow, for: indexPath, item: item)
         case .deviceMcpPage: collectionView.dequeueConfiguredReusableCell(using: deviceMcpPageRow, for: indexPath, item: item)
         case .calendars: collectionView.dequeueConfiguredReusableCell(using: calendarsRow, for: indexPath, item: item)
         case .calendarAccess: collectionView.dequeueConfiguredReusableCell(using: calendarAccessRow, for: indexPath, item: item)
@@ -361,15 +327,13 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             settingToggleRow(cell, SettingsCatalog.experimentLiveActivity)
         case .deviceHost:
             settingToggleRow(cell, Self.deviceHost)
-        case .phoneTools:
-            settingToggleRow(cell, SettingsCatalog.experimentPhoneTools)
         case .deviceMcp:
             settingToggleRow(cell, SettingsCatalog.experimentDeviceMcp)
         case .liveVoice:
             toggleRow(cell, title: String(localized: "Live Voice"), isOn: isOn(AppPreferences.Experiments.liveVoiceKey), identifier: "settings.experiments.liveVoice") { [weak self] in
                 self?.set(AppPreferences.Experiments.liveVoiceKey, $0)
             }
-        case .calendars, .calendarAccess, .phoneToolsPage, .deviceMcpPage, .failure:
+        case .calendars, .calendarAccess, .deviceMcpPage, .failure:
             break
         }
     }

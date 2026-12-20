@@ -53,11 +53,10 @@ enum PlatformCapabilities {
     /// iPadOS only. A Mac app is always in front, so a server would choose it over the phone the owner holds.
     static let phoneToolsAvailable = !isMacCatalyst
 
-    /// Phone tools are on: the build offers them and their experiment is on
-    /// (`SettingsCatalog.experimentPhoneTools`, off by default). Off, no session gets them and no server hears
-    /// of them.
+    /// Phone tools are on: the build offers them and the Phone page's switch is on
+    /// (`SettingsCatalog.phoneTools(deviceName:)`, off by default). Off, no session gets them and no server hears of them.
     static var phoneTools: Bool {
-        phoneToolsAvailable && AppPreferenceStore.Experiments.phoneToolsEnabled
+        phoneToolsAvailable && AppPreferenceStore.PhoneTools.isEnabled
     }
 
     /// MCP servers the owner added are offered to This iPhone's sessions: the build runs This iPhone

@@ -3,6 +3,7 @@ import Foundation
 import MCP
 import PiDeviceKit
 import Testing
+import UIKit
 @testable import Oppi
 
 /// MCP servers for This iPhone (`DeviceMcpService`): what the owner may add, where it is kept, who a session gets
@@ -61,6 +62,35 @@ struct DeviceMcpTests {
         if let service { return try await service.signIn(server, browser: browser, callbackLocalOnly: false) }
         let authorization = DeviceMcpSessionAuthorization(server: server, credentials: credentials, session: FakeOAuth.session())
         return try await DeviceMcpSignIn.signIn(server, into: authorization, browser: browser, session: FakeOAuth.session(), callbackLocalOnly: false)
+    }
+
+    // MARK: - Page
+
+    @Test("This iPhone's MCP Servers page shows only the Phone row until the experiment is on, then its servers and Add, following a flip while it shows")
+    func pageShowsServersOnlyWithTheExperiment() async throws {
+        let settings = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let page = SettingsDeviceMcpViewController(service: service(), settings: settings)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func shown() -> (sections: [SettingsDeviceMcpViewController.Section], add: Bool) {
+            page.updatePropertiesIfNeeded()
+            page.view.layoutIfNeeded()
+            let add = page.navigationItem.rightBarButtonItems?.contains { $0.accessibilityIdentifier == "settings.deviceMcp.add" } == true
+            return (page.dataSource?.snapshot().sectionIdentifiers ?? [], add)
+        }
+        let off = shown()
+        #expect(off.sections == [.phone])
+        #expect(!off.add, "Add Server waits for the experiment")
+        _ = await settings.set(SettingsCatalog.experimentDeviceMcp, true).value
+        let on = shown()
+        #expect(on.sections == [.phone, .servers])
+        #expect(on.add)
+        _ = await settings.set(SettingsCatalog.experimentDeviceMcp, false).value
+        #expect(shown().sections == [.phone], "turning it off while the page shows hides the servers again")
     }
 
     // MARK: - Store

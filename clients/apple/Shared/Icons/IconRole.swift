@@ -107,6 +107,10 @@ enum IconRole: String, CaseIterable, Sendable {
     case entityWorkspace = "entity.workspace"
     /// An MCP server the owner added.
     case entityMcpServer = "entity.mcpServer"
+    /// This device's phone tools: the Phone row on MCP Servers.
+    case entityPhone = "entity.phone"
+    /// The same row on iPad.
+    case entityPad = "entity.pad"
     case fileDocument = "file.document"
     case fileImage = "file.image"
     /// A file's kind in a tool row's language badge, for kinds without their own logo.

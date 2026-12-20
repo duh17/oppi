@@ -68,6 +68,8 @@ extension IconRole {
 
         case .entityWorkspace: "folder"
         case .entityMcpServer: "network"
+        case .entityPhone: "iphone"
+        case .entityPad: "ipad"
         case .fileDocument: "doc"
         case .fileImage: "photo"
         case .fileData: "cylinder"

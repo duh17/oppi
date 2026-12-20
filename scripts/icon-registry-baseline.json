@@ -212,7 +212,7 @@
     "clients/apple/Oppi/Features/Settings/QuickCommentEditorViewController.swift": 2,
     "clients/apple/Oppi/Features/Settings/QuickCommentsViewController.swift": 4,
     "clients/apple/Oppi/Features/Settings/SettingsChatViewController.swift": 3,
-    "clients/apple/Oppi/Features/Settings/SettingsExperimentsPage.swift": 3,
+    "clients/apple/Oppi/Features/Settings/SettingsExperimentsPage.swift": 2,
     "clients/apple/Oppi/Features/Settings/SettingsListCells.swift": 1,
     "clients/apple/Oppi/Features/Settings/SettingsModelRowCell.swift": 3,
     "clients/apple/Oppi/Features/Settings/SettingsPrivacyPage.swift": 2,
