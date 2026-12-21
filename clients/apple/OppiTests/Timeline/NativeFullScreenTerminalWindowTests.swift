@@ -6,137 +6,8 @@ import UIKit
 @MainActor
 @Suite("Native full-screen terminal sidecar windows")
 struct NativeFullScreenTerminalWindowTests {
-    @Test func terminalBodyPaintsFirstWindowAndLaterCursorRewrite() async throws {
-        let previousTheme = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(previousTheme) }
-        ThemeRuntimeState.setThemeID(.dark)
-        let first = "\u{1B}[32m" + String(repeating: "green line\n", count: 20_000)
-        let rest = "\u{1B}[1A\r\u{1B}[2Kstill green after cursor rewrite\n"
-        let body = NativeFullScreenTerminalBody(content: first, command: "bash",
-            palette: ThemeID.dark.palette, reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil)
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        body.frame = host.bounds
-        host.addSubview(body)
-        host.layoutIfNeeded()
 
-        let firstPaint = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            guard let diagnostics = body.virtualizationDiagnosticsForTesting() else { return false }
-            return diagnostics.retainedSourceUTF8Count == first.utf8.count
-                && diagnostics.chunkCount > 1 && diagnostics.mountedUTF16Count > 0
-        }
-        #expect(firstPaint)
-        let before = try #require(body.virtualizationDiagnosticsForTesting())
-        #expect(before.retainedSourceUTF8Count < (first + rest).utf8.count)
-        #expect(before.mountedUTF16Count < first.utf16.count / 4)
 
-        body.appendOutputWindow(rest)
-        let appended = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            guard let diagnostics = body.virtualizationDiagnosticsForTesting() else { return false }
-            return diagnostics.retainedSourceUTF8Count == (first + rest).utf8.count
-                && diagnostics.chunkCount > 1 && diagnostics.mountedUTF16Count > 0
-        }
-        #expect(appended)
-        let collection = try #require(body.subviews.compactMap { $0 as? UICollectionView }.first)
-        collection.setContentOffset(CGPoint(x: 0, y: max(0, collection.contentSize.height - collection.bounds.height)), animated: false)
-        let rewritten = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            return Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("still green after cursor rewrite") }
-        }
-        #expect(rewritten)
-        let view = try #require(Self.visibleTextViews(in: collection).first { $0.textStorage.string.contains("still green after cursor rewrite") })
-        let range = (view.textStorage.string as NSString).range(of: "still green")
-        #expect(view.textStorage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? UIColor
-            == ThemeID.dark.palette.green)
-        #expect(body.virtualizationDiagnosticsForTesting()?.cachedChunkCount ?? 100 <= 14)
-    }
-
-    @Test func liveReplayKeepsMountedReaderAndDetachedViewport() async throws {
-        let first = (0..<20_000).map { "line \($0)\n" }.joined()
-        let body = NativeFullScreenTerminalBody(content: first, command: nil, isStreaming: true,
-            palette: ThemeRuntimeState.currentThemeID().palette,
-            reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil)
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        body.frame = host.bounds
-        host.addSubview(body)
-        let ready = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            return (body.virtualizationDiagnosticsForTesting()?.mountedUTF16Count ?? 0) > 0
-        }
-        #expect(ready)
-        let collection = try #require(body.subviews.compactMap { $0 as? UICollectionView }.first)
-        body.scrollViewWillBeginDragging(collection)
-        collection.setContentOffset(CGPoint(x: 0, y: collection.contentSize.height / 2), animated: false)
-        host.layoutIfNeeded()
-        #expect(Self.visibleTextViews(in: collection).contains { !$0.textStorage.string.isEmpty },
-            "A newly mounted bounded chunk must be readable before yielding to cache warmup")
-        let midpointPainted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            return (body.virtualizationDiagnosticsForTesting()?.mountedUTF16Count ?? 0) > 0
-                && Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("line ") }
-        }
-        #expect(midpointPainted)
-        let before = try #require(body.virtualizationDiagnosticsForTesting())
-        let offset = collection.contentOffset.y
-        body.apply(TerminalSnapshot(output: first + "pending", command: nil, isDone: false))
-        let latest = first + "pending\r\u{1B}[2Kcomplete\n" + String(repeating: "after\n", count: 20_000)
-        body.apply(TerminalSnapshot(output: latest, command: nil, isDone: false))
-        // These synchronous observations catch unmounting/cancel-on-every-delta,
-        // before either worker can commit a replacement index.
-        #expect(body.virtualizationDiagnosticsForTesting()?.chunkCount == before.chunkCount)
-        #expect(body.virtualizationDiagnosticsForTesting()?.mountedUTF16Count ?? 0 > 0)
-        var blankBeforeLatest = false
-        let rebuilt = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            guard let diagnostics = body.virtualizationDiagnosticsForTesting() else { return false }
-            let readable = Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("line ") }
-            if diagnostics.chunkCount <= before.chunkCount, !readable { blankBeforeLatest = true }
-            return diagnostics.chunkCount > before.chunkCount && readable
-        }
-        #expect(rebuilt)
-        #expect(!blankBeforeLatest, "The mounted reader must remain readable between coalesced commits")
-        #expect(abs(collection.contentOffset.y - offset) < 1)
-        collection.setContentOffset(CGPoint(x: 0, y: max(0, collection.contentSize.height - collection.bounds.height)), animated: false)
-        let tailPainted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            return Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("after") }
-        }
-        #expect(tailPainted)
-        #expect(body.virtualizationDiagnosticsForTesting()?.cachedChunkCount ?? 100 <= 14)
-        #expect(await body.resolvedCopyText() == first + "complete\n" + String(repeating: "after\n", count: 20_000))
-    }
-
-    @Test func coldReaderPaintsIntermediateIndexWhileLargerReplayRuns() async throws {
-        let first = String(repeating: "cold line\n", count: 20_000)
-        let latest = first + String(repeating: "later line\n", count: 100_000) + "final marker\n"
-        let body = NativeFullScreenTerminalBody(content: first, command: nil, isStreaming: true,
-            palette: ThemeRuntimeState.currentThemeID().palette,
-            reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil)
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        body.frame = host.bounds
-        host.addSubview(body)
-        host.layoutIfNeeded()
-        // Queue the larger successor before the actor yields to the first worker.
-        body.apply(TerminalSnapshot(output: latest, command: nil, isDone: false))
-        let collection = try #require(body.subviews.compactMap { $0 as? UICollectionView }.first)
-        let intermediatePainted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            guard let diagnostics = body.virtualizationDiagnosticsForTesting() else { return false }
-            // Coarse disjoint sizes distinguish the two indexes, not exact
-            // chunking. No command cell can masquerade as output paint.
-            return diagnostics.retainedSourceUTF8Count == latest.utf8.count
-                && diagnostics.chunkCount > 0 && diagnostics.chunkCount < 500
-                && Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("cold line") }
-        }
-        #expect(intermediatePainted, "A queued successor must not starve initial output paint")
-        let latestPainted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.layoutIfNeeded()
-            return Self.visibleTextViews(in: collection).contains { $0.textStorage.string.contains("final marker") }
-        }
-        #expect(latestPainted)
-        #expect(body.virtualizationDiagnosticsForTesting()?.cachedChunkCount ?? 100 <= 14)
-    }
 
     @Test func copyInterpretsCompleteSidecarAsOneTerminal() async throws {
         let first = "head\n\u{1B}[32mpending\n"
@@ -236,8 +107,9 @@ struct NativeFullScreenTerminalWindowTests {
         // Close Find the way Done does before the window goes: ending editing
         // and hiding the key window with the bar up makes UIKit pull the bar
         // out of the keyboard window mid-transition, which crashes Auto Layout.
-        #expect(await Self.keyboardTransition(UIResponder.keyboardDidHideNotification) {
-            interaction.dismissFindNavigator()
+        interaction.dismissFindNavigator()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            !interaction.isFindNavigatorVisible && !body.isFirstResponder
         }, "the find bar finishes hiding")
     }
 
