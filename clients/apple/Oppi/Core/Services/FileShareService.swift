@@ -363,14 +363,18 @@ enum FileShareService {
 
     /// Render content to a specific format. Nil when there is nothing to share:
     /// an HTML page that did not load or render in time.
-    static func render(_ content: ShareableContent, as format: ExportFormat) async -> ShareItem? {
+    static func render(
+        _ content: ShareableContent,
+        as format: ExportFormat,
+        renderDeadline: Duration = htmlExportRenderDeadline
+    ) async -> ShareItem? {
         let startNs = ChatTimelinePerf.timestampNs()
         let result: ShareItem?
         switch format {
         case .image:
-            result = await renderImage(content)
+            result = await renderImage(content, renderDeadline: renderDeadline)
         case .pdf:
-            result = await renderPDF(content)
+            result = await renderPDF(content, renderDeadline: renderDeadline)
         case .source:
             result = renderSource(content)
         }
@@ -386,7 +390,7 @@ enum FileShareService {
 
     // MARK: - Image Rendering
 
-    private static func renderImage(_ content: ShareableContent) async -> ShareItem? {
+    private static func renderImage(_ content: ShareableContent, renderDeadline: Duration) async -> ShareItem? {
         if case .imageData(let data, let filename) = content {
             return .file(writeTempData(data: data, filename: fileName(fromPath: filename) ?? filename))
         }
@@ -416,7 +420,7 @@ enum FileShareService {
         case .code(let source, let language, _):
             image = renderCodeToImage(source, language: language)
         case .html(let source, let fileName, let pageContext):
-            guard let rendered = await renderHTMLToImage(source, fileName: fileName, pageContext: pageContext) else {
+            guard let rendered = await renderHTMLToImage(source, fileName: fileName, pageContext: pageContext, renderDeadline: renderDeadline) else {
                 return nil
             }
             image = rendered
@@ -471,9 +475,10 @@ enum FileShareService {
     private static func renderHTMLToImage(
         _ source: String,
         fileName: String?,
-        pageContext: SandboxWebPageContext?
+        pageContext: SandboxWebPageContext?,
+        renderDeadline: Duration
     ) async -> UIImage? {
-        await rasterizeHTMLViaPDF(source, fileName: fileName, pageContext: pageContext)
+        await rasterizeHTMLViaPDF(source, fileName: fileName, pageContext: pageContext, renderDeadline: renderDeadline)
     }
 
     // periphery:ignore - used by MarkdownTextTests via @testable import
@@ -532,9 +537,10 @@ enum FileShareService {
     private static func rasterizeHTMLViaPDF(
         _ source: String,
         fileName: String?,
-        pageContext: SandboxWebPageContext?
+        pageContext: SandboxWebPageContext?,
+        renderDeadline: Duration
     ) async -> UIImage? {
-        let pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext)
+        let pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext, renderDeadline: renderDeadline)
         guard !pdfData.isEmpty else { return nil }
 
         // PDF parsing + rasterization is pure CPU work — dispatch off the
@@ -784,7 +790,7 @@ enum FileShareService {
 
     // MARK: - PDF Rendering
 
-    private static func renderPDF(_ content: ShareableContent) async -> ShareItem? {
+    private static func renderPDF(_ content: ShareableContent, renderDeadline: Duration) async -> ShareItem? {
         let spec = exportSpec(for: content)
         let pdfData: Data
 
@@ -801,7 +807,7 @@ enum FileShareService {
         case .latex(let source, _):
             pdfData = renderLatexToPDF(source)
         case .html(let source, let fileName, let pageContext):
-            pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext)
+            pdfData = await renderHTMLToPDF(source, fileName: fileName, pageContext: pageContext, renderDeadline: renderDeadline)
             guard !pdfData.isEmpty else { return nil }
         case .pdfData(let data, let name):
             return .pdf(data, filename: fileName(fromPath: name) ?? name)

@@ -1368,6 +1368,13 @@ private final class MockCDNURLProtocol: URLProtocol {
             var redirected = URLRequest(url: target)
             redirected.setValue(id, forHTTPHeaderField: "X-Oppi-Mock-ID")
             client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+            // A refused redirect finishes with the redirect response as the final
+            // load, as URLSession does; leaving it open waits out the timeout.
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !body.isEmpty {
+                client?.urlProtocol(self, didLoad: body)
+            }
+            client?.urlProtocolDidFinishLoading(self)
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

@@ -1203,8 +1203,8 @@ struct FileShareServiceTests {
         </body></html>
         """
         let content = FileShareService.ShareableContent.html(html, fileName: "busy.html")
-        let pdf = Task { await FileShareService.render(content, as: .pdf) == nil }
-        let image = Task { await FileShareService.render(content, as: .image) == nil }
+        let pdf = Task { await FileShareService.render(content, as: .pdf, renderDeadline: .seconds(1)) == nil }
+        let image = Task { await FileShareService.render(content, as: .image, renderDeadline: .seconds(1)) == nil }
         #expect(await pdf.value, "PDF export of an unrendered page must fail, not share an empty page.pdf")
         #expect(await image.value, "Image export of an unrendered page must fail, not share a placeholder")
     }
@@ -1219,7 +1219,7 @@ struct FileShareServiceTests {
           <script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>
         </body></html>
         """
-        let deadline: Duration = .seconds(3)
+        let deadline: Duration = .seconds(1)
         let start = ContinuousClock.now
         let data = await FileShareService.renderHTMLToPDF(
             html,

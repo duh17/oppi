@@ -2691,6 +2691,8 @@ private final class OpenerHarness {
             connection.setAPIClientForTesting(
                 makeTestURLProtocolClient(host: "\(serverId).test", scheme: "https")
             )
+            // The fixture has no server socket: answer stream connects in memory.
+            connection._connectStreamForTesting = { AsyncStream { _ in } }
             // Dialog hydration runs behind the route, so a test that ends first would leave its
             // request to reach the double after the test: answer it here without the network.
             // A test that cares about dialogs installs its own.

@@ -1191,6 +1191,9 @@ struct ConnectionCoordinatorTests {
 
     @Test func foregroundRecoveryReopensAnInactiveServersClosedAppEventStream() async {
         let (coordinator, _) = makeCoordinator()
+        let routes = installInactiveRecoveryRoutes()
+        defer { routes.end() }
+        coordinator._apiClientFactoryForTesting = { _, _ in makeTestURLProtocolClient(host: "localhost") }
         let selected = makeServer(id: "sha256:fg-ae-selected", name: "Selected")
         let inactive = makeServer(id: "sha256:fg-ae-inactive", name: "Inactive")
         coordinator.serverStore.addOrUpdate(selected)
@@ -1210,6 +1213,9 @@ struct ConnectionCoordinatorTests {
 
     @Test func foregroundRecoveryRefreshesInactiveBusyServer() async {
         let (coordinator, _) = makeCoordinator()
+        let routes = installInactiveRecoveryRoutes()
+        defer { routes.end() }
+        coordinator._apiClientFactoryForTesting = { _, _ in makeTestURLProtocolClient(host: "localhost") }
         let selected = makeServer(id: "sha256:fg-selected", name: "Selected")
         let inactive = makeServer(id: "sha256:fg-inactive", name: "Inactive")
         coordinator.serverStore.addOrUpdate(selected)
@@ -2466,6 +2472,25 @@ struct ConnectionCoordinatorTests {
                 modelCount: 0
             )
         )
+    }
+
+    private func installInactiveRecoveryRoutes() -> TestURLProtocol.RouteScope {
+        TestURLProtocol.routeScope { request in
+            let body = switch request.url?.path {
+            case "/workspaces": #"{"serverNow":1700000000000,"workspaces":[],"summaries":[]}"#
+            case "/skills": #"{"skills":[]}"#
+            case "/sessions/recent": #"{"sessions":[]}"#
+            case "/auth/pairing-approvals": #"{"approvals":[]}"#
+            default: #"{}"#
+            }
+            let response = (try #require(HTTPURLResponse(
+                url: request.url ?? URL(string: "http://test.local")!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )))
+            return (Data(body.utf8), response)
+        }
     }
 
     private func installEmptyCatalogHandler() throws {

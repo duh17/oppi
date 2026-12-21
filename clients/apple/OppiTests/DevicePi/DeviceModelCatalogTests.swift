@@ -691,6 +691,10 @@ private final class OpenRouterRedirectStubURLProtocol: URLProtocol, @unchecked S
             nextRequest.httpMethod = request.httpMethod
             nextRequest.allHTTPHeaderFields = request.allHTTPHeaderFields
             client?.urlProtocol(self, wasRedirectedTo: nextRequest, redirectResponse: response)
+            // Finish the refused redirect with the 302 as the final response, as
+            // URLSession does; otherwise the load waits out the request timeout.
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
         }
     }
 
