@@ -12,7 +12,9 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
     }
 
     private let listenFD: Int32
+    private let port: UInt16
     private let acceptQueue = DispatchQueue(label: "dev.chenda.oppi.tests.authenticated-range-http")
+    private let acceptFinished = DispatchGroup()
     private let lock = NSLock()
     private let body: Data
     private let token: String
@@ -75,6 +77,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         }
 
         listenFD = fd
+        self.port = port
         self.body = body
         self.token = token
         self.redirectLocation = redirectLocation
@@ -82,8 +85,15 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         self.contentType = contentType
         self.changesVersionEachRequest = changesVersionEachRequest
         self.url = url
+        let finished = acceptFinished
+        finished.enter()
         acceptQueue.async { [weak self] in
-            self?.acceptLoop()
+            defer { finished.leave() }
+            guard let self else {
+                Darwin.close(fd)
+                return
+            }
+            self.acceptLoop()
         }
     }
 
@@ -100,19 +110,44 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         lock.withLock { recordedIfRangeStorage }
     }
 
+    /// Wakes the accept loop and any request it serves; that loop closes the descriptors.
+    /// Closing them here would free their numbers while the loop still reads, writes or
+    /// accepts on them, and the next server's sockets take those numbers: the old loop
+    /// would then take the new server's connections and requests. Returns once the loop
+    /// has closed the listener.
     func stop() {
         lock.lock()
         let alreadyStopped = stopped
         stopped = true
-        let clients = clientFDs
-        clientFDs.removeAll()
+        if !alreadyStopped {
+            // Shut down under the lock: a handler removes its descriptor before closing
+            // it, so shutdown never reaches one that was closed and its number reused.
+            for client in clientFDs {
+                Darwin.shutdown(client, SHUT_RDWR)
+            }
+        }
         lock.unlock()
-        guard !alreadyStopped else { return }
-        Darwin.shutdown(listenFD, SHUT_RDWR)
-        Darwin.close(listenFD)
-        for client in clients {
-            Darwin.shutdown(client, SHUT_RDWR)
-            Darwin.close(client)
+        if !alreadyStopped {
+            wakeAccept()
+        }
+        acceptFinished.wait()
+    }
+
+    /// Darwin's `shutdown` on a listening socket fails with ENOTCONN and leaves `accept`
+    /// blocked. A connection to the bound port wakes it so the loop sees `stopped`.
+    private func wakeAccept() {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+        addr.sin_port = port.bigEndian
+        _ = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
         }
     }
 
@@ -121,6 +156,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
     }
 
     private func acceptLoop() {
+        defer { Darwin.close(listenFD) }
         while true {
             let client = Darwin.accept(listenFD, nil, nil)
             lock.lock()
@@ -271,10 +307,8 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
 
     private func closeClient(_ client: Int32) {
         lock.lock()
-        let shouldClose = clientFDs.contains(client)
         clientFDs.removeAll { $0 == client }
         lock.unlock()
-        guard shouldClose else { return }
         Darwin.close(client)
     }
 

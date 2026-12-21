@@ -849,9 +849,11 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         dataSource?.snapshot().itemIdentifiers.compactMap(\.pageItem) ?? []
     }
 
-    /// The page's items in `section`, in the order the list shows them.
+    /// The page's items in `section`, in the order the list shows them; none
+    /// while the list does not show the section (a page still loading).
     func items(in section: Section) -> [Item] {
-        dataSource?.snapshot().itemIdentifiers(inSection: section).compactMap(\.pageItem) ?? []
+        guard let snapshot = dataSource?.snapshot(), snapshot.indexOfSection(section) != nil else { return [] }
+        return snapshot.itemIdentifiers(inSection: section).compactMap(\.pageItem)
     }
 
     /// Runs when a selectable row is tapped or activated.

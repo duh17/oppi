@@ -200,9 +200,14 @@ struct NativeFullScreenTerminalWindowTests {
         root.view.layoutIfNeeded()
         let interaction = try #require(body.activeFindInteraction)
         #expect(body.becomeFirstResponder())
-        #expect(await Self.keyboardTransition(UIResponder.keyboardDidShowNotification) {
+        // Showing the bar is two transitions: the bar rides in on the body, then its
+        // search field takes the focus and the keyboard moves again. Only the second's
+        // end leaves nothing in flight.
+        #expect(await Self.keyboardTransition(UIResponder.keyboardDidShowNotification, endsWhen: {
+            interaction.isFindNavigatorVisible && !body.isFirstResponder
+        }) {
             interaction.presentFindNavigator(showingReplace: false)
-        }, "the find bar finishes showing")
+        }, "the find bar finishes showing with its search field focused")
         let session = try #require(interaction.activeFindSession as? SegmentedFindSession)
 
         // The search starts once its text is built off the main thread.
@@ -237,18 +242,22 @@ struct NativeFullScreenTerminalWindowTests {
     }
 
     /// Runs `change` and waits for the keyboard notification that ends the
-    /// input-view transition it starts. The find bar rides in the keyboard
-    /// window, and taking it down mid-transition crashes Auto Layout.
-    private static func keyboardTransition(_ ended: Notification.Name, _ change: () -> Void) async -> Bool {
+    /// input-view transition it starts: the first `ended` posted while
+    /// `endsWhen` holds, read as UIKit posts it. The find bar rides in the
+    /// keyboard window, and changing or taking it down mid-transition crashes
+    /// Auto Layout.
+    private static func keyboardTransition(
+        _ ended: Notification.Name,
+        endsWhen settled: @escaping @MainActor @Sendable () -> Bool = { true },
+        _ change: () -> Void
+    ) async -> Bool {
         let flag = TransitionEnded()
-        let posts = NotificationCenter.default.notifications(named: ended)
-        let watcher = Task { @MainActor in
-            for await _ in posts {
-                flag.isSet = true
-                return
+        let observer = NotificationCenter.default.addObserver(forName: ended, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if settled() { flag.isSet = true }
             }
         }
-        defer { watcher.cancel() }
+        defer { NotificationCenter.default.removeObserver(observer) }
         change()
         return await waitForMainActorCondition(timeout: .seconds(5)) { flag.isSet }
     }

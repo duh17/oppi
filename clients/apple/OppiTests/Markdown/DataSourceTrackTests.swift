@@ -325,8 +325,8 @@ struct DataSourceTrackTests {
     /// type from the response, and every range after the first asks for the version it began on.
     @Test(.timeLimit(.minutes(1)))
     func aTrackPlaysByTheResponsesTypeAndKeepsItsVersion() async throws {
-        // Over a megabyte, so the loader asks in more than one range.
-        let body = Self.wav(seconds: 90)
+        // Over several ranges, so the first response still leaves later GETs to check.
+        let body = Self.wav(seconds: 600)
         let server = try AuthenticatedRangeHTTPServer(
             body: body, token: "Bearer track", filename: "now.audio", contentType: "audio/wav"
         )
@@ -337,24 +337,69 @@ struct DataSourceTrackTests {
         )
         let session = AuthenticatedMediaPlaybackSession(source: source)
         defer { session.teardown() }
+        // The first response names the version that later ranges must keep asking for.
+        #expect(await waitForMainActorCondition(timeout: .seconds(20), poll: .milliseconds(1)) {
+            session.servedVersion != nil
+        })
+        let rangesBeforeSeek = server.snapshotParsedRanges()
+        let ifRangesBeforeSeek = server.snapshotIfRanges()
+        let firstGetEnd = try #require(rangesBeforeSeek.first { $0.method == "GET" }?.end)
+        #expect(ifRangesBeforeSeek.allSatisfy { $0 == session.servedVersion })
+        // Near the end of the track, past the first range: seek there, and once the
+        // player is ready preroll there. Preroll calls back once it holds the data to
+        // play from, with no audio clock.
+        #expect(await session.player.seek(to: CMTime(seconds: 540, preferredTimescale: 600)))
         let ready = await waitForMainActorCondition(timeout: .seconds(20)) {
-            session.player.currentItem?.status == .readyToPlay || session.player.currentItem?.status == .failed
+            session.player.status == .readyToPlay && session.player.currentItem?.status == .readyToPlay
+                || session.player.currentItem?.status == .failed
         }
         #expect(ready)
         #expect(session.player.currentItem?.status == .readyToPlay, "\(String(describing: session.player.currentItem?.error))")
+        #expect(await session.player.preroll(atRate: 1), "ranges: \(server.snapshotRanges())")
+        let rangesAfterPreroll = server.snapshotParsedRanges()
+        let newGetsPastFirstRange = rangesAfterPreroll.dropFirst(rangesBeforeSeek.count).filter {
+            $0.method == "GET" && ($0.start ?? -1) > firstGetEnd
+        }
+        #expect(!newGetsPastFirstRange.isEmpty, "later GETs ask past the first range: \(server.snapshotRanges())")
+        let ifRangesAfterPreroll = server.snapshotIfRanges()
+        #expect(ifRangesAfterPreroll.count > ifRangesBeforeSeek.count,
+                "later ranges ask for the first version: \(server.snapshotRanges())")
+        #expect(ifRangesAfterPreroll.allSatisfy { $0 == session.servedVersion },
+                "every If-Range names the first version: \(server.snapshotIfRanges())")
         let duration = try #require(session.player.currentItem?.duration.seconds)
-        #expect(abs(duration - 90) < 0.1)
+        #expect(abs(duration - 600) < 0.1)
         #expect(session.servedVersion == "\"test-body-\(body.count)\"")
-        #expect(server.snapshotIfRanges().allSatisfy { $0 == session.servedVersion })
-        session.player.play()
-        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { session.player.currentTime().seconds > 0.2 })
-        #expect(!server.snapshotIfRanges().isEmpty, "later ranges ask for the first version: \(server.snapshotRanges())")
 
         // The card's waveform reads the same file by the type its HEAD names, too.
         let head = try await source.loadFileHead()
         #expect(head.contentType == "audio/wav")
         let levels = try await AudioWaveformStore.downloadAndAnalyze(source, contentType: head.contentType)
         #expect(levels.count == AudioWaveformAnalyzer.binCount)
+    }
+
+    @Test func stoppingTheServerClosesItsListenerBeforeReturning() throws {
+        let server = try AuthenticatedRangeHTTPServer(
+            body: Data([0]), token: "Bearer stop", filename: "stop.audio", contentType: "audio/wav"
+        )
+        let port = try #require(server.url.port)
+        server.stop()
+        let opened = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        try #require(opened >= 0)
+        let fd = opened
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+        addr.sin_port = UInt16(port).bigEndian
+        let connected = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        let code = errno
+        #expect(connected != 0, "stop() returned while the listener was still accepting")
+        #expect(code == ECONNREFUSED, "connect failed with errno \(code)")
     }
 
     /// `seconds` of a quiet 440 Hz tone: 8 kHz mono 16-bit PCM.

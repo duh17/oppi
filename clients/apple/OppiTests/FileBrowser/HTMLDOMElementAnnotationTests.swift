@@ -476,8 +476,15 @@ struct HTMLDOMElementAnnotationTests {
         let webView = fixture.view.webViewForTesting
         webView.scrollView.minimumZoomScale = 0.5
         webView.scrollView.maximumZoomScale = 3
-        webView.scrollView.setZoomScale(2, animated: false)
-        try await waitForViewport(in: fixture.view)
+        // Zoom as a pinch does, through the web view's zoom callbacks: WebKit takes the
+        // scale from a pinch's end. A bare `setZoomScale` is undone by the next frame
+        // WebKit commits, which still carries the page's own scale.
+        let scroller = webView.scrollView
+        let zoomed = scroller.delegate?.viewForZooming?(in: scroller)
+        scroller.delegate?.scrollViewWillBeginZooming?(scroller, with: zoomed)
+        scroller.setZoomScale(2, animated: false)
+        scroller.delegate?.scrollViewDidEndZooming?(scroller, with: zoomed, atScale: 2)
+        try await waitForViewport(in: fixture.view) { abs(($0["scale"] ?? 1) - 1) > 0.05 }
         webView.scrollView.setContentOffset(.zero, animated: false)
         _ = try await pageString(
             "window.scrollTo(0, 0); document.getElementById('marker').scrollIntoView({block:'center', inline:'center'}); 'ok'",
@@ -1529,7 +1536,25 @@ struct HTMLDOMElementAnnotationTests {
         webView.scrollView.maximumZoomScale = 1
         webView.scrollView.setZoomScale(1, animated: false)
         webView.scrollView.setContentOffset(.zero, animated: false)
+        try await committedFrames(in: view)
         return try await waitForViewport(in: view)
+    }
+
+    /// Returns once the app holds every frame WebKit drew for changes made
+    /// before the call. A frame WebKit drew before it heard of a pinch puts its
+    /// own scale back when it lands, so a test zooms only after this. WebKit
+    /// sends a frame's commit in the task that runs its animation-frame
+    /// callbacks, so a plain script sent after the callback answers after that
+    /// commit; neither call asks for another frame.
+    private func committedFrames(in view: HTMLRenderView) async throws {
+        let webView = view.webViewForTesting
+        _ = try await webView.callAsyncJavaScript(
+            "await new Promise(done => requestAnimationFrame(() => done()));",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+        _ = try await webView.evaluateJavaScript("0")
     }
 
     /// Re-reads the page's viewport until two consecutive reads agree and
