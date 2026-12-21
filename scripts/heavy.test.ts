@@ -180,6 +180,19 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
     await waitFor(() => existsSync(out) && readFileSync(out, "utf8") === "ran\n", "orphaned caller to run its command");
   });
 
+  test("the default ui-suite class admits eight holders and queues a ninth", async () => {
+    const holders = Array.from({ length: 8 }, (_, i) => holder(`ui-${i}`, "ui-suite"));
+    await waitFor(() => holders.every((_, i) => existsSync(join(dir, `ui-${i}.started`))), "eight ui-suite holders");
+    const ninth = run(["ui-suite", "--", "bash", "-c", `echo ran > "${join(dir, "ninth")}"`]);
+    await waitFor(() => readStatus(ninth.pid, "ui-suite")?.reason === "slots", "the ninth ui-suite job to wait");
+    expect(existsSync(join(dir, "ninth"))).toBe(false);
+
+    writeFileSync(join(dir, "release"), "");
+    expect(await ninth.exited).toBe(0);
+    expect(existsSync(join(dir, "ninth"))).toBe(true);
+    for (const h of holders) expect(await h.exited).toBe(0);
+  }, 20_000);
+
   test("classes are independent", async () => {
     const a = holder("a", "server-full");
     await waitFor(() => existsSync(join(dir, "a.started")), "holder");

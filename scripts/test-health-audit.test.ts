@@ -126,4 +126,24 @@ describe("test-health-audit", () => {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
+
+  test("judges the weights a gate recorded under the git common dir over the checked-in seed", () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), "oppi-health-audit-"));
+    try {
+      mkdirSync(join(tempRoot, "clients", "apple", "OppiTests"), { recursive: true });
+      mkdirSync(join(tempRoot, "clients", "apple", "scripts"), { recursive: true });
+      mkdirSync(join(tempRoot, "oppi"));
+      writeFileSync(
+        join(tempRoot, "clients", "apple", "OppiTests", "SampleTests.swift"),
+        "struct SampleTests {\n  @Test func works() {}\n}\nstruct NewTests {\n  @Test func works() {}\n}\n",
+      );
+      writeFileSync(join(tempRoot, "clients", "apple", "scripts", "unit-shard-seconds.json"), JSON.stringify({ SampleTests: 12.5 }));
+      writeFileSync(join(tempRoot, "oppi", "unit-shard-seconds.json"), JSON.stringify({ SampleTests: 3, NewTests: 1 }));
+      const report = generateTestHealthReport({ repoRoot: tempRoot, oppiPath: join(tempRoot, "oppi"), now: new Date("2026-12-10T00:00:00Z") });
+      expect(report).toContain(`**Weights read**: \`${join(tempRoot, "oppi", "unit-shard-seconds.json")}\``);
+      expect(report).toContain("**Missing types** (in `OppiTests`, absent from weights — default 0.05s/test): **0**");
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 });

@@ -176,8 +176,8 @@ function parseNonNegativeNumber(raw: string, name: string): number {
 }
 
 /**
- * The last slot the map knows: 0-5 iPhone runs, 6-9 iPad, 10 Duo, 11 large iPad,
- * 12-19 free, and 20-57 the four claim ranges. A lane above it used to be the
+ * The last slot the map knows: 0-7 iPhone runs, 8-11 iPad, 12 Duo, 13 large iPad,
+ * 14-19 free, and 20-57 the four claim ranges. A lane above it used to be the
  * documented trick (`OPPI_SIM_POOL_SLOT_START=71`), and each one leaves a
  * 7-13 GiB device behind that nothing retires, so it is refused: a lane of your
  * own takes a free slot inside 0-57, or claims a simulator.
@@ -245,7 +245,7 @@ function gitTopLevel(cwd: string): string | null {
  * and the dedicated slot range; explicit OPPI_SIM_DEVICE_TYPE, OPPI_SIM_RUNTIME,
  * OPPI_SIM_POOL_SLOT_START, and OPPI_SIM_POOL_COUNT still win.
  *
- * Slot map: 0-5 iPhone runs, 6-9 iPad runs, 10 Duo runs, 11 large-iPad runs.
+ * Slot map: 0-7 iPhone runs, 8-11 iPad runs, 12 Duo runs, 13 large-iPad runs.
  * `claim` hands out session-owned simulators from a separate range per profile
  * (20-27 iPhone, 30-37 Duo, 40-47 iPad, 50-57 large iPad) so a long-lived
  * claim never blocks a run lane.
@@ -266,7 +266,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
     deviceType: DEFAULT_DEVICE_TYPE,
     runtime: "",
     slotStart: 0,
-    count: 6,
+    count: 8,
     claimSlotStart: 20,
     claimCount: 8,
   },
@@ -274,7 +274,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
     // Stands in for the iPad mini (A20 Pro) (756x1158 pt) until Xcode ships that device type; the A17 Pro is 744x1133 pt.
     deviceType: "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro",
     runtime: "",
-    slotStart: 6,
+    slotStart: 8,
     count: 4,
     claimSlotStart: 40,
     claimCount: 8,
@@ -282,7 +282,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
   duo: {
     deviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
     runtime: "com.apple.CoreSimulator.SimRuntime.iOS-27-1",
-    slotStart: 10,
+    slotStart: 12,
     count: 1,
     claimSlotStart: 30,
     claimCount: 8,
@@ -292,7 +292,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
   "ipad-large": {
     deviceType: "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB",
     runtime: "",
-    slotStart: 11,
+    slotStart: 13,
     count: 1,
     claimSlotStart: 50,
     claimCount: 8,
@@ -514,7 +514,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
   const buildBase = join(appleDir, ".build");
   const profileName = env.OPPI_SIM_DEVICE_PROFILE ?? "";
   const profile = lookupDeviceProfile(profileName);
-  const count = parsePositiveInt(env.OPPI_SIM_POOL_COUNT ?? String(profile?.count ?? 6), "OPPI_SIM_POOL_COUNT", 1);
+  const count = parsePositiveInt(env.OPPI_SIM_POOL_COUNT ?? String(profile?.count ?? 8), "OPPI_SIM_POOL_COUNT", 1);
   const slotStart = parsePositiveInt(
     env.OPPI_SIM_POOL_SLOT_START ?? env.OPPI_SIM_POOL_SLOT_OFFSET ?? String(profile?.slotStart ?? 0),
     "OPPI_SIM_POOL_SLOT_START",
@@ -523,7 +523,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
   const maxSlot = parsePositiveInt(env.OPPI_SIM_POOL_MAX_SLOT ?? String(MAX_SLOT), "OPPI_SIM_POOL_MAX_SLOT", 0);
   if (slotStart + count - 1 > maxSlot) {
     die(
-      `slot range ${slotStart}-${slotStart + count - 1} exceeds OPPI_SIM_POOL_MAX_SLOT (${maxSlot}): every slot outside the map leaves another simulator behind, so a lane of its own takes a free slot inside it (12-19) or claims one with 'sim-pool.sh claim'`,
+      `slot range ${slotStart}-${slotStart + count - 1} exceeds OPPI_SIM_POOL_MAX_SLOT (${maxSlot}): every slot outside the map leaves another simulator behind, so a lane of its own takes a free slot inside it (14-19) or claims one with 'sim-pool.sh claim'`,
     );
   }
   return {
@@ -586,7 +586,9 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     claimCount: profile?.claimCount ?? 0,
     idleMinutes: parsePositiveInt(env.OPPI_SIM_POOL_IDLE_MINUTES ?? "15", "OPPI_SIM_POOL_IDLE_MINUTES", 0),
     keepWarm: parsePositiveInt(env.OPPI_SIM_POOL_KEEP_WARM ?? "2", "OPPI_SIM_POOL_KEEP_WARM", 0),
-    maxBooted: parsePositiveInt(env.OPPI_SIM_POOL_MAX_BOOTED ?? "6", "OPPI_SIM_POOL_MAX_BOOTED", 0),
+    // Matches the 8 ui-suite slots and the default iPhone pool: a gate's 6 unit shards can run
+    // beside two other test phases.
+    maxBooted: parsePositiveInt(env.OPPI_SIM_POOL_MAX_BOOTED ?? "8", "OPPI_SIM_POOL_MAX_BOOTED", 0),
     maxSlot,
     retireDays: parseNonNegativeNumber(env.OPPI_SIM_POOL_RETIRE_DAYS ?? "14", "OPPI_SIM_POOL_RETIRE_DAYS"),
     // Above what a busy slot holds once its caches are cleared (13-16 GiB, most of it uuidtext,
@@ -3218,15 +3220,15 @@ It overrides OPPI_ROOT. run always executes xcodebuild in that checkout's
 clients/apple, even if the script was launched from another tree.
 
 --device-profile NAME (or OPPI_SIM_DEVICE_PROFILE) selects a named lane:
-  iphone  iPhone 16 Pro, run slots 0-5 (the default pool), claim slots 20-27
-  ipad    iPad mini (A17 Pro), run slots 6-9, claim slots 40-47
-  duo     iPhone Duo on iOS 27.1, run slot 10, claim slots 30-37
-  ipad-large  iPad Pro 13-inch (M5), run slot 11, claim slots 50-57
+  iphone  iPhone 16 Pro, run slots 0-7 (the default pool), claim slots 20-27
+  ipad    iPad mini (A17 Pro), run slots 8-11, claim slots 40-47
+  duo     iPhone Duo on iOS 27.1, run slot 12, claim slots 30-37
+  ipad-large  iPad Pro 13-inch (M5), run slot 13, claim slots 50-57
 Explicit OPPI_SIM_DEVICE_TYPE, OPPI_SIM_RUNTIME, OPPI_SIM_POOL_SLOT_START, and
 OPPI_SIM_POOL_COUNT override the profile. A lane stays inside the slot map:
 loadConfig refuses a run range past OPPI_SIM_POOL_MAX_SLOT (57), because a
 simulator outside the map is one nothing else knows about. A lane of your own
-takes a free slot inside 12-19, or claims a simulator.
+takes a free slot inside 14-19, or claims a simulator.
 Every command builds with DEVELOPER_DIR, defaulting to the Xcode in
 xcode-toolchain.txt (Xcode 27.1); an explicit DEVELOPER_DIR wins.
 
@@ -3234,7 +3236,7 @@ run builds outside the simulator slots. Every build goes to one DerivedData per
 checkout (clients/apple/.build/dd) for a generic arm64 simulator, under a
 checkout lock and one of the machine-wide heavy.sh xcode-build slots
 (OPPI_HEAVY_XCODE_BUILD, default 2). Every test phase takes one of the
-machine-wide ui-suite slots (OPPI_HEAVY_UI_SUITE, default 6) before it takes a
+machine-wide ui-suite slots (OPPI_HEAVY_UI_SUITE, default 8) before it takes a
 simulator, waiting at most OPPI_SIM_POOL_WAIT seconds (default 1800) and logging
 the wait. A build with no test action
 (build, build-for-testing) takes no simulator at all. A test run builds, clones
@@ -3254,7 +3256,7 @@ run, claim, and release the reaper shuts down pool simulators idle for
 OPPI_SIM_POOL_IDLE_MINUTES (15) except the OPPI_SIM_POOL_KEEP_WARM (2) most
 recently used. Before booting, the
 pool shuts down least recently used idle pool simulators to keep at most
-OPPI_SIM_POOL_MAX_BOOTED (6) simulators booted, counting simulators it does not
+OPPI_SIM_POOL_MAX_BOOTED (8) simulators booted, counting simulators it does not
 manage; when nothing is idle it waits up to OPPI_SIM_POOL_WAIT seconds for
 capacity and then fails, never booting past the ceiling. Unused simulator
 daemons are disabled unless OPPI_SIM_SLIM=0. Compiler index store is

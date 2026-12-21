@@ -692,7 +692,7 @@ describe("sim-pool checkout targeting", () => {
     const duo = loadConfig({ OPPI_SIM_DEVICE_PROFILE: "duo" }, process.cwd(), scriptDir);
     expect(duo.deviceType).toBe("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo");
     expect(duo.runtime).toBe("com.apple.CoreSimulator.SimRuntime.iOS-27-1");
-    expect([duo.slotStart, duo.count]).toEqual([10, 1]);
+    expect([duo.slotStart, duo.count]).toEqual([12, 1]);
 
     const overridden = loadConfig(
       {
@@ -712,7 +712,8 @@ describe("sim-pool checkout targeting", () => {
 
     const plain = loadConfig({}, process.cwd(), scriptDir);
     expect(plain.deviceType).toBe("com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro");
-    expect([plain.slotStart, plain.count]).toEqual([0, 6]);
+    expect([plain.slotStart, plain.count]).toEqual([0, 8]);
+    expect(plain.maxBooted).toBe(8);
 
     expect(() => loadConfig({ OPPI_SIM_DEVICE_PROFILE: "trio" }, process.cwd(), scriptDir)).toThrow(
       "unknown device profile 'trio'",

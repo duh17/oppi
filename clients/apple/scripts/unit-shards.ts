@@ -2,7 +2,7 @@
 // Run the whole OppiUnitTests suite as N parallel shards from one build.
 //
 //   bun clients/apple/scripts/unit-shards.ts [--shards N] [--strict] [--scheme OppiUnitTests|Oppi]
-//   bun clients/apple/scripts/unit-shards.ts --record   # refresh unit-shard-seconds.json from the last full run
+//   bun clients/apple/scripts/unit-shards.ts --record   # refresh the checked-in unit-shard-seconds.json from the last full run
 //
 // 1. Build once without a simulator slot (`sim-pool.sh run -- ... build-for-testing`). --scheme
 //    (default OppiUnitTests) names the scheme to build: both build OppiTests with the same settings,
@@ -11,7 +11,7 @@
 // 2. sim-pool clones the products (OPPI_SIM_POOL_PRODUCTS_DIR) under the build's checkout
 //    lock, so a rebuild cannot change them.
 // 3. Split the top-level test types of OppiTests into N shards by recorded type seconds
-//    (unit-shard-seconds.json; unknown types count TEST_SECONDS per @Test). Shards 1..N-1
+//    (weightsFile; unknown types count TEST_SECONDS per @Test). Shards 1..N-1
 //    run `-only-testing` lists; the last shard runs `-skip-testing` of everything the
 //    others run, so a test type the scan misses still runs.
 // 4. Run every shard in its own pool slot with `test-without-building -xctestrun` at once. Quarantined
@@ -23,14 +23,15 @@
 // 90-minute limit, and the queue regates it once.
 // A failed shard reruns its failed tests once; every rerun outcome goes to the rerun ledger, a red
 // run in a land-queue batch to the red-lane ledger, and the summary prints the hidden flakes and the
-// longest shard against its budget (scripts/gate-report.ts).
+// longest shard against its budget (scripts/gate-report.ts). A green run in a land-queue batch
+// (LAND_QUEUE_BATCH) records its type timings for the next gate's split (see weightsFile).
 // A shard whose pool slots are all busy waits for one: the gate (pre-push) sets OPPI_SIM_POOL_GATE=1,
 // which gives sim-pool its gate wait (see GATE_POOL_WAIT_SECONDS in sim-pool-ops.ts).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, closeSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { budgetVerdict, headOf, hiddenFlakesLine, loadBudgets, recordRedLane, recordRerun, redLaneLine, zeroTestLine } from "../../../scripts/gate-report";
+import { budgetVerdict, headOf, hiddenFlakesLine, loadBudgets, oppiDir, recordRedLane, recordRerun, redLaneLine, zeroTestLine } from "../../../scripts/gate-report";
 import { buildVolumeMissing, ensureBuildLink } from "./build-root";
 import { findXctestrun, runDirectory } from "./sim-pool-build";
 
@@ -46,7 +47,7 @@ const TEST_SECONDS = 0.05;
 const SHARD_TIMEOUT_SECONDS = 900;
 /** After SIGTERM, a stopped shard has this long to free its slot before SIGKILL. */
 const SHARD_STOP_GRACE_MS = 30_000;
-const DEFAULT_SHARDS = 6;
+export const DEFAULT_SHARDS = 6;
 /**
  * A run whose longest shard ran this much over the mean says the weights are stale. Fresh weights keep
  * it within 2% (184 s over a mean of 181 s in a measured gate); the stale ones gave 1.17 and 1.19.
@@ -55,7 +56,21 @@ const UNEVEN_SHARDS_RATIO = 1.1;
 const sumOf = (seconds: Record<string, number>) => Object.values(seconds).reduce((sum, value) => sum + value, 0);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const appleDir = dirname(scriptDir);
-const weightsPath = join(scriptDir, "unit-shard-seconds.json");
+/** The checked-in weights: a fresh clone's split, refreshed by hand with --record. */
+const seedWeightsPath = join(scriptDir, "unit-shard-seconds.json");
+/**
+ * Machine-local weights, `<git common dir>/oppi/unit-shard-seconds.json`: every green run in a
+ * land-queue batch rewrites them, and every worktree of the repository reads the same file, so a
+ * gate in the queue's scratch worktree splits by the timings of the gate before it. No commit
+ * per land.
+ */
+export const LOCAL_WEIGHTS = "unit-shard-seconds.json";
+
+/** The weights a run in `checkout` splits by: the machine-local file once a gate recorded one, else the checked-in seed. */
+export function weightsFile(checkout: string, seed = seedWeightsPath): string {
+  const local = join(oppiDir(checkout), LOCAL_WEIGHTS);
+  return existsSync(local) ? local : seed;
+}
 const quarantinePath = join(appleDir, "..", "..", "dev", "testing", "quarantine.json");
 
 export type TestType = { name: string; display: string; tests: number };
@@ -347,7 +362,7 @@ export function infrastructureFailure(result: Pick<ShardResult, "code" | "tests"
   if (result.hungAfter !== undefined) return `the shard hung: stopped after holding its slot ${result.hungAfter}s (exit ${result.code}, ${result.tests} tests recorded)`;
   if (result.unreadable !== undefined) return `result unreadable (exit ${result.code}): ${result.unreadable}`;
   if (result.tests > 0) return undefined;
-  // sim-pool's own failure line (`error: all 6 simulator slots ... (waited 60s)`) says what stopped it.
+  // sim-pool's own failure line (`error: all N simulator slots ... (waited 60s)`) says what stopped it.
   const cause = [...output.matchAll(/^error: (.+)$/gm)].at(-1)?.[1];
   const ran = result.code === 0 ? "the shard exited 0 but ran no tests" : `the shard ran no tests (exit ${result.code})`;
   return cause ? `${ran}: ${cause}` : ran;
@@ -376,6 +391,7 @@ export type Failures = { ids: string[] } | { reason: string };
 // tests is several MB. Bun's default 1 MiB maxBuffer fails that spawn with ENOBUFS, so no failure
 // was ever readable and no gate reran anything.
 const XCRESULT_MAX_BYTES = 256 * 1024 * 1024;
+const XCRESULT_TIMEOUT_MS = 60_000;
 
 /** Run an xcresulttool-style command that prints the tests JSON and extract its failed test ids. */
 export function readFailures(command: string, args: string[]): Failures {
@@ -390,7 +406,7 @@ function readTestIds(command: string, args: string[], pick: (json: string) => st
 
 /** Run an xcresulttool-style command and parse what it prints with `parse`, or say why it cannot be read. */
 function runXcresulttool<T>(command: string, args: string[], parse: (json: string) => T | undefined): { value: T } | { reason: string } {
-  const tool = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, maxBuffer: XCRESULT_MAX_BYTES, killSignal: "SIGKILL" });
+  const tool = spawnSync(command, args, { encoding: "utf8", timeout: XCRESULT_TIMEOUT_MS, maxBuffer: XCRESULT_MAX_BYTES, killSignal: "SIGKILL" });
   if (tool.error) return { reason: `xcresulttool did not finish: ${tool.error.message}` };
   if (tool.status !== 0) {
     const stderr = tool.stderr.trim().split("\n").slice(-3).join(" | ");
@@ -533,23 +549,7 @@ async function main(argv: string[]): Promise<number> {
   if (record >= 0) {
     const last = join(appleDir, ".build", UNIT_RUN_RECORD);
     if (!existsSync(last)) throw new Error(`no full run to record: ${last} is missing; run unit-shards first`);
-    const testsJsons = (JSON.parse(readFileSync(last, "utf8")).summaries as string[]).map((summary) => {
-      const xcresult = xcresultOf(summary);
-      if ("reason" in xcresult) throw new Error(`cannot record ${summary}: ${xcresult.reason}`);
-      const read = runXcresulttool("xcrun", ["xcresulttool", "get", "test-results", "tests", "--path", xcresult.path], (json) => json);
-      if ("reason" in read) throw new Error(`cannot record ${summary}: ${read.reason}`);
-      return read.value;
-    });
-    const types = loadTypes();
-    const weights = recordWeights(testsJsons, types);
-    const old: Record<string, number> = existsSync(weightsPath) ? JSON.parse(readFileSync(weightsPath, "utf8")) : {};
-    writeFileSync(weightsPath, `${JSON.stringify(Object.fromEntries(Object.entries(weights).sort()), null, 1)}\n`);
-    console.log(`[unit-shards] recorded ${Object.keys(weights).length} type timings (${Math.round(sumOf(weights))}s, was ${Math.round(sumOf(old))}s) from ${testsJsons.length} shards in ${weightsPath}`);
-    // What the old and the new weights make of this run's types: shard seconds in the run's own timings.
-    for (const [name, used] of [["old weights", old], ["new weights", weights]] as const) {
-      const totals = partition(types, used, shards).map((part) => Math.round(sumOf(Object.fromEntries(part.map((type) => [type.name, weights[type.name] ?? type.tests * TEST_SECONDS])))));
-      console.log(`[unit-shards] ${shards} shards by the ${name}: ${totals.join("s, ")}s (longest ${Math.max(...totals)}s)`);
-    }
+    await recordRun(JSON.parse(readFileSync(last, "utf8")).summaries as string[], seedWeightsPath, shards);
     return 0;
   }
   const cap = shardTimeoutSeconds();
@@ -596,29 +596,27 @@ async function main(argv: string[]): Promise<number> {
   }
   const xctestrun = findXctestrun(join(runDir, "Build", "Products"), scheme);
 
-  const weights: Record<string, number> = existsSync(weightsPath) ? JSON.parse(readFileSync(weightsPath, "utf8")) : {};
+  const weightsPath = weightsFile(appleDir);
+  const weights: Record<string, number> = JSON.parse(readFileSync(weightsPath, "utf8"));
   const types = withoutQuarantined(loadTypes(), quarantine.active.map((entry) => entry.id));
   const parts = partition(types, weights, shards);
   const outDir = join(runDir, "shards");
   mkdirSync(outDir, { recursive: true });
-  console.log(`[unit-shards] ${shards} shards from ${relative(appleDir, xctestrun)}; outputs in ${outDir}`);
+  console.log(`[unit-shards] ${shards} shards from ${relative(appleDir, xctestrun)} split by ${weightsPath}; outputs in ${outDir}`);
   const runs = parts.map((_, index) => runShard(index, xctestrun, [...shardFlags(parts, index), ...skipQuarantined], outDir, undefined, process.env, false, cap));
   // Quarantined tests still run, on the same products, but never block: they take the first slot a
   // shard frees and overlap the shards still running, instead of starting after the last one.
   const watching = quarantine.active.length > 0
     ? Promise.race(runs).then(() => runShard(shards, xctestrun, quarantine.active.map((entry) => `-only-testing:${entry.id}`), outDir, "quarantined", process.env, false, cap))
     : undefined;
-  const results = await Promise.all(runs);
-  const testFailures: string[] = [];
-  const infraFailures: string[] = [];
-  // A shard stopped for hanging is told by that alone, not also by the result sim-pool could not finish.
-  const hung = results.filter((result) => result.hungAfter !== undefined).map((result) => result.label);
-  const unreadable = results.filter((result) => result.unreadable !== undefined && result.hungAfter === undefined).map((result) => result.label);
-  /** Tests still red after the rerun, and the ones that passed only on it. */
-  const failing: string[] = [];
-  const flaky: string[] = [];
-  const redOutput: string[] = [];
-  for (const result of results) {
+  /** Tests still red after the rerun, and the ones that passed only on it, each tagged with its shard for stable order. */
+  const failing: { index: number; value: string }[] = [];
+  const flaky: { index: number; value: string }[] = [];
+  const redOutput: { index: number; value: string }[] = [];
+  const byShard = <T>(entries: { index: number; value: T }[]) => [...entries].sort((a, b) => a.index - b.index).map((entry) => entry.value);
+  // Each shard is judged, and its failed tests rerun, the moment it ends: a rerun overlaps the shards
+  // still running instead of starting after the slowest one.
+  const settle = async (result: ShardResult) => {
     const output = readFileSync(result.output, "utf8");
     const infra = infrastructureFailure(result, output);
     let ok = result.code === 0 && !infra;
@@ -628,22 +626,29 @@ async function main(argv: string[]): Promise<number> {
       // sim-pool's own summary (failures, log path) ends the shard output.
       const tail = output.trimEnd().split("\n").slice(-40).join("\n");
       process.stdout.write(`${tail}\n`);
-      redOutput.push(tail);
+      redOutput.push({ index: result.index, value: tail });
       if (infra) {
         console.log(`[unit-shards] ${result.label}: ${infra}; no failed test is known, so there is nothing to rerun`);
-        redOutput.push(`INFRASTRUCTURE failure: ${infra}`);
+        redOutput.push({ index: result.index, value: `INFRASTRUCTURE failure: ${infra}` });
       } else if (!strict) {
         const rerun = await rerunFailures(result, xctestrun, outDir, cap);
         ok = rerun.ok;
-        failing.push(...rerun.failing);
-        flaky.push(...rerun.flaky);
+        for (const id of rerun.failing) failing.push({ index: result.index, value: id });
+        for (const id of rerun.flaky) flaky.push({ index: result.index, value: id });
       } else {
         const failures = runFailures(result.summary);
-        if ("ids" in failures) failing.push(...failures.ids.map((id) => `${BUNDLE}/${id}`));
+        if ("ids" in failures) for (const id of failures.ids) failing.push({ index: result.index, value: `${BUNDLE}/${id}` });
       }
     }
-    if (!ok) (infra ? infraFailures : testFailures).push(result.label);
-  }
+    return { result, ok, infra };
+  };
+  const settled = await Promise.all(runs.map((run) => run.then(settle)));
+  const results = settled.map(({ result }) => result);
+  const testFailures = settled.filter((shard) => !shard.ok && !shard.infra).map(({ result }) => result.label);
+  const infraFailures = settled.filter((shard) => !shard.ok && shard.infra).map(({ result }) => result.label);
+  // A shard stopped for hanging is told by that alone, not also by the result sim-pool could not finish.
+  const hung = results.filter((result) => result.hungAfter !== undefined).map((result) => result.label);
+  const unreadable = results.filter((result) => result.unreadable !== undefined && result.hungAfter === undefined).map((result) => result.label);
   const summaries = results.map((result) => result.summary).filter((summary): summary is string => summary !== undefined);
   if (watching) {
     const watch = await watching;
@@ -652,7 +657,9 @@ async function main(argv: string[]): Promise<number> {
   }
   // What this run ran, for batch-gate's check that a named unit selector matched a test (paths only: it reads the xcresults when it needs them).
   writeFileSync(join(appleDir, ".build", UNIT_RUN_RECORD), `${JSON.stringify({ head: headOf(appleDir), at: new Date().toISOString(), summaries }, null, 1)}\n`);
-  for (const id of failing) console.log(`[unit-shards] FAILED ${id}`);
+  const failingInOrder = byShard(failing);
+  const flakyInOrder = byShard(flaky);
+  for (const id of failingInOrder) console.log(`[unit-shards] FAILED ${id}`);
   const total = results.reduce((sum, result) => sum + result.tests, 0);
   const longest = Math.max(...results.map((r) => r.seconds));
   const outcome = `${verdict(testFailures, infraFailures, unreadable, hung)}: ${total} tests in ${shards} shards${unreadable.length > 0 ? ` (${unreadable.length} with an unreadable result)` : ""}, longest ${longest}s`;
@@ -665,14 +672,84 @@ async function main(argv: string[]): Promise<number> {
   // Shards that end far apart mean the recorded timings no longer describe the suite.
   const mean = results.reduce((sum, result) => sum + result.seconds, 0) / results.length;
   if (hung.length === 0 && results.length > 1 && longest > mean * UNEVEN_SHARDS_RATIO) {
-    console.log(`[unit-shards] shards ended unevenly (longest ${longest}s, mean ${Math.round(mean)}s): the recorded timings are stale; refresh them with \`bun clients/apple/scripts/unit-shards.ts --record\``);
+    console.log(`[unit-shards] shards ended unevenly (longest ${longest}s, mean ${Math.round(mean)}s): the timings in ${weightsPath} are stale; a green land-queue gate records fresh ones`);
   }
   // A red run hides nothing: its failures are printed above.
   if (testFailures.length + infraFailures.length === 0) {
-    console.log(`[unit-shards] ${hiddenFlakesLine(flaky.map((id) => ({ id, lane: LANE })))}`);
+    console.log(`[unit-shards] ${hiddenFlakesLine(flakyInOrder.map((id) => ({ id, lane: LANE })))}`);
+    // A recording that fails leaves the old weights in place; it never turns a green run red.
+    if (process.env.LAND_QUEUE_BATCH) {
+      await recordRun(summaries, join(oppiDir(appleDir), LOCAL_WEIGHTS), shards).catch((error) =>
+        console.log(`[unit-shards] shard timings not recorded: ${error instanceof Error ? error.message : String(error)}`));
+    }
     return 0;
   }
-  return red(failing, [...redOutput, outcome].join("\n"));
+  return red(failingInOrder, [...byShard(redOutput), outcome].join("\n"));
+}
+
+/** The `xcresulttool get test-results tests` JSON of a finished run, read without blocking so the runs read in parallel. */
+async function testsJsonOf(summary: string): Promise<string> {
+  const xcresult = xcresultOf(summary);
+  if ("reason" in xcresult) throw new Error(`cannot record ${summary}: ${xcresult.reason}`);
+  const tool = spawn("xcrun", ["xcresulttool", "get", "test-results", "tests", "--path", xcresult.path], { stdio: ["ignore", "pipe", "pipe"] });
+  const chunks: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let bytes = 0;
+  let tooLarge = false;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    tool.kill("SIGKILL");
+  }, XCRESULT_TIMEOUT_MS);
+  tool.stdout.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (bytes > XCRESULT_MAX_BYTES) {
+      tooLarge = true;
+      tool.kill("SIGKILL");
+      return;
+    }
+    chunks.push(chunk);
+  });
+  tool.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+  const outcome = await new Promise<{ code: number | null; signal: NodeJS.Signals | null } | { error: Error }>((resolve) => {
+    tool.on("error", (error) => resolve({ error }));
+    tool.on("close", (code, signal) => resolve({ code, signal }));
+  });
+  clearTimeout(timer);
+  if ("error" in outcome) throw new Error(`cannot record ${summary}: xcresulttool did not finish: ${outcome.error.message}`);
+  if (timedOut) throw new Error(`cannot record ${summary}: xcresulttool timed out after ${XCRESULT_TIMEOUT_MS / 1000}s`);
+  if (tooLarge) throw new Error(`cannot record ${summary}: xcresulttool output exceeded ${XCRESULT_MAX_BYTES} bytes`);
+  if (outcome.code !== 0) {
+    const detail = Buffer.concat(stderr).toString("utf8").trim().split("\n").slice(-3).join(" | ");
+    throw new Error(`cannot record ${summary}: xcresulttool ${outcome.signal ? `killed by ${outcome.signal}` : `exit ${outcome.code}`}${detail ? `: ${detail}` : ""}`);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Write the type timings of a full run (the sim-pool summaries of its shards and quarantine watch run)
+ * to `target`, replacing it whole (a temporary file renamed over it, so a reader never sees half), and
+ * print what the old and the new weights make of this run's types.
+ */
+async function recordRun(summaries: string[], target: string, shards: number): Promise<void> {
+  const testsJsons = await Promise.all(summaries.map(testsJsonOf));
+  const types = loadTypes();
+  const weights = recordWeights(testsJsons, types);
+  const old: Record<string, number> = existsSync(target) ? JSON.parse(readFileSync(target, "utf8")) : {};
+  const tmp = `${target}.tmp.${process.pid}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(Object.entries(weights).sort()), null, 1)}\n`);
+    renameSync(tmp, target);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+  console.log(`[unit-shards] recorded ${Object.keys(weights).length} type timings (${Math.round(sumOf(weights))}s, was ${Math.round(sumOf(old))}s) from ${testsJsons.length} runs in ${target}`);
+  // Shard seconds in this run's own timings, split by the old and by the new weights.
+  for (const [name, used] of [["old weights", old], ["new weights", weights]] as const) {
+    const totals = partition(types, used, shards).map((part) => Math.round(sumOf(Object.fromEntries(part.map((type) => [type.name, weights[type.name] ?? type.tests * TEST_SECONDS])))));
+    console.log(`[unit-shards] ${shards} shards by the ${name}: ${totals.join("s, ")}s (longest ${Math.max(...totals)}s)`);
+  }
 }
 
 /**

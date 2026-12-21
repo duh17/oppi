@@ -884,6 +884,13 @@ run_harness_gate() {
 # different Bun fails at once, before the lane waits for the full-suite slot.
 run_server_gate() {
   local lane=server-bun
+  # Beside unit shards that will run, the server lane is off the gate's critical path (the build and
+  # then the shards take longer), so Vitest runs at half width and leaves cores to the shards: at 8
+  # workers the overlap held load at 40-60 on 32 cores. With the shards cached it stays at 8, since
+  # the server lane is then the gate. An explicit OPPI_VITEST_MAX_WORKERS wins.
+  if [[ -z "${OPPI_VITEST_MAX_WORKERS:-}" && "$APPLE_MODE" != "none" && ! -f "$(cache_path ios-unit)" ]]; then
+    export OPPI_VITEST_MAX_WORKERS=4
+  fi
   (cd "$REPO_ROOT/server" && node scripts/check-bun-version.mjs)
   (cd "$REPO_ROOT/server" && npm run check:server)
   # The classic entries of these built-in plugins keep `bun test` suites, which Vitest excludes

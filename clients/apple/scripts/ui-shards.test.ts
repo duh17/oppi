@@ -159,12 +159,12 @@ describe("ui shard plan", () => {
 
   test("the cap follows the profile's slots; OPPI_UI_SHARDS may lower or raise it up to them", () => {
     expect(shardCap("iphone", { OPPI_UI_SHARDS: "1" })).toBe(1);
-    expect(shardCap("iphone", { OPPI_UI_SHARDS: "50" })).toBe(6);
+    expect(shardCap("iphone", { OPPI_UI_SHARDS: "50" })).toBe(8);
     expect(shardCap("ipad", { OPPI_UI_SHARDS: "50" })).toBe(4);
     expect(() => shardCap("iphone", { OPPI_UI_SHARDS: "0" })).toThrow("invalid OPPI_UI_SHARDS");
     expect(() => shardCap("watch", {})).toThrow("unknown --profile");
     // --shards N is bounded only by the slots.
-    expect([profileSlots("iphone"), profileSlots("ipad"), profileSlots("duo")]).toEqual([6, 4, 1]);
+    expect([profileSlots("iphone"), profileSlots("ipad"), profileSlots("duo")]).toEqual([8, 4, 1]);
   });
 });
 

@@ -9,10 +9,13 @@
  *   - `<git-common-dir>/oppi/land-queue/red-lanes.jsonl`
  *   - `<git-common-dir>/oppi/test-flakes.jsonl`
  *   - `<git-common-dir>/oppi/land-queue/logs/*.log` (recent window, capped for <2s speed)
- *   - `clients/apple/scripts/unit-shard-seconds.json` & `clients/apple/OppiTests/**`
+ *   - the unit-shard weights the next gate splits by (`<git-common-dir>/oppi/unit-shard-seconds.json`,
+ *     else `clients/apple/scripts/unit-shard-seconds.json`) & `clients/apple/OppiTests/**`
  *   - `dev/testing/lane-budgets.json` & `dev/testing/quarantine.json`
  *
- * Prints a 4-section Markdown scoreboard and exits 0.
+ * Prints a 4-section Markdown scoreboard (land-queue and lane latency with unit-shard skew, shard-weight
+ * freshness, top flaky and red-lane tests, slowest tests against lane budgets; a missing log empties
+ * its section) and exits 0.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -26,12 +29,11 @@ import {
   type FlakeRow,
   type RedLane,
 } from "./gate-report";
-import { partition, scanTestTypes, type TestType } from "../clients/apple/scripts/unit-shards";
+import { DEFAULT_SHARDS, LOCAL_WEIGHTS, partition, scanTestTypes, type TestType } from "../clients/apple/scripts/unit-shards";
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 const DAY_MS = 86_400_000;
 const MAX_LOGS_TO_SCAN = 300;
-const DEFAULT_SHARDS = 4;
 const IOS_SUITE_ALERT_SECONDS = 10;
 const SERVER_FILE_ALERT_MS = 5_000;
 const SLOW_CASE_ALERT_SECONDS = 10;
@@ -73,6 +75,8 @@ export type LogMetrics = {
 
 export type WeightFreshness = {
   available: boolean;
+  /** The weights file read, relative to the repository when it lives there. */
+  source?: string;
   weightsMtimeIso?: string;
   weightsAgeDays?: number;
   discoveredTypes: number;
@@ -541,13 +545,11 @@ export function generateTestHealthReport(options: AuditOptions): string {
   const logMetrics = parseLogMetrics(logEntries, nowMs, windowDays);
 
   // 4. Sharding weight freshness
-  const weightsPath = join(
-    options.repoRoot,
-    "clients",
-    "apple",
-    "scripts",
-    "unit-shard-seconds.json",
-  );
+  // The file unit-shards.ts splits by (weightsFile): the machine-local one a gate recorded, else the seed.
+  const seedRel = "clients/apple/scripts/unit-shard-seconds.json";
+  const localWeights = resolvedOppiDir ? join(resolvedOppiDir, LOCAL_WEIGHTS) : undefined;
+  const local = localWeights !== undefined && existsSync(localWeights);
+  const weightsPath = local ? localWeights : join(options.repoRoot, seedRel);
   const oppiTestsDir = join(options.repoRoot, "clients", "apple", "OppiTests");
   let weights: Record<string, number> = {};
   let freshness: WeightFreshness = {
@@ -569,16 +571,16 @@ export function generateTestHealthReport(options: AuditOptions): string {
       const types = scanTestTypes(
         swiftPaths.map((path) => ({ path, text: readFileSync(path, "utf8") })),
       );
-      const weightsUpdatedMs =
-        gitLastCommitMs(options.repoRoot, "clients/apple/scripts/unit-shard-seconds.json") ??
-        statSync(weightsPath).mtimeMs;
-      freshness = analyzeWeightFreshness(types, weights, weightsUpdatedMs, nowMs);
+      const weightsUpdatedMs = local
+        ? statSync(weightsPath).mtimeMs
+        : (gitLastCommitMs(options.repoRoot, seedRel) ?? statSync(weightsPath).mtimeMs);
+      freshness = { ...analyzeWeightFreshness(types, weights, weightsUpdatedMs, nowMs), source: local ? weightsPath : seedRel };
     } catch {
-      missingArtifacts.push("clients/apple/scripts/unit-shard-seconds.json (unreadable)");
+      missingArtifacts.push(`${local ? weightsPath : seedRel} (unreadable)`);
     }
   } else {
     if (!existsSync(weightsPath)) {
-      missingArtifacts.push("clients/apple/scripts/unit-shard-seconds.json");
+      missingArtifacts.push(seedRel);
     }
     if (!existsSync(oppiTestsDir)) {
       missingArtifacts.push("clients/apple/OppiTests/");
@@ -743,6 +745,7 @@ export function generateTestHealthReport(options: AuditOptions): string {
   out.push("## 2. Sharding Weight Freshness (`unit-shard-seconds.json` vs `OppiTests`)");
   out.push("");
   if (freshness.available) {
+    out.push(`- **Weights read**: \`${freshness.source ?? "unknown"}\` (a green land-queue gate rewrites the machine-local file)`);
     out.push(
       `- **Coverage**: ${freshness.discoveredTypes - freshness.missing.length}/${freshness.discoveredTypes} types (${freshness.coveragePct}%) across ${freshness.discoveredTests} \`@Test\` functions · Recorded weight sum: ${freshness.recordedTotalSeconds}s (${freshness.recordedTypes} entries) · File updated: ${freshness.weightsMtimeIso ?? "unknown"} (${freshness.weightsAgeDays ?? "?"}d ago)`,
     );
@@ -757,7 +760,7 @@ export function generateTestHealthReport(options: AuditOptions): string {
     );
     if (freshness.missing.length > 0 || freshness.stale.length > 0) {
       out.push(
-        "- Refresh weights after a full run: `bun clients/apple/scripts/unit-shards.ts --record`",
+        "- The next green land-queue gate records fresh weights; refresh the checked-in seed after a full run with `bun clients/apple/scripts/unit-shards.ts --record`",
       );
     }
   } else {

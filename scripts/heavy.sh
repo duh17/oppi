@@ -7,8 +7,10 @@
 # Classes and slot counts (env override in parentheses):
 #   xcode-build  2   build / build-for-testing phases      (OPPI_HEAVY_XCODE_BUILD)
 #   server-full  1   full vitest suite                     (OPPI_HEAVY_SERVER_FULL)
-#   ui-suite     6   simulator test phases (sim-pool takes it) (OPPI_HEAVY_UI_SUITE)
+#   ui-suite     8   simulator test phases (sim-pool takes it) (OPPI_HEAVY_UI_SUITE)
 #   sim-first-boot 1 sim-pool's first boot of a new or erased simulator (OPPI_HEAVY_SIM_FIRST_BOOT)
+# ui-suite matches the default iPhone pool's 8 run slots, so a land gate's 6 unit shards fit beside
+# two other simulator test runs.
 #
 # Other env: OPPI_HEAVY_DIR (slot files, default ~/Library/Caches/oppi-heavy),
 # OPPI_HEAVY_POLL (seconds between retries while every slot is busy, default 5),
@@ -60,7 +62,7 @@ class="$1"; shift
 case "$class" in
   xcode-build) slots="${OPPI_HEAVY_XCODE_BUILD:-2}" ;;
   server-full) slots="${OPPI_HEAVY_SERVER_FULL:-1}" ;;
-  ui-suite) slots="${OPPI_HEAVY_UI_SUITE:-6}" ;;
+  ui-suite) slots="${OPPI_HEAVY_UI_SUITE:-8}" ;;
   sim-first-boot) slots="${OPPI_HEAVY_SIM_FIRST_BOOT:-1}" ;;
   *) echo "heavy.sh: unknown class $class" >&2; exit 2 ;;
 esac

@@ -103,7 +103,7 @@ describe("red lanes", () => {
     expect(guess(" FAIL  tests/a.test.ts > b > c")).toBe("test-failure");
     expect(guess("quarantine expired 2026-10-01: OppiUITests/A/testB (owner o, backlog k)")).toBe("quarantine");
     expect(guessCause("exit 1", []).cause).toBe("unknown");
-    expect(guessCause("error: all 6 simulator slots (slots 0-5) are busy or quarantined (waited 60s)", []).evidence).toContain("busy or quarantined");
+    expect(guessCause("error: all 8 simulator slots (slots 0-7) are busy or quarantined (waited 60s)", []).evidence).toContain("busy or quarantined");
   });
 
   test("a named failing test outranks a compile line a passing test's own log carried", () => {

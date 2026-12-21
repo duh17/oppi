@@ -13,7 +13,8 @@
 //      caller's own `test-without-building` reads `.build/dd` directly.
 //   2. a machine-wide `xcode-build` slot from scripts/heavy.sh (same slot files, same gate
 //      markers), only around the xcodebuild build itself.
-//   3. a machine-wide `ui-suite` slot for the test phase (heavy.sh class; sim-pool-ops.ts), taken
+//   3. a machine-wide `ui-suite` slot for the test phase (heavy.sh class; default 8, matching the
+//      default iPhone pool's 8 run slots; sim-pool-ops.ts), taken
 //      before the simulator slot so a run waiting for it holds no simulator.
 //   4. the simulator slot, taken after 1 and 2 are released.
 import { createHash } from "node:crypto";
@@ -545,10 +546,11 @@ const HEAVY_CLASSES = {
   // the load average to 100+ on this host, so concurrent first boots slow every run that is already going.
   "sim-first-boot": { knob: "OPPI_HEAVY_SIM_FIRST_BOOT", slots: 1 },
   // The test phase of every `run`: at most this many simulators run tests at once on the machine,
-  // whatever the pool size. Eleven pool devices running at once drove the host to load 60+ with
-  // idle CPUs (each booted simulator is about 115 processes), so the cap is on concurrent test
-  // phases, not on slots.
-  "ui-suite": { knob: "OPPI_HEAVY_UI_SUITE", slots: 6 },
+  // whatever the pool size. It matches the default iPhone pool's 8 run slots, so a land gate's 6
+  // unit shards fit beside two other test runs. Eleven pool devices running at once drove the host
+  // to load 60+ with idle CPUs (each booted simulator is about 115 processes), so the cap is on
+  // concurrent test phases, not on slots.
+  "ui-suite": { knob: "OPPI_HEAVY_UI_SUITE", slots: 8 },
 } as const;
 
 /** Where a waiting gate job (LAND_QUEUE_BATCH) leaves `<class>.<pid>` markers, next to the slot files. */

@@ -1,9 +1,9 @@
 import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, withoutQuarantined, type TestType } from "./unit-shards";
+import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, weightsFile, withoutQuarantined, type TestType } from "./unit-shards";
 import { SUBPROCESS_TEST_TIMEOUT_MS } from "./sim-pool-test-support";
 
 // Some tests spawn a Bun or shell child; see sim-pool-test-support.ts for the sizing.
@@ -144,9 +144,9 @@ describe("unit shards", () => {
   });
 
   test("a shard that ran no tests is an infrastructure failure naming sim-pool's own error, not a test failure", () => {
-    const busy = "[sim-pool] All 6 slots (slots 0-5) busy, waiting up to 60s...\nerror: all 6 simulator slots (slots 0-5) are busy or quarantined (waited 60s)\n";
+    const busy = "[sim-pool] All 8 slots (slots 0-7) busy, waiting up to 60s...\nerror: all 8 simulator slots (slots 0-7) are busy or quarantined (waited 60s)\n";
     expect(infrastructureFailure({ code: 1, tests: 0 }, busy)).toBe(
-      "the shard ran no tests (exit 1): all 6 simulator slots (slots 0-5) are busy or quarantined (waited 60s)",
+      "the shard ran no tests (exit 1): all 8 simulator slots (slots 0-7) are busy or quarantined (waited 60s)",
     );
     expect(infrastructureFailure({ code: 1, tests: 0 }, "xcodebuild died\n")).toBe("the shard ran no tests (exit 1)");
     expect(infrastructureFailure({ code: 0, tests: 0 }, "")).toBe("the shard exited 0 but ran no tests");
@@ -192,7 +192,7 @@ describe("unit shards", () => {
       const deaf = ["sh", "-c", "trap '' TERM; exec sleep 30"];
       expect(await attempt(slot, deaf, 5_000)).toEqual({ outcome: "SIGKILL", hung: true });
       // Queued behind other lanes for a slot: not running yet, so not hung however long it waits.
-      expect(await attempt("[sim-pool] All 6 slots (slots 0-5) busy, waiting up to 60s...\n", ["sleep", "30"], 600)).toEqual({ outcome: "still running", hung: false });
+      expect(await attempt("[sim-pool] All 8 slots (slots 0-7) busy, waiting up to 60s...\n", ["sleep", "30"], 600)).toEqual({ outcome: "still running", hung: false });
     } finally {
       log.mockRestore();
       rmSync(dir, { recursive: true, force: true });
@@ -239,6 +239,29 @@ describe("unit shards", () => {
     expect(parsed?.failures[1]).toEqual({ test: "OppiTests/late()", message: "x".repeat(400) });
     expect(parseTestResults(JSON.stringify({ result: "Passed", totalTestCount: 1 }))).toBeUndefined();
     expect(parseTestResults("Error: Info.plist does not exist")).toBeUndefined();
+  });
+});
+
+describe("weightsFile", () => {
+  test("a scratch worktree splits by the weights a gate in another worktree recorded, else by the seed", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "unit-shards-weights-")));
+    try {
+      const git = (cwd: string, ...args: string[]) => expect(spawnSync("git", args, { cwd }).status).toBe(0);
+      const main = join(root, "main");
+      mkdirSync(main);
+      git(main, "init", "-q");
+      git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
+      const scratch = join(root, "scratch");
+      git(main, "worktree", "add", "-q", "--detach", scratch);
+      const seed = join(root, "seed.json");
+      expect(weightsFile(scratch, seed)).toBe(seed);
+      const recorded = join(main, ".git", "oppi", "unit-shard-seconds.json");
+      mkdirSync(join(main, ".git", "oppi"));
+      writeFileSync(recorded, "{}\n");
+      expect(weightsFile(scratch, seed)).toBe(recorded);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
