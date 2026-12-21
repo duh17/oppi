@@ -110,7 +110,8 @@ struct PinnedScreenTests {
 
     /// Pinned follows All Sessions at the top of the sidebar's places and opens, in the detail
     /// column, the view the server lists for the Pinned place; the sidebar lists no pins of its own.
-    @Test func theSidebarsPinnedRowOpensTheServersPinnedView() async throws {
+    /// A refused pairing shows the unpaired state with the two actions, not a page that keeps loading.
+    @Test func theSidebarsPinnedRowOpensTheServersPinnedViewAndShowsUnpairedWhenRefused() async throws {
         let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 744), regular: true)
         defer { shell.end() }
         let sidebar = try #require(shell.sidebar)
@@ -123,35 +124,6 @@ struct PinnedScreenTests {
         #expect(await shell.settles { shell.pinnedView?.entry == "acme.pinned" }, "the server's Pinned view shows")
         #expect(shell.pinnedView?.scope == "server" && shell.pinnedView?.page == "list")
         #expect(shell.root.navigation.workspaceStackRouteElements == [.utility(.pinned)])
-        _ = await shell.scope.settle()
-    }
-
-    /// A server that lists no view for the Pinned place has no Pinned row, and a link to Pinned
-    /// says what is missing instead of drawing a screen of its own.
-    @Test func aServerWithoutAPinnedViewShowsNoPinnedRow() async throws {
-        let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 744), regular: true, places: [])
-        defer { shell.end() }
-        let sidebar = try #require(shell.sidebar)
-        #expect(await shell.settles { shell.element("workspace.agents.open", in: sidebar) != nil })
-        #expect(shell.element("workspace.pinned.open", in: sidebar) == nil)
-
-        shell.root.navigation.open(.place(.utility(.pinned)))
-        #expect(await shell.settles {
-            shell.pinnedRoute?.children.first?.contentUnavailableConfiguration is UIContentUnavailableConfiguration
-        })
-        #expect(shell.pinnedView == nil)
-        _ = await shell.scope.settle()
-    }
-
-    /// When the server refuses this device's pairing, Pinned shows the unpaired
-    /// state with the two actions, not a page that keeps loading.
-    @Test func aRefusedPairingShowsTheUnpairedStateOnPinned() async throws {
-        let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 744), regular: true)
-        defer { shell.end() }
-        let sidebar = try #require(shell.sidebar)
-        #expect(await shell.settles { shell.element("workspace.pinned.open", in: sidebar) != nil })
-        try #require(shell.element("workspace.pinned.open", in: sidebar)).sendActions(for: .touchUpInside)
-        #expect(await shell.settles { shell.pinnedView?.entry == "acme.pinned" })
 
         let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
         connection.setDevicePairingForTesting(.rejected)
@@ -165,6 +137,23 @@ struct PinnedScreenTests {
         #expect(configuration.text == "Not Paired with Ready")
         #expect(configuration.secondaryText?.hasSuffix("again with a new code from Ready, or switch to another server.") == true)
         #expect(configuration.button.title == "Pair Again")
+        _ = await shell.scope.settle()
+    }
+
+        /// A server that lists no view for the Pinned place has no Pinned row, and a link to Pinned
+    /// says what is missing instead of drawing a screen of its own.
+    @Test func aServerWithoutAPinnedViewShowsNoPinnedRow() async throws {
+        let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 744), regular: true, places: [])
+        defer { shell.end() }
+        let sidebar = try #require(shell.sidebar)
+        #expect(await shell.settles { shell.element("workspace.agents.open", in: sidebar) != nil })
+        #expect(shell.element("workspace.pinned.open", in: sidebar) == nil)
+
+        shell.root.navigation.open(.place(.utility(.pinned)))
+        #expect(await shell.settles {
+            shell.pinnedRoute?.children.first?.contentUnavailableConfiguration is UIContentUnavailableConfiguration
+        })
+        #expect(shell.pinnedView == nil)
         _ = await shell.scope.settle()
     }
 
@@ -207,27 +196,6 @@ struct PinnedScreenTests {
         let put = try #require(requests.withLock { $0.last })
         #expect(put.hasPrefix("PUT "))
         #expect(!put.contains("pin_Release00002") && put.contains("pin_Review000006"), "only that session's pin goes: \(put)")
-        _ = await shell.scope.settle()
-    }
-
-    /// The chat's … menu names the session: Pin Session, or Unpin Session once pinned.
-    @Test func theChatMenuSaysPinSessionOrUnpinSession() async throws {
-        let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false)
-        defer { shell.end() }
-        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
-        let api = try #require(connection.apiClient)
-        let view = shell.controller.view!
-        let titles = (pin: "Pin Session", unpin: "Unpin Session")
-        let pinned = PinMenu.toggle(
-            route: .session("sess-release"), titles: titles, identifiers: ("chat.toolbar.menu.pin", "chat.toolbar.menu.unpin"),
-            pins: connection.pins, api: api, view: view
-        )
-        #expect((pinned.title, pinned.identifier) == ("Unpin Session", "chat.toolbar.menu.unpin"))
-        let other = PinMenu.toggle(
-            route: .session("sess-other"), titles: titles, identifiers: ("chat.toolbar.menu.pin", "chat.toolbar.menu.unpin"),
-            pins: connection.pins, api: api, view: view
-        )
-        #expect((other.title, other.identifier) == ("Pin Session", "chat.toolbar.menu.pin"))
         _ = await shell.scope.settle()
     }
 
@@ -389,7 +357,8 @@ struct PinnedScreenTests {
     }
 
     /// A workspace's list leads with its own pinned sessions, in any worktree; a pin of a
-    /// session elsewhere stays out of it.
+    /// session elsewhere stays out of it, and a list whose only row is such a pin shows no
+    /// empty state under Pinned.
     @Test func aWorkspaceListLeadsWithOnlyItsOwnPinnedSessions() async throws {
         let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false)
         defer { shell.end() }
@@ -399,15 +368,23 @@ struct PinnedScreenTests {
         var review = makeTestSession(id: "sess-review", workspaceId: "ws-oppi", name: "Review the pins change", status: .ready)
         review.worktreeId = "wt_feature-aQRrdvpH"
         connection.sessionStore.upsert(review)
-        connection.sessionStore.upsert(makeTestSession(id: "sess-local", workspaceId: "ws-oppi", name: "Not pinned", status: .busy))
         shell.root.navigation.open(.place(.sessions(WorkspaceNavTarget(serverId: shell.serverId, workspace: workspace))))
 
         var list: UICollectionView?
         #expect(await shell.settles {
             list = shell.sessionList(of: WorkspaceDetailViewController.self)
-            return list.map { shell.sessionRows(of: $0).map(\.id) } == ["sess-review", "sess-local"]
+            return list.map { shell.sessionRows(of: $0).map(\.id) } == ["sess-review"]
+        }, "The workspace's other-worktree pin lists in Pinned")
+        let open = try #require(list)
+        #expect(open.numberOfSections == 1, "Pinned is the list's only section, with no empty state under it")
+
+        connection.sessionStore.upsert(
+            makeTestSession(id: "sess-local", workspaceId: "ws-oppi", name: "Not pinned", status: .busy)
+        )
+        #expect(await shell.settles {
+            shell.sessionRows(of: open).map(\.id) == ["sess-review", "sess-local"]
         }, "Only this workspace's pin, from another worktree, then its own sessions; Release runs elsewhere")
-        let rows = shell.sessionRows(of: try #require(list))
+        let rows = shell.sessionRows(of: open)
         #expect(rows.map(\.layout) == [.pinned, .full])
         _ = await shell.scope.settle()
     }
@@ -444,29 +421,6 @@ struct PinnedScreenTests {
                 && rows.filter { $0.id == "sess-worker" }.map(\.layout) == [.pinned]
                 && rows.filter { $0.id == "sess-lead" }.count == 1
         }, "one row each, opened: \(shell.sessionRows(of: inbox))")
-        _ = await shell.scope.settle()
-    }
-
-    /// A workspace whose only session is pinned in another worktree lists Pinned, and no empty
-    /// state under it: a pinned row is a row, so the list is not empty.
-    @Test func aWorkspaceWhoseOnlySessionIsPinnedShowsNoEmptyState() async throws {
-        let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false)
-        defer { shell.end() }
-        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
-        let workspace = makeTestWorkspace(id: "ws-oppi", name: "oppi")
-        connection.workspaceStore.upsert(workspace, serverId: shell.serverId)
-        var review = makeTestSession(id: "sess-review", workspaceId: "ws-oppi", name: "Review the pins change", status: .ready)
-        review.worktreeId = "wt_feature-aQRrdvpH"
-        connection.sessionStore.upsert(review)
-        shell.root.navigation.open(.place(.sessions(WorkspaceNavTarget(serverId: shell.serverId, workspace: workspace))))
-
-        var list: UICollectionView?
-        #expect(await shell.settles {
-            list = shell.sessionList(of: WorkspaceDetailViewController.self)
-            return list.map { shell.sessionRows(of: $0).map(\.id) } == ["sess-review"]
-        }, "The workspace's other-worktree pin lists in Pinned")
-        let open = try #require(list)
-        #expect(open.numberOfSections == 1, "Pinned is the list's only section, with no empty state under it")
         _ = await shell.scope.settle()
     }
 

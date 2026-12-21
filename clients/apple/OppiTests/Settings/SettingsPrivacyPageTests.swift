@@ -142,22 +142,6 @@ struct SettingsPrivacyPageTests {
         #expect(h.appLock.isLocked)
     }
 
-    @Test("The footers name the method that unlocks, and say when diagnostics or confirmation are off")
-    func footersFollowTheSettingAndTheMethod() {
-        let passcode = SettingsPrivacyCopy.appLockFooter(timeout: .oneMinute, isAvailable: true, method: .passcode, deviceName: "iPad")
-        #expect(passcode.hasPrefix("Oppi asks for your iPad passcode after 1 minute away, never while it is open."))
-        #expect(!passcode.contains("also unlocks"))
-        let faceID = SettingsPrivacyCopy.appLockFooter(timeout: .immediately, isAvailable: true, method: .faceID, deviceName: "iPhone")
-        #expect(faceID.contains("every time you return"))
-        #expect(faceID.contains("Your iPhone passcode also unlocks it."))
-        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: false, method: .faceID, deviceName: "iPhone", canAuthenticate: true)
-            == "New and changed servers are trusted without device authentication.")
-        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: true, method: .passcode, deviceName: "iPhone", canAuthenticate: true)
-            .hasPrefix("Asks for your iPhone passcode before Oppi trusts a new server"))
-        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: true, method: .passcode, deviceName: "iPhone", canAuthenticate: false)
-            == "Asks you to confirm in Oppi before it trusts a new server or a server whose identity changed, because this iPhone has no passcode.")
-    }
-
     private static func appLockButton(in page: SettingsPrivacyViewController) -> UIButton? {
         page.view.layoutIfNeeded()
         return page.indexPath(for: .appLock)

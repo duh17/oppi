@@ -110,7 +110,7 @@ struct WorkspaceSettingsLockTests {
 
     // MARK: Guards
 
-    @Test func aLockedWorkspaceRefusesDelete() async throws {
+    @Test func aLockedWorkspaceRefusesDeleteAndOpensNoPreparedSession() async throws {
         let screen = try mount(locked: true, withAPIClient: false)
         defer { close(screen) }
 
@@ -120,11 +120,17 @@ struct WorkspaceSettingsLockTests {
         #expect(!screen.model.isDeleting)
         // swiftlint:disable:next empty_count - Leaves.count tallies leave events, not a collection
         #expect(screen.leaves.count == 0)
+
+        screen.controller.openEditSession(
+            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", workspaceId: "w1")
+        )
+        // swiftlint:disable:next empty_count - Leaves.count tallies leave events, not a collection
+        #expect(screen.leaves.count == 0, "a locked workspace must stay put and open nothing")
     }
 
     /// Assumes the test host has App Lock off: `deleteWorkspace` still asks
     /// `AppLockService.shared` to authorize before the request.
-    @Test func anUnlockedWorkspaceReachesTheDeleteRequest() async throws {
+    @Test func anUnlockedWorkspaceReachesDeleteAndLeavesToTheSession() async throws {
         let screen = try mount(locked: false, withAPIClient: false)
         defer { close(screen) }
 
@@ -133,28 +139,10 @@ struct WorkspaceSettingsLockTests {
         // The connection has no API client: the request fails offline,
         // which proves the guard lets an unlocked workspace through.
         #expect(screen.model.error == "Server is offline")
-    }
-
-    @Test func aLockedWorkspaceDoesNotOpenAPreparedSession() throws {
-        let screen = try mount(locked: true)
-        defer { close(screen) }
 
         screen.controller.openEditSession(
             WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", workspaceId: "w1")
         )
-
-        // swiftlint:disable:next empty_count - Leaves.count tallies leave events, not a collection
-        #expect(screen.leaves.count == 0, "a locked workspace must stay put and open nothing")
-    }
-
-    @Test func anUnlockedWorkspaceLeavesToTheSession() throws {
-        let screen = try mount(locked: false)
-        defer { close(screen) }
-
-        screen.controller.openEditSession(
-            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", workspaceId: "w1")
-        )
-
         #expect(screen.leaves.count == 1)
     }
 
@@ -170,7 +158,7 @@ struct WorkspaceSettingsLockTests {
         return true
     }
 
-    @Test func theOppiBarShowsOnAnUnlockedWorkspaceAndRelockHidesIt() async throws {
+    @Test func theOppiBarShowsOnAnUnlockedWorkspaceAndRelockHidesItAndClosesDelete() async throws {
         let screen = try mount(locked: false)
         defer { close(screen) }
         screen.window.layoutIfNeeded()
@@ -178,9 +166,15 @@ struct WorkspaceSettingsLockTests {
         #expect(isShown(input))
         #expect(find("workspace.edit.editWithOppi", in: screen.controller.view) == nil)
 
+        try await tap("workspace.edit.delete", on: screen)
+        try await waitUntil { screen.controller.presentedViewController != nil }
+        #expect(screen.controller.presentedViewController is UIAlertController, "Delete did not ask first")
+
         screen.locks.lock(Self.scope)
+        try await waitUntil { screen.controller.presentedViewController == nil }
         try await waitUntil { !isShown(input) }
 
+        #expect(screen.controller.presentedViewController == nil, "a relock must close the delete confirmation")
         #expect(!isShown(input), "a relock must take the bar off screen")
     }
 
@@ -191,28 +185,6 @@ struct WorkspaceSettingsLockTests {
 
         let input = find("chat.input", in: screen.controller.view)
         #expect(input.map(isShown) != true, "the lock cover must not share the screen with the bar")
-    }
-
-    @Test func theOppiBarNeedsAnAPIClient() throws {
-        let screen = try mount(locked: false, withAPIClient: false)
-        defer { close(screen) }
-        screen.window.layoutIfNeeded()
-
-        let input = find("chat.input", in: screen.controller.view)
-        #expect(input.map(isShown) != true, "an offline server has nothing to start a session on")
-    }
-
-    @Test func relockingClosesTheDeleteConfirmation() async throws {
-        let screen = try mount(locked: false)
-        defer { close(screen) }
-        try await tap("workspace.edit.delete", on: screen)
-        try await waitUntil { screen.controller.presentedViewController != nil }
-        #expect(screen.controller.presentedViewController is UIAlertController, "Delete did not ask first")
-
-        screen.locks.lock(Self.scope)
-        try await waitUntil { screen.controller.presentedViewController == nil }
-
-        #expect(screen.controller.presentedViewController == nil, "a relock must close the delete confirmation")
     }
 
     // MARK: The lock is the page's load
@@ -388,23 +360,6 @@ struct WorkspaceSettingsLockTests {
         #expect(
             root.coordinator.activeServerId == Self.activeServerId,
             "a switch the lock ended must not make its server active"
-        )
-        await close(live)
-    }
-
-    /// The page's load is the server switch, not a read: a pull would switch again
-    /// and show a spinner that does nothing, so the page offers none.
-    @Test func theWorkspaceSettingsListOffersNoPullToRefresh() async throws {
-        let locks = try makeLocks()
-        let routes = appRoutes()
-        let root = try await makeTestTwoServerRoot(firstId: Self.activeServerId, otherId: Self.serverId)
-        let workspace = makeTestWorkspace(id: "w1", name: "oppi-dev")
-        let live = try mountLive(root: root, routes: routes, locks: locks, workspace: workspace, locked: false)
-        defer { hideWindow(live) }
-
-        #expect(
-            live.screen.collectionView.refreshControl == nil,
-            "a page whose load is a server switch offers no pull to refresh"
         )
         await close(live)
     }

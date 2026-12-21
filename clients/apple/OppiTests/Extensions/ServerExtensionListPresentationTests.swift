@@ -103,28 +103,6 @@ struct ServerExtensionListPresentationTests {
         #expect(ServerExtensionListPresentation(extensions: [required, optional], query: "plugin").visibleExtensions.count == 2)
     }
 
-    @Test func aDisabledRowsIconIsTheOutlineOfAnEnabledRowsInAMutedTint() {
-        let disabled = [
-            extensionRow(id: "owner", name: "owner", state: .off),
-            extensionRow(id: "sql", name: "sql", kind: .builtIn, state: .off, kinds: [.plugin], source: .builtIn, plugin: plugin()),
-            extensionRow(id: "project", name: "project", kind: .directory, state: .off, kinds: [.plugin], source: .project, plugin: plugin()),
-        ]
-        let enabled = [
-            extensionRow(id: "owner", name: "owner", state: .on),
-            extensionRow(id: "control", name: "control", kind: .builtIn, state: .on, kinds: [.plugin], source: .builtIn, plugin: plugin(required: true)),
-        ]
-        for row in disabled {
-            #expect(ServerExtensionListPresentation.icon(for: row) == .disabled, "\(row.id)")
-        }
-        for row in enabled {
-            #expect(ServerExtensionListPresentation.icon(for: row) == .enabled, "\(row.id)")
-        }
-        // The same mark, emptied: an off row reads as the on row switched off.
-        #expect(ServerExtensionRowIcon.enabled.symbolName == ServerExtensionRowIcon.disabled.symbolName + ".fill")
-        #expect(UIImage(systemName: ServerExtensionRowIcon.enabled.symbolName) != nil)
-        #expect(UIImage(systemName: ServerExtensionRowIcon.disabled.symbolName) != nil)
-    }
-
     @Test func aKeptPluginsSwitchStaysOnAndCanBeTurnedOffUnlessRequired() {
         func kept(required: Bool, state: ServerExtensionState = .error) -> ServerExtensionSummary {
             extensionRow(

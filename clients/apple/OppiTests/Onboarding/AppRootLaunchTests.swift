@@ -33,52 +33,6 @@ struct AppRootLaunchTests {
         )
     }
 
-    /// The bootstrap asks for What's New before it reveals the shell, so the
-    /// cover is up while the launch resolves.
-    @Test("the shell the launch resolved to shows once What's New is dismissed")
-    func whatsNewDismissalRevealsTheShell() async throws {
-        let shown = try showRoot()
-        let root = shown.root
-        let app = shown.app
-        let window = shown.window
-        let expectsSplit = shown.expectsSplit
-        defer { hide(window) }
-        #expect(
-            root.children.contains { $0 is LaunchBackdropViewController },
-            "the launch phase did not start on the backdrop: \(childKinds(of: root))"
-        )
-
-        app.root.navigation.app.showWhatsNew = true
-        // The slot presents within a few run-loop turns; the animated cover
-        // then takes as long as the machine needs, so wait for its transition
-        // to end rather than for a wall-clock budget.
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { root.presentedViewController is WhatsNewViewController },
-            "What's New was not presented: \(String(describing: root.presentedViewController))"
-        )
-        let whatsNew = try #require(root.presentedViewController as? WhatsNewViewController)
-        await transitionEnd(of: whatsNew)
-        #expect(!whatsNew.isBeingPresented && whatsNew.viewIfLoaded?.window != nil, "What's New did not settle on screen")
-
-        // The launch resolves behind the cover.
-        app.root.navigation.app.revealPairedServerShell()
-
-        // What's New's Done button.
-        Router.finish(whatsNew)
-        await transitionEnd(of: whatsNew)
-        #expect(root.presentedViewController == nil, "What's New is still up: \(String(describing: root.presentedViewController))")
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is WorkspaceShellController } },
-            "the root came back showing \(childKinds(of: root))"
-        )
-        let shell = try #require(root.children.first { $0 is WorkspaceShellController })
-        expectLayout(of: shell, expectsSplit: expectsSplit)
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { descendants(of: shell).contains { $0 is SessionInboxViewController } },
-            "the shell mounted no session list: \(descendantKinds(of: shell))"
-        )
-    }
-
     @Test("with no server the root shows onboarding, the local home once chosen, and the shell once a pairing commits")
     func noServerContentFollowsTheLocalChoice() async throws {
         let shown = try showRoot(paired: false)

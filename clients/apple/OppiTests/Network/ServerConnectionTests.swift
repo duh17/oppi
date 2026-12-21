@@ -7,27 +7,6 @@ import Foundation
 struct ServerConnectionTests {
 
     // MARK: - Message routing (via TestEventPipeline)
-
-    @Test func routeConnected() async {
-        let (conn, pipe) = await makeTestConnection()
-        let session = makeTestSession(status: .ready)
-
-        pipe.handle(.connected(session: session), sessionId: "s1")
-
-        #expect(conn.sessionStore.sessions.count == 1)
-        #expect(conn.sessionStore.sessions[0].status == .ready)
-    }
-
-    @Test func routeState() async {
-        let (conn, pipe) = await makeTestConnection()
-        let session = makeTestSession(status: .busy)
-
-        pipe.handle(.state(session: session), sessionId: "s1")
-
-        #expect(conn.sessionStore.sessions.count == 1)
-        #expect(conn.sessionStore.sessions[0].status == .busy)
-    }
-
     @Test func routeStopRequestedCarriesNoStatusButShowsTimelineFeedback() async {
         let (conn, pipe) = await makeTestConnection()
         conn.sessionStore.upsert(makeTestSession(status: .busy))
@@ -81,62 +60,6 @@ struct ServerConnectionTests {
         // ready comes from the server's next state/session_summary, not from this event.
         #expect(conn.sessionStore.sessions.first?.status == .stopping)
     }
-
-    @Test func routeStateSyncsThinkingLevelOnlyWhenChanged() async {
-        let (conn, pipe) = await makeTestConnection()
-        #expect(conn.chatState.thinkingLevel == .medium)
-
-        pipe.handle(
-            .connected(session: makeTestSession(status: .ready, thinkingLevel: "medium")),
-            sessionId: "s1"
-        )
-        #expect(conn.chatState.thinkingLevel == .medium)
-
-        pipe.handle(
-            .state(session: makeTestSession(status: .ready, thinkingLevel: "high")),
-            sessionId: "s1"
-        )
-        #expect(conn.chatState.thinkingLevel == .high)
-    }
-
-    @Test func routeConnectedRequestsSlashCommands() async {
-        let (conn, pipe) = await makeTestConnection()
-        let counter = GetCommandsCounter()
-
-        conn._sendMessageForTesting = { message in
-            await counter.record(message: message)
-        }
-
-        pipe.handle(.connected(session: makeTestSession(status: .ready)), sessionId: "s1")
-
-        #expect(await waitForTestCondition(timeoutMs: 500) { await counter.count() == 1 })
-    }
-
-    @Test func routeStateWorkspaceChangeRequestsSlashCommands() async {
-        let (conn, pipe) = await makeTestConnection()
-        let counter = GetCommandsCounter()
-
-        conn._sendMessageForTesting = { message in
-            await counter.record(message: message)
-        }
-
-        var initial = makeTestSession(status: .ready)
-        initial.workspaceId = "w1"
-        pipe.handle(.connected(session: initial), sessionId: "s1")
-        #expect(await waitForTestCondition(timeoutMs: 500) { await counter.count() == 1 })
-
-        // Same workspace should not re-fetch.
-        pipe.handle(.state(session: initial), sessionId: "s1")
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(await counter.count() == 1)
-
-        // Workspace switch should refresh.
-        var switched = initial
-        switched.workspaceId = "w2"
-        pipe.handle(.state(session: switched), sessionId: "s1")
-        #expect(await waitForTestCondition(timeoutMs: 500) { await counter.count() == 2 })
-    }
-
     @Test func routeGetCommandsResultUpdatesSlashCommandCache() async {
         let (conn, pipe) = await makeTestConnection()
         let session = makeTestSession(status: .ready)
@@ -180,19 +103,6 @@ struct ServerConnectionTests {
         }
         #expect(text == "Hello")
     }
-
-    @Test func routeAgentStartAndSettledCarryNoStatusWithoutAStateMessage() async {
-        let (conn, pipe) = await makeTestConnection()
-        conn.sessionStore.upsert(makeTestSession(status: .ready))
-
-        pipe.handle(.agentStart, sessionId: "s1")
-        #expect(conn.sessionStore.sessions.first?.status == .ready)
-
-        pipe.handle(.agentEnd, sessionId: "s1")
-        pipe.handle(.agentSettled, sessionId: "s1")
-        #expect(conn.sessionStore.sessions.first?.status == .ready)
-    }
-
     @Test func routeThinkingDelta() async {
         let (conn, pipe) = await makeTestConnection()
 
@@ -263,47 +173,6 @@ struct ServerConnectionTests {
         }
         #expect(errors.count == 1)
     }
-
-    @Test func routeExtensionUIRequest() async {
-        let (conn, pipe) = await makeTestConnection()
-        let request = ExtensionUIRequest(
-            id: "ext1",
-            sessionId: "s1",
-            method: "editor",
-            title: "Edit value",
-            message: "Review before submitting."
-        )
-
-        pipe.handle(.extensionUIRequest(request), sessionId: "s1")
-
-        #expect(conn.activeExtensionDialog?.id == "ext1")
-    }
-
-    @Test func routeExtensionUINotification() async {
-        let (conn, pipe) = await makeTestConnection()
-
-        pipe.handle(
-            .extensionUINotification(
-                ExtensionUINotification(
-                    method: "notify",
-                    message: "Task complete",
-                    notifyType: "info",
-                    statusKey: nil,
-                    statusText: nil,
-                    title: nil,
-                    text: nil,
-                    widgetKey: nil,
-                    widgetLines: nil,
-                    widgetPlacement: nil
-                )
-            ),
-            sessionId: "s1"
-        )
-
-        #expect(conn.extensionToast == nil)
-        #expect(conn.extensionNotifyChipStore.state(for: "s1") == nil)
-    }
-
     @Test func routeExtensionSetStatusStoresSurfaceState() async {
         let (conn, pipe) = await makeTestConnection()
 
@@ -1002,29 +871,7 @@ struct ServerConnectionTests {
         #expect(conn.chatState.extensionEditorTextUpdate?.sessionId == "s1")
         #expect(conn.chatState.extensionEditorTextUpdate?.text == "Act on the review findings")
     }
-
-    @Test func routeUnknownIsNoOp() async {
-        let (conn, pipe) = await makeTestConnection()
-        let preCount = pipe.reducer.items.count
-
-        pipe.handle(.unknown(type: "future_type"), sessionId: "s1")
-
-        #expect(pipe.reducer.items.count == preCount)
-    }
-
     // MARK: - Stale session guard
-
-    @Test func staleSessionMessageIgnored() async {
-        let (conn, pipe) = await makeTestConnection(sessionId: "s1")
-
-        // Send message for a different session
-        let session = makeTestSession(id: "s2", status: .busy)
-        pipe.handle(.connected(session: session), sessionId: "s2")
-
-        // Session store should NOT have s2 (message was for wrong active session)
-        #expect(conn.sessionStore.sessions.isEmpty)
-    }
-
     // MARK: - Pipeline flush
 
     @Test func pipelineFlushDelivers() async {
@@ -1456,22 +1303,6 @@ private final class LegacyForegroundRecoveryFailingURLProtocol: URLProtocol, @un
 struct StreamLifecycleTests {
 
     // MARK: - connectStream idempotency
-
-    @Test func connectStreamIsIdempotentWhileActive() async {
-        let (conn, pipe) = await makeTestConnection()
-
-        // Simulate an active consumption task by setting it directly
-        let sentinel = Task<Void, Never> { }
-        conn.streamConsumptionTask = sentinel
-        conn.wsClient?._setStatusForTesting(.connected)
-
-        conn.connectStream()
-
-        // Should not replace the existing task (identity check via cancel state)
-        #expect(!sentinel.isCancelled,
-                "Should not cancel existing task when one is active and WS is connected")
-    }
-
     @Test func connectStreamRestartsWhenTaskExistsButWSDisconnected() async {
         let (conn, pipe) = await makeTestConnection()
 

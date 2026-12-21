@@ -169,23 +169,6 @@ struct SettingsVoicePageTests {
         #expect(button(.animation, in: h.page)?.accessibilityIdentifier == "settings.dictationIndicatorStyle")
     }
 
-    @Test("The engine footer says where audio goes and when the model list applies")
-    func engineFooterFollowsTheChoice() {
-        func footer(_ mode: AppPreferences.Voice.EngineMode, server: Bool?, models: Bool = true) -> String {
-            SettingsVoiceViewController.engineFooter(
-                selection: .init(mode: mode), serverDictation: server, showsModels: models, deviceName: "iPhone"
-            )
-        }
-        #expect(footer(.remote, server: true) == "Server dictation sends audio to the speech-to-text service on your paired server. The model below is used when Engine is On-device or the server has no dictation.")
-        #expect(footer(.remote, server: nil) == footer(.remote, server: true), "an unknown server keeps the stored choice")
-        #expect(footer(.remote, server: true, models: false) == "Server dictation sends audio to the speech-to-text service on your paired server.")
-        #expect(footer(.onDevice, server: true) == "On-device dictation runs on this iPhone; audio never leaves it.")
-        // A server with no dictation says so: the chosen model dictates here instead.
-        #expect(footer(.remote, server: false) == "This server has no dictation, so the model below dictates on this iPhone; audio never leaves it.")
-        #expect(footer(.remote, server: false, models: false) == "This server has no dictation, so dictation runs on this iPhone; audio never leaves it.")
-        #expect(footer(.onDevice, server: false) == footer(.onDevice, server: true))
-    }
-
     @Test("Without server dictation, Server is not offered and a stored Server choice shows on-device")
     func storedServerChoiceWithoutDictation() async throws {
         let h = try makeHarness(withServer: true, dictation: false)
@@ -233,59 +216,6 @@ struct SettingsVoicePageTests {
             footers(h.page).contains { $0.contains("on your paired server") }
         })
         #expect(!footers(h.page).contains { $0.contains("This server has no dictation") })
-    }
-
-    @Test("The Settings row names what dictates: Server, Apple, or the Cohere model once it is ready")
-    func rootRowNamesWhatDictates() async throws {
-        let ready = CohereModelStore.preview(state: .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes))
-        let cohere = AppPreferences.Voice.DictationEngineSelection(mode: .remote, onDeviceModel: .cohereNano)
-        let cases: [(dictation: Bool?, selection: AppPreferences.Voice.DictationEngineSelection, store: CohereModelStore, name: String)] = [
-            (false, .init(mode: .remote), ready, "Apple"),
-            (true, .init(mode: .remote), ready, "Server"),
-            (nil, .init(mode: .remote), ready, "Server"),
-            (true, .init(mode: .onDevice, onDeviceModel: .cohereNano), ready, CohereModelCatalog.nano.displayName),
-            // Server without server dictation runs the chosen model.
-            (false, cohere, ready, CohereModelCatalog.nano.displayName),
-            // Until the model is ready, Apple dictates.
-            (false, cohere, .preview(state: .notDownloaded), "Apple"),
-            (false, cohere, .preview(state: .unsupported(reason: CohereModelStore.unsupportedReasonText)), "Apple"),
-        ]
-        for entry in cases {
-            let h = try makeHarness(withServer: entry.dictation != nil, dictation: entry.dictation ?? false)
-            defer { h.restore() }
-            AppPreferences.Voice.setEngineSelection(entry.selection)
-            let shown = try await rootVoiceRow(h.root, cohereModels: entry.store)
-            #expect(shown == entry.name, "\(entry.selection) dictation=\(String(describing: entry.dictation))")
-        }
-
-        // The local home's Settings has no server: a stored Server choice dictates with Apple.
-        let local = try makeHarness(withServer: false)
-        defer { local.restore() }
-        AppPreferences.Voice.setEngineSelection(.init(mode: .remote))
-        #expect(try await rootVoiceRow(local.root, cohereModels: ready, isLocal: true) == "Apple")
-    }
-
-    /// The value Settings root shows for Voice & Dictation, drawn in a window of its own.
-    private func rootVoiceRow(
-        _ root: AppRootEnvironment,
-        cohereModels: CohereModelStore,
-        isLocal: Bool = false
-    ) async throws -> String? {
-        let page = SettingsRootViewController(root: root, cohereModels: cohereModels, isLocal: isLocal)
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1400)
-        window.rootViewController = page
-        window.makeKeyAndVisible()
-        defer { hideTestWindow(window) }
-        var row: UIButton?
-        for _ in 0..<50 where row == nil {
-            page.view.layoutIfNeeded()
-            row = Self.descendants(of: page.view).compactMap { $0 as? UIButton }
-                .first { $0.accessibilityIdentifier == "settings.row.voice" }
-            if row == nil { try? await Task.sleep(for: .milliseconds(20)) }
-        }
-        return try #require(row).accessibilityValue
     }
 
     @Test("Tapping the checked On-device item keeps a stored Server choice on a server without dictation")

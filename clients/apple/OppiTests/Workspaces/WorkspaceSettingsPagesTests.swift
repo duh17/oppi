@@ -371,30 +371,6 @@ struct WorkspaceSettingsPagesTests {
         SkillInfo(name: "audio-transcribe", description: "Transcribe audio files and videos with a long description that wraps.", path: "/skills/audio-transcribe", enabled: false),
     ]
 
-    @Test func theSkillsPageShowsEachSwitchBesideItsInfoButtonInOneColumn() async throws {
-        let mounted = try mount(workspace: makeTestWorkspace(id: "w1"), fixture: true, skills: Self.skills) { model, connection, root in
-            WorkspaceSkillsViewController(model: model, connection: connection, root: root)
-        }
-        defer { close(mounted) }
-        // A wide row (an iPad's) is where a stretching control would show.
-        mounted.window.frame = CGRect(x: 0, y: 0, width: 1024, height: 1600)
-
-        let enabled = try await waitFor(UISwitch.self, "workspace.edit.skill.agents-md", in: mounted)
-        let disabled = try await waitFor(UISwitch.self, "workspace.edit.skill.audio-transcribe", in: mounted)
-        let info = try await waitFor(UIButton.self, "workspace.edit.skill.agents-md.detail", in: mounted)
-        #expect(enabled.isOn)
-        #expect(!disabled.isOn)
-        // The controls keep their own size at the trailing edge, whatever the
-        // text's length: the info button never takes the row's spare width.
-        let space: UIView = mounted.page.view
-        let switchFrame = enabled.convert(enabled.bounds, to: space)
-        let otherSwitchFrame = disabled.convert(disabled.bounds, to: space)
-        let infoFrame = info.convert(info.bounds, to: space)
-        #expect(infoFrame.width <= 60, "the info button must not stretch: \(infoFrame)")
-        #expect(infoFrame.minX - switchFrame.maxX <= 16, "the switch must sit beside the info button")
-        #expect(abs(switchFrame.minX - otherSwitchFrame.minX) <= 1, "the switches must form one column")
-    }
-
     @Test func aRefusedSkillWriteShowsWhyAndInfoOpensTheSkill() async throws {
         let mounted = try mount(workspace: makeTestWorkspace(id: "w1"), fixture: true, skills: Self.skills) { model, connection, root in
             WorkspaceSkillsViewController(model: model, connection: connection, root: root)

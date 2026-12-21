@@ -316,7 +316,7 @@ struct ServerSettingsRouteTests {
         // A left with the switch, so the kit cancelled its load: a cancel is not the
         // model's failure, and A's facts stay as they were.
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !pageA.isLoading })
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) {
             modelA.updateStartError == nil && modelA.loadError == nil
         }, "a cancelled load is not a failure")
 

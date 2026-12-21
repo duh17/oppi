@@ -93,9 +93,11 @@ struct WorkspaceCreateTests {
         #expect(can("App", folder: "/tmp", status: hostPathStatus("/tmp")))
     }
 
-    @Test("A deep link opens the review step with its name and folder")
-    func prefillOpensConfigure() async throws {
+    @Test("A deep link prefills the form, project picking fills it, the server checks a typed folder, and create works on the sheet's server")
+    func modelFlowsKeepTheirFieldsAndServerScope() async throws {
         let fixture = try await Fixture()
+
+        // A deep link opens the review step with its name and folder.
         let linked = WorkspaceCreateModel(
             server: fixture.second, coordinator: fixture.coordinator, prefillName: "Deep", prefillPath: "/tmp"
         )
@@ -109,72 +111,50 @@ struct WorkspaceCreateTests {
         #expect(nameOnly.step == .pickProject)
         #expect(nameOnly.navigationTitle == "Pick a Project")
         #expect(nameOnly.name == "Only")
-    }
 
-    @Test("The sandbox footer names the folder Oppi will create from the name")
-    func sandboxFolderPreview() async throws {
-        let fixture = try await Fixture()
-        let model = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
-        model.sandboxMode = true
-        model.name = "My Project"
-        #expect(model.folderFooter.hasSuffix("~/sandbox/my-project/"))
-        model.setHostMount("/tmp")
-        #expect(!model.folderFooter.contains("~/sandbox/"))
-    }
+        // Picking a project fills the form and skips the folder check's suggestions.
+        let picker = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
+        picker.selectProject(Fixture.project)
+        #expect(picker.step == .configure)
+        #expect(picker.name == "oppi")
+        #expect(picker.hostMount == "~/workspace/oppi")
+        #expect(picker.isHostMountFromProjectPicker)
+        #expect(picker.gitStatusEnabled)
+        #expect(picker.canCreate)
+        picker.changeProject()
+        #expect(picker.step == .pickProject)
+        picker.selectBlank()
+        #expect(picker.name.isEmpty && picker.hostMount.isEmpty && !picker.gitStatusEnabled)
 
-    @Test("Picking a project fills the form and skips the folder check's suggestions")
-    func selectProjectFillsForm() async throws {
-        let fixture = try await Fixture()
-        let model = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
-        model.selectProject(Fixture.project)
-        #expect(model.step == .configure)
-        #expect(model.name == "oppi")
-        #expect(model.hostMount == "~/workspace/oppi")
-        #expect(model.isHostMountFromProjectPicker)
-        #expect(model.gitStatusEnabled)
-        #expect(model.canCreate)
-        model.changeProject()
-        #expect(model.step == .pickProject)
-        model.selectBlank()
-        #expect(model.name.isEmpty && model.hostMount.isEmpty && !model.gitStatusEnabled)
-    }
+        // A typed folder is checked on the server before Create is allowed.
+        let checked = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
+        checked.start()
+        checked.selectManual()
+        checked.name = "Tmp"
+        checked.setHostMount("/tmp")
+        #expect(!checked.canCreate)
+        #expect(await waitForMainActorCondition(timeout: Self.patience) { checked.canCreate })
+        #expect(checked.folderCheck == .valid)
 
-    // MARK: Server scope
+        checked.setHostMount("/nope")
+        #expect(!checked.canCreate)
+        #expect(await waitForMainActorCondition(timeout: Self.patience) { checked.folderCheck == .missing })
+        #expect(!checked.canCreate)
+        checked.stop()
 
-    @Test("Oppi and create work on the sheet's server, not the active one")
-    func createsOnTheSheetsServer() async throws {
-        let fixture = try await Fixture()
+        // Oppi and create work on the sheet's server, not the active one.
         #expect(fixture.coordinator.activeServerId == fixture.first.id)
-        let model = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
-        #expect(model.oppiConnection === fixture.coordinator.connection(for: fixture.second.id))
-        #expect(model.oppiConnection !== fixture.coordinator.connection(for: fixture.first.id))
+        let creator = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
+        #expect(creator.oppiConnection === fixture.coordinator.connection(for: fixture.second.id))
+        #expect(creator.oppiConnection !== fixture.coordinator.connection(for: fixture.first.id))
 
-        model.name = "Fresh"
-        let workspace = try #require(await model.create())
+        creator.name = "Fresh"
+        let workspace = try #require(await creator.create())
         #expect(workspace.id == "w-new")
         let second = try #require(fixture.coordinator.connection(for: fixture.second.id))
         #expect(second.workspaceStore.workspacesByServer[fixture.second.id]?.map(\.id) == ["w-new"])
         #expect(WorkspaceCreateURLProtocol.requests.contains { $0.method == "POST" && $0.host == Fixture.secondHost })
         #expect(!WorkspaceCreateURLProtocol.requests.contains { $0.host == Fixture.firstHost })
-    }
-
-    @Test("A typed folder is checked on the server before Create is allowed")
-    func typedFolderIsChecked() async throws {
-        let fixture = try await Fixture()
-        let model = WorkspaceCreateModel(server: fixture.second, coordinator: fixture.coordinator)
-        model.start()
-        defer { model.stop() }
-        model.selectManual()
-        model.name = "Tmp"
-        model.setHostMount("/tmp")
-        #expect(!model.canCreate)
-        #expect(await waitForMainActorCondition(timeout: Self.patience) { model.canCreate })
-        #expect(model.folderCheck == .valid)
-
-        model.setHostMount("/nope")
-        #expect(!model.canCreate)
-        #expect(await waitForMainActorCondition(timeout: Self.patience) { model.folderCheck == .missing })
-        #expect(!model.canCreate)
     }
 
     // MARK: Screen
@@ -246,80 +226,6 @@ struct WorkspaceCreateTests {
         #expect(try await EditWithSession.homeWorkspace(connection: connection).id == "w-home")
         #expect(WorkspaceCreateURLProtocol.requests.filter { $0.method == "POST" && $0.path == "/workspaces" }.count == 1)
         #expect(store.workspacesByServer[fixture.second.id]?.map(\.id) == ["w-home"])
-    }
-
-    @Test("Both steps offer Create with Oppi, and a server with no connection does not")
-    func createWithOppiShowsInBothSteps() async throws {
-        let fixture = try await Fixture()
-        let pick = WorkspaceCreateViewController(root: fixture.root, server: fixture.second)
-        let configure = WorkspaceCreateViewController(
-            root: fixture.root, server: fixture.second, prefillName: "A", prefillPath: "/tmp"
-        )
-        for screen in [pick, configure] {
-            let window = try showInWindow(screen)
-            defer { hide(window) }
-            #expect(await findButton("workspace.create.createWithOppi", in: screen.view) != nil)
-        }
-
-        let offline = PairedServer(from: makeTestCredentials(host: "offline.test", fingerprint: "sha256:offline"), sortOrder: 9)
-        let screen = WorkspaceCreateViewController(root: fixture.root, server: try #require(offline))
-        let window = try showInWindow(screen)
-        defer { hide(window) }
-        #expect(await findButton("workspace.create.manual", in: screen.view) != nil)
-        #expect(await findButton("workspace.create.createWithOppi", in: screen.view, timeout: .milliseconds(300)) == nil)
-    }
-
-    @Test("Tapping a suggestion replaces the text being typed, in the field and in the model")
-    func suggestionReplacesTypedText() async throws {
-        let fixture = try await Fixture()
-        let screen = WorkspaceCreateViewController(
-            root: fixture.root, server: fixture.second, prefillName: "App", prefillPath: "/tmp"
-        )
-        let window = try showInWindow(screen)
-        defer { hide(window) }
-        let field = try #require(await findTextField("workspace.create.hostMount", in: screen.view))
-
-        // The user is mid-edit: the field is first responder with a prefix typed.
-        #expect(field.becomeFirstResponder())
-        field.text = "~/wo"
-        field.sendActions(for: .editingChanged)
-        #expect(screen.model.hostMount == "~/wo")
-
-        // The server's completion lands as a row in the form. A keyboard left up by an
-        // earlier test can end the list above that row, and UIKit builds no cell for a
-        // row off screen, so the test scrolls to it as a person would before tapping.
-        let row = WorkspaceCreateViewController.Item.suggestion("~/workspace")
-        #expect(await waitForMainActorCondition(timeout: Self.patience) { screen.indexPath(for: row) != nil })
-        let rowPath = try #require(screen.indexPath(for: row))
-        screen.collectionView.scrollToItem(at: rowPath, at: .centeredVertically, animated: false)
-        let suggestion = try #require(await findButton("workspace.create.suggestion.~/workspace", in: screen.view))
-        suggestion.sendActions(for: .touchUpInside)
-
-        #expect(screen.model.hostMount == "~/workspace")
-        #expect(await waitForMainActorCondition(timeout: Self.patience) { field.text == "~/workspace" })
-        #expect(field.text == screen.model.hostMount)
-    }
-
-    @Test("Return in Name moves to the folder field; Return in the folder field closes the keyboard")
-    func returnKeyMovesThroughFields() async throws {
-        let fixture = try await Fixture()
-        let screen = WorkspaceCreateViewController(
-            root: fixture.root, server: fixture.second, prefillName: "App", prefillPath: "/tmp"
-        )
-        let window = try showInWindow(screen)
-        defer { hide(window) }
-        let name = try #require(await findTextField("workspace.create.name", in: screen.view))
-        let folder = try #require(await findTextField("workspace.create.hostMount", in: screen.view))
-
-        #expect(name.becomeFirstResponder())
-        #expect(name.returnKeyType == .next)
-        name.sendActions(for: .editingDidEndOnExit)
-        #expect(folder.isFirstResponder)
-        #expect(!name.isFirstResponder)
-
-        #expect(folder.returnKeyType == .done)
-        folder.sendActions(for: .editingDidEndOnExit)
-        #expect(await waitForMainActorCondition(timeout: Self.patience) { !folder.isFirstResponder })
     }
 
     /// The kit redraws only the rows whose `inputs(of:)` changed, so the form

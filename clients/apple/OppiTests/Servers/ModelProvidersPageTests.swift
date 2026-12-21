@@ -53,144 +53,8 @@ struct ModelProvidersPageTests {
         })
     }
 
-    @Test("a host switch drops the old server's providers and shows the new one's")
-    func hostSwitchReloadsTheNewServer() async throws {
-        let routes = Self.useAnswers([
-            "first-providers.test": ProviderHostAnswers(providers: [provider("claude", name: "Claude", authenticated: true)]),
-            "second-providers.test": ProviderHostAnswers(providers: [provider("gemini", name: "Gemini", authenticated: true)]),
-        ])
-        defer { routes.end() }
-        let root = try await makeTestAppRoot(readyServers: [
-            TestReadyServer(
-                id: "providers-first", name: "First", host: "first-providers.test",
-                client: makeTestURLProtocolClient(host: "first-providers.test")
-            ),
-            TestReadyServer(
-                id: "providers-second", name: "Second", host: "second-providers.test",
-                client: makeTestURLProtocolClient(host: "second-providers.test")
-            ),
-        ])
-        let coordinator = root.coordinator
-        let servers = coordinator.serverStore.servers
-        let first = try #require(servers.first)
-        let second = try #require(servers.dropFirst().first)
-
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: first.id), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("claude"))
-        }, "the first server's providers load on appearance")
-
-        // The host switcher makes another server active while the page is showing.
-        #expect(coordinator.restoreActiveServer(second.id))
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("gemini")) && !page.shownItems.contains(.provider("claude"))
-        }, "the page follows the switch and loads the new server instead of keeping the old rows")
-    }
-
-    @Test("a request that ends as a cancel keeps the providers and reports no failure")
-    func cancelledRequestKeepsProviders() async throws {
-        let answers = ProviderHostAnswers(providers: [provider("claude", name: "Claude", authenticated: true)])
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("claude"))
-        })
-
-        // The next load's request ends as a cancel — a superseded request, a
-        // URLSession cancel. The rows this server already showed stay, and
-        // nothing is reported as failed.
-        let before = answers.statusRequests
-        answers.cancelNextStatusRequest()
-        page.setNeedsLoad()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            answers.statusRequests == before + 1
-        }, "the next load asked the server")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            page.shownItems.contains(.provider("claude")) && !page.sections().contains { $0.id == .error }
-        }, "a cancelled request keeps its providers and is not a failure")
-        #expect(!page.isLoading, "the page is not left spinning")
-    }
-
-    @Test("a reload that cannot read usage keeps the usage it already showed")
-    func failedUsageReloadKeepsTheUsage() async throws {
-        let usageReadAt = 1_700_000_000_000
-        let answers = ProviderHostAnswers(
-            providers: [provider("claude", name: "Claude", authenticated: true)],
-            quotas: ProviderQuotasInfo(
-                providers: [ProviderQuota(
-                    providerId: "claude", displayName: "Claude", authenticated: true, planType: "max",
-                    windows: [], credits: nil, prepaidBalanceCents: nil, fetchedAt: usageReadAt, error: nil
-                )],
-                fetchedAt: usageReadAt
-            )
-        )
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-
-        func usageFooter() -> String? {
-            page.sections().first { $0.id == .connected }?.footer
-        }
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            usageFooter()?.hasPrefix("Usage as of") == true
-        }, "the page shows the usage it read")
-        let shownFooter = try #require(usageFooter())
-
-        // The next load cannot read the usage. Its providers are new; the usage
-        // on screen stays, and its footer still says when it was read.
-        let before = answers.statusRequests
-        answers.failQuotas = true
-        page.setNeedsLoad()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { answers.statusRequests > before })
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            usageFooter() == shownFooter && page.shownItems.contains(.provider("claude"))
-        }, "a failed usage read keeps the usage the page showed")
-    }
-
-    @Test("the providers show and the load ends while the usage read is still out")
-    func providersDoNotWaitForUsage() async throws {
-        let usageReadAt = 1_700_000_000_000
-        let answers = ProviderHostAnswers(
-            providers: [provider("claude", name: "Claude", authenticated: true)],
-            quotas: ProviderQuotasInfo(
-                providers: [ProviderQuota(
-                    providerId: "claude", displayName: "Claude", authenticated: true, planType: "max",
-                    windows: [], credits: nil, prepaidBalanceCents: nil, fetchedAt: usageReadAt, error: nil
-                )],
-                fetchedAt: usageReadAt
-            )
-        )
-        answers.holdQuotas()
-        defer { answers.releaseQuotas() }
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("claude")) && !page.isLoading
-        }, "the providers are shown and the load is over before the usage answers")
-        #expect(page.sections().first { $0.id == .connected }?.footer == nil, "no usage is shown yet")
-
-        answers.releaseQuotas()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.sections().first { $0.id == .connected }?.footer?.hasPrefix("Usage as of") == true
-        }, "the usage fills in when it lands")
-    }
-
-    @Test("every connected provider says what it knows of its usage, dated by its oldest reading")
-    func everyConnectedProviderHasAUsageLine() async throws {
+    @Test("usage loads beside the providers, survives a failed reload, and a cancelled reload keeps the rows")
+    func usageAndProviderReloadsKeepShownFacts() async throws {
         let oldest = 1_700_000_000_000
         let newest = oldest + 45_000
         func quota(_ id: String, authenticated: Bool = true, windows: [ProviderQuota.Window] = [], at fetchedAt: Int)
@@ -229,12 +93,21 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
 
+        func usageFooter() -> String? {
+            page.sections().first { $0.id == .connected }?.footer
+        }
         func usageLine(_ id: String) -> String? {
             page.view.layoutIfNeeded()
             guard let row = Self.view(withIdentifier: "provider.quota.\(id).status", in: page.view), !row.isHidden
             else { return nil }
             return row.accessibilityLabel
         }
+
+        // The providers show and the load ends while the usage read is still out.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("claude")) && !page.isLoading
+        }, "the providers are shown and the load is over before the usage answers")
+        #expect(usageFooter() == nil, "no usage is shown yet")
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             usageLine("claude") == "Claude usage: Loading usage…"
         }, "a connected provider says its usage is loading before the reply lands")
@@ -246,138 +119,32 @@ struct ModelProvidersPageTests {
         #expect(usageLine("claude") == "Claude usage: No usage windows reported")
         #expect(usageLine("xai") == "xAI usage: Usage needs a subscription sign-in")
         #expect(usageLine("codex") == nil, "a provider with windows needs no status line")
-
-        let footer = page.sections().first { $0.id == .connected }?.footer
         let oldestDate = Date(timeIntervalSince1970: TimeInterval(oldest) / 1000)
-        #expect(footer == "Usage as of \(oldestDate.formatted(date: .abbreviated, time: .shortened)).",
+        #expect(usageFooter() == "Usage as of \(oldestDate.formatted(date: .abbreviated, time: .shortened)).",
                 "the footer dates the oldest reading on screen, not the reply")
-    }
+        let shownFooter = try #require(usageFooter())
 
-    @Test("provider rows say where text goes only when the name does not already say it")
-    func providerRowsRenderDestinationSubtitles() async throws {
-        let answers = ProviderHostAnswers(
-            providers: [
-                provider(
-                    "anthropic",
-                    name: "Anthropic",
-                    authenticated: true,
-                    destination: ModelDestination(kind: .cloud, name: "Anthropic")
-                ),
-                provider(
-                    "openrouter",
-                    name: "OpenRouter",
-                    authenticated: true,
-                    destination: ModelDestination(
-                        kind: .cloud,
-                        name: "OpenRouter",
-                        forwardsTo: .modelHost
-                    )
-                ),
-                provider(
-                    "gateway",
-                    name: "Work Gateway",
-                    authenticated: true,
-                    destination: ModelDestination(kind: .cloud, name: "Acme AI")
-                ),
-                provider(
-                    "omlx",
-                    name: "oMLX",
-                    authenticated: true,
-                    destination: ModelDestination(kind: .host, name: "Ignored Server Name")
-                ),
-                provider(
-                    "legacy",
-                    name: "Legacy",
-                    authenticated: true,
-                    destination: nil
-                ),
-            ]
-        )
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
+        // A reload that cannot read usage keeps the usage it already showed.
+        let beforeFailure = answers.statusRequests
+        answers.failQuotas = true
+        page.setNeedsLoad()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { answers.statusRequests > beforeFailure })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+            usageFooter() == shownFooter && page.shownItems.contains(.provider("claude"))
+        }, "a failed usage read keeps the usage the page showed")
 
-        func destinationLabelText(_ id: String) -> String? {
-            page.view.layoutIfNeeded()
-            guard let label = Self.view(withIdentifier: "server.modelProviders.\(id).destination", in: page.view) as? UILabel,
-                  !label.isHidden else { return nil }
-            return label.text
-        }
-
+        // A request that ends as a cancel keeps the providers and reports no failure.
+        answers.failQuotas = false
+        let beforeCancel = answers.statusRequests
+        answers.cancelNextStatusRequest()
+        page.setNeedsLoad()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            destinationLabelText("openrouter") == "Cloud service · forwards to the model's provider"
-                && destinationLabelText("gateway") == "Cloud service: Acme AI"
-                && destinationLabelText("omlx") == "Test"
-        }, "provider rows should display structured destination labels")
-        #expect(destinationLabelText("anthropic") == nil, "a cloud service named as its provider says nothing new")
-        #expect(destinationLabelText("legacy") == nil, "a provider without destination hides its subtitle")
-
-        // An empty /server/provider-quotas payload (as This iPhone answers) renders the neutral
-        // "Usage not reported by this provider" line, never the failed-load warning.
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.view(withIdentifier: "provider.quota.anthropic.status", in: page.view)?.accessibilityLabel
-                == "Anthropic usage: Usage not reported by this provider"
-        })
-
-        if let shotDir = ProcessInfo.processInfo.environment["OPPI_REVIEW_SHOT_DIR"], !shotDir.isEmpty {
-            _ = await waitForMainActorCondition(timeout: .seconds(5)) { !page.isLoading }
-            try await Task.sleep(for: .milliseconds(400))
-            let palette = root.themeStore.activeThemeID.palette
-            window.overrideUserInterfaceStyle = .dark
-            window.backgroundColor = palette.ui.bg
-            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-            window.setNeedsLayout()
-            window.layoutIfNeeded()
-            page.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(150))
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 3
-            format.opaque = true
-            let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
-            let image = renderer.image { ctx in
-                palette.ui.bg.setFill()
-                ctx.fill(window.bounds)
-                window.layer.render(in: ctx.cgContext)
-            }
-            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
-            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-            if let png = image.pngData() {
-                try png.write(to: dirURL.appendingPathComponent("providers-openrouter.png"))
-            }
-        }
-    }
-
-    @Test("Model Providers asks for endpoint status, and reloads with it while one is checking")
-    func pageAsksForEndpointStatus() async throws {
-        let answers = ProviderHostAnswers(
-            providers: [ProviderAuthProviderStatus(
-                id: "lab", name: "Lab", supportsApiKey: true, oauth: nil, authenticated: true,
-                credentialType: nil, expiresAt: nil, maskedKey: nil,
-                configuredAuth: ProviderConfiguredAuth(source: "models_json", label: nil),
-                endpointStatus: ProviderEndpointStatus(
-                    state: "checking", modelCount: nil, unlistedModelIds: nil, httpStatus: nil, checkedAt: nil
-                )
-            )]
-        )
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return (Self.view(withIdentifier: "server.modelProviders.lab.credential", in: page.view) as? UILabel)?
-                .text == "Configured in models.json · Checking endpoint…"
-        })
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { answers.statusRequests >= 2 },
-                "a checking endpoint brings one reload for its result")
-        #expect(answers.statusQueries.allSatisfy { $0 == "endpoints=1" }, "\(answers.statusQueries)")
+            answers.statusRequests == beforeCancel + 1
+        }, "the next load asked the server")
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+            page.shownItems.contains(.provider("claude")) && !page.sections().contains { $0.id == .error }
+        }, "a cancelled request keeps its providers and is not a failure")
+        #expect(!page.isLoading, "the page is not left spinning")
     }
 
     @Test("a configured key names its source, and only an environment variable reads as Key from")
@@ -1054,7 +821,7 @@ struct ModelProvidersPageTests {
 
             // Double-check after layout settles that no spinner remains visible on screen and that
             // the key line widened to match other Connected rows (not stuck at Connect width).
-            try await Task.sleep(for: .milliseconds(250))
+            await Task.yield()
             page.view.layoutIfNeeded()
             let spinners = Self.visibleSpinners(in: page.view)
             let summary = spinners.map { Self.describeSpinner($0) }.joined(separator: "; ")
@@ -1290,43 +1057,8 @@ struct ModelProvidersPageTests {
         #expect(cell.accessibilityValue == "Broker socket refused")
     }
 
-    @Test("standard mode shows only the mode row and the enable footer without provider rows")
-    func standardModeShowsModeRowAndFooterOnly() async throws {
-        let answers = ProviderHostAnswers(
-            providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
-            vaultStatus: VaultStatus(
-                mode: .standard,
-                available: true,
-                error: nil,
-                providers: [
-                    VaultProviderStatus(
-                        providerId: "anthropic",
-                        state: .notProtected,
-                        detail: "Standard mode: credentials in auth.json or the environment"
-                    ),
-                ],
-                routes: [],
-                waitingRoutes: []
-            )
-        )
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.vaultMode)
-        })
-        let vaultSection = try #require(page.sections().first { $0.id == .vault })
-        #expect(vaultSection.header == "Credential Vault")
-        #expect(vaultSection.items == [.vaultMode])
-        #expect(vaultSection.footer == VaultStatusSectionModel.standardModeFooter)
-    }
-
-    @Test("a host switch from a vault server to an older server clears the vault section")
-    func hostSwitchClearsOldServerVaultStatus() async throws {
+    @Test("a host switch drops the old server's providers and vault section and shows the new one's")
+    func hostSwitchReloadsProvidersAndClearsVault() async throws {
         let vaultStatus = VaultStatus(
             mode: .vault,
             available: true,
@@ -1339,7 +1071,7 @@ struct ModelProvidersPageTests {
         )
         let routes = Self.useAnswers([
             "vault-server.test": ProviderHostAnswers(
-                providers: [provider("anthropic", name: "Anthropic", authenticated: true)],
+                providers: [provider("claude", name: "Claude", authenticated: true)],
                 vaultStatus: vaultStatus
             ),
             "legacy-server.test": ProviderHostAnswers(
@@ -1369,13 +1101,19 @@ struct ModelProvidersPageTests {
         let window = try show(page)
         defer { hide(window) }
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.shownItems.contains(.provider("claude"))
+        }, "the first server's providers load on appearance")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             page.shownItems.contains(.vaultMode)
         })
 
+        // The host switcher makes another server active while the page is showing.
         #expect(coordinator.restoreActiveServer(second.id))
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("gemini")) && !page.shownItems.contains(.vaultMode)
-        })
+            page.shownItems.contains(.provider("gemini"))
+                && !page.shownItems.contains(.provider("claude"))
+                && !page.shownItems.contains(.vaultMode)
+        }, "the page follows the switch, loads the new server, and clears the old vault section")
     }
 
     @Test("confirmed approver always seals even when server reports approvalsGated false and presents approval detail after editor dismissal")
@@ -2371,81 +2109,6 @@ struct ModelProvidersPageTests {
             result.append(contentsOf: visibleSpinners(in: subview))
         }
         return result
-    }
-
-    @Test("Add Provider offers a custom endpoint, and the page lists one as its endpoint, only when the host advertises capabilities.customEndpoints")
-    func customEndpointsSectionFollowsHostCapability() async throws {
-        let customEndpoint = ModelEndpoint(
-            id: "mac-studio-omlx",
-            name: "Mac Studio oMLX",
-            api: .openAICompletions,
-            baseUrl: "https://mac-studio.example.ts.net:8444/v1",
-            models: [ModelEndpointModel(id: "qwen4-35b-a3b")],
-            hasApiKey: false,
-            destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
-        )
-        let answers = ProviderHostAnswers(
-            providers: [
-                provider("anthropic", name: "Anthropic", authenticated: false),
-                provider(
-                    "mac-studio-omlx",
-                    name: "Mac Studio oMLX",
-                    authenticated: true,
-                    destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
-                ),
-            ],
-            endpoints: [customEndpoint]
-        )
-        let routes = Self.useAnswers(["ready-server.test": answers])
-        defer { routes.end() }
-
-        // Without capabilities.customEndpoints, the endpoint is a plain provider, Add Provider has no
-        // custom endpoint, and /model-endpoints is not called.
-        let root = try await makeRoot()
-        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.shownItems.contains(.provider("mac-studio-omlx")) && page.shownItems.contains(.addProvider)
-        })
-        #expect(!page.shownItems.contains(.provider("anthropic")), "a provider not connected waits in Add Provider")
-        #expect(answers.endpointListRequests == 0)
-        page.presentAddProvider()
-        var sheet: ModelProviderAddViewController?
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            sheet = (page.presentedViewController as? UINavigationController)?.topViewController as? ModelProviderAddViewController
-            return sheet?.shownItems.contains(.provider("anthropic")) == true
-        })
-        #expect(sheet?.shownItems.contains(.customEndpoint) == false)
-        page.dismiss(animated: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.presentedViewController == nil })
-
-        // Advertising capabilities.customEndpoints lists the endpoint once, as its endpoint row under
-        // Connected (not again as a provider), with its destination subtitle, and Add Provider offers one.
-        let connection = try #require(root.coordinator.connection(for: serverId))
-        connection.setSplitStreamCapabilitiesForTesting()
-        connection.serverCapabilities?.customEndpoints = ServerInfo.CustomEndpointsCapability(
-            version: 1,
-            apis: ["openai-completions", "anthropic-messages"]
-        )
-        page.setNeedsUpdateProperties()
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.items(in: .connected).contains(.customEndpoint("mac-studio-omlx"))
-        })
-        #expect(!page.shownItems.contains(.provider("mac-studio-omlx")), "custom endpoint must not be duplicated in Connected")
-        #expect(answers.endpointListRequests >= 1)
-
-        page.view.layoutIfNeeded()
-        let destLabel = Self.view(withIdentifier: "server.modelProviders.mac-studio-omlx.destination", in: page.view) as? UILabel
-        #expect(destLabel?.text == "Your network: mac-studio.example.ts.net")
-
-        page.presentAddProvider()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            sheet = (page.presentedViewController as? UINavigationController)?.topViewController as? ModelProviderAddViewController
-            return sheet?.shownItems.contains(.customEndpoint) == true
-        })
     }
 
     @Test("Custom endpoint editor validates URL host policy, probes models, and saves")

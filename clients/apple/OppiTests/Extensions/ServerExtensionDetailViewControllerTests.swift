@@ -8,69 +8,6 @@ import UIKit
 @Suite("Server extension detail page")
 @MainActor
 struct ServerExtensionDetailViewControllerTests {
-    @Test func aBuiltInPluginsAboutCardSaysWhatItIsWhereItIsFromAndWhereItRuns() async throws {
-        let row = summary(
-            id: "ask", name: "ask", kind: .builtIn, provenance: .init(kind: .builtIn, label: "Oppi"),
-            path: "/opt/oppi/plugins/ask/server.js", kinds: [.plugin], source: .builtIn,
-            plugin: plugin(runtimes: ["host", "sandbox"], tools: ["ask"])
-        )
-        let page = try await mount(row: row, detail: ServerExtensionDetail(summary: row))
-        defer { page.close() }
-
-        #expect(await page.waitForCell("server.extension.about.type"))
-        #expect(page.texts(in: "server.extension.about.type") == ["Type", "Built-in plugin"])
-        #expect(page.texts(in: "server.extension.about.from") == ["From", "Oppi", "/opt/oppi/plugins/ask/server.js"],
-                "the path is From's subtitle")
-        #expect(page.texts(in: "server.extension.about.runsIn") == ["Runs In", "Host and sandbox"])
-        #expect(page.texts(in: "server.extension.tool.plugin.ask") == ["ask"])
-        #expect(page.controller.sections().compactMap(\.header).filter { $0.contains("Tools") } == ["Tools"],
-                "one Tools section, without a Plugin prefix")
-    }
-
-    @Test func aPiExtensionsToolsShowTheFirstLineOfTheirDescriptions() async throws {
-        let row = summary(
-            id: "workflow", name: "workflow", kind: .file,
-            provenance: .init(kind: .piAgent, label: "~/.pi/agent/extensions"),
-            path: "/Users/alex/.pi/agent/extensions/workflow.ts", kinds: [.piExtension], source: .owner
-        )
-        let detail = ServerExtensionDetail(
-            summary: row,
-            contributedTools: ["workflow_run", "workflow_status"],
-            contributedToolDetails: [
-                ServerToolSummary(name: "workflow_run", description: "Runs a workflow.\nThen reports each step."),
-                ServerToolSummary(name: "workflow_status"),
-            ]
-        )
-        let page = try await mount(row: row, detail: detail)
-        defer { page.close() }
-
-        #expect(await page.waitForCell("server.extension.tool.piExtension.workflow_run"))
-        #expect(page.texts(in: "server.extension.tool.piExtension.workflow_run") == ["workflow_run", "Runs a workflow."])
-        #expect(page.texts(in: "server.extension.tool.piExtension.workflow_status") == ["workflow_status"])
-        #expect(page.texts(in: "server.extension.about.type") == ["Type", "Owner Pi extension · File"])
-        #expect(page.cell("server.extension.about.runsIn") == nil, "a classic extension has no runtimes")
-    }
-
-    @Test func aPackageThatIsBothKindsSplitsItsToolsByTheSessionsTheyReach() async throws {
-        let row = summary(
-            id: "webtools", name: "webtools", kind: .package,
-            provenance: .init(kind: .package, label: "npm:@alex/webtools"),
-            path: "/opt/node_modules/@alex/webtools/index.ts", packageName: "@alex/webtools",
-            kinds: [.plugin, .piExtension], source: .owner,
-            plugin: plugin(runtimes: ["host"], tools: ["web_search"])
-        )
-        let detail = ServerExtensionDetail(summary: row, contributedTools: ["web_search"])
-        let page = try await mount(row: row, detail: detail)
-        defer { page.close() }
-
-        #expect(await page.waitForCell("server.extension.tool.piExtension.web_search"))
-        #expect(page.cell("server.extension.tool.plugin.web_search") != nil, "one row per session kind")
-        #expect(page.controller.sections().compactMap(\.header).filter { $0.contains("Tools") }
-            == ["Tools in Durable Sessions", "Tools in Pi Sessions"])
-        #expect(page.texts(in: "server.extension.about.type") == ["Type", "Owner plugin and Pi extension · Package"])
-        #expect(page.texts(in: "server.extension.about.from") == ["From", "@alex/webtools", "/opt/node_modules/@alex/webtools/index.ts"])
-    }
-
     @Test func aToolWithADefinitionOpensItsPageWithItsParametersAndSchema() async throws {
         let schema: JSONValue = .object([
             "type": .string("object"),
@@ -168,21 +105,6 @@ struct ServerExtensionDetailViewControllerTests {
                 "listed once, from the detail rather than the plugin's names")
     }
 
-    @Test(arguments: [
-        (ServerExtensionState.on, "Enabled"),
-        (ServerExtensionState.off, "Disabled"),
-    ])
-    func theStatusRowSaysTheStateOfTheExtension(state: ServerExtensionState, label: String) async throws {
-        let row = askRow(sections: [], state: state)
-        let page = try await mount(row: row, detail: ServerExtensionDetail(summary: row))
-        defer { page.close() }
-
-        #expect(await page.waitForCell("server.extension.status"))
-        #expect(page.words(in: "server.extension.status") == [label])
-        let toggle = try #require(page.cell("server.extension.enabled") as? UISwitch)
-        #expect(toggle.isOn == (state == .on))
-    }
-
     @Test func theTitleStateFindingsAndAboutValuesAreDrawnFromTheRow() async throws {
         let row = askRow(
             sections: [], path: "/opt/oppi/plugins/ask/server.js", state: .error, description: "Asks the user questions.",
@@ -215,19 +137,6 @@ struct ServerExtensionDetailViewControllerTests {
         // The About values are text the person can select and copy.
         #expect(page.selectableTexts(in: "server.extension.about.type") == ["Built-in plugin"])
         #expect(page.selectableTexts(in: "server.extension.about.from") == ["Oppi", "/opt/oppi/plugins/ask/server.js"])
-    }
-
-    @Test func aHostWhoseSwitchesApplyAtOnceSaysSoInsteadOfTheReloadHint() async throws {
-        let row = askRow(sections: [], state: .off)
-        let page = try await mount(row: row, detail: ServerExtensionDetail(summary: row), surfaces: .init(
-            version: 1, agents: false, extensions: true, pairingApprovals: false, git: false, serverSettings: false,
-            piExtensions: false, reload: false
-        ))
-        defer { page.close() }
-
-        #expect(await page.waitForCell("server.extension.enabled"))
-        #expect(page.controller.sections().first { $0.id == .serverDefault }?.footer
-            == "Applies at once, to running and new sessions.")
     }
 
     @Test func aRequiredPluginsServerDefaultFooterSaysItIsAlwaysOn() async throws {

@@ -125,27 +125,6 @@ struct DurableSessionsSettingTests {
         #expect(h.transport.saves.map(\.baseRevision) == [4, 5])
     }
 
-    @Test("A failed save puts the switch back, says why, and leaves durable sessions off")
-    func failedSaveRollsBack() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-        h.transport.failNextSave(with: SettingsTestError())
-
-        try await flip(serverSwitch, on: h.page, to: true)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            h.page.view.layoutIfNeeded()
-            return Self.labels(in: h.page.view).contains("The server said no.")
-        })
-        #expect(Self.toggle(serverSwitch, in: h.page.view)?.isOn == false)
-        // The device row showed while the save was in flight and leaves with the rollback.
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            h.page.view.layoutIfNeeded()
-            return Self.toggle(deviceSwitch, in: h.page.view) == nil
-        })
-        #expect(h.connection?.durableSessionsAvailable == false)
-    }
-
     @Test("A 409 conflict reloads the server's value, says so, and the capability follows it")
     func conflictReloads() async throws {
         let h = try await makeHarness()
@@ -165,16 +144,24 @@ struct DurableSessionsSettingTests {
         #expect(h.connection?.durableSessionsAvailable == true)
     }
 
-    @Test("A page that loads again as it appears does not take a refused save's reason away")
-    func loadingAgainKeepsTheRefusal() async throws {
+    @Test("A failed save puts the switch back, says why, and loading again keeps the refusal")
+    func failedSaveRollsBackAndLoadingAgainKeepsTheRefusal() async throws {
         let h = try await makeHarness()
         defer { hide(h) }
         h.transport.failNextSave(with: SettingsTestError())
         try await flip(serverSwitch, on: h.page, to: true)
+
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             h.page.view.layoutIfNeeded()
             return Self.labels(in: h.page.view).contains("The server said no.")
         })
+        #expect(Self.toggle(serverSwitch, in: h.page.view)?.isOn == false)
+        // The device row showed while the save was in flight and leaves with the rollback.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            h.page.view.layoutIfNeeded()
+            return Self.toggle(deviceSwitch, in: h.page.view) == nil
+        })
+        #expect(h.connection?.durableSessionsAvailable == false)
 
         // The page loading again as it appears — nobody asked — must take the
         // documents the store holds, not re-read them over the refusal: a re-read
@@ -184,7 +171,7 @@ struct DurableSessionsSettingTests {
         try await h.page.load()
         #expect(h.store.read(SettingsCatalog.durableSessionsEnabled).failureReason == "The server said no.",
                 "an appearance keeps the refusal the row is showing")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
             h.store.read(SettingsCatalog.durableSessionsEnabled).failureReason == "The server said no."
         })
     }

@@ -3,7 +3,7 @@ import Foundation
 /// The `composer-suggestions` plugin's turn side-call contract, read from its
 /// `composer-suggestions-contract.json` that the app bundles: the instructions, the prompt built
 /// from a turn, and reading the reply. Mirrors `server/plugins/composer-suggestions/core.ts`;
-/// `DeviceHostLocalAssistTests` checks it against the JSON's fixtures.
+/// the app reads the JSON it bundles.
 struct ComposerSuggestionContract: Decodable, Sendable {
     let instructions: String
     /// The end of the user's last message the side call sees, in characters.

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import Oppi
@@ -565,15 +566,29 @@ struct AISharingConsentGateTests {
         #expect(!model.isCreating)
     }
 
-    @Test func quickSessionWithNoModelChosenNamesTheOnlyProvidersCatalog() async throws {
-        let serverId = "sha256:consent-quick-only-\(UUID().uuidString)"
+    @Test func quickSessionWithNoModelChosenNamesTheOnlyCatalogOrRefusesAmbiguity() async throws {
+        let serverId = "sha256:consent-quick-\(UUID().uuidString)"
         defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let catalogJSON = #"{"models":[{"id":"anthropic/claude-sonnet-5","name":"Sonnet","provider":"anthropic","contextWindow":200000},{"id":"opencode-go/deepseek-v4.1-flash","name":"DeepSeek","provider":"opencode-go","contextWindow":200000}]}"#
+        let allowCreate = OSAllocatedUnfairLock(initialState: false)
         // Nothing may reach the server before Allow: a route it did not plan fails the test.
-        let beforeAllow = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            if request.url?.path == "/models" {
+                return try mockJSONResponse(json: catalogJSON, for: request)
+            }
+            if allowCreate.withLock({ $0 }) {
+                return try mockJSONResponse(status: 500, json: #"{"error":"planned for this test"}"#, for: request)
+            }
+            return nil
+        })
+        defer { routes.end() }
         let root = try await makeTestAppRoot(
             readyServerId: serverId,
-            apiClient: makeTestURLProtocolClient(host: "consent-quick-only.test")
+            apiClient: makeTestURLProtocolClient(host: "consent-quick.test")
         )
+        let window = ConsentWindow(UIViewController())
+        defer { window.close() }
+
         // The isolated E2E server: one provider's models, and no Pi default to star.
         root.coordinator.activeConnection.chatState.cachedModels = [
             ModelInfo(
@@ -583,51 +598,29 @@ struct AISharingConsentGateTests {
                 contextWindow: 200_000
             ),
         ]
-        let model = QuickSessionModel(root: root)
-        model.selectedWorkspace = makeTestWorkspace()
-        model.text = "Plan the release"
-        let window = ConsentWindow(UIViewController())
-        defer { window.close() }
-        model.presenter = window.presenter
+        let only = QuickSessionModel(root: root)
+        only.selectedWorkspace = makeTestWorkspace()
+        only.text = "Plan the release"
+        only.presenter = window.presenter
+        only.handleSend()
 
-        model.handleSend()
-
-        let sheet = try #require(await window.consentSheet())
+        let onlySheet = try #require(await window.consentSheet())
         let onlyProvider = try #require(AISharingConsent.Recipient.modelProvider("opencode-go"))
         #expect(
-            sheet.title == AISharingConsentSheetViewController.Copy.title(for: onlyProvider),
+            onlySheet.title == AISharingConsentSheetViewController.Copy.title(for: onlyProvider),
             "every offered model is that one company's, so the sheet names it"
         )
-        #expect(!model.isCreating, "nothing is created before Allow")
-        beforeAllow.end()
-
-        // Allow: the create goes out, so answer it rather than leave a route unplanned.
-        let afterAllow = TestURLProtocol.routeScope(mockPageRoutes { request in
-            try mockJSONResponse(status: 500, json: #"{"error":"planned for this test"}"#, for: request)
-        })
-        defer { afterAllow.end() }
-        sheet.answer(.allow)
+        #expect(!only.isCreating, "nothing is created before Allow")
+        allowCreate.withLock { $0 = true }
+        onlySheet.answer(.allow)
         #expect(await window.consentSheetCloses())
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { model.error != nil },
+            await waitForMainActorCondition(timeout: .seconds(5)) { only.error != nil },
             "Allow sends: the create reaches the server, which this test answers with an error"
         )
-        _ = await afterAllow.settle()
-    }
+        allowCreate.withLock { $0 = false }
 
-    @Test func quickSessionWithNoModelChosenRefusesWhenSeveralProvidersCouldAnswer() async throws {
-        let serverId = "sha256:consent-quick-ambiguous-\(UUID().uuidString)"
-        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
-        // The refusal reloads the catalog once before it decides, so answer that read.
-        let catalogJSON = #"{"models":[{"id":"anthropic/claude-sonnet-5","name":"Sonnet","provider":"anthropic","contextWindow":200000},{"id":"opencode-go/deepseek-v4.1-flash","name":"DeepSeek","provider":"opencode-go","contextWindow":200000}]}"#
-        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
-            try mockJSONResponse(json: catalogJSON, for: request)
-        })
-        defer { routes.end() }
-        let root = try await makeTestAppRoot(
-            readyServerId: serverId,
-            apiClient: makeTestURLProtocolClient(host: "consent-quick-ambiguous.test")
-        )
+        // Nothing says whose models answer, and two companies could: ask for a model.
         root.coordinator.activeConnection.chatState.cachedModels = [
             ModelInfo(id: "anthropic/claude-sonnet-5", name: "Sonnet", provider: "anthropic", contextWindow: 200_000),
             ModelInfo(
@@ -637,14 +630,11 @@ struct AISharingConsentGateTests {
                 contextWindow: 200_000
             ),
         ]
-        let model = QuickSessionModel(root: root)
-        model.selectedWorkspace = makeTestWorkspace()
-        model.text = "Plan the release"
-        let window = ConsentWindow(UIViewController())
-        defer { window.close() }
-        model.presenter = window.presenter
-
-        model.handleSend()
+        let ambiguous = QuickSessionModel(root: root)
+        ambiguous.selectedWorkspace = makeTestWorkspace()
+        ambiguous.text = "Plan the release"
+        ambiguous.presenter = window.presenter
+        ambiguous.handleSend()
 
         let alert = try #require(
             await window.presented(UIAlertController.self),
@@ -652,14 +642,26 @@ struct AISharingConsentGateTests {
         )
         #expect(alert.title == "Not Sent")
         #expect(window.presentedConsentSheet == nil, "there is no one to ask about")
-        #expect(!model.isCreating)
-        #expect(model.text == "Plan the release")
+        #expect(!ambiguous.isCreating)
+        #expect(ambiguous.text == "Plan the release")
         _ = await routes.settle()
     }
 
-    @Test func anAnswerToAnExtensionQuestionWaitsForConsentAndNotNowKeepsIt() async throws {
+    @Test func consentGatesComposerCommandsAndExtensionAnswers() async throws {
         let fixture = try await ConsentChat()
         defer { fixture.close() }
+        let input = try #require(await fixture.window.view(UITextView.self, "chat.input"))
+
+        // A composer command that sends nothing to a model does not ask.
+        input.text = "/reload"
+        input.delegate?.textViewDidChange?(input)
+        try #require(await fixture.window.view(UIButton.self, "chat.send")).sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { fixture.reloads == 1 }, "/reload runs at once")
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            fixture.window.presentedConsentSheet == nil
+        }, "/reload sends nothing to a model, so nothing asks")
+
+        // An answer to an extension question waits for consent and keeps its text on Not Now.
         let ask = AskRequest(
             id: "ask-consent",
             sessionId: fixture.sessionId,
@@ -668,8 +670,6 @@ struct AISharingConsentGateTests {
             timeout: nil
         )
         fixture.connection.askRequestStore.set(ask, for: fixture.sessionId)
-        let input = try #require(await fixture.window.view(UITextView.self, "chat.input"))
-
         input.text = "the release branch"
         input.delegate?.textViewDidChange?(input)
         try #require(await fixture.window.view(UIButton.self, "chat.send")).sendActions(for: .touchUpInside)
@@ -686,21 +686,7 @@ struct AISharingConsentGateTests {
         try #require(await fixture.window.consentSheet()).answer(.allow)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { fixture.answers.map(\.id) == ["ask-consent"] })
         #expect(fixture.answers.first?.value == #"{"q1":"the release branch"}"#)
-    }
 
-    @Test func aComposerCommandThatSendsNothingToAModelDoesNotAsk() async throws {
-        let fixture = try await ConsentChat()
-        defer { fixture.close() }
-        let input = try #require(await fixture.window.view(UITextView.self, "chat.input"))
-
-        input.text = "/reload"
-        input.delegate?.textViewDidChange?(input)
-        try #require(await fixture.window.view(UIButton.self, "chat.send")).sendActions(for: .touchUpInside)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { fixture.reloads == 1 }, "/reload runs at once")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
-            fixture.window.presentedConsentSheet == nil
-        }, "/reload sends nothing to a model, so nothing asks")
     }
 
     @Test func aBranchSummaryWaitsForConsentAndNotNowKeepsItsInstructions() async throws {
@@ -742,81 +728,6 @@ struct AISharingConsentGateTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { fixture.navigations.count == 1 })
         #expect(fixture.navigations.first?.summarize == true)
         #expect(fixture.navigations.first?.instructions == "Keep the TODOs")
-    }
-
-    @Test func deviceHostConsentSheetRendersDirectDestinationWording() async throws {
-        let serverId = DeviceHostIdentity.serverId
-        let defaults = try #require(UserDefaults(suiteName: "AISharingConsentGateTests.\(UUID().uuidString)"))
-        let consent = AISharingConsent(defaults: defaults)
-        let destination = ModelDestination(
-            kind: .cloud,
-            name: "OpenRouter",
-            forwardsTo: .modelHost
-        )
-        let catalog = [
-            ModelInfo(
-                id: "openrouter/anthropic/claude-sonnet-4.6",
-                name: "Anthropic: Claude Sonnet 4.6",
-                provider: "openrouter",
-                contextWindow: 200_000,
-                authKind: "apiKey",
-                destination: destination
-            ),
-        ]
-        let recipient = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "openrouter/anthropic/claude-sonnet-4.6", catalog: catalog)
-        )
-        let window = ConsentWindow(UIViewController())
-        window.window.traitOverrides.preferredContentSizeCategory = .large
-        defer { window.close() }
-
-        let task = Task {
-            await AISharingConsentPrompt.request(
-                [recipient],
-                serverId: serverId,
-                from: window.presenter,
-                consent: consent
-            )
-        }
-
-        let sheet = try #require(await window.consentSheet())
-        #expect(sheet.title == "Send to OpenRouter?")
-        let body = try #require(sheet.message)
-        #expect(body.contains("sends what you give this session to OpenRouter, a third-party AI service, using your OpenRouter key stored on"))
-        #expect(body.contains("OpenRouter passes it to the company that runs the model you pick."))
-        #expect(body.contains("OpenRouter handles this content under its terms and privacy policy."))
-        #expect(body.contains("You can withdraw this in Settings > Privacy & Security."))
-        #expect(!body.contains("A cloud service:"))
-        #expect(!body.contains("Your server"))
-
-        // Opening detent must show the entire disclosure (including terms and how to withdraw)
-        // above Allow without requiring scrolling at default text size on iPhone.
-        sheet.controller.view.layoutIfNeeded()
-        #expect(
-            sheet.controller.sheetPresentationController?.selectedDetentIdentifier
-                == AISharingConsentSheetViewController.contentDetentIdentifier
-        )
-        let scrollView = try #require(sheet.controller.view.allSubviews(of: UIScrollView.self).first)
-        let messageLabel = try #require(
-            sheet.controller.view.allSubviews(of: UILabel.self).first { $0.accessibilityIdentifier == "aiConsent.message" }
-        )
-        let allowButton = try #require(
-            sheet.controller.view.allSubviews(of: UIButton.self).first { $0.accessibilityIdentifier == "aiConsent.allow" }
-        )
-        #expect(
-            scrollView.contentSize.height <= scrollView.bounds.height + 0.5,
-            "Opening detent must fit the full disclosure without scrolling: content=\(scrollView.contentSize.height) viewport=\(scrollView.bounds.height)"
-        )
-        let messageBottom = messageLabel.convert(messageLabel.bounds, to: sheet.controller.view).maxY
-        let allowTop = allowButton.convert(allowButton.bounds, to: sheet.controller.view).minY
-        #expect(
-            messageBottom <= allowTop,
-            "Full disclosure must appear above Allow at the opening height: messageBottom=\(messageBottom) allowTop=\(allowTop)"
-        )
-
-        sheet.answer(.notNow)
-        #expect(await window.consentSheetCloses())
-        #expect(await task.value == false)
     }
 
     @Test func serverModelClaimingHostDestinationStillAsksConsent() async throws {

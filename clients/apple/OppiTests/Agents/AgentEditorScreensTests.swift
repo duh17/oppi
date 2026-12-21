@@ -199,37 +199,98 @@ struct AgentEditorScreensTests {
     }
 
     /// An Agent reaches only the plugins it names: the page is a list, with no "all of them".
-    @Test("the plugin page offers a list, not everything")
-    func pluginPageOffersAListNotEverything() async throws {
-        let screen = try Screen(makeEditor(agent: makeAgent()))
+    @Test("the plugin and Skill pages offer their choices, dedupe names, and save what is chosen")
+    func pluginAndSkillPagesOfferAndSaveTheirChoices() async throws {
+        let editor = makeEditor(agent: makeAgent(
+            capabilities: AgentCapabilities(plugins: ["notebook"]),
+            context: AgentContext(skills: ["nanny"])
+        ))
+        AgentEditorURLProtocol.addExtensions([
+            AgentEditorURLProtocol.piExtension("background-jobs", tools: ["background_job"]),
+            AgentEditorURLProtocol.builtIn("background-jobs", tools: ["background_job", "bash"]),
+        ])
+        let screen = try Screen(editor)
         defer { screen.hide() }
 
         let plugins = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
-        #expect(plugins.accessibilityValue == "None")
+        #expect(plugins.accessibilityValue == "1 selected")
         plugins.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        var page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
 
         #expect(await screen.waitForButton("agent.nativeEdit.plugin.webtools", in: page.view) != nil)
         #expect(!screen.visibleViews(of: UISwitch.self, in: page.view)
             .contains { $0.accessibilityIdentifier == "agent.nativeEdit.pluginAll" })
 
+        // The live `secret` row is only a Pi extension: no plugin summary, tools contributed.
+        let secret = try #require(
+            await screen.waitForButton("agent.nativeEdit.plugin.secret", in: page.view),
+            "a selectable row without a plugin summary is still a plugin an Agent may name"
+        )
+        #expect(secret.accessibilityValue?.contains("secret_run") == true)
+        secret.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.secret", in: page.view)?
+                .accessibilityValue?.hasPrefix("Selected") == true
+        })
+        // A toggle's package is its switch's: the server does not mark `ask` selectable.
+        #expect(screen.button("agent.nativeEdit.plugin.ask", in: page.view) == nil)
+
+        let notebook = try #require(await screen.waitForButton("agent.nativeEdit.plugin.notebook", in: page.view))
+        #expect(notebook.accessibilityValue?.hasPrefix("Selected") == true)
+        let voice = try #require(screen.button("agent.nativeEdit.plugin.voice", in: page.view))
+        #expect(voice.accessibilityValue?.hasPrefix("Not selected") == true)
+        voice.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.voice", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
+        })
+        notebook.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.notebook", in: page.view)?.accessibilityValue?.hasPrefix("Not selected") == true
+        })
         let webtools = try #require(screen.button("agent.nativeEdit.plugin.webtools", in: page.view))
         webtools.sendActions(for: .touchUpInside)
         #expect(await screen.waitFor {
             screen.button("agent.nativeEdit.plugin.webtools", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
         })
+        let jobs = try #require(await screen.waitForButton("agent.nativeEdit.plugin.background-jobs", in: page.view))
+        let rows = screen.visibleViews(of: UIButton.self, in: page.view)
+            .filter { $0.accessibilityIdentifier == "agent.nativeEdit.plugin.background-jobs" }
+        #expect(rows.count == 1)
+        #expect(jobs.accessibilityValue == "Not selected, background_job, bash", "the built-in's row")
+        jobs.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.background-jobs", in: page.view)?
+                .accessibilityValue?.hasPrefix("Selected") == true
+        })
         screen.navigation.popViewController(animated: false)
-        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "1 selected" })
+        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "4 selected" })
+
+        let skills = try #require(await screen.waitForButton("agent.nativeEdit.skills"))
+        #expect(skills.accessibilityValue == "1 selected")
+        skills.sendActions(for: .touchUpInside)
+        page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        let nanny = try #require(await screen.waitForButton("agent.nativeEdit.skill.nanny", in: page.view))
+        #expect(nanny.accessibilityValue?.hasPrefix("Selected") == true)
+        let release = try #require(screen.button("agent.nativeEdit.skill.release", in: page.view))
+        #expect(release.accessibilityValue?.hasPrefix("Not selected") == true)
+        let broken = try #require(screen.button("agent.nativeEdit.skill.broken", in: page.view))
+        #expect(!broken.isEnabled, "a Skill whose last load failed cannot be chosen")
+        release.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.skill.release", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
+        })
+        screen.navigation.popViewController(animated: false)
+        #expect(await screen.waitFor { screen.button("agent.nativeEdit.skills")?.accessibilityValue == "2 selected" })
 
         try await screen.saveAndWait()
-
-        let capabilities = try #require(AgentEditorURLProtocol.savedAgent?.definition.capabilities)
-        #expect(capabilities.plugins == ["webtools"])
-        #expect(capabilities.mcp?.isEmpty == true, "the MCP map is still stated, so the server keeps it explicit")
+        let saved = try #require(AgentEditorURLProtocol.savedAgent?.definition)
+        #expect(Set(saved.capabilities?.plugins ?? []) == ["webtools", "secret", "voice", "background-jobs"])
+        #expect(saved.capabilities?.mcp?.isEmpty == true, "the MCP map is still stated, so the server keeps it explicit")
+        #expect(saved.context?.skills == ["nanny", "release"])
     }
 
-    @Test("a read-only Agent with plugins and MCP keeps both lists when turning codemode on")
-    func readOnlyAgentTurningCodemodeOnKeepsPluginsAndMcp() async throws {
+    @Test("a read-only Agent keeps its plugin and MCP lists when edit is toggled and codemode is turned on")
+    func readOnlyAgentKeepsPluginsAndMcpAcrossEditAndCodemode() async throws {
         let screen = try Screen(makeEditor(
             agent: makeAgent(capabilities: AgentCapabilities(
                 tools: ["read", "bash"],
@@ -249,6 +310,16 @@ struct AgentEditorScreensTests {
 
         toolsRow.sendActions(for: .touchUpInside)
         let tools = try #require(await screen.waitForPushedPage(AgentToolSelectionViewController.self))
+        let edit = try #require(await screen.waitForButton("agent.nativeEdit.tool.edit", in: tools.view))
+        #expect(edit.accessibilityValue == "Not selected")
+        for value in ["Selected", "Not selected"] {
+            try #require(screen.button("agent.nativeEdit.tool.edit", in: tools.view))
+                .sendActions(for: .touchUpInside)
+            #expect(await screen.waitFor {
+                screen.button("agent.nativeEdit.tool.edit", in: tools.view)?.accessibilityValue == value
+            })
+        }
+
         let codemode = try #require(await screen.waitForSwitch("agent.nativeEdit.optionalTool.codemode", in: tools.view))
         #expect(!codemode.isOn)
         codemode.setOn(true, animated: false)
@@ -269,53 +340,6 @@ struct AgentEditorScreensTests {
 
         let capabilities = try #require(AgentEditorURLProtocol.savedAgent?.definition.capabilities)
         #expect(capabilities.tools == ["read", "bash", "codemode"])
-        #expect(capabilities.plugins == ["webtools"])
-        #expect(capabilities.mcp == [
-            "gmail": .tools(["search_emails", "read_email"]),
-            "coros": .all,
-        ])
-    }
-
-    /// Plugins and MCP have no "All" to fall back to: a list is what the Agent names, so a
-    /// read-only Agent that gains edit and loses it again keeps both lists.
-    @Test("a read-only Agent keeps its plugin and MCP lists when edit is turned on and off")
-    func readOnlyAgentTogglingEditKeepsPluginsAndMcp() async throws {
-        let screen = try Screen(makeEditor(
-            agent: makeAgent(capabilities: AgentCapabilities(
-                tools: ["read", "bash"],
-                plugins: ["webtools"],
-                mcp: [
-                    "gmail": .tools(["search_emails", "read_email"]),
-                    "coros": .all,
-                ]
-            ))
-        ))
-        defer { screen.hide() }
-
-        let toolsRow = try #require(await screen.waitForButton("agent.nativeEdit.tools"))
-        toolsRow.sendActions(for: .touchUpInside)
-        let tools = try #require(await screen.waitForPushedPage(AgentToolSelectionViewController.self))
-        let edit = try #require(await screen.waitForButton("agent.nativeEdit.tool.edit", in: tools.view))
-        #expect(edit.accessibilityValue == "Not selected")
-        for value in ["Selected", "Not selected"] {
-            try #require(screen.button("agent.nativeEdit.tool.edit", in: tools.view))
-                .sendActions(for: .touchUpInside)
-            #expect(await screen.waitFor {
-                screen.button("agent.nativeEdit.tool.edit", in: tools.view)?.accessibilityValue == value
-            })
-        }
-
-        screen.navigation.popViewController(animated: false)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.tools")?.accessibilityValue == "read, bash"
-        })
-        #expect(screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "1 selected")
-        #expect(screen.button("agent.nativeEdit.mcpServers")?.accessibilityValue == "2 selected")
-
-        try await screen.saveAndWait()
-
-        let capabilities = try #require(AgentEditorURLProtocol.savedAgent?.definition.capabilities)
-        #expect(capabilities.tools == ["read", "bash"])
         #expect(capabilities.plugins == ["webtools"])
         #expect(capabilities.mcp == [
             "gmail": .tools(["search_emails", "read_email"]),
@@ -380,62 +404,6 @@ struct AgentEditorScreensTests {
             AgentEditorURLProtocol.savedAgent?.definition.capabilities?.tools
                 == ["read", "bash", "edit", "write", "codemode"]
         )
-    }
-
-    @Test("a plugin with no summary attached is still offered, by its contributed tools")
-    func pluginWithoutItsSummaryIsOffered() async throws {
-        let screen = try Screen(makeEditor(agent: makeAgent()))
-        defer { screen.hide() }
-
-        let row = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
-        row.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-        // The live `secret` row is only a Pi extension: no plugin summary, tools contributed.
-        let secret = try #require(
-            await screen.waitForButton("agent.nativeEdit.plugin.secret", in: page.view),
-            "a selectable row without a plugin summary is still a plugin an Agent may name"
-        )
-        #expect(secret.accessibilityValue?.contains("secret_run") == true)
-        secret.sendActions(for: .touchUpInside)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.plugin.secret", in: page.view)?
-                .accessibilityValue?.hasPrefix("Selected") == true
-        })
-        // A toggle's package is its switch's: the server does not mark `ask` selectable.
-        #expect(screen.button("agent.nativeEdit.plugin.ask", in: page.view) == nil)
-    }
-
-    /// A checked row is one name in the saved list.
-    @Test("a plugin chosen from the list is the one the definition names")
-    func pluginsAreChosenByName() async throws {
-        let screen = try Screen(makeEditor(
-            agent: makeAgent(capabilities: AgentCapabilities(plugins: ["notebook"]))
-        ))
-        defer { screen.hide() }
-
-        let row = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
-        #expect(row.accessibilityValue == "1 selected")
-        row.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-
-        let notebook = try #require(await screen.waitForButton("agent.nativeEdit.plugin.notebook", in: page.view))
-        #expect(notebook.accessibilityValue?.hasPrefix("Selected") == true)
-        let voice = try #require(screen.button("agent.nativeEdit.plugin.voice", in: page.view))
-        #expect(voice.accessibilityValue?.hasPrefix("Not selected") == true)
-        voice.sendActions(for: .touchUpInside)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.plugin.voice", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
-        })
-        notebook.sendActions(for: .touchUpInside)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.plugin.notebook", in: page.view)?.accessibilityValue?.hasPrefix("Not selected") == true
-        })
-        screen.navigation.popViewController(animated: false)
-        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "1 selected" })
-
-        try await screen.saveAndWait()
-
-        #expect(AgentEditorURLProtocol.savedAgent?.definition.capabilities?.plugins == ["voice"])
     }
 
     /// Mail triage's shape: one server of the several the server has, and only some of
@@ -507,43 +475,19 @@ struct AgentEditorScreensTests {
         #expect(mcp["coros"] == .all, "a server checked here is reached with all of its tools")
     }
 
-    @Test("Skills are chosen by name, and a Skill that cannot load cannot be chosen")
-    func skillsAreChosenByName() async throws {
-        let screen = try Screen(makeEditor(agent: makeAgent(context: AgentContext(skills: ["nanny"]))))
-        defer { screen.hide() }
-
-        let row = try #require(await screen.waitForButton("agent.nativeEdit.skills"))
-        #expect(row.accessibilityValue == "1 selected")
-        row.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-
-        let nanny = try #require(await screen.waitForButton("agent.nativeEdit.skill.nanny", in: page.view))
-        #expect(nanny.accessibilityValue?.hasPrefix("Selected") == true)
-        let release = try #require(screen.button("agent.nativeEdit.skill.release", in: page.view))
-        #expect(release.accessibilityValue?.hasPrefix("Not selected") == true)
-        let broken = try #require(screen.button("agent.nativeEdit.skill.broken", in: page.view))
-        #expect(!broken.isEnabled, "a Skill whose last load failed cannot be chosen")
-        release.sendActions(for: .touchUpInside)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.skill.release", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
-        })
-        screen.navigation.popViewController(animated: false)
-        #expect(await screen.waitFor { screen.button("agent.nativeEdit.skills")?.accessibilityValue == "2 selected" })
-
-        try await screen.saveAndWait()
-
-        #expect(AgentEditorURLProtocol.savedAgent?.definition.context?.skills == ["nanny", "release"])
-    }
-
     /// A project server is an Agent's to choose too: the picker lists every scope, merges a name
     /// two scopes configure into one row, and says which workspace the project one belongs to.
-    @Test("the MCP picker lists a project server beside the global one, and merges a shared name")
-    func mcpPickerListsEveryScope() async throws {
+    @Test("the MCP picker lists every scope, merges a shared name, and keeps a slow workspace pending")
+    func mcpPickerListsEveryScopeAndKeepsSlowWorkspacePending() async throws {
         let connection = makeConnection()
         connection.workspaceStore.workspacesByServer[Self.serverId] = [
             Workspace(id: "ws-kypu", name: "kypu", runtime: .host, createdAt: .now, updatedAt: .now),
+            Workspace(id: "ws-slow", name: "slow", runtime: .host, createdAt: .now, updatedAt: .now),
         ]
-        let editor = makeEditor(connection: connection)
+        let editor = makeEditor(
+            agent: makeAgent(capabilities: AgentCapabilities(mcp: ["slow-repo": .all])),
+            connection: connection
+        )
         // The editor's fixture reset clears its scopes, so the project servers go in after it.
         AgentEditorURLProtocol.setServers(
             [
@@ -560,6 +504,7 @@ struct AgentEditorScreensTests {
             ],
             scope: "ws-kypu"
         )
+        AgentEditorURLProtocol.holdScope("ws-slow")
         let screen = try Screen(editor)
         defer { screen.hide() }
 
@@ -575,33 +520,7 @@ struct AgentEditorScreensTests {
             .filter { $0.accessibilityIdentifier == "agent.nativeEdit.mcp.gmail" }
         #expect(gmailRows.count == 1)
         #expect(gmailRows.first?.accessibilityValue == "Not selected, 12 tools")
-    }
 
-    /// Each scope's listing is Pi's live probe of it, a second or more each, so a server with
-    /// many workspaces answers the last one long after the global one.
-    @Test("the MCP picker lists the global servers while a workspace is still answering")
-    func mcpPickerListsGlobalServersBeforeEveryWorkspaceAnswers() async throws {
-        let connection = makeConnection()
-        connection.workspaceStore.workspacesByServer[Self.serverId] = [
-            Workspace(id: "ws-slow", name: "slow", runtime: .host, createdAt: .now, updatedAt: .now),
-        ]
-        let editor = makeEditor(
-            agent: makeAgent(capabilities: AgentCapabilities(mcp: ["slow-repo": .all])),
-            connection: connection
-        )
-        AgentEditorURLProtocol.holdScope("ws-slow")
-        let screen = try Screen(editor)
-        defer { screen.hide() }
-
-        let row = try #require(await screen.waitForButton("agent.nativeEdit.mcpServers"))
-        row.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-
-        let gmail = try #require(
-            await screen.waitForButton("agent.nativeEdit.mcp.gmail", in: page.view),
-            "the global servers show before the workspace answers"
-        )
-        #expect(gmail.accessibilityValue == "Not selected, 12 tools")
         // The chosen project server is not called missing while its workspace may still list it.
         let chosen = try #require(screen.button("agent.nativeEdit.mcp.slow-repo", in: page.view))
         #expect(chosen.accessibilityValue?.hasPrefix("Selected") == true)
@@ -610,43 +529,11 @@ struct AgentEditorScreensTests {
         #expect(!statuses.contains("Not on this server"))
     }
 
-    /// The owner's Pi package can link Oppi's own (`background-jobs` in ~/.pi/agent/extensions),
-    /// and a server from before the fix marks both rows: an Agent names a plugin by name, so
-    /// the page lists it once, as the built-in, and saves the name once.
-    @Test("a plugin listed twice under one name is one row, the built-in's")
-    func pluginListedTwiceIsOneRow() async throws {
-        let editor = makeEditor()
-        AgentEditorURLProtocol.addExtensions([
-            AgentEditorURLProtocol.piExtension("background-jobs", tools: ["background_job"]),
-            AgentEditorURLProtocol.builtIn("background-jobs", tools: ["background_job", "bash"]),
-        ])
-        let screen = try Screen(editor)
-        defer { screen.hide() }
-
-        let row = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
-        row.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-
-        let jobs = try #require(await screen.waitForButton("agent.nativeEdit.plugin.background-jobs", in: page.view))
-        let rows = screen.visibleViews(of: UIButton.self, in: page.view)
-            .filter { $0.accessibilityIdentifier == "agent.nativeEdit.plugin.background-jobs" }
-        #expect(rows.count == 1)
-        #expect(jobs.accessibilityValue == "Not selected, background_job, bash", "the built-in's row")
-        jobs.sendActions(for: .touchUpInside)
-        #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.plugin.background-jobs", in: page.view)?
-                .accessibilityValue?.hasPrefix("Selected") == true
-        })
-        screen.navigation.popViewController(animated: false)
-        try await screen.saveAndWait()
-
-        #expect(AgentEditorURLProtocol.savedAgent?.definition.capabilities?.plugins == ["background-jobs"])
-    }
-
     /// A plugin with only `server.ts` is a durable Agent's to name: a classic session cannot load
-    /// it, so the page lists it with the reason and leaves it off until the engine is Durable.
-    @Test("a plugin with no classic entry needs the Durable engine")
-    func pluginOnlyNeedsDurableEngine() async throws {
+    /// it, so the page lists it with the reason and leaves it off until the engine is Durable, and
+    /// leaving Durable drops a plugin only durable can run.
+    @Test("a durable-only plugin needs the Durable engine and is dropped when leaving it")
+    func durableOnlyPluginFollowsTheEngine() async throws {
         let editor = makeEditor()
         AgentEditorURLProtocol.addExtensions([
             AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
@@ -667,9 +554,9 @@ struct AgentEditorScreensTests {
         )
 
         screen.navigation.popViewController(animated: false)
-        let engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
+        var engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
         try Screen.choose("Durable", in: engine)
-        plugins.sendActions(for: .touchUpInside)
+        try #require(await screen.waitForButton("agent.nativeEdit.plugins")).sendActions(for: .touchUpInside)
         page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
         let chosen = try #require(
             await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
@@ -680,42 +567,34 @@ struct AgentEditorScreensTests {
             screen.button("agent.nativeEdit.plugin.durable-only", in: page.view)?
                 .accessibilityValue?.hasPrefix("Selected") == true
         })
+        screen.navigation.popViewController(animated: false)
 
+        // A saved Agent must launch on classic too, so leaving Durable drops it.
+        engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
+        try Screen.choose("Any engine", in: engine)
+        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "None" })
+
+        // Back on Durable, choose it again and save.
+        engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
+        try Screen.choose("Durable", in: engine)
+        try #require(await screen.waitForButton("agent.nativeEdit.plugins")).sendActions(for: .touchUpInside)
+        page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        let again = try #require(
+            await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
+        )
+        if again.accessibilityValue?.hasPrefix("Selected") != true {
+            again.sendActions(for: .touchUpInside)
+        }
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.durable-only", in: page.view)?
+                .accessibilityValue?.hasPrefix("Selected") == true
+        })
         screen.navigation.popViewController(animated: false)
         try await screen.saveAndWait()
 
         let saved = AgentEditorURLProtocol.savedAgent?.definition
         #expect(saved?.capabilities?.plugins == ["durable-only"])
         #expect(saved?.launchConstraints?.requiredEngine == .durable)
-    }
-
-    @Test("leaving the Durable engine drops a plugin only durable can run")
-    func leavingDurableDropsPluginOnlySelections() async throws {
-        let editor = makeEditor(
-            agent: makeAgent(
-                capabilities: AgentCapabilities(plugins: ["durable-only"]),
-                requiredEngine: .durable
-            )
-        )
-        AgentEditorURLProtocol.addExtensions([
-            AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
-        ])
-        let screen = try Screen(editor)
-        defer { screen.hide() }
-
-        let plugins = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
-        plugins.sendActions(for: .touchUpInside)
-        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-        let chosen = try #require(
-            await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
-        )
-        #expect(chosen.accessibilityValue?.hasPrefix("Selected") == true)
-        screen.navigation.popViewController(animated: false)
-
-        // A saved Agent must launch on classic too, so leaving Durable drops it.
-        let engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
-        try Screen.choose("Any engine", in: engine)
-        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "None" })
     }
 
     /// A plugin-only package can register the extension name a classic extension also has: an

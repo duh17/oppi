@@ -158,6 +158,19 @@ struct LiveStreamViewerTests {
         #expect(await viewer.settles { viewer.phase == "notLive" })
         #expect(viewer.button("liveStream.resume")?.isHidden == true)
         #expect(viewer.menuActions().contains { $0.accessibilityIdentifier == "liveStream.stop" })
+
+        // The … menu pins the stream as a pin of its route, and then offers Unpin Stream.
+        let pin = try #require(viewer.menuActions().first { $0.accessibilityIdentifier == "liveStream.menu.pin" })
+        #expect(pin.title == "Pin Stream")
+        pin.performWithSender(nil, target: nil)
+        #expect(await viewer.settles { requests.withLock { $0.contains { $0.hasPrefix("POST /pins ") } } })
+        let post = try #require(requests.withLock { $0.first { $0.hasPrefix("POST /pins ") } })
+        let sent = try JSONSerialization.jsonObject(with: Data(post.dropFirst("POST /pins ".count).utf8)) as? NSDictionary
+        #expect(sent == ["target": ["kind": "stream", "name": "sim"]] as NSDictionary)
+        let connection = try #require(viewer.root.coordinator.connection(for: Self.serverId))
+        #expect(await viewer.settles { connection.pins.pin(for: .stream("sim")) != nil })
+        let unpin = viewer.menuActions().first { $0.accessibilityIdentifier == "liveStream.menu.unpin" }
+        #expect(unpin?.title == "Unpin Stream")
         await viewer.end()
     }
 
@@ -172,25 +185,4 @@ struct LiveStreamViewerTests {
         await viewer.end()
     }
 
-    /// The … menu pins the stream as a pin of its route, and then offers Unpin Stream.
-    @Test(.timeLimit(.minutes(1)))
-    func theMenuPinsTheStream() async throws {
-        let requests = OSAllocatedUnfairLock(initialState: [String]())
-        let viewer = try await mountViewer(requests: requests)
-        try await viewer.sockets.socket(0).hello(live: false)
-        #expect(await viewer.settles { viewer.phase == "notLive" })
-        let pin = try #require(viewer.menuActions().first { $0.accessibilityIdentifier == "liveStream.menu.pin" })
-        #expect(pin.title == "Pin Stream")
-
-        pin.performWithSender(nil, target: nil)
-        #expect(await viewer.settles { requests.withLock { $0.contains { $0.hasPrefix("POST /pins ") } } })
-        let post = try #require(requests.withLock { $0.first { $0.hasPrefix("POST /pins ") } })
-        let sent = try JSONSerialization.jsonObject(with: Data(post.dropFirst("POST /pins ".count).utf8)) as? NSDictionary
-        #expect(sent == ["target": ["kind": "stream", "name": "sim"]] as NSDictionary)
-        let connection = try #require(viewer.root.coordinator.connection(for: Self.serverId))
-        #expect(await viewer.settles { connection.pins.pin(for: .stream("sim")) != nil })
-        let unpin = viewer.menuActions().first { $0.accessibilityIdentifier == "liveStream.menu.unpin" }
-        #expect(unpin?.title == "Unpin Stream")
-        await viewer.end()
-    }
 }

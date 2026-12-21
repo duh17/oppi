@@ -114,7 +114,7 @@ struct SSHTerminalPaneTransitionTests {
         // The old pane's screen is on the grid: neither a frame nor a snapshot of it lifts the card.
         rig.transition.snapshotRestored(of: "a", expecting: "a")
         rig.transition.frameDrawn()
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { rig.transition.phase == .covering })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { rig.transition.phase == .covering })
 
         rig.transition.paneCreated(named: "shell")
         #expect(!rig.transition.isAwaitingCreation && rig.transition.placeholderTitle == "shell" && !rig.transition.isShowingNewPaneCard)

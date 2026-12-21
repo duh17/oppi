@@ -2,8 +2,7 @@ import Foundation
 
 /// The `auto-name` plugin's session title contract, read from its `session-title.json` that the
 /// app bundles: the instructions, the first-message prompt, and title normalization. Mirrors
-/// `server/plugins/auto-name/core.ts`; `DeviceHostLocalAssistTests` checks it against the JSON's
-/// fixtures.
+/// `server/plugins/auto-name/core.ts`; the app reads the JSON it bundles.
 struct SessionTitleContract: Decodable, Sendable {
     let instructions: String
 

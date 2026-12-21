@@ -81,14 +81,14 @@ struct ChatRouteLockGateTests {
         route.children.contains { $0 is ScopedLockCoverViewController }
     }
 
-    @Test("a session that moves into a locked workspace after its route is up is covered at once")
-    func movedSessionIsCoveredAtOnce() async throws {
+    @Test("a session that moves into a locked workspace is covered at once, stays covered on Back, and reveals its chat when unlocked")
+    func movedSessionFollowsTheLockAcrossCoverBackAndUnlock() async throws {
         let fixture = try await makeFixture()
         defer { tearDown(fixture) }
         fixture.connection.sessionStore.upsert(makeTestSession(id: "child", workspaceId: "w1", status: .stopped))
-        let route = push("child", workspaceId: "w1", in: fixture)
-        let chat = try #require(route.chat, "an unlocked session shows its chat")
-        #expect(!hasLockCover(route))
+        let moved = push("child", workspaceId: "w1", in: fixture)
+        let chat = try #require(moved.chat, "an unlocked session shows its chat")
+        #expect(!hasLockCover(moved))
 
         // The refreshed record puts the session in w2, which is locked. The route was pushed with w1.
         fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w2"))
@@ -96,62 +96,40 @@ struct ChatRouteLockGateTests {
 
         let covered = await waitForMainActorCondition(timeout: .seconds(3)) {
             fixture.navigation.view.layoutIfNeeded()
-            return route.chat == nil && hasLockCover(route)
+            return moved.chat == nil && hasLockCover(moved)
         }
         #expect(covered, "the chat stayed up (or no cover showed) for a session in a locked workspace")
         #expect(chat.viewIfLoaded?.superview == nil, "the chat's content is still in the hierarchy")
-        // A mounted chat retries its own loads; releasing it first means the requests it still
-        // had running end with this test, not after the handler that answers them.
-        fixture.navigation.setViewControllers([], animated: false)
-        #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
-    }
 
-    /// The route under a newer one (the open was superseded, or the person pushed another screen)
-    /// never updated while hidden. Back must not show the chat: it comes up covered.
-    @Test("Back to a route whose session moved into a locked workspace shows the cover, not the chat")
-    func backDoesNotRevealAMovedSession() async throws {
-        let fixture = try await makeFixture()
-        defer { tearDown(fixture) }
-        fixture.connection.sessionStore.upsert(makeTestSession(id: "child", workspaceId: "w1", status: .stopped))
-        fixture.connection.sessionStore.upsert(makeTestSession(id: "other", workspaceId: "w1", status: .stopped))
-        let moved = push("child", workspaceId: "w1", in: fixture)
-        #expect(moved.chat != nil)
-        _ = push("other", workspaceId: "w1", in: fixture)
-
-        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w2"))
-        fixture.connection.sessionStore.upsert(makeTestSession(id: "child", workspaceId: "w2", status: .stopped))
-        fixture.navigation.popViewController(animated: false)
-        fixture.navigation.view.layoutIfNeeded()
-
-        #expect(fixture.navigation.topViewController === moved)
-        let covered = await waitForMainActorCondition(timeout: .seconds(3)) {
-            fixture.navigation.view.layoutIfNeeded()
-            return moved.chat == nil && hasLockCover(moved)
-        }
-        #expect(covered, "Back revealed the chat of a session in a locked workspace")
-        fixture.navigation.setViewControllers([], animated: false)
-        #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
-    }
-
-    @Test("a covered moved session shows its chat again once the new workspace is unlocked")
-    func unlockingTheNewWorkspaceRevealsTheChat() async throws {
-        let fixture = try await makeFixture()
-        defer { tearDown(fixture) }
-        fixture.connection.sessionStore.upsert(makeTestSession(id: "child", workspaceId: "w1", status: .stopped))
-        let route = push("child", workspaceId: "w1", in: fixture)
-        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w2"))
-        fixture.connection.sessionStore.upsert(makeTestSession(id: "child", workspaceId: "w2", status: .stopped))
-        _ = await waitForMainActorCondition(timeout: .seconds(3)) {
-            fixture.navigation.view.layoutIfNeeded()
-            return route.chat == nil
-        }
-
+        // Unlocking the new workspace brings the chat back.
         fixture.locks.noteCreated(.workspace(serverId: fixture.serverId, workspaceId: "w2"))
         let revealed = await waitForMainActorCondition(timeout: .seconds(3)) {
             fixture.navigation.view.layoutIfNeeded()
-            return route.chat != nil && !hasLockCover(route)
+            return moved.chat != nil && !hasLockCover(moved)
         }
         #expect(revealed, "unlocking the new workspace did not bring the chat back")
+
+        // A route under a newer one never updated while hidden must come up covered on Back.
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "under", workspaceId: "w1", status: .stopped))
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "top", workspaceId: "w1", status: .stopped))
+        let under = push("under", workspaceId: "w1", in: fixture)
+        #expect(under.chat != nil)
+        _ = push("top", workspaceId: "w1", in: fixture)
+
+        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w4"))
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "under", workspaceId: "w4", status: .stopped))
+        fixture.navigation.popViewController(animated: false)
+        fixture.navigation.view.layoutIfNeeded()
+
+        #expect(fixture.navigation.topViewController === under)
+        let coveredOnBack = await waitForMainActorCondition(timeout: .seconds(3)) {
+            fixture.navigation.view.layoutIfNeeded()
+            return under.chat == nil && hasLockCover(under)
+        }
+        #expect(coveredOnBack, "Back revealed the chat of a session in a locked workspace")
+
+        // A mounted chat retries its own loads; releasing it first means the requests it still
+        // had running end with this test, not after the handler that answers them.
         fixture.navigation.setViewControllers([], animated: false)
         #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
     }

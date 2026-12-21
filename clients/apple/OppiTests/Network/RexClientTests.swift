@@ -1619,7 +1619,7 @@ struct RexSessionTerminalTests {
     @Test func aNetworkThatKeepsChangingDoesNotUseUpTheTriesInSeconds() async throws {
         let reopens = Reopens(failing: .max)
         let policy = RexSessionConnection.ReconnectPolicy(
-            limit: .seconds(2), firstDelay: .seconds(30), maximumDelay: .seconds(30)
+            limit: .milliseconds(500), firstDelay: .seconds(30), maximumDelay: .seconds(30)
         )
         let rig = try await open(["a"], reopen: reopens.reopen, policy: policy)
         rig.fake.dropConnections()
@@ -1635,7 +1635,7 @@ struct RexSessionTerminalTests {
         #expect(rig.channel.connected && rig.model.state.reconnecting, "the terminal keeps trying inside its minute")
 
         // Past the limit the terminal gives up, on the try a change starts.
-        try await Task.sleep(for: .milliseconds(2100))
+        try await Task.sleep(for: .milliseconds(600))
         await rig.channel.recheckAfterNetworkChange()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.connected })
         #expect(!rig.channel.ended, "the screen stays, with Reconnect")

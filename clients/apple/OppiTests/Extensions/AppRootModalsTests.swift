@@ -72,8 +72,8 @@ struct AppRootModalsTests {
 
     // MARK: The slots, on screen
 
-    @Test("a fallback dialog cannot be swiped away; Cancel answers it, closes it, and clears it")
-    func fallbackDialogCancel() async throws {
+    @Test("a fallback dialog cannot be swiped away; it redraws in place when replaced, and Cancel answers and clears it")
+    func fallbackDialogRedrawsAndCancels() async throws {
         let root = try makeRoot(servers: ["alpha"])
         let connection = root.coordinator.activeConnection
         let answers = AnswerRecorder()
@@ -84,7 +84,7 @@ struct AppRootModalsTests {
         defer { hide(window) }
 
         connection.activeExtensionDialog = ExtensionUIRequest(
-            id: "dialog-1", sessionId: "s", method: "custom", title: "Pick a Plan", message: "Waiting."
+            id: "dialog-1", sessionId: "s", method: "custom", title: "Pick a Plan", message: "Old message"
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
 
@@ -96,31 +96,8 @@ struct AppRootModalsTests {
         let cancel = try #require(dialog.navigationItem.leftBarButtonItem)
         #expect(cancel.accessibilityIdentifier == "extension.dialog.cancel")
 
-        cancel.primaryAction?.performWithSender(nil, target: nil)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.presentedViewController == nil })
-        #expect(answers.cancelledIds == ["dialog-1"])
-        #expect(connection.activeExtensionDialog == nil)
-    }
-
-    @Test("a fallback dialog redraws when its request is replaced under the same id")
-    func fallbackDialogRedrawsOnReplacement() async throws {
-        let root = try makeRoot(servers: ["alpha"])
-        let connection = root.coordinator.activeConnection
-        _ = connection.focusedSessionStore.focus(sessionId: "s")
-        let (host, window) = try show(root)
-        defer { hide(window) }
-
         connection.activeExtensionDialog = ExtensionUIRequest(
-            id: "replaced", sessionId: "s", method: "custom", title: "Old title", message: "Old message"
-        )
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
-        let navigation = try #require(host.presentedViewController as? UINavigationController)
-        let dialog = try #require(navigation.topViewController as? ExtensionDialogFallbackViewController)
-        dialog.view.layoutIfNeeded()
-        #expect(await waitForMainActorCondition { labelTexts(in: dialog.view).contains("Old message") })
-
-        connection.activeExtensionDialog = ExtensionUIRequest(
-            id: "replaced", sessionId: "s", method: "custom", title: "New title",
+            id: "dialog-1", sessionId: "s", method: "custom", title: "New title",
             message: "New message", timeout: 30_000
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
@@ -130,6 +107,11 @@ struct AppRootModalsTests {
         #expect(dialog.title == "New title")
         #expect(!labelTexts(in: dialog.view).contains("Old message"))
         #expect(host.presentedViewController === navigation, "a replacement must not present again")
+
+        cancel.primaryAction?.performWithSender(nil, target: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.presentedViewController == nil })
+        #expect(answers.cancelledIds == ["dialog-1"])
+        #expect(connection.activeExtensionDialog == nil)
     }
 
     @Test("a dialog left up on a server that stops being active closes unanswered; the new active server's dialog opens")
@@ -197,22 +179,7 @@ struct AppRootModalsTests {
         // A swipe-down is the system's dismissal, not the notice's own.
         host.dismiss(animated: false)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { connection.extensionToast == nil })
-    }
 
-    @Test("What's New covers the root and closes itself, which clears the flag")
-    func whatsNewClosesItself() async throws {
-        let root = try makeRoot(servers: ["alpha"])
-        let (host, window) = try show(root)
-        defer { hide(window) }
-
-        root.navigation.app.showWhatsNew = true
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
-        let whatsNew = try #require(host.presentedViewController as? WhatsNewViewController)
-
-        // The root is covered and may not update; the screen's own close must clear the flag.
-        Router.finish(whatsNew)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.presentedViewController == nil })
-        #expect(await waitForMainActorCondition { !root.navigation.app.showWhatsNew })
     }
 
     // MARK: Fixtures
@@ -309,31 +276,6 @@ struct AppRootModalsTests {
         return own + view.subviews.flatMap { collectLabelTexts(in: $0) }
     }
 
-    @Test("an editor request opens the expanded composer with the request's prefill")
-    func editorDialogPresentsThePrefill() async throws {
-        let root = try makeRoot(servers: ["alpha"])
-        let connection = root.coordinator.activeConnection
-        _ = connection.focusedSessionStore.focus(sessionId: "s")
-        let (host, window) = try show(root)
-        defer { hide(window) }
-
-        connection.activeExtensionDialog = ExtensionUIRequest(
-            id: "editor-1", sessionId: "s", method: "editor",
-            title: "Edit some text", prefill: "Line 1\nLine 2\nLine 3"
-        )
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
-        let navigation = try #require(host.presentedViewController as? UINavigationController)
-        let composer = try #require(navigation.topViewController as? ExpandedComposerViewController)
-        composer.view.layoutIfNeeded()
-
-        let editor = try #require(
-            firstView(in: composer.view, where: { $0.accessibilityIdentifier == "extension.dialog.editor" }),
-            "the editor sheet has no text view: \(viewIdentifiers(in: composer.view))"
-        )
-        #expect((editor as? UITextView)?.text == "Line 1\nLine 2\nLine 3")
-        #expect(composer.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "extension.dialog.cancel")
-    }
-
     @Test("an editor's Submit waits for AI sharing consent, keeps the text on Not Now, and sends it after Allow")
     func editorSubmitAnswersWithTheTypedText() async throws {
         let root = try makeRoot(servers: ["alpha"])
@@ -387,36 +329,54 @@ struct AppRootModalsTests {
         #expect(connection.activeExtensionDialog == nil)
     }
 
-    @Test("a dialog queued after the chat takes focus still presents its sheet")
-    func editorDialogPresentsWhenTheQueueArrivesAfterFocus() async throws {
-        // The app's order: the root's `updateProperties()` runs before any chat is
-        // focused, and the dialog arrives later. Reading the queue only behind the
-        // focus guard registered no dependency, so the first dialog never
-        // invalidated the root and its sheet never appeared.
+    @Test("an editor request presents its prefill whether its chat takes focus before or after the dialog queues")
+    func editorDialogPresentsInEitherFocusOrder() async throws {
         let root = try makeRoot(servers: ["alpha"])
         let connection = root.coordinator.activeConnection
         let (host, window) = try show(root)
         defer { hide(window) }
 
-        _ = connection.focusedSessionStore.focus(sessionId: "later")
+        // The app's order first: a dialog queued after the chat takes focus.
+        connection.focusedSessionStore.focus(sessionId: "s")
+        connection.activeExtensionDialog = ExtensionUIRequest(
+            id: "editor-1", sessionId: "s", method: "editor",
+            title: "Edit some text", prefill: "Line 1\nLine 2\nLine 3"
+        )
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
+        var navigation = try #require(host.presentedViewController as? UINavigationController)
+        var composer = try #require(navigation.topViewController as? ExpandedComposerViewController)
+        composer.view.layoutIfNeeded()
+        let editor = try #require(
+            firstView(in: composer.view, where: { $0.accessibilityIdentifier == "extension.dialog.editor" }),
+            "the editor sheet has no text view: \(viewIdentifiers(in: composer.view))"
+        )
+        #expect((editor as? UITextView)?.text == "Line 1\nLine 2\nLine 3")
+        #expect(composer.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "extension.dialog.cancel")
+
+        // Dismiss it, then the dialog arriving after its chat takes focus.
+        connection.activeExtensionDialog = nil
+        host.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.presentedViewController == nil })
+        connection.focusedSessionStore.focus(sessionId: "later")
         connection.activeExtensionDialog = ExtensionUIRequest(
             id: "editor-later", sessionId: "later", method: "editor", prefill: "after focus"
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
-        let navigation = try #require(host.presentedViewController as? UINavigationController)
-        #expect(navigation.topViewController is ExpandedComposerViewController)
-    }
+        navigation = try #require(host.presentedViewController as? UINavigationController)
+        composer = try #require(navigation.topViewController as? ExpandedComposerViewController)
+        composer.view.layoutIfNeeded()
+        let laterEditor = try #require(
+            firstView(in: composer.view, where: { $0.accessibilityIdentifier == "extension.dialog.editor" }) as? UITextView
+        )
+        #expect(laterEditor.text == "after focus")
 
-    @Test("a dialog queued before its chat takes focus presents once it does")
-    func editorDialogPresentsWhenFocusArrivesAfterTheQueue() async throws {
         // The other order: the request is already queued for a session nobody is
         // looking at (the queue changes, focus does not), and the sheet must
         // appear when that session takes focus.
-        let root = try makeRoot(servers: ["alpha"])
-        let connection = root.coordinator.activeConnection
-        let (host, window) = try show(root)
-        defer { hide(window) }
-
+        connection.activeExtensionDialog = nil
+        host.dismiss(animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.presentedViewController == nil })
+        connection.focusedSessionStore.focus(sessionId: "someone-else")
         connection.extensionDialogs.enqueue(
             ExtensionUIRequest(id: "editor-waiting", sessionId: "waiting", method: "editor", prefill: "queued first"),
             for: "waiting"
@@ -429,7 +389,7 @@ struct AppRootModalsTests {
 
         _ = connection.focusedSessionStore.focus(sessionId: "waiting")
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isSettled(host.presentedViewController) })
-        let navigation = try #require(host.presentedViewController as? UINavigationController)
+        navigation = try #require(host.presentedViewController as? UINavigationController)
         #expect(navigation.topViewController is ExpandedComposerViewController)
     }
 

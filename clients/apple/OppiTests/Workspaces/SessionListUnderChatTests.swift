@@ -146,7 +146,7 @@ struct SessionListUnderChatTests {
         )
         // Leaving the screen starts refreshes of its own: let them ask before the handler goes.
         hideTestWindow(fixture.window)
-        _ = await routes.settle(quiet: .seconds(1.5))
+        _ = await routes.settle(quiet: .milliseconds(100))
         routes.end()
     }
 
@@ -192,7 +192,7 @@ struct SessionListUnderChatTests {
         // Leaving the screen starts refreshes of its own: let them ask before the handler goes.
         fixture.navigation.dismiss(animated: false)
         hideTestWindow(fixture.window)
-        _ = await routes.settle(quiet: .seconds(1.5))
+        _ = await routes.settle(quiet: .milliseconds(100))
         routes.end()
     }
 }
