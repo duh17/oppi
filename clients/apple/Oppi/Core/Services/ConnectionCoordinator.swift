@@ -405,6 +405,9 @@ final class ConnectionCoordinator {
         }
         let staged = makeConnection()
         initializeStores(for: staged, serverId: server.id)
+        if DeviceHostIdentity.isDeviceHost(server.id) {
+            deviceHostTransport?.seedCapabilities(on: staged)
+        }
         connections[server.id] = staged
         return staged
     }

@@ -1277,6 +1277,10 @@ export interface ServerSurfacesCapability {
    * without the search index: the app's session lists match by name only.
    */
   sessionSearch?: boolean;
+  /** Serves plugin screens (`WS /screens/stream`). `false`: the app opens no plugin page. */
+  pluginScreens?: boolean;
+  /** Serves an HTML page's folder reads. `false`: the app reads the workspace folder on disk. */
+  serverPageFolders?: boolean;
 }
 
 /**

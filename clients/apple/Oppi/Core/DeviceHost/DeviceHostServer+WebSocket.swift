@@ -16,10 +16,17 @@ extension DeviceHostServer {
     ) async -> Bool {
         await prepareIfNeeded()
         guard !isStopped else { return false }
-        let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path
-        let segments = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let path = components?.percentEncodedPath ?? url.path
+        let encodedSegments = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let segments = encodedSegments.map { $0.removingPercentEncoding ?? $0 }
 
-        if segments == ["app", "events", "stream"] {
+        guard let route = Self.matchRoute(transport: .webSocket, method: nil, segments: encodedSegments) else {
+            return false
+        }
+
+        switch route.handler {
+        case .appEventsStream:
             appEventSockets[id] = AppEventSocket(id: id, send: send)
             sendJSON(.object([
                 "type": .string("app_events_connected"),
@@ -27,12 +34,8 @@ extension DeviceHostServer {
                 "snapshotRequired": .bool(false),
             ]), to: send)
             return true
-        }
 
-        if segments.count == 5,
-           segments[0] == "workspaces",
-           segments[2] == "sessions",
-           segments[4] == "stream" {
+        case .sessionStream:
             let workspaceId = segments[1]
             let sessionId = segments[3]
             guard let local = workspaces[workspaceId],
@@ -64,9 +67,10 @@ extension DeviceHostServer {
                 "runtimeEpoch": .string(runtimeEpoch),
             ]), sessionId: sessionId), to: send)
             return true
-        }
 
-        return false
+        default:
+            return false
+        }
     }
 
     func disconnectWebSocket(id: UUID) async {

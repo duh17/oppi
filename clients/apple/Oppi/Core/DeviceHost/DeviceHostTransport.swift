@@ -424,6 +424,14 @@ final class DeviceHostTransport {
         await server.runtime.close()
     }
 
+    /// Seeds `connection` with this host's static capabilities before `/server/info` answers.
+    /// Capability gates read a missing snapshot as on, so the staged in-process connection must
+    /// carry This iPhone's surfaces (no plugin screens, no server page folders) from the start.
+    func seedCapabilities(on connection: ServerConnection) {
+        guard connection.serverCapabilities == nil else { return }
+        connection.serverCapabilities = server.capabilities
+    }
+
     func makeAPIClient(
         environment: OppiClientEnvironment,
         availabilityObserver: APIClientAvailabilityObserver? = nil
@@ -471,6 +479,7 @@ final class DeviceHostTransport {
         connection.transportKind = .inProcess
         connection.deviceHostWebSocketFactory = makeWebSocketFactory()
         connection.localWorkspaceRootResolver = makeLocalWorkspaceRootResolver(connection: connection)
+        seedCapabilities(on: connection)
         return { [self] environment, observer in
             makeAPIClient(environment: environment, availabilityObserver: observer)
         }

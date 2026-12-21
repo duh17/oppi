@@ -24,6 +24,7 @@ final class SessionContentAccess {
     private let currentAPIClient: @MainActor @Sendable () -> APIClient?
     private let currentServerId: @MainActor () -> String?
     private let speechRequestFailed: @MainActor () -> Void
+    private let offersServerPageFolders: @MainActor () -> Bool
     private let localWorkspaceRoot: @MainActor (String) async -> URL?
     private let sessionStore: SessionStore
     private let workspaceStore: WorkspaceStore
@@ -33,6 +34,7 @@ final class SessionContentAccess {
         apiClient: @escaping @MainActor @Sendable () -> APIClient?,
         serverId: @escaping @MainActor () -> String?,
         speechRequestFailed: @escaping @MainActor () -> Void = {},
+        offersServerPageFolders: @escaping @MainActor () -> Bool = { true },
         localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil },
         sessionStore: SessionStore,
         workspaceStore: WorkspaceStore,
@@ -41,6 +43,7 @@ final class SessionContentAccess {
         self.currentAPIClient = apiClient
         self.currentServerId = serverId
         self.speechRequestFailed = speechRequestFailed
+        self.offersServerPageFolders = offersServerPageFolders
         self.localWorkspaceRoot = localWorkspaceRoot
         self.sessionStore = sessionStore
         self.workspaceStore = workspaceStore
@@ -497,10 +500,11 @@ final class SessionContentAccess {
     /// row (write, edit, read, or HTML output with a file path), matching what
     /// a chat link to that file gets: its folder on the session's host, read
     /// through the session's server only when it advertises
-    /// `capabilities.htmlPageFolders`, or on This iPhone, which serves no folder
-    /// reads, its folder on disk under the root the connection resolves for the
-    /// workspace. Nil when `filePath` is empty, names a broad/unconfined folder,
-    /// or no server is available; the page then opens entry-only.
+    /// `capabilities.htmlPageFolders`, or on a host that serves no page folder
+    /// reads itself (`capabilities.surfaces.serverPageFolders` is false), its
+    /// folder on disk under the root the connection resolves for the workspace.
+    /// Nil when `filePath` is empty, names a broad/unconfined folder, or no
+    /// server is available; the page then opens entry-only.
     func htmlPageContext(
         for filePath: String,
         serverID: String?,
@@ -512,7 +516,7 @@ final class SessionContentAccess {
 
         let runtime = boundWorkspaceRuntime(workspaceID: workspaceID, serverID: serverID)
 
-        if let serverID, DeviceHostIdentity.isDeviceHost(serverID) {
+        if let serverID, !offersServerPageFolders() {
             guard let workspaceID else { return nil }
             let localAccess = FileViewerFileAccess(
                 source: .workspaceFile,

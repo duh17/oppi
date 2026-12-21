@@ -182,6 +182,7 @@ func makeTestServerInfo(
     appEventStream: Bool = false,
     credentialVault: Bool = false,
     modelJobs: Bool = false,
+    surfaces: ServerInfo.ServerSurfacesCapability? = nil,
     uploads: Bool = true
 ) -> ServerInfo {
     ServerInfo(
@@ -201,6 +202,7 @@ func makeTestServerInfo(
             sessionStream: .init(version: 1),
             dictationStream: nil,
             appEventStream: appEventStream ? .init(version: 1) : nil,
+            surfaces: surfaces,
             credentialVault: credentialVault ? .init(version: 1) : nil,
             modelJobs: modelJobs ? .init(version: 1) : nil
         ),

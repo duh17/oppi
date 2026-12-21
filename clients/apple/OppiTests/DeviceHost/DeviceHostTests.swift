@@ -118,7 +118,9 @@ struct DeviceHostTests {
                 serverSettings: false,
                 piExtensions: false,
                 reload: false,
-                sessionSearch: false
+                sessionSearch: false,
+                pluginScreens: false,
+                serverPageFolders: false
             ))
             // No uploads: the app offers no attach, image paste, or file drop.
             #expect(info.uploadProtocol == nil)
@@ -633,6 +635,34 @@ struct DeviceHostTests {
             #expect(recordingStore.recordedDeletes == ["foo%20bar"])
             await recordingServer.stop()
 
+            // A percent-encoded slash stays one route segment and reaches the endpoint handler,
+            // rather than splitting the path so no route matches.
+            let encodedEndpointURL = try #require(URL(
+                string: "https://\(DeviceHostIdentity.host):\(DeviceHostIdentity.port)/model-endpoints/a%2Fb"
+            ))
+            let putEndpointBody = try JSONEncoder().encode(PutModelEndpointRequest(
+                name: "Encoded",
+                api: .openAICompletions,
+                baseUrl: "https://example.com/v1",
+                models: [ModelEndpointModel(id: "m1")]
+            ))
+            let encodedPut = await fixture.server.handleHTTP(DeviceHostHTTPRequest(
+                method: "PUT",
+                url: encodedEndpointURL,
+                headers: [:],
+                body: putEndpointBody
+            ))
+            #expect(encodedPut.statusCode == 400)
+            #expect(String(decoding: encodedPut.body, as: UTF8.self).contains("Endpoint id"))
+            let encodedDelete = await fixture.server.handleHTTP(DeviceHostHTTPRequest(
+                method: "DELETE",
+                url: encodedEndpointURL,
+                headers: [:],
+                body: nil
+            ))
+            #expect(encodedDelete.statusCode == 404)
+            #expect(String(decoding: encodedDelete.body, as: UTF8.self).contains("Endpoint not found"))
+
             // Anthropic offers no sign-in on this device, so its flows are refused cleanly (404).
             do {
                 _ = try await fixture.apiClient.startProviderAuthFlow(providerId: "anthropic")
@@ -1003,6 +1033,8 @@ struct DeviceHostTests {
             #expect(!connection.offersPairingApprovals)
             #expect(!connection.offersGit)
             #expect(!connection.offersServerSettings)
+            #expect(!connection.offersPluginScreens)
+            #expect(!connection.offersServerPageFolders)
             #expect(connection.offersModelJobs)
             #expect(HostSwitcherDestination.menuItems(
                 serverMenu: connection.serverCapabilities?.pluginServerMenu,
@@ -1061,6 +1093,34 @@ struct DeviceHostTests {
             // Built-in device host cannot be removed via ServerStore.remove.
             store.remove(id: DeviceHostIdentity.serverId)
             #expect(store.server(for: DeviceHostIdentity.serverId) != nil)
+            await fixture.cleanup()
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+    }
+
+    @Test("A staged device-host connection hides plugin screens and server page folders before /server/info")
+    func stagedDeviceHostConnectionSeedsSurfacesBeforeServerInfo() async throws {
+        let fixture = try Fixture()
+        do {
+            let deviceServer = DeviceHostIdentity.makePairedServer()
+            let store = ServerStore(
+                loadServers: { .init(records: [], unreadableIds: []) },
+                saveServer: { _, _ in }
+            )
+            store.load()
+            let coordinator = ConnectionCoordinator(
+                serverStore: store,
+                deviceHost: fixture.provision(deviceServer)
+            )
+
+            let connection = coordinator.activatePairedServerShell(deviceServer)
+
+            #expect(connection.apiClient == nil)
+            #expect(connection.serverCapabilities != nil)
+            #expect(!connection.offersPluginScreens)
+            #expect(!connection.offersServerPageFolders)
             await fixture.cleanup()
         } catch {
             await fixture.cleanup()

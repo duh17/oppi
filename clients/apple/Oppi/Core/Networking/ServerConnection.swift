@@ -148,6 +148,7 @@ final class ServerConnection {
         speechRequestFailed: { [weak self] in
             Task { await self?.refreshStreamCapabilities() }
         },
+        offersServerPageFolders: { [weak self] in self?.offersServerPageFolders ?? true },
         localWorkspaceRoot: { [weak self] workspaceId in
             await self?.localWorkspaceRootResolver?(workspaceId)
         },

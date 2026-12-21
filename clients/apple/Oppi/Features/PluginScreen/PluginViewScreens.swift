@@ -8,9 +8,10 @@ enum PluginViewScreens {
     /// `entry`'s page, or nil when it names no such view or its server is not connected. `close`
     /// shuts the pane that holds it, with its own Close; nil for a pushed page, which Back leaves.
     static func screen(for entry: PaneStackEntry, root: AppRootEnvironment, close: (() -> Void)?) -> UIViewController? {
-        // This iPhone serves no plugin page: a link naming one of its views opens nothing.
-        guard case .panel(nil, let id, let workspace, let page) = entry.route, !DeviceHostIdentity.isDeviceHost(entry.serverId),
-              let connection = PaneEntries.connection(entry.serverId, root.coordinator) else { return nil }
+        // A host that serves no plugin screens has no page: a link naming one of its views opens nothing.
+        guard case .panel(nil, let id, let workspace, let page) = entry.route,
+              let connection = PaneEntries.connection(entry.serverId, root.coordinator),
+              connection.offersPluginScreens else { return nil }
         let capabilities = connection.serverCapabilities
         let listed = [capabilities?.pluginSidebar, capabilities?.pluginServerMenu].compactMap(\.self).flatMap(\.self)
         return PluginScreenViewController(

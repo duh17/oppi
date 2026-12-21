@@ -209,6 +209,25 @@ struct SessionContentAccessTests {
         connection.localWorkspaceRootResolver = { workspaceId in
             workspaceId == DeviceHostIdentity.defaultWorkspaceId ? localRoot : nil
         }
+        // This iPhone's /server/info: it serves no page folder reads itself.
+        connection.serverCapabilities = ServerInfo.Capabilities(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1),
+            surfaces: .init(
+                version: 1,
+                agents: false,
+                extensions: true,
+                pairingApprovals: false,
+                git: false,
+                serverSettings: false,
+                piExtensions: false,
+                reload: false,
+                sessionSearch: false,
+                pluginScreens: false,
+                serverPageFolders: false
+            )
+        )
         let requestsBeforeLocal = RecordingContentProtocol.requests.count
         for path in ["demo/index.html", localDemo.appendingPathComponent("index.html").path] {
             let localCtx = try #require(content.htmlPageContext(

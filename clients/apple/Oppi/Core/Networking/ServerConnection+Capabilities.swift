@@ -91,6 +91,10 @@ extension ServerConnection {
     var offersGit: Bool { serverCapabilities?.offersGit ?? true }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
     var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? true }
+    /// Whether this host serves plugin screens (`capabilities.surfaces.pluginScreens`).
+    var offersPluginScreens: Bool { serverCapabilities?.offersPluginScreens ?? true }
+    /// Whether this host serves an HTML page's folder reads itself (`capabilities.surfaces.serverPageFolders`).
+    var offersServerPageFolders: Bool { serverCapabilities?.offersServerPageFolders ?? true }
     /// Whether this host runs the session command `type` (`capabilities.sessionCommands`): on until
     /// capabilities load, and on every server that does not list them.
     func runsSessionCommand(_ type: String) -> Bool {

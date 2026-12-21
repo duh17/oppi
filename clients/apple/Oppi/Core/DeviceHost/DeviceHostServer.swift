@@ -129,6 +129,9 @@ actor DeviceHostServer {
     let displayName: String
     let storage: DeviceHostStorage
     let runtime: any DeviceSessionRuntime
+    /// The static capabilities `/server/info` reports; the staged connection seeds the same value
+    /// before its first round trip so capability gates never evaluate default-true for this host.
+    nonisolated let capabilities: ServerInfo.Capabilities
     private let defaultModelBox: DefaultModelBox
     private let endpointStore: any DeviceModelEndpointStoring
     private let modelCatalog: DeviceModelCatalog
@@ -166,6 +169,7 @@ actor DeviceHostServer {
         self.displayName = displayName
         self.storage = storage
         self.runtime = runtime
+        self.capabilities = Self.makeCapabilities(runtimeCommands: runtime.runtimeCommands)
         self.localAssist = DeviceHostLocalAssist(backend: localAssistBackend, settingsURL: storage.builtInPluginsURL)
         let defaultModelBox = DefaultModelBox(Self.loadPersistedDefaultModel(from: storage.defaultModelURL))
         self.defaultModelBox = defaultModelBox
@@ -351,104 +355,96 @@ actor DeviceHostServer {
 
         let method = request.method.uppercased()
         let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
-        let rawPath = components?.path ?? request.url.path
         let percentEncodedPath = components?.percentEncodedPath ?? request.url.path
-        let segments = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let encodedSegments = percentEncodedPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let segments = encodedSegments.map { $0.removingPercentEncoding ?? $0 }
         let queryItems = components?.queryItems ?? []
 
         func query(_ name: String) -> String? {
             queryItems.first { $0.name == name }?.value
         }
 
-        switch (method, segments) {
-        case ("GET", ["health"]):
-            return .json(200, value: ["ok": true])
+        guard let route = Self.matchRoute(transport: .http, method: method, segments: encodedSegments) else {
+            return .error(404, message: "Route not supported on this device")
+        }
 
-        case ("GET", ["server", "info"]):
-            return await handleServerInfo()
+        switch route.handler {
+        case .health: return .json(200, value: ["ok": true])
+        case .serverInfo: return await handleServerInfo()
+        case .providerQuotas: return .json(200, value: ProviderQuotasInfo(providers: [], fetchedAt: Int(Date.nowMs())))
 
-        case ("GET", ["server", "provider-quotas"]):
-            return .json(200, value: ProviderQuotasInfo(providers: [], fetchedAt: Int(Date.nowMs())))
-
-        case ("GET", ["workspaces"]):
+        case .listWorkspaces:
             return await handleListWorkspaces()
 
-        case ("POST", ["workspaces"]):
+        case .createWorkspace:
             return await handleCreateWorkspace(body: request.body)
 
-        case ("PUT", let parts) where parts.count == 2 && parts[0] == "workspaces":
-            return await handleUpdateWorkspace(workspaceId: parts[1], body: request.body)
+        case .updateWorkspace:
+            return await handleUpdateWorkspace(workspaceId: segments[1], body: request.body)
 
-        case ("DELETE", let parts) where parts.count == 2 && parts[0] == "workspaces":
-            return await handleDeleteWorkspace(workspaceId: parts[1])
+        case .deleteWorkspace:
+            return await handleDeleteWorkspace(workspaceId: segments[1])
 
-        case ("PUT", ["server", "resources", "pi", "default-model"]):
+        case .setDefaultModel:
             return await handleSetDefaultModel(body: request.body)
 
-        case ("GET", ["skills"]):
-            return .json(200, data: Data("{\"skills\":[]}".utf8))
+        case .skills: return .json(200, data: Data("{\"skills\":[]}".utf8))
+        case .hostDirectories: return handleListHostDirectories()
+        case .hostPathStatus: return handleGetHostPathStatus(path: query("path"))
+        case .recentSessions: return await handleListRecentSessions()
 
-        case ("GET", ["host", "directories"]):
-            return handleListHostDirectories()
+        case .getSession:
+            return await handleGetSessionRecord(sessionId: segments[1])
 
-        case ("GET", ["host", "path", "status"]):
-            return handleGetHostPathStatus(path: query("path"))
+        case .sessionDialogs:
+            return await handleGetSessionDialogs(sessionId: segments[1])
 
-        case ("GET", ["sessions", "recent"]):
-            return await handleListRecentSessions()
-
-        case ("GET", let parts) where parts.count == 2 && parts[0] == "sessions":
-            return await handleGetSessionRecord(sessionId: parts[1])
-
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "sessions" && parts[2] == "dialogs":
-            return await handleGetSessionDialogs(sessionId: parts[1])
-
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "worktrees":
-            guard workspaces[parts[1]] != nil else { return .error(404, message: "Workspace not found") }
+        case .worktrees:
+            guard workspaces[segments[1]] != nil else { return .error(404, message: "Workspace not found") }
             return .json(200, data: Data("{\"worktrees\":[]}".utf8))
 
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "attention":
-            return handleWorkspaceAttention(workspaceId: parts[1])
+        case .attention:
+            return handleWorkspaceAttention(workspaceId: segments[1])
 
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "session-buckets":
-            return handleWorkspaceSessionBuckets(workspaceId: parts[1], beforeMs: query("beforeMs"))
+        case .sessionBuckets:
+            return handleWorkspaceSessionBuckets(workspaceId: segments[1], beforeMs: query("beforeMs"))
 
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "sessions":
+        case .listSessions:
             return await handleListWorkspaceSessions(
-                workspaceId: parts[1],
+                workspaceId: segments[1],
                 sinceMs: query("sinceMs").flatMap(Int64.init),
                 untilMs: query("untilMs").flatMap(Int64.init)
             )
 
-        case ("POST", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "sessions":
-            return await handleCreateSession(workspaceId: parts[1], body: request.body)
+        case .createSession:
+            return await handleCreateSession(workspaceId: segments[1], body: request.body)
 
-        case ("GET", let parts) where parts.count == 4 && parts[0] == "workspaces" && parts[2] == "sessions":
-            return await handleGetWorkspaceSession(workspaceId: parts[1], sessionId: parts[3])
+        case .getWorkspaceSession:
+            return await handleGetWorkspaceSession(workspaceId: segments[1], sessionId: segments[3])
 
-        case ("DELETE", let parts) where parts.count == 4 && parts[0] == "workspaces" && parts[2] == "sessions":
-            return await handleDeleteSession(workspaceId: parts[1], sessionId: parts[3])
+        case .deleteSession:
+            return await handleDeleteSession(workspaceId: segments[1], sessionId: segments[3])
 
-        case ("GET", let parts) where parts.count == 5 && parts[0] == "workspaces" && parts[2] == "sessions" && parts[4] == "trace-page":
-            return await handleGetTracePage(workspaceId: parts[1], sessionId: parts[3])
+        case .tracePage:
+            return await handleGetTracePage(workspaceId: segments[1], sessionId: segments[3])
 
-        case ("GET", let parts) where parts.count == 5 && parts[0] == "workspaces" && parts[2] == "sessions" && parts[4] == "events":
-            return await handleGetSessionEvents(workspaceId: parts[1], sessionId: parts[3])
+        case .sessionEvents:
+            return await handleGetSessionEvents(workspaceId: segments[1], sessionId: segments[3])
 
-        case ("POST", let parts) where parts.count == 5 && parts[0] == "workspaces" && parts[2] == "sessions" && parts[4] == "stop":
-            return await handleStopSession(workspaceId: parts[1], sessionId: parts[3])
+        case .stopSession:
+            return await handleStopSession(workspaceId: segments[1], sessionId: segments[3])
 
-        case ("POST", let parts) where parts.count == 5 && parts[0] == "workspaces" && parts[2] == "sessions" && parts[4] == "command":
-            return await handleHTTPCommand(workspaceId: parts[1], sessionId: parts[3], body: request.body)
+        case .command:
+            return await handleHTTPCommand(workspaceId: segments[1], sessionId: segments[3], body: request.body)
 
-        case ("GET", let parts) where parts.count >= 3 && parts[0] == "workspaces" && parts[2] == "contents":
-            let relPath = parts.dropFirst(3).joined(separator: "/")
-            return handleListDirectory(workspaceId: parts[1], relativePath: relPath, after: query("after"))
+        case .listDirectory:
+            let relPath = segments.dropFirst(3).joined(separator: "/")
+            return handleListDirectory(workspaceId: segments[1], relativePath: relPath, after: query("after"))
 
-        case ("GET", let parts) where parts.count == 3 && parts[0] == "workspaces" && parts[2] == "paths":
-            return handleFileIndex(workspaceId: parts[1], ifNoneMatch: request.header("If-None-Match"))
+        case .fileIndex:
+            return handleFileIndex(workspaceId: segments[1], ifNoneMatch: request.header("If-None-Match"))
 
-        case ("GET", ["files", "current"]), ("HEAD", ["files", "current"]):
+        case .currentFile:
             return await handleCurrentFile(
                 headOnly: method == "HEAD",
                 origin: query("origin"),
@@ -458,22 +454,25 @@ actor DeviceHostServer {
                 ifNoneMatch: request.header("If-None-Match")
             )
 
-        case ("GET", ["files", "current", "sidecars"]):
+        case .currentFileSidecars:
             guard let origin = query("origin"), origin == "workspace" || origin == "session" else {
                 return .error(404, message: "Route not supported on this device")
             }
             return .json(200, data: Data("{\"names\":[]}".utf8))
 
-        default:
-            if let handled = handleBuiltInPluginRoute(
-                method: method, segments: segments, plugins: query("plugins") == "true", body: request.body
-            ) {
-                return handled
-            }
-            if let handled = await handleDevicePiRoute(method: method, path: percentEncodedPath, body: request.body) {
-                return handled
-            }
-            // Unknown and server-only routes are explicitly refused, never stubbed.
+        case .builtInPlugin:
+            return handleBuiltInPluginRoute(
+                method: method,
+                segments: segments,
+                plugins: query("plugins") == "true",
+                body: request.body
+            ) ?? .error(404, message: "Route not supported on this device")
+
+        case .devicePi:
+            return await handleDevicePiRoute(method: method, path: percentEncodedPath, body: request.body)
+                ?? .error(404, message: "Route not supported on this device")
+
+        case .appEventsStream, .sessionStream:
             return .error(404, message: "Route not supported on this device")
         }
     }
@@ -485,56 +484,6 @@ actor DeviceHostServer {
         let activeCount = allSessions.filter { $0.status == .busy || $0.status == .starting || $0.status == .ready }.count
         let modelCount = (try? await modelCatalog.listModelsResponse().models.count) ?? 0
         let uptime = max(1, Int(Date().timeIntervalSince(startedAt)))
-
-        let capabilities = ServerInfo.Capabilities(
-            sessionStream: .init(version: 1),
-            dictationStream: nil,
-            appEventStream: .init(version: 1),
-            agentCapabilities: nil,
-            workspaceFileEditing: nil,
-            skillFileEditing: nil,
-            piFileEditing: nil,
-            oppiFileEditing: nil,
-            fileEditOrigins: nil,
-            sessionEngines: .init(
-                version: 1,
-                default: SessionEngine.durable.rawValue,
-                engines: [SessionEngine.durable.rawValue]
-            ),
-            durableSessions: nil,
-            speech: nil,
-            liveVoice: nil,
-            pushNotifications: nil,
-            conversationStream: .init(version: 3),
-            promptContext: nil,
-            // Its sidebar lists views the app draws natively (`deviceHostSidebar`); it serves no plugin page.
-            screens: .init(v: PluginScreens.version),
-            pins: nil,
-            internalUrlViews: nil,
-            renderPreview: nil,
-            host: .init(version: 1, sandbox: false, shell: false),
-            sessionDismiss: nil,
-            surfaces: .init(
-                version: 1,
-                agents: false,
-                extensions: true,
-                pairingApprovals: false,
-                git: false,
-                serverSettings: false,
-                piExtensions: false,
-                reload: false,
-                sessionSearch: false
-            ),
-            customEndpoints: .init(
-                version: 1,
-                apis: CustomEndpointApi.allCases.map(\.rawValue)
-            ),
-            modelJobs: .init(version: 1),
-            sessionCommands: .init(
-                version: 1,
-                commands: Self.hostSessionCommands.union(runtime.runtimeCommands).sorted()
-            )
-        )
 
         let info = ServerInfo(
             name: displayName,

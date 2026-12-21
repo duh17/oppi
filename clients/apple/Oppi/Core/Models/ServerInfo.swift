@@ -326,6 +326,19 @@ struct ServerInfo: Codable, Sendable, Equatable {
             surfaces?.sessionSearch ?? true
         }
 
+        /// Whether the host serves plugin screens (`capabilities.surfaces.pluginScreens`; defaults on).
+        /// Off on a host whose listed views are native app screens.
+        var offersPluginScreens: Bool {
+            surfaces?.pluginScreens ?? true
+        }
+
+        /// Whether the host serves an HTML page's folder reads itself
+        /// (`capabilities.surfaces.serverPageFolders`; defaults on). Off on an in-process host,
+        /// whose workspace files live on this device.
+        var offersServerPageFolders: Bool {
+            surfaces?.serverPageFolders ?? true
+        }
+
         /// Whether the host runs the session command `type` (`capabilities.sessionCommands`; a
         /// server that does not list them runs every one). What an unlisted command does is hidden.
         func runsSessionCommand(_ type: String) -> Bool {
@@ -419,6 +432,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var reload: Bool? = nil
         /// Nil from Oppi servers, which answer `GET /sessions/search`.
         var sessionSearch: Bool? = nil
+        /// Nil from Oppi servers, which serve plugin screens.
+        var pluginScreens: Bool? = nil
+        /// Nil from Oppi servers, which serve an HTML page's folder reads through the server.
+        var serverPageFolders: Bool? = nil
     }
 
     /// `capabilities.sessionCommands`: the client command types a host runs (`SessionCommandsCapability`).
