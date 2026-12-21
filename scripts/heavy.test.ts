@@ -334,11 +334,12 @@ describe.skipIf(!hasLockf)("heavy.sh", () => {
 
   test("a live job's status file stays whatever its command holds", async () => {
     // ps escapes newlines, tabs and (in the C locale) non-ASCII, so no command text is compared.
-    const live = Bun.spawn(["bash", "-c", "sleep 600\n: é\t"]);
+    // A builtin, not `sleep`: killing bash would orphan it, and it holds this run's stderr (a gate's log) open.
+    const live = Bun.spawn(["bash", "-c", "read -r _\n: é\t"], { stdin: "pipe" });
     parents.push(live);
     const statusDir = join(dir, "slots", "status");
     mkdirSync(statusDir, { recursive: true });
-    const cmd = "bash -c sleep 600\n: é\t";
+    const cmd = "bash -c read -r _\n: é\t";
     writeFileSync(
       statusPath(live.pid, "server-full"),
       `${JSON.stringify({ pid: live.pid, class: "server-full", state: "holding", since: 1, session: null, cwd: "/", gate: false, cmd })}\n`,
