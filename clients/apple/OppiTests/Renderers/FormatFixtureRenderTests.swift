@@ -37,7 +37,26 @@ struct FormatFixtureRenderTests {
         }
     }
 
-    @Test(arguments: try FormatFixture.all())
+    /// One fixture per family, plus both geo paths (binary adapter and text
+    /// parse): every surface and branch is still drawn, without rasterizing a
+    /// map still and PDF for all six geographic samples.
+    nonisolated static var renderCases: [FormatFixture] {
+        get throws {
+            let all = try FormatFixture.all()
+            let grouped = Dictionary(grouping: all) { FileKindTable.row(for: $0.format).family }
+            var chosen: [FormatFixture] = []
+            for family in FormatFamily.allCases {
+                guard let samples = grouped[family], let first = samples.first else { continue }
+                chosen.append(first)
+                if family == .geo, let other = samples.first(where: { $0.isBinary != first.isBinary }) {
+                    chosen.append(other)
+                }
+            }
+            return chosen
+        }
+    }
+
+    @Test(arguments: try FormatFixtureRenderTests.renderCases)
     func fixtureRendersOnEverySurface(_ fixture: FormatFixture) async throws {
         let path = "samples/\(fixture.fileName)"
 

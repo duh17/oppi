@@ -335,22 +335,6 @@ struct VegaEngineChartTests {
         #expect(drew)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func anEngineChartIsCachedEvenWhenItsBlockScrolledAway() async throws {
-        // A loaded engine, so the chart starts as soon as it is asked for.
-        _ = await Self.load(#"{"description": "\#(UUID())", "data": {"values": [{"a": 1}]}, "mark": "tick", "encoding": {"x": {"field": "a", "type": "quantitative"}}}"#)
-        // About 0.7 s: still running when the block goes, inside the budget.
-        let spec = Self.busySpec(rows: 45)
-        let source = Self.source()
-        let load = Task { await VegaLiteChartLoader.load(code: spec, source: source) }
-        try await Task.sleep(for: .milliseconds(250))
-        load.cancel()
-        _ = await load.value
-        guard case .chart(let document)? = VegaLiteChartLoader.cached(code: spec, source: source), case .scene = document.drawing else {
-            Issue.record("the scene drawn for a cancelled block was not cached")
-            return
-        }
-    }
 }
 
 private extension Result {

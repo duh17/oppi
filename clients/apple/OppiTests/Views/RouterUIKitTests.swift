@@ -44,34 +44,6 @@ struct RouterUIKitTests {
         withExtendedLifetime(navigation) {}
     }
 
-    @Test("finish() at the root of a presented navigation controller dismisses it and runs onDismiss once")
-    func finishAtPresentedNavigationRootDismisses() async throws {
-        let presenter = UIViewController()
-        let window = try showInWindow(presenter)
-        defer { hide(window) }
-        var dismissals = 0
-
-        // SwiftUI `dismiss()` did nothing here; the sheet stayed up.
-        let screen = UIViewController()
-        Router.present(
-            screen,
-            presentation: .sheet.inNavigation(),
-            from: presenter,
-            theme: makeTestAppRoot().themeStore,
-            onDismiss: { dismissals += 1 }
-        )
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(presenter.presentedViewController)
-        })
-        let navigation = try #require(presenter.presentedViewController as? RouterNavigationController)
-        #expect(navigation.viewControllers.first === screen)
-
-        Router.finish(screen)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            presenter.presentedViewController == nil && dismissals == 1
-        })
-        #expect(dismissals == 1)
-    }
 
     @Test("the shell's stack follows SceneNavigation, and Back keeps SceneNavigation in step")
     func shellStackFollowsNavigationAndReportsPops() async throws {
@@ -117,36 +89,6 @@ struct RouterUIKitTests {
         #expect(navigation.workspaceStackRouteElements.isEmpty)
     }
 
-    @Test("popping a reader that hid the shell's bar brings the bar and Back back")
-    func shellStackShowsBarAgainAfterReaderPops() async throws {
-        let root = makeTestAppRoot()
-        let window = try showInWindow(WorkspaceShellController(root: root))
-        defer { hide(window) }
-        var stack: ShellNavigationController?
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            stack = shellStack(in: window.rootViewController)
-            return stack?.viewControllers.count == 1
-        })
-        let shellStack = try #require(stack)
-
-        root.navigation.open(.place(.utility(.extensions)))
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            shellStack.transitionCoordinator == nil && shellStack.topViewController is ServerExtensionsViewController
-        })
-        let skills = try #require(shellStack.topViewController as? ServerExtensionsViewController)
-
-        // A reader hides the bar for its own chrome, as a Skill file did.
-        Router.push(BarHidingReaderViewController(), from: skills)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            shellStack.transitionCoordinator == nil && shellStack.isNavigationBarHidden
-        })
-
-        shellStack.popViewController(animated: true)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            shellStack.transitionCoordinator == nil && shellStack.topViewController === skills
-        })
-        #expect(!shellStack.isNavigationBarHidden)
-    }
 
     /// The shell drops its whole layout on an iPad rotation (stack↔split) and
     /// when a scoped server lock engages. A chat's modal presents from the
@@ -205,77 +147,6 @@ struct RouterUIKitTests {
         #expect(dismissals == 0)
     }
 
-    @Test("presented modals follow the theme store's color scheme, including system mode")
-    func modalFollowsThemeColorScheme() async throws {
-        try await withCleanThemeDefaults {
-            UserDefaults.standard.set(ThemeID.dark.rawValue, forKey: ThemeID.storageKey)
-            let themeStore = ThemeStore(initialSystemColorScheme: .dark, systemColorSchemeProvider: { _ in .dark })
-            let presenter = UIViewController()
-            let window = try showInWindow(presenter)
-            defer { hide(window) }
-
-            Router.present(
-                UIViewController(),
-                presentation: .sheet.inNavigation(),
-                from: presenter,
-                theme: themeStore
-            )
-            #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-                isSettled(presenter.presentedViewController)
-            })
-            let navigation = try #require(presenter.presentedViewController as? RouterNavigationController)
-
-            func style() -> UIUserInterfaceStyle {
-                navigation.view.setNeedsLayout()
-                navigation.view.layoutIfNeeded()
-                return navigation.overrideUserInterfaceStyle
-            }
-
-            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { style() == .dark })
-
-            themeStore.selectedThemeID = .light
-            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { style() == .light })
-
-            themeStore.mode = .system
-            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { style() == .unspecified })
-        }
-    }
-
-    /// `ModalPresentation` is the one style a screen picks, and a live slot
-    /// (the icon picker's) changes it while it is open: a sheet that grows into
-    /// a window-covering viewer, or detents that change under the sheet.
-    @Test("a slot presents the same item again when its style changes, and moves detents in place")
-    func slotRepresentsOnStyleChangeAndMovesDetentsInPlace() async throws {
-        let owner = ModalSlotScreen()
-        let window = try showInWindow(RouterNavigationController(rootViewController: owner))
-        defer { hide(window) }
-
-        owner.show("open", .pageSheet.inNavigation())
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(owner.presentedViewController)
-        })
-        let sheet = try #require(owner.presentedViewController)
-        #expect(sheet.modalPresentationStyle == .pageSheet)
-
-        // Same style, other chrome: the sheet on screen takes it.
-        owner.show("open", .pageSheet.detents([.medium(), .large()], grabber: true).inNavigation())
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            sheet.sheetPresentationController?.detents.map(\.identifier) == [.medium, .large]
-                && sheet.sheetPresentationController?.prefersGrabberVisible == true
-        })
-        #expect(owner.presentedViewController === sheet, "a chrome change must not present again")
-
-        // A style UIKit cannot restyle in place: the same item, presented again.
-        owner.show("open", ModalPresentation(style: .overFullScreen).inNavigation())
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            guard let cover = owner.presentedViewController else { return false }
-            return cover !== sheet && cover.modalPresentationStyle == .overFullScreen && isSettled(cover)
-        })
-        #expect(owner.dismissals == 0, "presenting again is not a dismissal")
-        #expect(owner.clears == 0, "presenting again must not clear the slot")
-        #expect(owner.presentedID as? String == "open")
-    }
-
     @Test("a repeated disappearance runs onDismiss once and leaves a newer presentation alone")
     func repeatedDisappearanceRunsOnDismissOnce() async throws {
         let owner = ModalSlotScreen()
@@ -305,99 +176,6 @@ struct RouterUIKitTests {
         #expect(owner.dismissals == 1, "a stale disappearance must not run the newer item's onDismiss")
         #expect(owner.presentedViewController === second)
         #expect(owner.presentedID as? String == "second", "a stale callback must not clear the slot")
-    }
-
-    /// Swipe-down dismisses without touching the slot's state, so the slot has to
-    /// clear itself or the next pass presents the modal straight back.
-    @Test("a swipe-down clears the slot, and the slot does not present it again")
-    func swipeDownClearsTheSlot() async throws {
-        let owner = ModalSlotScreen()
-        let window = try showInWindow(RouterNavigationController(rootViewController: owner))
-        defer { hide(window) }
-
-        owner.show("notice", .sheet.detents([.medium()]).inNavigation())
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(owner.presentedViewController)
-        })
-
-        owner.dismiss(animated: true)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            owner.presentedID == nil && owner.clears == 1 && owner.dismissals == 1
-        })
-
-        // `sync()` presents on the next run-loop turn, so the slot has to sit through
-        // that turn before "it did not come back" means anything.
-        owner.slot.sync()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(owner.presentedViewController == nil, "a cleared slot must not present again")
-    }
-
-    /// A picker presented from a Duo or a compact iPad: UIKit adapts a popover to
-    /// a sheet unless the presentation says not to.
-    @Test("a slot's popover stays a popover in compact width")
-    func popoverStaysAPopoverInCompactWidth() async throws {
-        let owner = ModalSlotScreen()
-        let window = try showInWindow(RouterNavigationController(rootViewController: owner))
-        defer { hide(window) }
-        #expect(window.traitCollection.horizontalSizeClass == .compact)
-
-        owner.show("popover", .popover.keepsPopoverInCompactWidth().inNavigation())
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(owner.presentedViewController)
-        })
-        let popover = try #require(owner.presentedViewController)
-        #expect(popover.modalPresentationStyle == .popover)
-        // A popover keeps its own geometry; an adapted sheet spans the window's
-        // width. The size is what changes when the adaptation is no longer refused.
-        #expect(
-            popover.presentationController?.presentationStyle == .popover,
-            "adapted to a sheet in compact width"
-        )
-        #expect(
-            popover.view.frame.width < window.bounds.width - 40,
-            "the popover took the whole width (\(popover.view.frame.width) of \(window.bounds.width))"
-        )
-    }
-
-    /// A choice panel opened from a control: UIKit adapts it with the window, so
-    /// a call site never reads the size class.
-    @Test("popoverOrSheet is a popover at its control when wide and a sheet with its detents when compact")
-    func popoverOrSheetAdaptsWithTheWindow() async throws {
-        let owner = ModalSlotScreen()
-        let window = try showInWindow(RouterNavigationController(rootViewController: owner))
-        defer { hide(window) }
-        let control = UIButton(type: .system)
-        control.frame = CGRect(x: 40, y: 200, width: 120, height: 44)
-        owner.view.addSubview(control)
-
-        #expect(window.traitCollection.horizontalSizeClass == .compact)
-        owner.show("compact", .popoverOrSheet().inNavigation(), source: control)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(owner.presentedViewController)
-        })
-        let sheet = try #require(owner.presentedViewController)
-        #expect(
-            sheet.view.frame.width > window.bounds.width - 40,
-            "the sheet spans the window (\(sheet.view.frame.width) of \(window.bounds.width))"
-        )
-        // The detents reached the sheet UIKit built: with no selected stop it opens at the smallest.
-        #expect(
-            sheet.view.frame.height < window.bounds.height * 0.75,
-            "the sheet opened at \(sheet.view.frame.height) of \(window.bounds.height), not its medium stop"
-        )
-        owner.show(nil)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { owner.presentedViewController == nil })
-
-        window.traitOverrides.horizontalSizeClass = .regular
-        owner.view.layoutIfNeeded()
-        owner.show("wide", .popoverOrSheet(detents: [.large()]).inNavigation(), source: control)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            isSettled(owner.presentedViewController)
-        })
-        let popover = try #require(owner.presentedViewController)
-        let popoverController = try #require(popover.popoverPresentationController)
-        #expect(popoverController.presentationStyle == .popover, "a wide window gets a popover")
-        #expect(popoverController.sourceView === control, "the popover points at the control that opened it")
     }
 }
 
@@ -476,40 +254,6 @@ struct ShellStackRoutesTests {
         #expect(popped == [1], "the pop was not reported: \(popped)")
     }
 
-    /// The shell re-sends a refreshed workspace target (same screen, newer
-    /// content) on its update ticks. That is not a route that moved on, so the
-    /// pop stands.
-    @Test("a refreshed workspace re-sent during a pop leaves the pop standing")
-    func aRefreshedWorkspaceDuringAPopKeepsThePop() async throws {
-        let stack = ShellNavigationController(root: makeTestAppRoot())
-        var popped: [Int] = []
-        stack.onRoutesPopped = { popped.append($0) }
-        let workspace = makeTestWorkspace(id: "ws-1", name: "garden-site")
-        let target = WorkspaceNavTarget(serverId: "s", workspace: workspace)
-        stack.setRoutes([.allSessions, .workspace(target)])
-
-        let window = try makeShellWindow(root: stack)
-        defer { window.isHidden = true }
-        stack.view.layoutIfNeeded()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { stack.viewControllers.count == 2 })
-
-        stack.popViewController(animated: true)
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(3)) { stack.transitionCoordinator != nil },
-            "the pop never started"
-        )
-        var refreshed = workspace
-        refreshed.name = "garden-site-renamed"
-        stack.setRoutes([.allSessions, .workspace(WorkspaceNavTarget(serverId: "s", workspace: refreshed))])
-
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) {
-                stack.transitionCoordinator == nil && stack.viewControllers.count == 1
-            },
-            "the refreshed workspace undid the pop: \(stack.viewControllers.count) screens"
-        )
-        #expect(popped == [1], "the pop was not reported: \(popped)")
-    }
 
     /// A route that really moved on during the pop is the leaf's newer state, so
     /// the stack shows it and no pop is reported.

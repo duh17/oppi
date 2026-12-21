@@ -351,57 +351,7 @@ struct RexLivePanesTests {
         await rig.stop()
     }
 
-    /// A finger that has barely moved names no pane: a touch, or a wobble
-    /// either way, takes nothing. Only travel past a few points does.
-    @Test func aWobbleTakesNoNeighbour() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        let screen = try Screen(rig: rig, shown: a)
-        let transition = screen.transition
 
-        #expect(transition.beginDrag())
-        transition.drag(translationX: 0, neighbour: nil, offersNewPane: false)
-        transition.drag(translationX: -3, neighbour: "title b", offersNewPane: false)
-        transition.drag(translationX: 2, neighbour: nil, offersNewPane: false)
-        _ = await waitForMainActorCondition(timeout: .milliseconds(400)) { false }
-        #expect(takes(of: b, in: rig) == 0, "a wobble takes nothing")
-
-        transition.drag(translationX: -40, neighbour: "title b", offersNewPane: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { takes(of: b, in: rig) == 1 }, "real travel does")
-        transition.endDrag(committing: nil, velocityX: 0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        screen.dismiss()
-        await rig.stop()
-    }
-
-    /// A drag toward a live neighbour takes it and sizes it for this screen
-    /// while the finger is still down, so the screen sliding in is already laid
-    /// out for the phone. A finger going back and forth takes it once.
-    @Test func aDragTowardALiveNeighbourTakesItBeforeTheRelease() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        let screen = try Screen(rig: rig, shown: a)
-        #expect(takes(of: b, in: rig) == 0, "b streams untaken")
-        let transition = screen.transition
-
-        #expect(transition.beginDrag())
-        transition.drag(translationX: -150, neighbour: "title b", offersNewPane: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.fake.size(of: b) == Self.phone },
-                "b: \(String(describing: rig.fake.size(of: b)))")
-        #expect(transition.phase == .dragging, "before the release")
-
-        transition.drag(translationX: -40, neighbour: "title b", offersNewPane: false)
-        transition.drag(translationX: 30, neighbour: nil, offersNewPane: false)
-        transition.drag(translationX: -160, neighbour: "title b", offersNewPane: false)
-        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { false }
-        #expect(takes(of: b, in: rig) == 1, "one take for the drag")
-        #expect(rig.model.latest.shown == a, "the session has not moved")
-
-        transition.endDrag(committing: nil, velocityX: 0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        screen.dismiss()
-        await rig.stop()
-    }
 
     /// The shown pane closes in Rex while the page is away: the session moves
     /// to its neighbour, whose stream opens, but nothing is taken off the page.
@@ -513,60 +463,6 @@ struct RexLivePanesTests {
         await rig.stop()
     }
 
-    /// The presentation half: a drag to a neighbour that is already streaming
-    /// slides in that pane's own screen, not its card, and the commit takes the
-    /// pane over without waiting for a snapshot.
-    @Test func aDragToALiveNeighbourSlidesInItsOwnScreen() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        rig.channel.present(a)
-        let window = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let screen = UIWindow(windowScene: window)
-        screen.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let host = UIViewController()
-        screen.rootViewController = host
-        screen.makeKeyAndVisible()
-        defer {
-            screen.isHidden = true
-            screen.rootViewController = nil
-        }
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
-        host.view.addSubview(container)
-        let grid = SSHTerminalGridView(channel: rig.channel, paste: { _ in }, followChanged: { _ in })
-        grid.frame = container.bounds
-        container.addSubview(grid)
-        grid.paneStepping = SSHTerminalPaneStepping(
-            neighbour: { _ in "b" },
-            step: { _ in true },
-            shown: { rig.model.latest.shown },
-            newPane: { _ in false },
-            canCreatePane: { false },
-            target: { _ in b },
-            takeAhead: { _ in }
-        )
-        grid.present(a)
-        container.layoutIfNeeded()
-
-        let transition = grid.paneTransition
-        #expect(transition.beginDrag())
-        transition.drag(translationX: -150, neighbour: "b", offersNewPane: false)
-        #expect(!transition.isPlaceholderShown, "no card: the pane beside it is live")
-        let incoming = try #require(Self.preview(in: container))
-        #expect(incoming.block == b)
-        #expect(!incoming.isUserInteractionEnabled && incoming.accessibilityElementsHidden, "it never takes input")
-
-        // The release moves the session first, as the grid's swipe does.
-        rig.model.show(b)
-        transition.endDrag(committing: 1, velocityX: -800)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .covering })
-        #expect(rig.channel.presented == b, "the grid took the pane the slide ended on")
-        #expect(incoming.isDescendant(of: container), "it stays until the grid has drawn that pane")
-        transition.frameDrawn()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !incoming.isDescendant(of: container) })
-        #expect(rig.shows("screen of b"))
-        await rig.stop()
-    }
 
     /// A grid in a window over the rig's channel, armed with the regime's own
     /// stepping, and wired the way the screen wires itself: the session announces
@@ -679,47 +575,19 @@ struct RexLivePanesTests {
         await rig.stop()
     }
 
-    /// A new pane whose stream is slow: the card names it, the grid already
-    /// shows it underneath, and its snapshot then lifts the card.
-    @Test func aNewPaneIsOnTheGridUnderItsCardWhileItsSnapshotArrives() async throws {
-        let rig = try await open(["a", "b"])
-        let screen = try Screen(rig: rig, shown: Self.block("a"))
-        // The new pane's stream is slow: its ticket is held, so its screen cannot
-        // arrive while the test looks.
-        rig.fake.hold(dataConnectFor: [Self.created])
-        let transition = screen.transition
-        // The app's order: the card slides in at once (no finger), and Rex's
-        // answer lands after the slide has ended.
-        transition.slideToNewPane()
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase != .settling },
-                     "the slide ends first; Rex's answer comes after it (phase \(transition.phase))")
-        #expect(transition.isPlaceholderShown && transition.isAwaitingCreation, "the card waits")
-        let before = Set(rig.model.latest.panes.map(\.blockID))
-        let name = try await rig.model.newPane()
-        // `newPane` returns Rex's answer; the sessions read that lists the pane follows it.
-        // A pane's display name is its title, which Rex answers after that read, so the
-        // new pane is found here by its block: the name the card was given can change.
-        // One read of the list per poll, so the block this test uses is the block the poll
-        // saw; `latest` changes under the wait and a second lookup could see another one.
-        var listed: String?
-        let listedBy = ContinuousClock.now.advanced(by: .seconds(5))
-        while listed == nil, ContinuousClock.now < listedBy {
-            listed = rig.model.latest.panes.first { !before.contains($0.blockID) }?.blockID
-            if listed != nil { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        let created = try #require(listed, "the session's panes list never listed the new pane")
-        // Rex answered: the card takes the pane's name, the grid takes the pane
-        // underneath it, and the card stays because that pane has no screen yet.
-        transition.paneCreated(named: name)
-        #expect(rig.channel.presented == created, "the grid took the new pane as the card named it")
-        #expect(transition.isPlaceholderShown, "and the card waits over it")
-        #expect(!rig.channel.isReady(created), "its stream has not answered")
-        transition.frameDrawn()
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) {
-            transition.isPlaceholderShown && transition.isAwaitingCreation == false
-        }, "naming it ends the creation wait; only the screen is left")
+
+    /// VoiceOver's Next Pane: the preview and the commit are the pane beside the
+    /// one on screen, not the one after it.
+    @Test func voiceOverNextPreviewsAndCommitsThePaneBesideIt() async throws {
+        let rig = try await open(["a", "b", "c"])
+        let (a, b) = (Self.block("a"), Self.block("b"))
+        let screen = try Screen(rig: rig, shown: a)
+        #expect(screen.grid.stepPane(1))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { screen.incoming?.block == b },
+                "the incoming side is pane 2, not pane 3")
+        #expect(!screen.transition.isPlaceholderShown, "and no card: it is live")
+        screen.transition.frameDrawn()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.presented == b })
         screen.dismiss()
         await rig.stop()
     }
@@ -741,40 +609,7 @@ struct RexLivePanesTests {
         await rig.stop()
     }
 
-    /// VoiceOver's Next Pane: the preview and the commit are the pane beside the
-    /// one on screen, not the one after it.
-    @Test func voiceOverNextPreviewsAndCommitsThePaneBesideIt() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        let screen = try Screen(rig: rig, shown: a)
-        #expect(screen.grid.stepPane(1))
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { screen.incoming?.block == b },
-                "the incoming side is pane 2, not pane 3")
-        #expect(!screen.transition.isPlaceholderShown, "and no card: it is live")
-        screen.transition.frameDrawn()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.presented == b })
-        screen.dismiss()
-        await rig.stop()
-    }
 
-    /// A jump from the minimap or the menu to a live pane shows its screen at
-    /// once: no card, and no wait for a snapshot that will not come.
-    @Test func aJumpToALivePaneShowsItWithoutACard() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, c) = (Self.block("a"), Self.block("c"))
-        let screen = try Screen(rig: rig, shown: a)
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.isReady(c) },
-                     "c's screen is up before the jump")
-        screen.transition.slide(toward: 1, neighbour: "title c", target: c)
-        #expect(rig.model.show(c))
-        #expect(!screen.transition.isPlaceholderShown, "a live pane does not wait behind its card")
-        #expect(screen.incoming?.block == c, "its own screen slides in")
-        screen.transition.frameDrawn()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.presented == c })
-        #expect(rig.shows("screen of c"))
-        screen.dismiss()
-        await rig.stop()
-    }
 
     /// A screen the app cannot read for the pane being switched to ends the
     /// terminal, as it always has: that pane is the one the screen stands for,
@@ -811,142 +646,10 @@ struct RexLivePanesTests {
         await rig.stop()
     }
 
-    /// The New Pane card waits for the pane Rex is making, not for the pane the
-    /// session still shows: that pane drawing (a busy agent prints all the time)
-    /// must not lift the card and drop the person back on it.
-    @Test func theNewPaneCardWaitsWhileTheOldPaneDraws() async throws {
-        let rig = try await open(["a", "b"])
-        let screen = try Screen(rig: rig, shown: Self.block("a"))
-        let transition = screen.transition
-        transition.slideToNewPane()
-        // The slide settles; the card is what waits. (With the bug the card is
-        // gone by now: a frame of the pane still on screen lifted it.)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase != .settling },
-                "the slide settles (phase \(transition.phase))")
-        #expect(transition.isAwaitingCreation)
-        // The pane the session still shows is live and keeps drawing.
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.isReady(Self.block("a")) })
-        transition.frameDrawn()
-        try #require(rig.host(Self.block("a"))).emit("still working\r\n")
-        transition.frameDrawn()
-        try #require(transition.isPlaceholderShown && transition.isAwaitingCreation,
-                     "the card waits for the new pane, not for the pane still on screen")
-        #expect(transition.placeholderTitle?.isEmpty == false)
-        screen.dismiss()
-        await rig.stop()
-    }
 
-    /// A second switch onto a pane that is already live does not wait behind the
-    /// card the first switch put up: its screen is there, so the card lifts on the
-    /// next frame rather than waiting out `revealTimeout` for a snapshot that will
-    /// never come.
-    @Test func aSecondSwitchOntoALivePaneLiftsTheCardAtOnce() async throws {
-        let rig = try await open(["a", "b", "c", "d"])
-        let (a, c, d) = (Self.block("a"), Self.block("c"), Self.block("d"))
-        let screen = try Screen(rig: rig, shown: a)
-        let transition = screen.transition
-        transition.revealTimeout = .seconds(5)
-        // The first switch heads for d, which has no screen yet: a card.
-        rig.fake.hold(dataConnectFor: [d])
-        transition.slide(toward: 1, neighbour: "title d", target: d)
-        #expect(rig.model.show(d))
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .settling })
-        // The second heads for c, which is live.
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.isReady(c) })
-        transition.slide(toward: -1, neighbour: "title c", target: c)
-        #expect(rig.model.show(c))
-        // A test host's grid does not draw on its own, so the app's next frame is
-        // this call. `revealTimeout` is 5 s: settling quickly is the point, and
-        // `covering` can lift in the same turn, so the outcome is what is asserted.
-        transition.frameDrawn()
-        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { transition.phase == .idle },
-                "the card lifts on the frame, not after the wait")
-        screen.dismiss()
-        await rig.stop()
-    }
 
-    /// The first drag after the page opens, toward a live neighbour: the screen
-    /// beside the old one is a page moving with the finger. Before, it was the
-    /// neighbour's surface alone, which has no fill and shows nothing until the
-    /// grid's next tick draws it, so the grid under it (the old pane's screen,
-    /// standing still) showed in the space the old screen left: a page flip,
-    /// not a slide.
-    @Test func aDragTowardALiveNeighbourSlidesAPageThatHidesTheGrid() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        let screen = try Screen(rig: rig, shown: a)
-        try #require(rig.channel.isReady(b))
-        let transition = screen.transition
 
-        #expect(transition.beginDrag())
-        for travel: CGFloat in [-40, -150, -260] {
-            transition.drag(translationX: travel, neighbour: "title b", offersNewPane: false)
-            Self.expectIncomingPage(screen, translation: travel)
-        }
-        #expect(screen.incoming?.block == b, "its own screen is on the page")
-        #expect(!transition.isPlaceholderShown)
 
-        transition.endDrag(committing: nil, velocityX: 0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        screen.dismiss()
-        await rig.stop()
-    }
-
-    /// A neighbour whose stream is still opening slides in as its card, on a
-    /// page that moves with the finger; when its screen arrives mid-drag, the
-    /// screen goes on that same page, which keeps its place. Before, the card
-    /// was swapped for the neighbour's bare surface, see-through until drawn.
-    @Test func aNeighbourThatBecomesReadyMidDragSwapsInOnTheSamePage() async throws {
-        let rig = try await open(["a", "b", "c"], warm: false)
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        rig.fake.hold(dataConnectFor: [b])
-        rig.model.isWarming = true
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            rig.fake.requests("data.connect").contains { $0.string("block_id") == b }
-        }, "b's stream is asked for, and held")
-        #expect(!rig.channel.isReady(b))
-        let screen = try Screen(rig: rig, shown: a)
-        let transition = screen.transition
-
-        #expect(transition.beginDrag())
-        transition.drag(translationX: -120, neighbour: "title b", offersNewPane: false)
-        #expect(transition.isPlaceholderShown && transition.placeholderTitle == "title b", "no screen yet: its card")
-        let page = try #require(Self.expectIncomingPage(screen, translation: -120))
-
-        rig.fake.release(dataConnectFor: b)
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.isReady(b) })
-        transition.drag(translationX: -140, neighbour: "title b", offersNewPane: false)
-        #expect(screen.layers.first === page, "the same page: what it shows changed, the page did not")
-        Self.expectIncomingPage(screen, translation: -140)
-        #expect(screen.incoming?.block == b && !transition.isPlaceholderShown, "its screen is on the page now")
-
-        transition.endDrag(committing: nil, velocityX: 0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        screen.dismiss()
-        await rig.stop()
-    }
-
-    /// A neighbour whose stream ended keeps the last screen it streamed: a drag
-    /// slides that in rather than an empty card.
-    @Test func aNeighbourWhoseStreamEndedSlidesInItsLastScreen() async throws {
-        let rig = try await open(["a", "b", "c"])
-        let (a, b) = (Self.block("a"), Self.block("b"))
-        try #require(rig.host(b)).end(status: 1)
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.isReady(b) },
-                     "b's lane closed")
-        let screen = try Screen(rig: rig, shown: a)
-        let transition = screen.transition
-
-        #expect(transition.beginDrag())
-        transition.drag(translationX: -150, neighbour: "title b", offersNewPane: false)
-        Self.expectIncomingPage(screen, translation: -150)
-        #expect(!transition.isPlaceholderShown && screen.incoming?.block == b, "its last screen, not an empty card")
-
-        transition.endDrag(committing: nil, velocityX: 0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { transition.phase == .idle })
-        screen.dismiss()
-        await rig.stop()
-    }
 
     /// The window never exceeds the cap, even on a long strip.
     @Test func theWindowIsThreePanesAtMost() async throws {

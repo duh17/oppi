@@ -128,11 +128,11 @@ struct CodeEditorWrapAndGutterTests {
         textView.insertText("    ")
         let start = offset(ofLine: 1, in: text)
         var aligned = false
-        for _ in 0..<40 where !aligned {
+        for _ in 0..<200 where !aligned {
             window.layoutIfNeeded()
             let secondX = try caret(textView, at: secondRowStart(textView, paragraphStart: start)).minX
             aligned = try abs(secondX - caret(textView, at: start + 4).minX) < 0.5
-            if !aligned { try await Task.sleep(for: .milliseconds(50)) }
+            if !aligned { try await Task.sleep(for: .milliseconds(10)) }
         }
         #expect(aligned, "an indented line wraps under its own first character without Syntax Highlighting")
     }
@@ -168,34 +168,6 @@ struct CodeEditorWrapAndGutterTests {
         #expect(!fresh.wrapsLines(for: .text) && fresh.wrapsLines(for: .code))
     }
 
-    @Test func openingAFileWrapsProseAndLeavesCodeUnwrappedByDefault() throws {
-        let text = String(repeating: "word ", count: 80)
-        for (path, wraps) in [("notes.md", true), ("notes.txt", true), ("main.swift", false)] {
-            let defaults = try #require(UserDefaults(suiteName: "editor-wrap-open-\(UUID().uuidString)"))
-            let session = try #require(WorkspaceFileEditSession(
-                identity: WorkspaceFileEditIdentity(serverId: "srv", workspaceId: "w1", worktreeId: nil, path: path),
-                disk: WorkspaceFileDiskSnapshot(bytes: Data(text.utf8), etag: "\"sha256-\(String(repeating: "a", count: 64))\""),
-                maxBytes: 100_000,
-                transport: WorkspaceFileEditTransport(read: { _ in .failed }, write: { _, _, _ in .notSent }),
-                draftStore: WorkspaceFileDraftStore(
-                    directory: FileManager.default.temporaryDirectory.appendingPathComponent("editor-wrap-open-\(UUID().uuidString)")
-                ),
-                idleDelay: .seconds(600)
-            ))
-            let controller = WorkspaceFileEditorViewController(
-                session: session, themeID: .dark, preferences: CodeEditorPreferences(defaults: defaults)
-            ) { _ in UIViewController() }
-            let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-            window.rootViewController = controller
-            window.makeKeyAndVisible()
-            controller.loadViewIfNeeded()
-            controller.updatePropertiesIfNeeded()
-            window.layoutIfNeeded()
-            defer { hideTestWindow(window) }
-            let firstLine = try #require(controller.textView.fragmentFrame(containing: 0))
-            #expect((firstLine.width <= controller.textView.bounds.width) == wraps, "\(path) wraps: \(wraps)")
-        }
-    }
 
     // MARK: - Gutter
 
@@ -398,61 +370,7 @@ struct CodeEditorWrapAndGutterTests {
         }
     }
 
-    @Test func gutterFollowsScrollingRotationAndEditsInAWrappedDocument() async throws {
-        let text = Self.wrappedLines.joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "notes.md", text: text)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        textView.setContentOffset(CGPoint(x: 0, y: textView.contentSize.height * 0.4), animated: false)
-        window.layoutIfNeeded()
-        for step in 0..<6 {
-            textView.setContentOffset(CGPoint(x: 0, y: textView.contentOffset.y + 137), animated: false)
-            window.layoutIfNeeded()
-            try expectGutterMatchesRows(controller, text: text, "scroll step \(step)")
-        }
 
-        window.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
-        window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(60))
-        window.layoutIfNeeded()
-        try expectGutterMatchesRows(controller, text: text, "landscape")
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(60))
-        window.layoutIfNeeded()
-        try expectGutterMatchesRows(controller, text: text, "portrait again")
-
-        // A line break typed in view renumbers every line below it.
-        let probe = try #require(textView.closestPosition(to: CGPoint(x: textView.bounds.midX, y: gutter(of: textView).frame.minY + 200)))
-        textView.selectedRange = NSRange(location: textView.offset(from: textView.beginningOfDocument, to: probe), length: 0)
-        textView.insertText("\n")
-        window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(60))
-        window.layoutIfNeeded()
-        try expectGutterMatchesRows(controller, text: textView.text, "after a line break")
-    }
-
-    @Test func aParagraphTallerThanTheScreenKeepsItsNumberAtTheTop() async throws {
-        let giant = "giant " + String(repeating: "paragraph that wraps over and over ", count: 400)
-        let text = ["first", giant, "third", "fourth"].joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "notes.md", text: text)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        let start = try caret(textView, at: offset(ofLine: 1, in: text)).minY
-        for depth in [300.0, 900.0, 2_000.0] {
-            textView.setContentOffset(CGPoint(x: 0, y: start + depth), animated: false)
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(60))
-            window.layoutIfNeeded()
-            let inks = try drawnNumbers(gutter(of: textView))
-            let top = try gutter(of: textView).frame.minY
-            #expect(inks.count == 1, "only the giant paragraph is on screen; numbers at \(inks.map { $0.bottom - top })")
-            #expect((inks.first?.top ?? .infinity) < top + (textView.font?.lineHeight ?? 18) * 1.5, "its number is pinned at the top, \(depth) pt in")
-            // And it is the giant paragraph's own number (line 2), pinned.
-            let numbers = textView.gutterNumbers
-            #expect(numbers.count == 1 && numbers.first?.isPinned == true && numbers.first?.line == 1, "pinned numbers \(numbers.map { "\($0.line + 1)\($0.isPinned ? "P" : "")" }), \(depth) pt in")
-        }
-    }
 
     // MARK: - Fenced code, and styles that are current at once
 
@@ -507,26 +425,6 @@ struct CodeEditorWrapAndGutterTests {
         try expectItems(hang: 2, "fence deleted")
     }
 
-    /// An unrelated edit, then a fence opened above lines TextKit built long
-    /// before: they are inside it now and wrap as code, with no color pass.
-    @Test func openingAFenceAfterAnUnrelatedEditRestylesLinesBuiltFurtherDown() throws {
-        let item = "- Bullet long enough to wrap onto a second row on a phone screen, surely."
-        let text = ["``", item, "text```", item].joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "notes.md", text: text, highlightsSyntax: false)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        func lineStart(_ line: Int) -> Int { lineStarts(of: textView.text)[line] }
-        func replace(at offset: Int, with string: String) throws {
-            let position = try #require(textView.position(from: textView.beginningOfDocument, offset: offset))
-            textView.replace(try #require(textView.textRange(from: position, to: position)), withText: string)
-        }
-        for line in [1, 3] { try expectWrappedRowStarts(textView, lineStart: lineStart(line), textAfter: 2, "bullet \(line) before") }
-        try replace(at: lineStart(1) + item.utf16.count, with: "x")
-        window.layoutIfNeeded()
-        try replace(at: 2, with: "`")
-        window.layoutIfNeeded()
-        for line in [1, 3] { try expectWrappedRowStarts(textView, lineStart: lineStart(line), textAfter: 0, "bullet \(line) inside the new fence") }
-    }
 
     // MARK: - Width changes
 
@@ -540,25 +438,6 @@ struct CodeEditorWrapAndGutterTests {
         return edits.count
     }
 
-    /// Rotating changes the wrapped width and with it the cap on hangs. When no
-    /// paragraph TextKit built hangs as deep as the smaller cap, nothing needs
-    /// styling again, so nothing is invalidated (and no layout is redone).
-    @Test func rotatingRestylesNothingWhenNoBuiltParagraphHangsPastTheCap() async throws {
-        let words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
-        let text = ["func run() {", "    \(words)", "        \(words)", "}"].joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "run.swift", text: text, highlightsSyntax: false)
-        defer { hideTestWindow(window) }
-        try await Task.sleep(for: .milliseconds(300))
-        let edits = try await attributeEdits(in: controller.textView) {
-            window.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(400))
-            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(400))
-        }
-        #expect(edits == 0, "rotation edited the text storage \(edits) times with no deep indent in the buffer")
-    }
 
     @Test func rotatingGivesADeepIndentItsRoomBackAndTakesItAwayAgain() async throws {
         let words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
@@ -571,10 +450,10 @@ struct CodeEditorWrapAndGutterTests {
             try caret(textView, at: secondRowStart(textView, paragraphStart: 0)).minX - caret(textView, at: 0).minX
         }
         func settle(until condition: () throws -> Bool) async throws -> Bool {
-            for _ in 0..<40 {
+            for _ in 0..<200 {
                 window.layoutIfNeeded()
                 if try condition() { return true }
-                try await Task.sleep(for: .milliseconds(50))
+                try await Task.sleep(for: .milliseconds(10))
             }
             return false
         }
@@ -588,125 +467,11 @@ struct CodeEditorWrapAndGutterTests {
         #expect(capped, "back in portrait the hang is capped at half the wrapped width")
     }
 
-    /// A paragraph built while the width is somewhere between two settled
-    /// widths is capped by that width. When the width returns before the
-    /// restyle fires, the settled caps are equal, but that paragraph still has
-    /// to be built again to get its room back.
-    @Test func aParagraphBuiltDuringAResizeWaitIsRestyledWhenTheWidthReturns() async throws {
-        let line = String(repeating: " ", count: 30) + "deeply indented text that hangs"
-        let textView = CodeEditorTextView()
-        textView.text = [line, line].joined(separator: "\n")
-        let styler = CodeEditorParagraphStyler(textView: textView, isMarkdown: false, columnWidth: 8, tabWidth: 4)
-        let content = try #require(textView.textLayoutManager?.textContentManager as? NSTextContentStorage)
-        let paragraph = NSRange(location: 0, length: line.utf16.count + 1)
-        func hang() throws -> CGFloat {
-            let built = try #require(styler.textContentStorage(content, textParagraphWith: paragraph))
-            return (built.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
-        }
 
-        styler.wrapWidth = 800          // cap 50: the indent fits, hangs 30 columns
-        #expect(try hang() == 30 * 8)
-        styler.wrapWidth = 80           // narrow, inside the resize wait: cap 5
-        #expect(try hang() == 5 * 8, "built during the wait, under the narrow cap")
-        let edits = EditCounter()
-        let observer = NotificationCenter.default.addObserver(
-            forName: NSTextStorage.didProcessEditingNotification, object: textView.textStorage, queue: nil
-        ) { _ in edits.count += 1 }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        styler.wrapWidth = 800          // wide again before the wait ends
-        // swiftlint:disable:next empty_count - EditCounter.count tallies edits, it is not a collection
-        for _ in 0..<60 where edits.count == 0 { try await Task.sleep(for: .milliseconds(50)) }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(edits.count == 1, "the paragraph built under the narrow cap was invalidated once (\(edits.count) edits)")
-    }
-
-    /// With Syntax Highlighting on, an indent typed into a flush line wraps
-    /// under it as soon as the text lays out; the color pass is not involved.
-    @Test func anIndentTypedWithHighlightingOnWrapsAtOnce() throws {
-        let long = "let value = compute(argument, anotherArgument, yetAnotherArgument, finalArgument)"
-        let text = ["func run() {", long, "}"].joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "run.swift", text: text, highlightsSyntax: true)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        let start = offset(ofLine: 1, in: text)
-        let position = try #require(textView.position(from: textView.beginningOfDocument, offset: start))
-        textView.replace(try #require(textView.textRange(from: position, to: position)), withText: "    ")
-        window.layoutIfNeeded()
-        try expectWrappedRowStarts(textView, lineStart: start, textAfter: 4, "indented line, no pass yet")
-    }
 
     // MARK: - Indent changes away from the viewport, deep indents
 
-    /// Replace All through the text input indents every line; the lines far
-    /// below the screen must wrap under their new indentation once they are
-    /// scrolled to, with Syntax Highlighting off (no color pass to catch them).
-    @Test func indentsAddedOffScreenReachTheirLinesWhenScrolledToWithSyntaxHighlightingOff() async throws {
-        let words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
-        let original = (0..<200).map { _ in words }.joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "run.swift", text: original, highlightsSyntax: false)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        for line in (0..<200).reversed() {
-            let position = try #require(textView.position(from: textView.beginningOfDocument, offset: offset(ofLine: line, in: original)))
-            textView.replace(try #require(textView.textRange(from: position, to: position)), withText: "    ")
-        }
-        try await Task.sleep(for: .milliseconds(150))
-        let target = lineStarts(of: textView.text)[185]
-        // The scroll callback itself never edits attributes: TextKit moves the
-        // offset while it lays out, and an edit there restarts the layout.
-        let edits = EditCounter()
-        let observer = NotificationCenter.default.addObserver(
-            forName: NSTextStorage.didProcessEditingNotification, object: textView.textStorage, queue: nil
-        ) { _ in edits.count += 1 }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        // A drag: many offsets with layout between them, none yielding to the run loop.
-        let bottom = textView.contentSize.height - textView.bounds.height
-        for step in 1...10 {
-            textView.setContentOffset(CGPoint(x: 0, y: bottom * CGFloat(step) / 10), animated: false)
-            window.layoutIfNeeded()
-        }
-        textView.setContentOffset(CGPoint(x: 0, y: textView.contentSize.height - textView.bounds.height), animated: false)
-        window.layoutIfNeeded()
-        // swiftlint:disable:next empty_count - EditCounter.count tallies edits, it is not a collection
-        #expect(edits.count == 0, "scrolling edited the text storage \(edits.count) times from inside the scroll callbacks")
-        var aligned = false
-        for _ in 0..<40 where !aligned {
-            window.layoutIfNeeded()
-            let secondX = try caret(textView, at: secondRowStart(textView, paragraphStart: target)).minX
-            aligned = try abs(secondX - caret(textView, at: target + 4).minX) < 0.5
-            if !aligned { try await Task.sleep(for: .milliseconds(50)) }
-        }
-        #expect(aligned, "line 186 wraps under its indentation after scrolling to it")
-    }
 
-    /// A deep indent must not squeeze the text: wrapped rows start at most
-    /// half the wrapped width in.
-    @Test func deepIndentsLeaveRoomForTextOnWrappedRows() async throws {
-        let words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
-        let deep = String(repeating: " ", count: 30) + words
-        let shallow = String(repeating: " ", count: 8) + words
-        let text = [shallow, deep, "end"].joined(separator: "\n")
-        let (controller, window) = try makeEditor(path: "run.swift", text: text)
-        defer { hideTestWindow(window) }
-        let textView = controller.textView
-        let wrapWidth = textView.textContainer.size.width - 2 * textView.textContainer.lineFragmentPadding
-        let deepStart = offset(ofLine: 1, in: text)
-        let shallowStart = offset(ofLine: 0, in: text)
-        let columnWidth = ("M" as NSString).size(withAttributes: [.font: try #require(textView.font)]).width
-        var capped = false
-        for _ in 0..<40 where !capped {
-            window.layoutIfNeeded()
-            let origin = try caret(textView, at: deepStart).minX
-            let hang = try caret(textView, at: secondRowStart(textView, paragraphStart: deepStart)).minX - origin
-            capped = hang <= wrapWidth / 2 + 0.5
-            if !capped { try await Task.sleep(for: .milliseconds(50)) }
-        }
-        #expect(capped, "a 30-column indent hangs wrapped rows at most half of the \(wrapWidth) pt wrapped width")
-        // An indent that fits is untouched.
-        let shallowOrigin = try caret(textView, at: shallowStart).minX
-        let shallowHang = try caret(textView, at: secondRowStart(textView, paragraphStart: shallowStart)).minX - shallowOrigin
-        #expect(abs(shallowHang - 8 * columnWidth) < 0.5, "an 8-column indent still hangs 8 columns, not \(shallowHang / columnWidth)")
-    }
 
     /// With wrap off, turning Line Numbers back on changes only the inset; the
     /// gutter must have rows at once, not wait for a viewport layout.

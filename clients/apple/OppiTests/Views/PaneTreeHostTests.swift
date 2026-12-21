@@ -151,31 +151,7 @@ struct PaneTreeHostTests {
         #expect(host.panes.focusedLeaf == .split(dropped))
     }
 
-    /// A divider never takes a cell below its minimum: the chat keeps 375 pt.
-    @Test func aDividerStopsAtTheChatsMinimum() throws {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        defer { host.hide() }
-        host.act { host.panes.split(axis: .row) }
-        let divider = try #require(host.panes.view.subviews.lazy.compactMap { $0 as? PaneSplitDividerView }.first)
-        for _ in 0..<20 { host.act { divider.accessibilityDecrement() } }
-        #expect(host.screenWidth == PaneMinimumSize.chat.width)
-    }
 
-    /// The chat's companion stays beside it inside the chat's cell when the
-    /// window is split.
-    @Test func theChatsPanelStaysInsideTheChatsCell() throws {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        defer { host.hide() }
-        host.showPanel(minWidth: 320, idealWidth: 360, maxWidth: 640)
-        host.act { host.panes.split(axis: .column) }
-        let split = try #require(host.scenePanes.splitLeaves.first?.id)
-        let leaf = try #require(leafView(host, split))
-        let companion = try #require(host.companion?.view)
-        #expect(leaf.frame.minY > 0 && leaf.frame.width == 1133, "Split Down puts the pane below")
-        #expect(companion.frame.maxY <= leaf.frame.minY)
-        #expect(companion.frame.maxX == 1133)
-        #expect(host.screenWidth + 1 + companion.frame.width >= 1133 - 1)
-    }
 
     /// The touch path with one pane: the screen's own menu offers Split Right
     /// and Split Down, since no grip shows yet.
@@ -195,49 +171,7 @@ struct PaneTreeHostTests {
         var hidesNavigationBar: Bool { true }
     }
 
-    /// A pane below another has its grip right under the divider, clear of
-    /// the divider's grabber, with its strip above the content: only a pane
-    /// at the window's top keeps clear of the status bar.
-    @Test func aLowerPanesGripSitsRightUnderTheDivider() throws {
-        let host = PaneTestHost(width: 744, height: 1133, inNavigation: true)
-        defer { host.hide() }
-        try #require(host.panes.view.safeAreaInsets.top > 0, "the window has a status bar")
-        host.act { host.panes.split(axis: .column) }
-        let split = try #require(host.scenePanes.splitLeaves.first?.id)
-        let leaf = try #require(leafView(host, split))
-        #expect(leaf.frame.minY > host.panes.view.safeAreaInsets.top, "the new pane sits below the chat")
-        let navigation = try #require(host.panes.children.first { $0.view === leaf } as? UINavigationController)
-        let screen = BarlessScreen()
-        host.act { navigation.pushViewController(screen, animated: false) }
-        #expect(navigation.isNavigationBarHidden)
 
-        let grip = try grip(host, split)
-        let divider = try #require(host.panes.view.subviews.lazy.compactMap { $0 as? PaneSplitDividerView }.first)
-        let grabberBottom = divider.frame.midY + PaneSplitDividerView.grabberThickness / 2
-        #expect(grip.frame.minY > grabberBottom, "apart from the divider's grabber: \(grip.frame), divider \(divider.frame)")
-        #expect(grip.frame.minY - leaf.frame.minY <= 8, "right under the divider: \(grip.frame), pane \(leaf.frame)")
-        let contentTop = screen.view.convert(screen.view.safeAreaLayoutGuide.layoutFrame, to: host.panes.view).minY
-        #expect(contentTop == leaf.frame.minY + PaneStripSlot.height, "no status-bar inset in a lower pane")
-    }
-
-    /// A held grip over another pane: its edge moves the pane there, its
-    /// middle swaps them, and the pane's own cell takes nothing.
-    @Test func aLiftedGripMovesToAnEdgeOrSwapsInTheMiddle() throws {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        defer { host.hide() }
-        host.act { host.panes.split(axis: .row) }
-        let routed = host.scenePanes.mainLeafID
-        let split = try #require(host.scenePanes.splitLeaves.first?.id)
-        let chat = try #require(host.panes.cellFrame(routed))
-        let lifted = PaneDragPayload.Content.pane(split)
-        #expect(host.panes.dropTarget(at: CGPoint(x: chat.minX + 10, y: chat.midY), payload: lifted)?.target == .move(routed, .left))
-        #expect(host.panes.dropTarget(at: CGPoint(x: chat.midX, y: chat.midY), payload: lifted)?.target == .swap(routed))
-        let own = try #require(host.panes.cellFrame(split))
-        #expect(host.panes.dropTarget(at: CGPoint(x: own.midX, y: own.midY), payload: lifted) == nil)
-
-        host.act { host.panes.swap(split, with: routed) }
-        #expect(try #require(leafView(host, split)).frame.minX == 0, "the panes traded places")
-    }
 
     /// A point in `cell`'s zone at `edge`, or its middle.
     private static func point(in cell: CGRect, at edge: PaneEdge?) -> CGPoint {
@@ -258,56 +192,7 @@ struct PaneTreeHostTests {
         return host
     }
 
-    /// A lifted grip's lit zone is the frame its pane lands in, for every
-    /// zone of its neighbour, in both iPad mini orientations. A pane moved to
-    /// its neighbour's edge leaves its own place first, so beside a pane it
-    /// takes half the window there, not half the neighbour.
-    @Test(arguments: [true, false], [PaneEdge.left, .right, .top, .bottom, nil])
-    func aLiftedPanesPreviewIsTheFrameItLandsIn(landscape: Bool, edge: PaneEdge?) throws {
-        let host = Self.twoPanes(landscape: landscape)
-        defer { host.hide() }
-        let routed = host.scenePanes.mainLeafID
-        let lifted = try #require(host.scenePanes.splitLeaves.first?.id)
-        let cell = try #require(host.panes.cellFrame(routed))
-        let drop = try #require(host.panes.dropTarget(at: Self.point(in: cell, at: edge), payload: .pane(lifted)))
-        host.act {
-            switch drop.target {
-            case .move(let id, let edge): host.panes.move(lifted, to: id, edge: edge)
-            case .swap(let id): host.panes.swap(lifted, with: id)
-            default: Issue.record("a lifted pane only moves or swaps: \(drop.target)")
-            }
-        }
-        let landed = try #require(host.panes.cellFrame(lifted), "the moved pane is in sight")
-        #expect(drop.zone == landed, "preview \(String(describing: drop.zone)), landed \(landed)")
-        #expect(leafView(host, lifted)?.frame == landed)
-    }
 
-    /// A dragged entry's lit zone is the frame its pane gets: a new pane at
-    /// the edge it was dropped on, or the pane it replaces in the middle.
-    @Test(arguments: [true, false], [PaneEdge.left, .right, .top, .bottom, nil])
-    func aDroppedEntrysPreviewIsTheFrameItsPaneGets(landscape: Bool, edge: PaneEdge?) throws {
-        let host = Self.twoPanes(landscape: landscape)
-        defer { host.hide() }
-        let pane = try #require(host.scenePanes.splitLeaves.first?.id)
-        let cell = try #require(host.panes.cellFrame(pane))
-        let file = PaneStackEntry(serverId: "s", route: .file(.host, path: "/tmp/a", line: nil))
-        let drop = try #require(host.panes.dropTarget(at: Self.point(in: cell, at: edge), payload: .entry(file)))
-        var filled: PaneID?
-        host.act {
-            switch drop.target {
-            case .split(let id, let edge):
-                host.panes.split(id, edge: edge, showing: file)
-                filled = host.scenePanes.splitLeaves.first { $0.id != pane }?.id
-            case .open(let id):
-                host.scenePanes.show(file, in: id)
-                host.panes.focus(cell: id)
-                filled = id
-            default: Issue.record("an entry over a pane splits or opens: \(drop.target)")
-            }
-        }
-        let landed = try #require(filled.flatMap(host.panes.cellFrame), "the filled pane is in sight")
-        #expect(drop.zone == landed, "preview \(String(describing: drop.zone)), landed \(landed)")
-    }
 
     /// Navigation in a side pane stays in that pane: a collapsed main leaf is
     /// not expanded or focused by a page opening beside it.

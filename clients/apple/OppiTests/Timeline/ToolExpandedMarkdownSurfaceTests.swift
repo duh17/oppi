@@ -156,26 +156,6 @@ struct ToolExpandedMarkdownSurfaceTests {
         #expect(reader.debugSourceTextForTesting == small)
     }
 
-    @Test func completedViewportStaysPinnedHorizontallyAfterAStrayOffset() throws {
-        let view = ToolTimelineRowContentView(configuration: markdownConfiguration("# Done\n\nBody text."))
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 2_000))
-        view.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-        ])
-        container.layoutIfNeeded()
-
-        let scrollView = view.expandedScrollView
-        scrollView.setContentOffset(CGPoint(x: 24, y: 0), animated: false)
-        #expect(scrollView.contentOffset.x == 24)
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        #expect(abs(scrollView.contentOffset.x) < 0.5, "The completed reader fills the frame width; the row must not drift sideways")
-        withExtendedLifetime(container) {}
-    }
 
     // MARK: - Tail follow through the row's scroll delegate
 

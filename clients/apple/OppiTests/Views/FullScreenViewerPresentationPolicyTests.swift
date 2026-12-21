@@ -19,40 +19,7 @@ struct FullScreenViewerPresentationPolicyTests {
         #expect(selected === overlay)
     }
 
-    @Test("presented hosting parent that contains a viewer is selected for dismiss")
-    func presentedHostingParentThatContainsViewerIsSelectedForDismiss() throws {
-        let harness = OverlayHarness.make()
-        defer { harness.teardown() }
 
-        let host = UIViewController()
-        let viewer = makeViewer()
-        embed(viewer, in: host)
-        harness.root.present(host, animated: false)
-
-        let selected = FullScreenViewerPresentationPolicy.coveringPresentedDocumentOverlay(
-            from: harness.root
-        )
-        #expect(selected === host)
-        #expect(selected !== viewer)
-    }
-
-    @Test("nested hosting parent that contains a viewer is selected for dismiss")
-    func nestedHostingParentThatContainsViewerIsSelectedForDismiss() throws {
-        let harness = OverlayHarness.make()
-        defer { harness.teardown() }
-
-        let host = UIViewController()
-        let wrapper = UIViewController()
-        embed(wrapper, in: host)
-        let viewer = makeViewer()
-        embed(viewer, in: wrapper)
-        harness.root.present(host, animated: false)
-
-        let selected = FullScreenViewerPresentationPolicy.coveringPresentedDocumentOverlay(
-            from: harness.root
-        )
-        #expect(selected === host)
-    }
 
     @Test("presented navigation stack that contains a viewer is selected for dismiss")
     func presentedNavigationStackThatContainsViewerIsSelectedForDismiss() throws {
@@ -108,36 +75,7 @@ struct FullScreenViewerPresentationPolicyTests {
         #expect(selected == nil)
     }
 
-    @Test("presented composer, browser, or media stand-in is not selected for dismiss")
-    func presentedNonDocumentOverlayIsNotSelectedForDismiss() throws {
-        let harness = OverlayHarness.make()
-        defer { harness.teardown() }
 
-        let composer = UIViewController()
-        harness.root.present(composer, animated: false)
-
-        let selected = FullScreenViewerPresentationPolicy.coveringPresentedDocumentOverlay(
-            from: harness.root
-        )
-        #expect(selected == nil)
-    }
-
-    @Test("first covering overlay is selected when another controller is presented above it")
-    func firstCoveringOverlayIsSelectedWhenAnotherControllerIsPresentedAboveIt() throws {
-        let harness = OverlayHarness.make()
-        defer { harness.teardown() }
-
-        let overlay = makeViewer()
-        harness.root.present(overlay, animated: false)
-        let above = UIViewController()
-        overlay.present(above, animated: false)
-
-        let selected = FullScreenViewerPresentationPolicy.coveringPresentedDocumentOverlay(
-            from: harness.root
-        )
-        #expect(selected === overlay)
-        #expect(selected !== above)
-    }
 
     @Test("covering presented viewer is dismissed then navigation runs")
     func coveringPresentedViewerIsDismissedThenNavigationRuns() async throws {

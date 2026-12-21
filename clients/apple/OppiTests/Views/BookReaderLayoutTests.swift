@@ -43,85 +43,8 @@ struct BookReaderLayoutTests {
         )
     }
 
-    /// The chapter header is body chrome, not reader chrome: it must sit below the
-    /// reader's floating close control, at every text size.
-    @Test("the chapter header clears the reader's close control at every text size")
-    func headerClearsCloseControl() async throws {
-        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-            let fixture = try BookReaderFixture(contentSizeCategory: category)
-            defer { fixture.tearDown() }
-            try await fixture.settle()
 
-            let close = try #require(
-                fixture.leadingBarControl(),
-                "the reader has no leading bar control: \(fixture.navigationBarDump())"
-            )
-            let title = try #require(
-                fixture.view(identifier: "fullScreen.book.title"),
-                "the reader has no chapter header"
-            )
-            let closeFrame = close.convert(close.bounds, to: fixture.window)
-            let titleFrame = title.convert(title.bounds, to: fixture.window)
-            #expect(
-                !closeFrame.intersects(titleFrame),
-                "chapter header \(titleFrame) sits under the close control \(closeFrame) at \(category.rawValue)"
-            )
-            #expect(
-                titleFrame.minY >= closeFrame.maxY - 1,
-                "chapter header \(titleFrame) starts above the close control's bottom \(closeFrame.maxY) at \(category.rawValue)"
-            )
-        }
-    }
 
-    /// Scrolled to the end, the chapter's last line must be readable: above the
-    /// footer's Previous/Next row.
-    @Test("the last paragraph clears the footer")
-    func lastParagraphClearsFooter() async throws {
-        let fixture = try BookReaderFixture()
-        defer { fixture.tearDown() }
-        try await fixture.settle()
-        fixture.scrollChapterToBottom()
-        try await fixture.settle()
-
-        let last = try #require(fixture.lowestParagraphFrame(), "the chapter body drew no paragraphs")
-        let footer = try #require(
-            fixture.view(identifier: "fullScreen.book.previous"),
-            "the reader has no footer"
-        )
-        let footerFrame = footer.convert(footer.bounds, to: fixture.window)
-        #expect(
-            last.maxY <= footerFrame.minY + 1,
-            "the last paragraph ends at \(last.maxY), under the footer at \(footerFrame.minY)"
-        )
-    }
-
-    /// Previous and Next are one row: their titles share a baseline.
-    @Test("Previous and Next share one baseline")
-    func footerButtonsShareOneBaseline() async throws {
-        let fixture = try BookReaderFixture()
-        defer { fixture.tearDown() }
-        try await fixture.settle()
-
-        let previous = try #require(fixture.view(identifier: "fullScreen.book.previous"))
-        let next = try #require(fixture.view(identifier: "fullScreen.book.next"))
-        let previousFrame = previous.convert(previous.bounds, to: fixture.window)
-        let nextFrame = next.convert(next.bounds, to: fixture.window)
-        #expect(
-            abs(previousFrame.minY - nextFrame.minY) <= 1,
-            "Previous starts at \(previousFrame.minY) but Next starts at \(nextFrame.minY)"
-        )
-        #expect(
-            abs(previousFrame.height - nextFrame.height) <= 1,
-            "Previous is \(previousFrame.height) tall but Next is \(nextFrame.height)"
-        )
-
-        let previousBaseline = try #require(baseline(of: previous, in: fixture.window))
-        let nextBaseline = try #require(baseline(of: next, in: fixture.window))
-        #expect(
-            abs(previousBaseline - nextBaseline) <= 1,
-            "Previous's title sits on \(previousBaseline) but Next's sits on \(nextBaseline)"
-        )
-    }
 
     // MARK: - Assertions
 

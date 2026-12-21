@@ -607,7 +607,9 @@ struct SandboxWebLiveReloadIntegrationTests {
         let scrollView = renderView.webViewForTesting.scrollView
         let targetY: CGFloat = 320
         scrollView.setContentOffset(CGPoint(x: 0, y: targetY - scrollView.adjustedContentInset.top), animated: false)
-        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top - targetY) < 2
+        })
 
         // Trigger a live folder reload and verify the scroll offset survives.
         try Data(makeDoc("doc-v2").utf8).write(to: indexURL, options: .atomic)
@@ -784,7 +786,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         var newClicks = 0
         while ContinuousClock.now < clickDeadline, newClicks < 3 {
             newClicks = (try? await renderView.webViewForTesting.evaluateJavaScript("window.__newClicks || 0") as? Int) ?? 0
-            if newClicks < 3 { try? await Task.sleep(for: .milliseconds(50)) }
+            if newClicks < 3 { try? await Task.sleep(for: .milliseconds(15)) }
         }
         #expect(newClicks >= 3)
         #expect(host.presentedViewController === oldConfirm)
@@ -1017,7 +1019,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         while ContinuousClock.now < holdDeadline {
             let currentTitle = try? await htmlView.webViewForTesting.evaluateJavaScript("document.getElementById('title')?.textContent || ''") as? String
             #expect(currentTitle == "fresh-v3")
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(15))
         }
     }
 

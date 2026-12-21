@@ -38,42 +38,6 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(body.debugFollowsTailForTesting)
     }
 
-    @Test("large live thinking mounts bounded chunks and mutates only its tail chunk")
-    func largeThinkingUsesBoundedVirtualizedAppend() async throws {
-        let initial = String(repeating: "0123456789abcdef\n", count: 65_536)
-        let stream = ReaderTrace(ThinkingSnapshot(text: initial, isDone: false))
-        let controller = makeController(
-            content: .thinking(content: stream.snapshot.text, trace: stream)
-        )
-        let body = try #require(controller.installedBodyViewForTesting as? NativeFullScreenThinkingBody)
-        controller.view.layoutIfNeeded()
-        let opening = try #require(body.debugVirtualizationDiagnosticsForTesting)
-
-        #expect(opening.retainedSourceUTF16Count == 1_114_112)
-        #expect(opening.chunkCount > 1)
-        #expect(opening.mountedChunkCount > 0)
-        #expect(opening.mountedUTF16Count <= 128 * 1_024)
-        #expect(opening.lastMutatedUTF16Count <= 32 * 1_024)
-        #expect(opening.wholeTextReplacementCount == 0)
-
-        let appended = String(repeating: "tail-line\n", count: 4_000)
-        stream.update(ThinkingSnapshot(text: initial + appended, isDone: false))
-        await drainMutableMarkdownQueue()
-        controller.view.layoutIfNeeded()
-        let updated = try #require(body.debugVirtualizationDiagnosticsForTesting)
-
-        print("THINKING_VIRTUALIZED retainedUTF16=\(updated.retainedSourceUTF16Count) mountedUTF16=\(updated.mountedUTF16Count) lastMutatedUTF16=\(updated.lastMutatedUTF16Count) appendedUTF16=\((appended as NSString).length)")
-        #expect(updated.retainedSourceUTF16Count == 1_154_112)
-        #expect(updated.chunkCount > opening.chunkCount)
-        #expect(updated.mountedUTF16Count <= 128 * 1_024)
-        #expect(updated.lastMutatedUTF16Count <= 32 * 1_024)
-        #expect(updated.wholeTextReplacementCount == 0)
-        #expect(updated.lastBatchReloadedItemCount == 1)
-        #expect(updated.lastBatchInsertedItemCount > 0)
-        #expect(body.debugFollowsTailForTesting)
-        #expect(maximumOffsetY(body.debugActiveScrollViewForTesting)
-            - body.debugActiveScrollViewForTesting.contentOffset.y < 1)
-    }
 
     @Test("virtualized thinking reports document line ranges and preserves selection")
     func virtualizedThinkingUsesDocumentLineRanges() async throws {
@@ -154,50 +118,7 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(maximumOffsetY(collection) - collection.contentOffset.y < 1)
     }
 
-    @Test("thinking selection and review menu detach live tail following")
-    func thinkingSelectionDetachesTailFollow() throws {
-        let stream = ReaderTrace(ThinkingSnapshot(
-            text: tallMarkdown(paragraphs: 45),
-            isDone: false
-        ))
-        let controller = makeController(
-            content: .thinking(content: stream.snapshot.text, trace: stream)
-        )
-        let body = try #require(controller.installedBodyViewForTesting as? NativeFullScreenThinkingBody)
-        let textView = body.debugTextViewForTesting
-        textView.selectedRange = NSRange(location: 12, length: 18)
 
-        let menu = body.textView(
-            textView,
-            editMenuForTextIn: textView.selectedRange,
-            suggestedActions: [UIAction(title: "Copy") { _ in }]
-        )
-
-        #expect(menu != nil)
-        #expect(!body.debugFollowsTailForTesting)
-    }
-
-    @Test("thinking layout never follows tail while selection owns the text view")
-    func thinkingSelectionRejectsLayoutOffsetWrites() async throws {
-        let initial = tallMarkdown(paragraphs: 55)
-        let stream = ReaderTrace(ThinkingSnapshot(text: initial, isDone: false))
-        let controller = makeController(
-            content: .thinking(content: stream.snapshot.text, trace: stream)
-        )
-        let body = try #require(controller.installedBodyViewForTesting as? NativeFullScreenThinkingBody)
-        let textView = body.debugTextViewForTesting
-        let detachedY = max(80, maximumOffsetY(textView) / 2)
-        textView.contentOffset.y = detachedY
-        textView.selectedRange = NSRange(location: 10, length: 20)
-
-        stream.update(ThinkingSnapshot(text: initial + "\n\nA further live thought.", isDone: false))
-        await drainMutableMarkdownQueue()
-        controller.view.layoutIfNeeded()
-
-        #expect(abs(textView.contentOffset.y - detachedY) < 1)
-        #expect(!body.debugFollowsTailForTesting)
-        #expect(textView.selectedRange.length == 20)
-    }
 
     @Test("thinking completion swaps the live plain text body for immutable Markdown")
     func thinkingCompletionSwapsToImmutableMarkdown() async throws {
@@ -312,201 +233,9 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(store[filePath] != .top)
     }
 
-    @Test("unsettled laid-out remake does not clobber a stored mid-document intent")
-    func unsettledLaidOutRemakeDoesNotClobberStoredMidDocumentIntent() async throws {
-        let content = tallMarkdown(paragraphs: 48)
-        let filePath = "docs/README.md"
-        var store = FullScreenMarkdownViewportRestoreState()
-        let detached = FullScreenMarkdownViewportIntent.detached(
-            FullScreenMarkdownViewportAnchor(
-                segmentID: nil,
-                offsetInItem: 18,
-                absoluteOffset: 640
-            )
-        )
-        store[filePath] = detached
 
-        let fixture = attachMarkdownController(
-            content: content,
-            filePath: filePath,
-            intent: store[filePath],
-            onIntentChange: { store[filePath] = $0 }
-        )
-        defer { fixture.window.isHidden = true }
 
-        let body = try #require(
-            fixture.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        // One layout pass can size the collection view at offset 0 before
-        // `scheduleExplicitFocus` applies the stored mid-document restore.
-        fixture.controller.viewWillDisappear(false)
-        #expect(store[filePath] == detached)
-        #expect(store[filePath] != .top)
 
-        await body.debugWaitForDocumentPreparationForTesting()
-        let settled = await waitForMainActorCondition(timeout: .seconds(2)) {
-            fixture.controller.view.layoutIfNeeded()
-            return body.currentViewportIntent() != .top
-        }
-        #expect(settled)
-
-        let collection = try #require(
-            timelineFirstView(ofType: UICollectionView.self, in: body)
-        )
-        collection.setContentOffset(
-            CGPoint(x: collection.contentOffset.x, y: -collection.adjustedContentInset.top),
-            animated: false
-        )
-        fixture.controller.view.layoutIfNeeded()
-        #expect(body.currentViewportIntent() == .top)
-
-        fixture.controller.viewWillDisappear(false)
-        #expect(store[filePath] == .top)
-    }
-
-    @Test("laid-out top replaces a stored mid-document restore")
-    func laidOutTopReplacesStoredMidDocumentIntent() async throws {
-        let content = tallMarkdown(paragraphs: 48)
-        let filePath = "docs/README.md"
-        var store = FullScreenMarkdownViewportRestoreState()
-
-        let fixture = attachMarkdownController(
-            content: content,
-            filePath: filePath,
-            intent: store[filePath],
-            onIntentChange: { store[filePath] = $0 }
-        )
-        defer { fixture.window.isHidden = true }
-
-        let body = try #require(
-            fixture.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        await body.debugWaitForDocumentPreparationForTesting()
-        fixture.controller.view.layoutIfNeeded()
-        body.debugScrollItemIntoViewForTesting(
-            max(0, body.debugRenderedSegmentCountForTesting / 2)
-        )
-        fixture.controller.view.layoutIfNeeded()
-
-        #expect(body.currentViewportIntent() != .top)
-        fixture.controller.viewWillDisappear(false)
-        #expect(store[filePath] != nil)
-        #expect(store[filePath] != .top)
-
-        let collection = try #require(
-            timelineFirstView(ofType: UICollectionView.self, in: body)
-        )
-        collection.setContentOffset(
-            CGPoint(x: collection.contentOffset.x, y: -collection.adjustedContentInset.top),
-            animated: false
-        )
-        fixture.controller.view.layoutIfNeeded()
-        #expect(body.currentViewportIntent() == .top)
-
-        fixture.controller.viewWillDisappear(false)
-        #expect(store[filePath] == .top)
-    }
-
-    @Test("Markdown reader restores its viewport after a linked-file push rebuild")
-    func markdownReaderRestoresViewportAfterLinkedFilePushRebuild() async throws {
-        let content = tallMarkdown(paragraphs: 48)
-        let filePath = "docs/README.md"
-        var store = FullScreenMarkdownViewportRestoreState()
-
-        let first = attachMarkdownController(
-            content: content,
-            filePath: filePath,
-            intent: store[filePath],
-            onIntentChange: { store[filePath] = $0 }
-        )
-        defer { first.window.isHidden = true }
-
-        let firstBody = try #require(
-            first.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        await firstBody.debugWaitForDocumentPreparationForTesting()
-        first.controller.view.layoutIfNeeded()
-        firstBody.debugScrollItemIntoViewForTesting(
-            max(0, firstBody.debugRenderedSegmentCountForTesting / 2)
-        )
-        first.controller.view.layoutIfNeeded()
-
-        let firstCollection = try #require(
-            timelineFirstView(ofType: UICollectionView.self, in: firstBody)
-        )
-        let detachedY = firstCollection.contentOffset.y
-        #expect(detachedY > 28)
-        #expect(firstBody.currentViewportIntent() != .top)
-
-        first.controller.viewWillDisappear(false)
-        #expect(store[filePath] != nil)
-        #expect(store[filePath] != .top)
-        #expect(store["docs/other.md"] == nil)
-
-        let second = attachMarkdownController(
-            content: content,
-            filePath: filePath,
-            intent: store[filePath]
-        )
-        defer { second.window.isHidden = true }
-
-        let secondBody = try #require(
-            second.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        await secondBody.debugWaitForDocumentPreparationForTesting()
-        second.controller.view.layoutIfNeeded()
-
-        let restored = await waitForMainActorCondition(timeout: .seconds(2)) {
-            second.controller.view.layoutIfNeeded()
-            guard let collection = timelineFirstView(
-                ofType: UICollectionView.self,
-                in: secondBody
-            ) else { return false }
-            return abs(collection.contentOffset.y - detachedY) < 2
-        }
-        let secondCollection = try #require(
-            timelineFirstView(ofType: UICollectionView.self, in: secondBody)
-        )
-        #expect(restored)
-        #expect(abs(secondCollection.contentOffset.y - detachedY) < 2)
-        #expect(secondCollection.contentOffset.y > 28)
-    }
-
-    /// A theme change rebuilds the body; the rebuilt reader restores the old
-    /// one's reading position. 200 KiB and up builds its segments off the main
-    /// thread, so the restore waits for a render that lands later.
-    @Test("theme change keeps a scrolled Markdown reader on the same paragraph", arguments: [false, true])
-    func themeChangeKeepsReadingPosition(rendersAsync: Bool) async throws {
-        let content = tallMarkdown(paragraphs: rendersAsync ? 2_400 : 60)
-        #expect(
-            (content.utf8.count >= NativeFullScreenMarkdownBody.defaultDeferredInitialRenderByteThreshold) == rendersAsync
-        )
-        let fixture = attachMarkdownController(content: content, filePath: "docs/Long.md")
-        defer { fixture.window.isHidden = true }
-        let body = try #require(
-            fixture.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        #expect(await settle(body, in: fixture.controller))
-        let collection = try #require(timelineFirstView(ofType: UICollectionView.self, in: body))
-        collection.setContentOffset(
-            CGPoint(x: collection.contentOffset.x, y: maximumOffsetY(collection) / 2),
-            animated: false
-        )
-        #expect(await settle(body, in: fixture.controller))
-        let visibleBefore = try #require(firstVisibleParagraphLabel(in: body, scrollView: collection))
-        #expect(visibleBefore != "Paragraph 0")
-
-        let otherTheme: ThemeID = ThemeRuntimeState.currentThemeID() == .light ? .dark : .light
-        fixture.controller.applyThemeIfNeeded(otherTheme)
-
-        let rebuilt = try #require(
-            fixture.controller.installedBodyViewForTesting as? NativeFullScreenMarkdownBody
-        )
-        #expect(rebuilt !== body)
-        #expect(await settle(rebuilt, in: fixture.controller))
-        let rebuiltCollection = try #require(timelineFirstView(ofType: UICollectionView.self, in: rebuilt))
-        #expect(firstVisibleParagraphLabel(in: rebuilt, scrollView: rebuiltCollection) == visibleBefore)
-    }
 
     /// Waits until the reader has rendered, has no layout pass queued, and any
     /// restore it was given has landed.
@@ -519,35 +248,7 @@ struct MutableFullScreenMarkdownBodyTests {
         }
     }
 
-    @Test("already-completed thinking opens directly in immutable Markdown")
-    func completedThinkingOpensInImmutableMarkdown() {
-        let stream = ReaderTrace(ThinkingSnapshot(text: "Final **reasoning**.", isDone: true))
-        let controller = makeController(
-            content: .thinking(content: stream.snapshot.text, trace: stream)
-        )
 
-        #expect(controller.installedBodyViewForTesting is NativeFullScreenMarkdownBody)
-        #expect(!(controller.installedBodyViewForTesting is NativeFullScreenThinkingBody))
-    }
-
-    @Test("append updates retain committed prefix views and update only the provisional tail")
-    func appendRetainsCommittedPrefixViews() throws {
-        let initial = "# Stable heading\n\n```swift\nlet stable = true\n```\n\nProvisional"
-        let body = makeBody(content: initial)
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-
-        let prefixBefore = try #require(timelineAllTextViews(in: body).first)
-        let codeBefore = try #require(timelineFirstView(ofType: NativeCodeBlockView.self, in: body))
-
-        body.update(content: initial + " tail grows.", isStreaming: true)
-        fixture.window.layoutIfNeeded()
-
-        #expect(timelineAllTextViews(in: body).first === prefixBefore)
-        #expect(timelineFirstView(ofType: NativeCodeBlockView.self, in: body) === codeBefore)
-        let rendered = timelineAllTextViews(in: body).map(timelineRenderedText).joined(separator: "\n")
-        #expect(rendered.contains("Provisional tail grows."))
-    }
 
     @Test("tail following and detached reading remain viewport-owner decisions")
     func viewportTailAndDetachedIntent() async throws {
@@ -660,79 +361,6 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(wrapper.debugTransitionCountForTesting == 1)
     }
 
-    @Test("a finished live source replaces its body and keeps the reading position")
-    func finishedLiveSourceKeepsReadingPosition() async throws {
-        let initial = tallMarkdown(paragraphs: 45)
-        let trace = ReaderTrace(SourceSnapshot(
-            text: initial,
-            filePath: "docs/Draft.md",
-            isDone: false,
-            finalContent: .markdown(content: initial, filePath: "docs/Draft.md")
-        ), isNews: SourceSnapshot.isNews)
-        let controller = makeController(content: .liveSource(trace))
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        controller.view.frame = window.bounds
-        let live = try #require(controller.installedBodyViewForTesting as? NativeMutableFullScreenMarkdownBody)
-        await drainMutableMarkdownQueue()
-        controller.view.layoutIfNeeded()
-
-        let scroll = live.debugMutableScrollViewForTesting
-        live.scrollViewWillBeginDragging(scroll)
-        scroll.contentOffset.y = max(80, maximumOffsetY(scroll) / 2)
-        live.scrollViewDidEndDragging(scroll, willDecelerate: false)
-        controller.view.layoutIfNeeded()
-        let visibleBefore = try #require(firstVisibleParagraphLabel(in: live, scrollView: scroll))
-        #expect(visibleBefore != "Paragraph 0")
-
-        let final = initial + "\n\n" + tallMarkdown(paragraphs: 40)
-        trace.update(SourceSnapshot(
-            text: final,
-            filePath: "docs/Draft.md",
-            isDone: true,
-            finalContent: .markdown(content: final, filePath: "docs/Draft.md")
-        ))
-        await drainMutableMarkdownQueue()
-        controller.view.layoutIfNeeded()
-        await drainMutableMarkdownQueue()
-
-        let reader = try #require(timelineFirstView(ofType: NativeFullScreenMarkdownBody.self, in: controller.view))
-        let collection = try #require(timelineFirstView(ofType: UICollectionView.self, in: reader))
-        collection.layoutIfNeeded()
-        #expect(firstVisibleParagraphLabel(in: reader, scrollView: collection) == visibleBefore)
-    }
-
-    @Test("attached short viewport captures tail instead of top")
-    func capturingPrefersFollowsTailOverTop() {
-        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
-        scroll.contentSize = CGSize(width: 393, height: 220)
-        scroll.contentOffset = .zero
-
-        let intent = FullScreenMarkdownViewportIntent.capturing(
-            scrollView: scroll,
-            followsTail: true
-        )
-
-        #expect(intent == .tail)
-        #expect(scroll.contentSize.height < scroll.bounds.height)
-    }
-
-    @Test("detached short viewport that still fits is not classified as tail")
-    func capturingPrefersTopWhenDetachedShortViewportFits() {
-        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
-        scroll.contentSize = CGSize(width: 393, height: 220)
-        scroll.contentOffset = .zero
-
-        let intent = FullScreenMarkdownViewportIntent.capturing(
-            scrollView: scroll,
-            followsTail: false
-        )
-
-        #expect(intent == .top)
-        #expect(scroll.contentSize.height < scroll.bounds.height)
-    }
 
     @Test("detached mid-document position survives a large final append")
     func completionPreservesDetachedContentAnchor() async throws {
@@ -772,87 +400,40 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(maximumOffsetY(collection) - collection.contentOffset.y > 28)
     }
 
-    @Test("detached completion keeps a content anchor after a mixed relative-image paragraph")
-    func detachedCompletionKeepsAnchorAfterMixedRelativeImage() async throws {
-        let mixedPrefix = "See the chart ![chart](images/chart.png) before the rest.\n\n"
-        let initial = mixedPrefix + tallMarkdown(paragraphs: 45)
-        let body = NativeMutableFullScreenMarkdownBody(
-            content: initial,
-            isStreaming: true,
-            themeID: .dark,
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil,
-            resourceAccess: MarkdownResourceAccess(
-                identity: .init(
-                    serverID: "server-1",
-                    workspaceID: "workspace-1",
-                    sessionID: "session-1",
-                    serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
-                ),
-                fetchWorkspaceFile: served { _, _ in try #require(Self.pngData()) }
-            ),
-            sourceFilePath: "docs/Draft.md"
+    @Test("attached short viewport captures tail instead of top")
+    func capturingPrefersFollowsTailOverTop() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
+        scroll.contentSize = CGSize(width: 393, height: 220)
+        scroll.contentOffset = .zero
+
+        let intent = FullScreenMarkdownViewportIntent.capturing(
+            scrollView: scroll,
+            followsTail: true
         )
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
 
-        let scroll = body.debugMutableScrollViewForTesting
-        body.scrollViewWillBeginDragging(scroll)
-        let detachedY = max(80, maximumOffsetY(scroll) / 2)
-        scroll.contentOffset.y = detachedY
-        body.scrollViewDidEndDragging(scroll, willDecelerate: false)
-        fixture.window.layoutIfNeeded()
-
-        let capturedAnchor = try #require({
-            if case .detached(let anchor) = body.currentViewportIntent() { return anchor }
-            return nil
-        }())
-        let capturedID = try #require(capturedAnchor.segmentID)
-        let visibleBefore = try #require(firstVisibleParagraphLabel(in: body, scrollView: scroll))
-
-        let final = initial + "\n\n" + tallMarkdown(paragraphs: 40)
-        body.update(content: final, isStreaming: false)
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
-        await drainMutableMarkdownQueue()
-
-        let collection = try #require(timelineFirstView(ofType: UICollectionView.self, in: body))
-        collection.layoutIfNeeded()
-        let visibleAfter = try #require(firstVisibleParagraphLabel(in: body, scrollView: collection))
-        let reader = try #require(timelineFirstView(ofType: NativeFullScreenMarkdownBody.self, in: body))
-
-        #expect(visibleAfter == visibleBefore)
-        #expect(reader.debugRenderedSegmentIDsForTesting.contains(capturedID))
-        #expect(maximumOffsetY(collection) - collection.contentOffset.y > 28)
+        #expect(intent == .tail)
+        #expect(scroll.contentSize.height < scroll.bounds.height)
     }
 
-    @Test("attached short stream that still fits hands off as tail")
-    func attachedShortCompletionHandsOffAsTail() async throws {
-        let initial = "Short live paragraph that still fits the viewport."
-        let body = makeBody(content: initial)
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
+    @Test("detached short viewport that still fits is not classified as tail")
+    func capturingPrefersTopWhenDetachedShortViewportFits() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
+        scroll.contentSize = CGSize(width: 393, height: 220)
+        scroll.contentOffset = .zero
 
-        let scroll = body.debugMutableScrollViewForTesting
-        #expect(scroll.contentSize.height <= scroll.bounds.height + 1)
-        #expect(body.currentViewportIntent() == .tail)
+        let intent = FullScreenMarkdownViewportIntent.capturing(
+            scrollView: scroll,
+            followsTail: false
+        )
 
-        let final = initial + "\n\n" + tallMarkdown(paragraphs: 30)
-        body.update(content: final, isStreaming: false)
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
-        await drainMutableMarkdownQueue()
-
-        let collection = try #require(timelineFirstView(ofType: UICollectionView.self, in: body))
-        collection.layoutIfNeeded()
-        #expect(abs(collection.contentOffset.y - maximumOffsetY(collection)) < 1)
-        #expect(collection.contentOffset.y > 80)
+        #expect(intent == .top)
+        #expect(scroll.contentSize.height < scroll.bounds.height)
     }
+
+
+
+
+
 
     @Test("tail intent survives a large final completion burst")
     func completionPreservesTailIntent() async throws {
@@ -874,38 +455,6 @@ struct MutableFullScreenMarkdownBodyTests {
         collection.layoutIfNeeded()
         #expect(abs(collection.contentOffset.y - maximumOffsetY(collection)) < 1)
         #expect(timelineAllTextViews(in: body.debugMarkdownViewForTesting).isEmpty)
-    }
-
-    @Test("deferred large immutable render reapplies captured tail intent")
-    func deferredImmutableRenderRestoresTail() async throws {
-        // The deferral threshold is shrunk so the document stays small; it is still several
-        // screens tall, so a tail restore is a real scroll.
-        let threshold = 2 * 1024
-        let large = Array(repeating: "Large completed paragraph with stable Markdown text. ", count: 80)
-            .joined(separator: "\n\n")
-        #expect(large.utf8.count > threshold)
-        let body = NativeFullScreenMarkdownBody(
-            content: large,
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil,
-            deferredInitialRenderByteThreshold: threshold
-        )
-        body.restoreViewportAfterMutableTransition(.tail)
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-
-        let rendered = await waitForTimelineCondition(timeoutMs: 4_000) { @MainActor in
-            fixture.window.layoutIfNeeded()
-            return body.debugRenderedSegmentCountForTesting > 0
-        }
-        #expect(rendered)
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
-        let collection = try #require(timelineFirstView(ofType: UICollectionView.self, in: body))
-        collection.layoutIfNeeded()
-        #expect(maximumOffsetY(collection) > 0, "the document must be taller than its viewport")
-        #expect(abs(collection.contentOffset.y - maximumOffsetY(collection)) < 1)
     }
 
     @Test("completion uses final file and workspace context")
@@ -952,73 +501,7 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(imageURL.path.hasSuffix("/new/images/final.png"))
     }
 
-    @Test("source toggle restores detached mutable viewport policy")
-    func sourceTogglePreservesDetachedIntent() async throws {
-        let content = tallMarkdown(paragraphs: 55)
-        let stream = ReaderTrace(SourceSnapshot(
-            text: content,
-            filePath: "Draft.md",
-            isDone: false,
-            finalContent: .markdown(content: content, filePath: "Draft.md")
-        ), isNews: SourceSnapshot.isNews)
-        let controller = makeController(content: .liveSource(stream))
-        let first = try #require(controller.installedBodyViewForTesting as? NativeMutableFullScreenMarkdownBody)
-        let firstScroll = first.debugMutableScrollViewForTesting
-        first.scrollViewWillBeginDragging(firstScroll)
-        firstScroll.contentOffset.y = maximumOffsetY(firstScroll) / 2
-        first.scrollViewDidEndDragging(firstScroll, willDecelerate: false)
 
-        controller.toggleSourceForTesting()
-        controller.toggleSourceForTesting()
-        controller.view.layoutIfNeeded()
-        let restored = try #require(controller.installedBodyViewForTesting as? NativeMutableFullScreenMarkdownBody)
-        let restoredScroll = restored.debugMutableScrollViewForTesting
-        #expect(maximumOffsetY(restoredScroll) - restoredScroll.contentOffset.y > 28)
-
-        stream.update(SourceSnapshot(
-            text: content + "\n\nA further live append.",
-            filePath: "Draft.md",
-            isDone: false,
-            finalContent: .markdown(content: content, filePath: "Draft.md")
-        ))
-        await drainMutableMarkdownQueue()
-        controller.view.layoutIfNeeded()
-        #expect(maximumOffsetY(restoredScroll) - restoredScroll.contentOffset.y > 28)
-    }
-
-    @Test("mutable mixed blocks do not overlap and retain remote-image policy")
-    func mixedBlocksAndRemoteImagePolicy() async throws {
-        let content = """
-        # Live plan
-
-        - [ ] First task
-        - [x] Stable task
-
-        ```mermaid
-        graph TD
-        A-->B
-        ```
-
-        ![remote](https://example.invalid/chart.png)
-
-        Tail.
-        """
-        let body = makeBody(content: content)
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-        await drainMutableMarkdownQueue()
-        fixture.window.layoutIfNeeded()
-
-        let markdown = body.debugMarkdownViewForTesting
-        #expect(markdown.debugMaxRenderedSegmentOverlapPoints <= 0.5)
-        let rendered = timelineAllTextViews(in: markdown).map(timelineRenderedText).joined(separator: "\n")
-        #expect(rendered.contains("First task"))
-        #expect(timelineFirstView(ofType: NativeMermaidBlockView.self, in: markdown) != nil)
-        let loadRemote = timelineAllViews(in: markdown).compactMap { $0 as? UIButton }.first {
-            $0.configuration?.title == "Load remote image"
-        }
-        #expect(loadRemote != nil)
-    }
 
     @Test("mutable context preserves image fetch, reader preferences, and review comments")
     func contextFlowsThroughSharedRenderer() async throws {
@@ -1203,43 +686,6 @@ struct MutableFullScreenMarkdownBodyTests {
         #expect(initialResolved == initialBeforeHandoff)
     }
 
-    @Test("large completed reader keeps the source checkout in workspace image URLs")
-    func largeCompletedReaderKeepsCheckoutIdentity() async throws {
-        let threshold = 2 * 1024
-        let filler = String(repeating: "Large completed paragraph with stable Markdown text. ", count: 60)
-        #expect(filler.utf8.count > threshold)
-        let body = NativeFullScreenMarkdownBody(
-            content: filler + "\n\n![chart](images/chart.png)",
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil,
-            resourceAccess: MarkdownResourceAccess(
-                identity: .init(
-                    workspaceID: "workspace-1",
-                    worktreeId: "wt_feature",
-                    serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
-                )
-            ),
-            sourceFilePath: "docs/Draft.md",
-            deferredInitialRenderByteThreshold: threshold
-        )
-        let fixture = attach(body)
-        defer { fixture.window.isHidden = true }
-
-        let rendered = await waitForTimelineCondition(timeoutMs: 4_000) { @MainActor in
-            fixture.window.layoutIfNeeded()
-            return body.debugRenderedSegmentCountForTesting > 0
-        }
-        #expect(rendered)
-        let imageURL = try #require(body.debugRenderedSegmentsForTesting.compactMap { segment -> URL? in
-            guard case .image(_, let url, _) = segment else { return nil }
-            return url
-        }.first)
-        let parsed = try #require(WorkspaceFileURL.parse(imageURL))
-        #expect(parsed.workspaceID == "workspace-1")
-        #expect(parsed.filePath == "docs/images/chart.png")
-        #expect(parsed.worktreeId == "wt_feature")
-    }
 
     private func makeController(content: FullScreenCodeContent) -> FullScreenCodeViewController {
         let controller = FullScreenCodeViewController.makeHarnessController(

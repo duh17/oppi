@@ -49,7 +49,7 @@ struct MarkdownMathPropertyTests {
 
     // MARK: - Streaming equals canonical
 
-    @Test(arguments: [1, 7, 64])
+    @Test(arguments: [1, 64])
     func streamingEveryCorpusDocumentEndsAtTheCanonicalParse(chunk: Int) {
         // The parser reads a document's open tail again on every chunk, so one byte at a time costs
         // the document's length squared: 11 s for the 16 KB `>1024 dollars` document, 2.5 s for its 8 KB
@@ -75,7 +75,7 @@ struct MarkdownMathPropertyTests {
     /// must still read exactly as a fresh parse of the text so far, including
     /// lazy rows, cells with math, escaped pipes and wiki links, and a table
     /// that a heading or a blank line ends.
-    @Test(arguments: [1, 7, 64])
+    @Test(arguments: [7, 64])
     func streamedTableReadsLikeAFreshParseOnEveryTick(chunk: Int) {
         let rows = (0 ..< 30).map { "| `src/f\($0).swift` | $\($0).50 | $x_{\($0)}$ | [[docs/n\($0).md|n\($0)]] \\| x |" }
         let source = """

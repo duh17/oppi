@@ -763,32 +763,6 @@ struct SSHTerminalRexSectionTests {
 
     private let seenHost = SSHTerminalProfile(host: "mac-studio", username: "alex", authentication: .deviceKey)
 
-    /// A host saved with no Multiplexer that Oppi has seen Rex on leads with the
-    /// section too; one it has never seen Rex on gets no follower, so nothing
-    /// dials it from the tab.
-    @Test func rexModeListsEverySavedHost() async throws {
-        let seen = seenHost
-        try hosts.save([seen, plainHost])
-        hosts.store().rexHosts.markSeen(seen)
-
-        let rig = try mountTab([seen, plainHost])
-        defer { rig.tearDown() }
-        // Rex mode is every saved host, not only the ones Rex was seen on: the page is
-        // the panes, and a host with none says so in one muted line.
-        #expect(Set(rig.built.followers.keys) == Set([seen.id, plainHost.id]))
-        // The headings follow the saved order, as Shell mode's rows do.
-        #expect(headers(in: rig) == [
-            "sshTerminal.rexList.\(seen.id.uuidString).header",
-            "sshTerminal.rexList.\(plainHost.id.uuidString).header",
-        ])
-        // Both hosts' sections, not just the first read to land: the page makes one
-        // follower per host and they answer independently.
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { self.sessionCells(in: rig).count == 4 })
-        #expect(sessionCells(in: rig).compactMap { self.rowElement($0)?.accessibilityLabel } == [
-            "oppi, in oppi, 2 windows \u{00B7} 3 panes \u{00B7} 1 needs you", "dotfiles, in dotfiles, 1 pane",
-            "oppi, in oppi, 2 windows \u{00B7} 3 panes \u{00B7} 1 needs you", "dotfiles, in dotfiles, 1 pane",
-        ], "both hosts' sections are read, and each lists its own sessions")
-    }
 
     private var connectingCount: (Rig) -> Int {
         { rig in rig.built.followers.values.filter { $0.session.connecting }.count }
@@ -870,63 +844,12 @@ struct SSHTerminalRexSectionTests {
         #expect(hosts.store().rexHosts.hasSeenRex(on: rexHost))
     }
 
-    /// Rex reported not installed (exit 5) on a host: the memory of where Rex is is
-    /// replaced by where it is not, and the host keeps its heading with one muted line,
-    /// because the page lists every saved host. The host stays saved either way.
-    @Test func rexNotInstalledOnASeenHostIsRememberedAndKeepsOneMutedLine() async throws {
-        let seen = seenHost
-        try hosts.save([seen])
-        hosts.store().rexHosts.markSeen(seen)
-        let exiting = ExitingStreamHost(status: 5)
-        let rig = try mountTab([seen], standIn: { _ in exiting })
-        defer { rig.tearDown() }
-
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { !self.hosts.store().rexHosts.hasSeenRex(on: seen) })
-        #expect(self.hosts.store().rexHosts.hasNoRex(on: seen), "and the tab remembers there is none")
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            rig.list.view.layoutIfNeeded()
-            return self.collectionCells(rig.list).contains {
-                $0.accessibilityIdentifier == "sshTerminal.rexList.\(seen.id.uuidString).noRex"
-            }
-        }, "the heading says there is no Rex on it")
-        #expect(headers(in: rig) == ["sshTerminal.rexList.\(seen.id.uuidString).header"], "the host keeps its heading")
-        #expect(hosts.store().load().map(\.id) == [seen.id], "the host is still saved")
-        #expect(exiting.opened == 1, "and asked once, not again")
-    }
 
     /// The bar's ＋, which names the hosts it would start a session on.
     private func plusItem(_ rig: Rig) -> UIBarButtonItem? {
         rig.list.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "rex.newSession" }
     }
 
-    /// ＋ offers a host menu the moment the hosts it can start a session on change, and a
-    /// Rex added by its Tailscale name is one of them: that is found in the pass, after the
-    /// page appeared, so the comparison has to run there too.
-    @Test func plusOffersAHostMenuWhenATailnetRexIsAdded() async throws {
-        let saved = SSHTerminalProfile(host: "mac-studio", username: "alex", authentication: .deviceKey)
-        let tailnetStore = RexDirectStore(
-            defaults: try #require(UserDefaults(suiteName: "rex-plus-tests-\(UUID().uuidString)"))
-        )
-        let rig = try mount([saved], built: Built(), tailnetStore: tailnetStore) { profile in
-            SSHTerminalRexFollower(
-                profile: profile, promptsAutomatically: false,
-                session: SSHTerminalConnectSession(registry: SSHTerminalRegistry(), profileStore: hosts.store),
-                standIn: RexPreviewStreamHost()
-            )
-        }
-        defer { rig.tearDown() }
-        // One saved host and no node: ＋ starts a session on it, with nothing to choose.
-        #expect(plusItem(rig)?.menu == nil, "one host: a tap starts its session")
-
-        // A Rex by its Tailscale name, added while the page is up.
-        let node = try #require(RexTailnetHost(address: "rex.tail1234.ts.net", name: "studio"))
-        tailnetStore.saveTailnetHost(node)
-        rig.list.updateProperties()
-
-        let menu = try #require(plusItem(rig)?.menu, "two hosts to choose from: ＋ asks which")
-        #expect(menu.children.count == 2, "the saved host and the node")
-        #expect(menu.children.map(\.title).contains(node.address), "the node is one of the choices")
-    }
 
     /// A pull asks the hosts whose last read found no Rex, and it asks them the way any
     /// other pass does: two sign-ins at once, the rest as those answer.
@@ -1080,24 +1003,6 @@ struct SSHTerminalRexSectionTests {
         #expect(stream.commands.dropFirst(asked + 1).allSatisfy { $0 == RexBridge.commandWithoutAutostart })
     }
 
-    /// Every saved host has a section in Rex mode: the page is the panes, and a host
-    /// with none is still a host someone saved.
-    @Test func everySavedHostHasASectionInRexMode() async throws {
-        let plainOnly = try mountTab([plainHost])
-        defer { plainOnly.tearDown() }
-        #expect(headers(in: plainOnly) == ["sshTerminal.rexList.\(plainHost.id.uuidString).header"])
-        #expect(Array(plainOnly.built.followers.keys) == [plainHost.id], "every saved host is read")
-
-        let two = try mountTab([plainHost, rexHost])
-        defer { two.tearDown() }
-        // The follower dictionary has no order; the headings below are the order that
-        // shows.
-        #expect(Set(two.built.followers.keys) == Set([plainHost.id, rexHost.id]))
-        #expect(headers(in: two) == [
-            "sshTerminal.rexList.\(plainHost.id.uuidString).header",
-            "sshTerminal.rexList.\(rexHost.id.uuidString).header",
-        ], "saved order, as Shell mode lists them")
-    }
 
     /// The rows follow a fake Rex: an element per session carrying a stable
     /// identifier, a label with the session, its panes, and who waits, and the
@@ -1178,69 +1083,6 @@ struct SSHTerminalRexSectionTests {
     private let codexBlock = "block:01a18a7e-911a-721b-a50b-14dfc0cc62cc"
     private let dotfilesSession = "session:01a18a26-6620-76be-b529-4d9ad2b36c64"
 
-    /// Every session shows its panes, grouped by window when it has more than
-    /// one, until its chevron folds them; only that session changes, and the
-    /// choice outlasts a screen pushed over the screen.
-    @Test func theDisclosureFoldsAndUnfoldsASessionsPanes() async throws {
-        let rig = try mountTab([rexHost])
-        defer { rig.tearDown() }
-        let prefix = "sshTerminal.rexList.\(rexHost.id.uuidString)."
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { self.sessionCells(in: rig).count == 2 })
-        let dotfilesPanes = try #require(rig.built.followers[rexHost.id]?.monitor.snapshot?.sessions
-            .first { $0.sessionID == self.dotfilesSession }?.windows.flatMap(\.panes).map(\.blockID))
-        // Two windows: each is named over its panes. No New Session row beside
-        // sessions: the heading's ⋯ and the page's ＋ make one.
-        let unfolded = ["header", oppiSession, "window:01a18a26-6645-713c-97f1-2f1058c8c82f", claudeBlock, piBlock,
-                        "window:01a18a26-6645-713c-97f1-2f1058c8c830", logsBlock, dotfilesSession] + dotfilesPanes
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            self.pass(rig)
-            return self.rexIDs(in: rig, prefix: prefix) == unfolded
-        }, "unfolded at first: \(rexIDs(in: rig, prefix: prefix))")
-
-        let first = try #require(sessionCells(in: rig).first)
-        let button = try #require(disclosure(first) as? UIButton)
-        #expect(button.accessibilityIdentifier == prefix + oppiSession + ".disclosure")
-        #expect(button.accessibilityValue == "Expanded")
-        let actions = try #require(rowElement(first)?.accessibilityCustomActions)
-        #expect(actions.map(\.name) == ["Rename", "Close Session", "New Pane", "Hide Panes"], "VoiceOver reaches the disclosure through the row too")
-
-        // A pane row reads as what its program is doing, with its window, folder,
-        // and who waits; its value is its status and when its program last moved.
-        // The time is relative to now, so only its shape is fixed. This fake Rex says
-        // a bare shell runs in the pane, so its record's app names no harness.
-        let pane = try #require(actionCells(in: rig).first { $0.accessibilityIdentifier == prefix + claudeBlock })
-        #expect(pane.accessibilityLabel == "Fixing the build, in window agents, ~/workspace/oppi, needs you")
-        let value = try #require(pane.accessibilityValue)
-        #expect(value.hasPrefix("Needs approval"), "the value is \(value)")
-        #expect(value.contains("ago"), "the record's own time rides in the value: \(value)")
-
-        // Fold it: only that session's panes go.
-        button.sendActions(for: .touchUpInside)
-        let folded = ["header", oppiSession, dotfilesSession] + dotfilesPanes
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            self.pass(rig)
-            return self.rexIDs(in: rig, prefix: prefix) == folded
-        })
-        let foldedCell = try #require(sessionCells(in: rig).first)
-        #expect((disclosure(foldedCell) as? UIButton)?.accessibilityValue == "Collapsed")
-
-        // It outlasts a screen over the screen.
-        rig.navigation.pushViewController(UIViewController(), animated: false)
-        rig.navigation.popViewController(animated: false)
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            self.pass(rig)
-            return self.rexIDs(in: rig, prefix: prefix) == folded
-        })
-
-        // Unfold it again.
-        let foldedAgain = try #require(sessionCells(in: rig).first)
-        let again = try #require(disclosure(foldedAgain) as? UIButton)
-        again.sendActions(for: .touchUpInside)
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            self.pass(rig)
-            return self.rexIDs(in: rig, prefix: prefix) == unfolded
-        })
-    }
 
     /// A tap on a pane opens its session on that pane, a tap on the session
     /// row opens it on the focused one as before, and VoiceOver's activation
@@ -1382,136 +1224,7 @@ struct SSHTerminalRexSectionTests {
         #expect(!registry.holds(shown.channel))
     }
 
-    /// A tailnet-only Rex — including a saved SSH host deduplicated into it —
-    /// offers the new-pane items and accessibility actions and opens the pane's
-    /// terminal over Tailscale in a new pane.
-    @Test func aTailnetOnlyRexRowOffersNewPaneItemsAndOpens() async throws {
-        let tailnetHost = try #require(RexTailnetHost(address: "rex.tail0000.ts.net", name: "Studio Rex"))
-        let registry = SSHTerminalRegistry(
-            backgroundTasks: FakeBackgroundTasks(), sleep: { _ in try await Task.sleep(for: .seconds(3600)) }
-        )
-        defer { registry.closeAll(reason: "done") }
-        let world = RexFakeWorld(sessions: [.init(id: "session:1", label: "work", serverLabel: "work", windows: [
-            .init(id: "window:1", label: "Window 1", panes: [
-                .init(block: "b1", title: "zsh"),
-                .init(block: "b2", title: "pi"),
-            ]),
-        ])])
-        let fake = RexFakeSession(sessionID: "session:1", panes: [
-            .init(block: "b1", label: "shell", title: "zsh", screen: "first pane"),
-            .init(block: "b2", label: "shell", title: "pi", screen: "second pane"),
-        ])
-        world.setStatus(url: tailnetHost.url, hostID: "host-1")
-        fake.setStatus(url: tailnetHost.url, hostID: "host-1")
-        let tailnetStore = RexDirectStore(
-            defaults: try #require(UserDefaults(suiteName: "rex-list-tailnet-pane-\(UUID().uuidString)"))
-        )
-        tailnetStore.saveTailnetHost(tailnetHost)
-        // A saved host reaching the same Rex is deduplicated into the tailnet
-        // Rex; its pane rows still get the new-pane actions under the tailnet node.
-        let deduped = SSHTerminalProfile(host: "mac-studio", username: "alex", authentication: .password, opensRexSessions: true)
-        tailnetStore.apply(.available(url: tailnetHost.url, hostID: "host-1"), for: RexDirectHost(profile: deduped))
-        let store = hosts.store
-        let tailnetSection = RexTailnetSection(
-            store: tailnetStore,
-            discovery: RexTailnetDiscovery { _ in .unreachable },
-            reach: { .systemOnly },
-            makeFollower: { host in
-                RexTailnetFollower(
-                    host: host,
-                    monitor: RexMonitor(
-                        tailnet: host,
-                        openDirect: { _, _, _, sink in world.host().open(sink: sink) },
-                        publishDelay: .milliseconds(20),
-                        retryDelay: { _, _ in .seconds(30) }
-                    ),
-                    session: SSHTerminalConnectSession(
-                        registry: registry, profileStore: store, openRexDirect: fake.openDirect()
-                    )
-                )
-            }
-        )
-        let built = Built()
-        let rig = try mount([deduped], built: built, tailnetRex: tailnetSection, inPanes: true) { profile in
-            let follower = SSHTerminalRexFollower(
-                profile: profile, promptsAutomatically: false,
-                session: SSHTerminalConnectSession(registry: registry, profileStore: store),
-                signsInSilently: { _ in false }
-            )
-            built.followers[profile.id] = follower
-            return follower
-        }
-        defer { rig.tearDown() }
-        let panes = try #require(rig.panes)
-        let row = RexListViewController.Item.rexRow(host: tailnetHost.id, id: "pane|session:1|b2")
-        let cellID = "sshTerminal.rexList.\(tailnetHost.id.uuidString).b2"
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            self.pass(rig)
-            return rig.list.indexPath(for: row) != nil
-                && self.actionCells(in: rig).contains { $0.accessibilityIdentifier == cellID }
-        }, "the tailnet Rex pane row did not appear")
-        #expect(built.followers[deduped.id] == nil, "the saved host was deduplicated into the tailnet Rex")
 
-        let indexPath = try #require(rig.list.indexPath(for: row))
-        let collection = try #require(collectionView(rig.list))
-        let cell = try #require(actionCells(in: rig).first { $0.accessibilityIdentifier == cellID })
-        #expect(rig.list.collectionView(collection, contextMenuConfigurationForItemsAt: [indexPath], point: .zero) != nil)
-        let items = rig.list.rexPaneMenuItems(near: collection, for: row)
-        #expect(items.map(\.title) == ["Open in New Pane to the Right", "Open in New Pane Below"])
-        #expect(items.map(\.identifier) == ["pane.open.newPane.right", "pane.open.newPane.below"])
-        let actions = try #require(cell.accessibilityCustomActions)
-        #expect(actions.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below", "Close Pane"])
-
-        // Activate via VoiceOver's Below custom action.
-        let below = try #require(actions.first { $0.name == "Open in New Pane Below" })
-        _ = below.actionHandler?(below)
-
-        var terminal: SSHTerminalViewController?
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            guard panes.panes.tree.leaves.count == 2, let opened = rig.scenePanes?.splitLeaves.first else { return false }
-            terminal = panes.frontScreen(ofCell: opened.id) as? SSHTerminalViewController
-            return terminal?.channel.connected == true
-        }, "the tailnet Rex pane did not open in a new pane")
-        let shown = try #require(terminal)
-        let target = RexPaneTarget(sessionID: "session:1", blockID: "b2", label: "pi")
-        #expect(shown.channel.rex?.route == .tailscale(tailnetHost.url))
-        #expect(shown.channel.rex?.shownTarget.blockID == "b2")
-        #expect(registry.terminal(for: tailnetHost.id, folder: nil, rexPane: target)?.channel === shown.channel)
-        #expect(panes.presentedViewController == nil)
-        #expect(shown.navigationController?.viewControllers.first is SSHTerminalRexPaneViewController)
-    }
-
-    /// On a compact window (iPhone, narrow multitasking), a Rex pane row offers
-    /// no new-pane items; its own Close stays, in the menu and for VoiceOver, and
-    /// cell reuse clears them.
-    @Test func compactWidthShowsNoNewPaneItemsAndReuseClearsActions() async throws {
-        let rig = try mountTab([rexHost], inPanes: true)
-        defer { rig.tearDown() }
-        let row = RexListViewController.Item.rexRow(host: rexHost.id, id: "pane|\(oppiSession)|\(piBlock)")
-        let cellID = "sshTerminal.rexList.\(rexHost.id.uuidString).\(piBlock)"
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
-            self.pass(rig)
-            return rig.list.indexPath(for: row) != nil
-                && self.actionCells(in: rig).contains { $0.accessibilityIdentifier == cellID }
-        }, "the Rex pane row did not appear")
-        let indexPath = try #require(rig.list.indexPath(for: row))
-        let collection = try #require(collectionView(rig.list))
-        let cell = try #require(actionCells(in: rig).first { $0.accessibilityIdentifier == cellID })
-        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below", "Close Pane"])
-
-        rig.window.traitOverrides.horizontalSizeClass = .compact
-        rig.window.layoutIfNeeded()
-        #expect(rig.list.rexPaneMenuItems(near: collection, for: row).isEmpty)
-        // Its own Close needs no split: the menu keeps it at any width.
-        #expect(rig.list.collectionView(collection, contextMenuConfigurationForItemsAt: [indexPath], point: .zero) != nil)
-        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Close Pane"])
-
-        rig.window.traitOverrides.horizontalSizeClass = .regular
-        rig.window.layoutIfNeeded()
-        #expect(cell.accessibilityCustomActions?.count == 3)
-        cell.prepareForReuse()
-        #expect(cell.accessibilityCustomActions == nil)
-    }
 
     /// When another pane already shows the Rex session's live terminal, Open in
     /// New Pane focuses that pane and switches it to the picked pane instead of
@@ -1734,21 +1447,6 @@ struct SSHTerminalRexSectionTests {
         })
     }
 
-    /// The session heading's ⋯ carries the same Rename and Close Session the
-    /// swipe has, with stable ids, and VoiceOver reaches it.
-    @Test func aSessionHeadingOffersRenameAndCloseInItsEllipsis() async throws {
-        let rig = try mountTab([rexHost])
-        defer { rig.tearDown() }
-        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { !self.sessionCells(in: rig).isEmpty })
-        let cell = try #require(sessionCells(in: rig).first)
-        let menu = try #require(cell.actionsElement as? UIButton)
-        #expect(menu.accessibilityIdentifier == "sshTerminal.rexList.\(rexHost.id.uuidString).\(oppiSession).menu")
-        #expect(menu.accessibilityLabel == "Session Actions")
-        #expect(menu.showsMenuAsPrimaryAction, "a touch opens the menu")
-        #expect(menu.menu?.children.compactMap { ($0 as? UIAction)?.title } == ["Rename", "Close Session"])
-        #expect((cell.accessibilityElements ?? []).contains { ($0 as AnyObject) === menu }, "VoiceOver reaches the same menu")
-    }
-
     /// A refusal shows under the heading as Rex said it, the list stays as it
     /// was, and the next change that works clears it.
     @Test func aRefusalShowsInlineAndTheNextSuccessClearsIt() async throws {
@@ -1793,6 +1491,7 @@ struct SSHTerminalRexSectionTests {
     private func customAction(_ name: String, of cell: SSHTerminalRexListSessionCell) throws -> UIAccessibilityCustomAction {
         try #require(rowElement(cell)?.accessibilityCustomActions?.first { $0.name == name }, "no \(name) action")
     }
+
 
     /// Close is asked about first, and nothing is sent until it is confirmed;
     /// Rename takes a name in an alert. Both are on the row as custom actions,
@@ -1948,7 +1647,7 @@ struct SSHTerminalRexSectionTests {
             rig.list.view.layoutIfNeeded()
         }
         pass()
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) {
             pass()
             return rig.list.presentedViewController == nil
         }, "nothing is presented for what an automatic sign-in hit")

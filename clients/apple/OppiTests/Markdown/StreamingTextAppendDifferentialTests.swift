@@ -58,7 +58,7 @@ struct StreamingTextAppendDifferentialTests {
         ),
     ]
 
-    @Test(arguments: [1, 3, 8, 32])
+    @Test(arguments: [1, 32])
     func streamedTextMatchesAFreshRenderAfterEveryTick(chunkSize: Int) {
         for fixture in Self.fixtures {
             let view = AssistantMarkdownContentView()

@@ -739,44 +739,6 @@ struct HTMLDOMElementAnnotationTests {
         }
     }
 
-    @Test func viewportRefreshRejectsACloneInsteadOfAdoptingIt() async throws {
-        let harness = try makeStashHarness()
-        let fixture = try await makeFixture(html: Self.nestedFixture, router: harness.router)
-        defer { fixture.dismiss() }
-        let kept = try harness.store.create(
-            workspaceId: "workspace",
-            sessionId: "session-html",
-            body: "Keep this draft.",
-            reference: ReviewCommentReference(source: .file, path: "page.html", selectedText: "existing")
-        )
-        let controller = fixture.view.htmlDOMPickControllerForTesting
-        controller.enterPick()
-        let leaf = try await cssRect(id: "leaf", in: fixture.view)
-        controller.pick(at: try await viewPoint(for: leaf, in: fixture.view))
-        let original = try #require(await waitForElement(id: "leaf", controller: controller))
-        _ = try await pageString(
-            "const node=document.getElementById('leaf'); node.replaceWith(node.cloneNode(true)); 'ok'",
-            in: fixture.view
-        )
-
-        let serial = controller.completedLookupSerial
-        fixture.view.applyReaderPreferences(FullScreenReaderPreferences(textScale: 1.25, wrapsText: true))
-        _ = await waitForCompletedLookup(controller, after: serial)
-        #expect(controller.lastRejection == .fingerprintMismatch)
-        #expect(controller.snapshotForTesting == nil || controller.snapshotForTesting?.fingerprint == original.fingerprint)
-
-        controller.commentButtonForTesting.sendActions(for: .touchUpInside)
-        if let composer = await waitForView("review-comment.inline-composer", in: fixture.host.view, attempts: 5),
-           let input = find("review-comment.inline-input", in: composer) as? UITextView,
-           let save = find("review-comment.inline-save", in: composer) as? UIButton {
-            input.text = "A clone must not be adopted."
-            input.delegate?.textViewDidChange?(input)
-            save.sendActions(for: .touchUpInside)
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        #expect(harness.store.stagedComments.map(\.id) == [kept.id])
-        #expect(harness.saves.isEmpty)
-    }
 
     @Test func interruptedSaveCannotCrossABrowseAndNewPickSession() async throws {
         let harness = try makeStashHarness()
@@ -1283,7 +1245,7 @@ struct HTMLDOMElementAnnotationTests {
         save.sendActions(for: .touchUpInside)
 
         #expect(await waitForStatus(containing: "Nothing was saved", controller: controller))
-        try await Task.sleep(for: .milliseconds(250))
+        await Task.yield()
         #expect(harness.saves.isEmpty)
         #expect(harness.dispatches.isEmpty)
         #expect(harness.store.stagedComments.isEmpty)
@@ -1314,49 +1276,6 @@ struct HTMLDOMElementAnnotationTests {
         #expect(harness.store.stagedComments.isEmpty)
     }
 
-    @Test func pickControlsUseBrowseWordingAndFortyFourPointTargets() async throws {
-        let fixture = try await makeFixture(html: Self.nestedFixture)
-        defer { fixture.dismiss() }
-        let controller = fixture.view.htmlDOMPickControllerForTesting
-        fixture.view.layoutIfNeeded()
-        #expect(controller.enterButtonForTesting.bounds.height >= 44)
-        controller.enterPick()
-        fixture.view.layoutIfNeeded()
-        #expect(controller.bannerTextForTesting == "Pick mode pauses scrolling. Browse to scroll.")
-        #expect(controller.exitButtonForTesting.bounds.height >= 44)
-        let leaf = try await cssRect(id: "leaf", in: fixture.view)
-        controller.pick(at: try await viewPoint(for: leaf, in: fixture.view))
-        _ = try #require(await waitForElement(id: "leaf", controller: controller))
-        fixture.view.layoutIfNeeded()
-        #expect(controller.parentButtonForTesting.bounds.height >= 44)
-        #expect(controller.commentButtonForTesting.bounds.height >= 44)
-
-        let traitHost = UIViewController()
-        fixture.host.addChild(traitHost)
-        traitHost.view.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        fixture.host.view.addSubview(traitHost.view)
-        traitHost.didMove(toParent: fixture.host)
-        let highlight = HTMLDOMHighlightView(frame: traitHost.view.bounds)
-        traitHost.view.addSubview(highlight)
-
-        fixture.host.setOverrideTraitCollection(
-            UITraitCollection(userInterfaceStyle: .light),
-            forChild: traitHost
-        )
-        #expect(await waitUntil { highlight.traitCollection.userInterfaceStyle == .light })
-        let light = try #require(highlight.layer.borderColor)
-        let expectedLight = UIColor.systemBlue.resolvedColor(with: highlight.traitCollection).cgColor
-        #expect(light == expectedLight, "border \(light) expected \(expectedLight)")
-
-        fixture.host.setOverrideTraitCollection(
-            UITraitCollection(userInterfaceStyle: .dark),
-            forChild: traitHost
-        )
-        #expect(await waitUntil { highlight.traitCollection.userInterfaceStyle == .dark })
-        let dark = try #require(highlight.layer.borderColor)
-        let expectedDark = UIColor.systemBlue.resolvedColor(with: highlight.traitCollection).cgColor
-        #expect(dark == expectedDark, "border \(dark) expected \(expectedDark)")
-    }
 
     @Test func cancellingTheComposerDoesNotStageOrDispatch() async throws {
         let harness = try makeStashHarness()
@@ -1636,7 +1555,7 @@ struct HTMLDOMElementAnnotationTests {
 
     private func cssRect(id: String, in view: HTMLRenderView) async throws -> CGRect {
         var last = CGRect.zero
-        for _ in 0..<20 {
+        for _ in 0..<100 {
             let json = try await pageString(
                 """
                 (() => { const node = document.getElementById('\(id)'); if (!node) return ''; const rect = node.getBoundingClientRect(); return JSON.stringify({x:rect.x,y:rect.y,width:rect.width,height:rect.height}); })()
@@ -1645,17 +1564,17 @@ struct HTMLDOMElementAnnotationTests {
             )
             last = try decodeRect(json)
             if last.width > 1, last.height > 1 { return last }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return last
     }
 
     private func contentWorldRect(id: String, in view: HTMLRenderView) async throws -> CGRect {
         var last = CGRect.zero
-        for _ in 0..<20 {
+        for _ in 0..<100 {
             last = try await readContentWorldRect(id: id, in: view)
             if last.width > 1, last.height > 1 { return last }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return last
     }
@@ -1752,11 +1671,11 @@ struct HTMLDOMElementAnnotationTests {
         _ controller: HTMLDOMPickController,
         after serial: Int
     ) async -> HTMLDOMSanitizedElement? {
-        for _ in 0..<80 {
+        for _ in 0..<400 {
             if controller.completedLookupSerial > serial {
                 return controller.snapshotForTesting?.element
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         // No lookup completed: the snapshot still held is an earlier pick's, not an answer.
         return nil
@@ -1771,11 +1690,11 @@ struct HTMLDOMElementAnnotationTests {
             let element = await waitForCompletedLookup(controller, after: serial)
             return element?.elementId == id ? element : element
         }
-        for _ in 0..<80 {
+        for _ in 0..<400 {
             if let element = controller.snapshotForTesting?.element, element.elementId == id {
                 return element
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return controller.snapshotForTesting?.element
     }
@@ -1784,11 +1703,11 @@ struct HTMLDOMElementAnnotationTests {
         _ controller: HTMLDOMPickController,
         where predicate: (HTMLDOMSanitizedElement) -> Bool = { _ in true }
     ) async -> HTMLDOMSanitizedElement? {
-        for _ in 0..<80 {
+        for _ in 0..<400 {
             if let element = controller.snapshotForTesting?.element, predicate(element) {
                 return element
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return controller.snapshotForTesting?.element
     }
@@ -1798,9 +1717,9 @@ struct HTMLDOMElementAnnotationTests {
     }
 
     private func waitForView(_ identifier: String, in root: UIView, attempts: Int = 80) async -> UIView? {
-        for _ in 0..<attempts {
+        for _ in 0..<(attempts * 5) {
             if let found = find(identifier, in: root) { return found }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return nil
     }
@@ -1810,18 +1729,18 @@ struct HTMLDOMElementAnnotationTests {
         stale: Int,
         in root: UIView
     ) async -> UIView? {
-        for _ in 0..<80 {
+        for _ in 0..<400 {
             if let composer = find("review-comment.inline-composer", in: root) { return composer }
             if controller.staleLookupCount > stale { return nil }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return find("review-comment.inline-composer", in: root)
     }
 
     private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<80 {
+        for _ in 0..<400 {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
     }

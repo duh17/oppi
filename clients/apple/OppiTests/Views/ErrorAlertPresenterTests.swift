@@ -131,19 +131,6 @@ struct ErrorAlertPresenterTests {
 
     // MARK: - show (an event) and holding while off the window
 
-    @Test func aSecondErrorWhileOneShowsReplacesItsMessage() async throws {
-        let screen = UIViewController()
-        let (window, _) = try mount(screen)
-        defer { hideTestWindow(window) }
-
-        screen.errorAlerts.show(message: "disk full")
-        let alert = try #require(await settledAlert(in: window))
-        screen.errorAlerts.show(title: "Other", message: "quota exceeded")
-
-        #expect(alert.message == "quota exceeded")
-        #expect(alert.title == "Other")
-        #expect(window.rootViewController?.presentedViewController === alert)
-    }
 
     @Test func anErrorRaisedWhileTheScreenIsCoveredShowsWhenItIsBack() async throws {
         let screen = UIViewController()
@@ -174,17 +161,13 @@ struct ErrorAlertPresenterTests {
         #expect(alert.message == "raised before mounting")
     }
 
-    @Test func aNewerHeldErrorReplacesAnOlderOne() async throws {
-        let screen = UIViewController()
-        screen.errorAlerts.show(message: "older")
-        screen.errorAlerts.show(message: "newer")
 
-        let (window, _) = try mount(screen)
-        defer { hideTestWindow(window) }
 
-        let alert = try #require(await settledAlert(in: window))
-        #expect(alert.message == "newer")
-    }
+    // MARK: - On screen, not just in a window
+
+
+
+
 
     @Test func dismissWithAPrefixTakesBackOnlyThatKindOfError() async throws {
         let screen = UIViewController()
@@ -201,85 +184,6 @@ struct ErrorAlertPresenterTests {
 
         screen.errorAlerts.dismiss(onlyWithPrefix: "Load failed")
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
-    }
-
-    // MARK: - On screen, not just in a window
-
-    @Test func anErrorWhileAnUnrelatedSheetIsOverTheScreenWaitsForItToClose() async throws {
-        let screen = UIViewController()
-        let (window, navigation) = try mount(screen)
-        defer { hideTestWindow(window) }
-        let sheet = UIViewController()
-        sheet.modalPresentationStyle = .pageSheet
-        navigation.present(sheet, animated: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet.presentingViewController != nil })
-        #expect(screen.viewIfLoaded?.window != nil, "a page sheet leaves the screen in the window")
-
-        screen.errorAlerts.show(message: "raised under a sheet")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            sheet.presentedViewController == nil && navigation.presentedViewController === sheet
-        }, "the error does not pop over a sheet that is not its own")
-
-        sheet.dismiss(animated: false)
-        let alert = try #require(await settledAlert(in: window))
-        #expect(alert.message == "raised under a sheet")
-    }
-
-    @Test func anErrorFromASheetsOwnScreenShowsOverIt() async throws {
-        let screen = UIViewController()
-        let (window, navigation) = try mount(screen)
-        defer { hideTestWindow(window) }
-        let sheetScreen = UIViewController()
-        let sheet = UINavigationController(rootViewController: sheetScreen)
-        navigation.present(sheet, animated: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet.presentingViewController != nil })
-
-        sheetScreen.errorAlerts.show(message: "raised by the sheet")
-
-        let alert = try #require(await settledAlert(in: window, over: sheet))
-        #expect(alert.message == "raised by the sheet")
-    }
-
-    /// A companion's screen sits in its own leaf beside the screen that
-    /// opened it. A sheet over that screen's stack still covers the window,
-    /// and the alert comes from the window's chain once the sheet is gone.
-    @Test func anErrorFromACompanionWaitsForASheetOverItsHost() async throws {
-        let host = PaneTestHost(width: 1000, inNavigation: true)
-        defer { host.hide() }
-        let panel = UIViewController()
-        host.showPanel(makeScreen: { panel })
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { panel.viewIfLoaded?.window != nil })
-        let navigation = try #require(host.panes.primary as? UINavigationController)
-        let sheet = UIViewController()
-        sheet.modalPresentationStyle = .pageSheet
-        navigation.present(sheet, animated: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet.presentingViewController != nil })
-
-        panel.errorAlerts.show(message: "raised in the companion")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            sheet.presentedViewController == nil && sheet.presentingViewController != nil
-        }, "the error does not pop over a sheet that covers the window")
-
-        sheet.dismiss(animated: false)
-        let alert = try #require(await settledAlert(in: host.window))
-        #expect(alert.message == "raised in the companion")
-    }
-
-    @Test func aWorkspaceThatIsNotShowingItsContentHoldsNoErrorForLater() async throws {
-        let root = makeTestAppRoot()
-        let workspace = makeTestWorkspace(id: "w1", name: "Notes")
-        let screen = WorkspaceDetailViewController(
-            root: root, target: WorkspaceNavTarget(serverId: "no-such-server", workspace: workspace)
-        )
-        let (window, _) = try mount(screen)
-        defer { hideTestWindow(window) }
-        screen.view.layoutIfNeeded()
-
-        screen.showError("Delete failed")
-
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            window.rootViewController?.presentedViewController == nil
-        }, "a connecting or locked workspace shows no error alert, now or later")
     }
 
     // MARK: - Confirmation

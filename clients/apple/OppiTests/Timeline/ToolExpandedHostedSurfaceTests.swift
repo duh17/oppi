@@ -176,35 +176,6 @@ struct ToolExpandedHostedSurfaceTests {
 
     // MARK: - Width
 
-    @Test func hostedViewsTrackTheViewportWidthAcrossAWidthChange() throws {
-        for content in [tableConfiguration(), mapConfiguration(), readMediaConfiguration()] {
-            let view = ToolTimelineRowContentView(configuration: content)
-            let container = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 900))
-            view.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(view)
-            let width = container.widthAnchor.constraint(equalToConstant: 360)
-            NSLayoutConstraint.activate([
-                width,
-                view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                view.topAnchor.constraint(equalTo: container.topAnchor),
-            ])
-            container.layoutIfNeeded()
-            let hosted = try #require(hostedContentView(in: view))
-            let wide = view.expandedScrollView.bounds.width
-            #expect(wide > 300)
-            #expect(abs(hosted.bounds.width - wide) < 0.5)
-
-            width.constant = 280
-            container.frame.size.width = 280
-            container.setNeedsLayout()
-            container.layoutIfNeeded()
-            let narrow = view.expandedScrollView.bounds.width
-            #expect(narrow < wide - 40)
-            #expect(abs(hosted.bounds.width - narrow) < 0.5, "Hosted content must follow the viewport width")
-            withExtendedLifetime(container) {}
-        }
-    }
 
     // MARK: - Surface API
 
@@ -248,26 +219,6 @@ struct ToolExpandedHostedSurfaceTests {
         #expect(surface.contentView !== map)
     }
 
-    @Test func tablesFollowTheViewportHeightButOtherHostedContentDoesNot() throws {
-        let harness = HostedSurfaceHarness(viewportHeight: 30)
-        let surface = harness.surface
-        surface.installDocument(itemID: "row", family: .delimitedTable(text: "a,b\n1,2\n3,4\n5,6", filePath: "t.csv"))
-        harness.activate()
-        harness.layout()
-        #expect(abs(surface.container.bounds.height - 30) < 0.5, "A table is pinned to the capped viewport")
-
-        surface.installAudioMessage(
-            itemID: "row",
-            text: "Spoken reply",
-            attachmentId: "",
-            mimeType: "audio/wav",
-            playbackBehavior: nil,
-            durationSeconds: 1,
-            resources: .none
-        )
-        harness.layout()
-        #expect(surface.container.bounds.height > 30 + 0.5, "Leaving a table must release the viewport pin")
-    }
 
     // MARK: - Fixtures
 

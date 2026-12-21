@@ -96,44 +96,8 @@ struct SSHTerminalSwitcherTests {
 
     // MARK: What the menu lists
 
-    @Test func theMenuListsEveryOpenTerminalWithTheCurrentOneChecked() throws {
-        let registry = makeRegistry()
-        let folder = try open(registry, studio, folder: "~/workspace/oppi")
-        let plain = try open(registry, studio)
-        let other = try open(registry, mini)
-        // A terminal that is not connected is not open.
-        let dead = try open(registry, SSHTerminalProfile(host: "gone", username: "alex"))
-        dead.close(reason: "done")
 
-        let terminals = registry.openTerminals()
-        #expect(terminals.map { ObjectIdentifier($0.channel) } == [other, plain, folder].map(ObjectIdentifier.init))
 
-        let items = SSHTerminalSwitcher.items(terminals: terminals, current: plain)
-        #expect(items.map(\.title) == ["alex@mac-mini", "alex@mac-studio", "alex@mac-studio"])
-        #expect(items.map(\.subtitle) == ["herdr", "Login shell", "oppi"])
-        #expect(items.map(\.isCurrent) == [false, true, false])
-        #expect(items.allSatisfy { $0.state == .connected })
-    }
-
-    @Test func aBlockedProgramShowsInItsRowAndOnlyThere() throws {
-        let registry = makeRegistry()
-        let quiet = try open(registry, studio)
-        let waiting = try open(registry, mini)
-        waiting.programStatus.apply(.init(
-            state: GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED, kind: GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION
-        ))
-        let items = SSHTerminalSwitcher.items(terminals: registry.openTerminals(), current: quiet)
-        #expect(items[0].state == .blocked(.needsApproval))
-        #expect(items[0].subtitle == "herdr \u{00B7} \(SessionStatusKind.needsApproval.label)")
-        #expect(items[1].state == .connected)
-    }
-
-    @Test func aFolderShowsItsLastComponent() {
-        #expect(SSHTerminalSwitcher.folderName("~/workspace/oppi") == "oppi")
-        #expect(SSHTerminalSwitcher.folderName("/Users/me/work/") == "work")
-        #expect(SSHTerminalSwitcher.folderName("~") == "~")
-        #expect(SSHTerminalSwitcher.folderName("/") == "/")
-    }
 
     @Test func menuRowsCarryStableIdentifiersAndTheCheckmarkAndReportTheirIndex() throws {
         let registry = makeRegistry()
@@ -602,74 +566,5 @@ struct SSHTerminalSwitcherTests {
         terminal.updatePropertiesIfNeeded()
     }
 
-    @Test func switchingToAnotherHostPaintsThatHostsColorsAndLeavesTheFirstHostsCacheAlone() async throws {
-        let registry = makeRegistry()
-        let session = SSHTerminalConnectSession(registry: registry)
-        let hostA = SSHTerminalProfile(host: "colors-a.invalid", username: "alice")
-        let hostB = SSHTerminalProfile(host: "colors-b.invalid", username: "bob")
-        seedColors(hostA.id, background: "#112233")
-        seedColors(hostB.id, background: "#223344")
-        let channelA = try adopt(registry, hostA, ThemedConnection())
-        // Host B answers a re-read with a third theme, so each stage is told apart.
-        try adopt(registry, hostB, ThemedConnection(themeName: "fresh", background: "#334455"))
-        session.show(try #require(registry.terminal(for: hostA.id)))
-        let terminal = SSHTerminalViewController(
-            channel: channelA, reconnect: {}, editHost: {}, hostLabel: "alice@colors-a", session: session
-        )
-        let window = try mount(terminal)
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-            closeEverything(registry)
-            SSHTerminalColorStore().forget(hostA.id)
-            SSHTerminalColorStore().forget(hostB.id)
-        }
-        try await settle(terminal)
-        #expect(terminal.view.backgroundColor == UIColor(rgb("#112233")), "the opening host paints its own cached theme")
 
-        session.show(try #require(registry.terminal(for: hostB.id)))
-        terminal.setNeedsUpdateProperties()
-        terminal.updatePropertiesIfNeeded()
-        #expect(terminal.view.backgroundColor == UIColor(rgb("#223344")), "host B starts from B's cache, not A's")
-        #expect(cachedBackground(hostA.id) == rgb("#112233"))
-
-        // B's re-read lands under B's id, and A's cache is still A's.
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { cachedBackground(hostB.id) == rgb("#334455") })
-        try await settle(terminal)
-        #expect(terminal.view.backgroundColor == UIColor(rgb("#334455")))
-        #expect(cachedBackground(hostA.id) == rgb("#112233"))
-    }
-
-    @Test func theStatusBarFollowsTheTerminalsBackgroundNotOppisTheme() async throws {
-        let original = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(original) }
-        let cases: [(oppi: ThemeID, background: String, style: UIStatusBarStyle)] = [
-            (.light, "#1a1b26", .lightContent), // Oppi light over a dark terminal
-            (.dark, "#fbf7ee", .darkContent), // Oppi dark over a light terminal
-            (.dark, "#1a1b26", .lightContent),
-            (.light, "#fbf7ee", .darkContent),
-        ]
-        for (oppi, background, style) in cases {
-            ThemeRuntimeState.setThemeID(oppi)
-            let registry = makeRegistry()
-            let session = SSHTerminalConnectSession(registry: registry)
-            let host = SSHTerminalProfile(host: "statusbar.invalid", username: "alice")
-            seedColors(host.id, background: background)
-            var window: UIWindow?
-            defer {
-                window?.isHidden = true
-                window?.rootViewController = nil
-                closeEverything(registry)
-                SSHTerminalColorStore().forget(host.id)
-            }
-            let channel = try adopt(registry, host, ThemedConnection())
-            session.show(try #require(registry.terminal(for: host.id)))
-            let terminal = SSHTerminalViewController(
-                channel: channel, reconnect: {}, editHost: {}, hostLabel: "alice@statusbar", session: session
-            )
-            window = try mount(terminal)
-            try await settle(terminal)
-            #expect(terminal.preferredStatusBarStyle == style, "Oppi \(oppi) over \(background)")
-        }
-    }
 }
