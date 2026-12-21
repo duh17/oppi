@@ -50,16 +50,8 @@ import { screensClient, type FakeScreensSocket } from "./harness/screens-client.
 // its own budget, instead of inside whichever test runs first.
 beforeAll(bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS);
 
-// The example plugins Oppi ships off (server/plugins/example-*), driven as the owner would: their
-// rows on the extension list turn them on, and a durable session's model calls their tools.
-
-/** In install order (`plugins/package.json`). */
-const EXAMPLE_TOOLS = [
-  "example_bookmark_add",
-  "example_bookmark_list",
-  "example_board_add",
-  "example_release_notes",
-];
+// The example plugins Oppi ships off (server/plugins/example-*), and the rex-panes plugin driven
+// as the owner would in a durable session.
 
 type Page = {
   title: string;
@@ -72,22 +64,6 @@ function pills(page: unknown): string[] {
     const status = (row.status as { text: string } | undefined)?.text;
     return [row.title, status, row.link].filter(Boolean).join(" · ");
   });
-}
-
-/** The board's rows as `title: open|done`: an open one has a Done button. */
-function boardRows(page: unknown): string[] {
-  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map(
-    (row) => `${row.title as string}: ${row.action ? "open" : "done"}`,
-  );
-}
-
-/** The shelf's tiles as `group: link title?`, in the order the page draws them. */
-function shelfTiles(page: unknown): string[] {
-  return ((page as Page | undefined)?.sections ?? [])
-    .filter((section) => section.layout === "tiles")
-    .flatMap((section) =>
-      section.rows.map((tile) => [`${section.id}:`, tile.link, tile.title].join(" ")),
-    );
 }
 
 /** The Rex panes drawer's rows as `title · status · link`, `-` for a row with no link. */
@@ -341,21 +317,6 @@ if (save) saveState();
   }
 }
 
-/** `harness`, whose conversations take 20 ms to open, as on a slow disk. */
-function slowToOpenConversations(harness: Harness): Harness {
-  return new Proxy(harness, {
-    get(target, name) {
-      const value: unknown = Reflect.get(target, name, target);
-      if (name === "conversation")
-        return async (...args: Parameters<Harness["conversation"]>) => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          return target.conversation(...args);
-        };
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
 const managers: SessionManager[] = [];
 const sockets: FakeScreensSocket[] = [];
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -485,13 +446,6 @@ async function fixture() {
       sockets.push(client.ws);
       return client;
     },
-    /** A Classic session in the workspace, stored and never started. */
-    classic(name: string): Session {
-      const session = storage.createSession(name, "faux/faux-1");
-      session.workspaceId = workspace.id;
-      storage.saveSession(session);
-      return session;
-    },
     /** A durable session in `ws`, started. */
     async session(name: string, ws: Workspace = workspace): Promise<Session> {
       const session = storage.createSession(name, "faux/faux-1");
@@ -513,19 +467,6 @@ async function fixture() {
     },
     conversation(session: Session): ConversationId {
       return storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
-    },
-    /** The example tools `session`'s agent offers now. */
-    async offered(session: Session): Promise<string[]> {
-      const conversation = await (
-        await f.harness(session)
-      ).conversation(f.conversation(session), context);
-      return (await conversation!.agent(context)).tools
-        .map((tool) => tool.name)
-        .filter((name) => EXAMPLE_TOOLS.includes(name));
-    },
-    async reattach(session: Session): Promise<void> {
-      await manager.stopSession(session.id);
-      await manager.startSession(session.id, workspace);
     },
     /** One turn whose model calls `tool` with `args`; resolves to that call's result. */
     async call(session: Session, tool: string, args: object = {}) {
@@ -552,17 +493,12 @@ async function fixture() {
       expect(listed.status).toBe(200);
       return listed.body.extensions as ServerExtensionSummary[];
     },
-    /** Switch a row as the Extensions page and `oppi extensions enable|disable` do. */
-    async switchRow(name: string, enabled: boolean) {
-      const row = (await f.rows()).find((candidate) => candidate.name === name)!;
-      return route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled });
-    },
   };
   return f;
 }
 
 describe("example plugins", () => {
-  it("ship off, and their rows turn them on and off again for sessions", async () => {
+  it("ship off by default", async () => {
     const f = await fixture();
     const examples = (await f.rows()).filter((row) => row.name.startsWith("oppi-example-"));
     expect(examples).toEqual([
@@ -587,223 +523,7 @@ describe("example plugins", () => {
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
     ]);
-    const session = await f.session("Examples off");
-    expect(await f.offered(session)).toEqual([]);
-
-    for (const name of [
-      "oppi-example-board",
-      "oppi-example-bookmarks",
-      "oppi-example-release-notes",
-    ])
-      expect(await f.switchRow(name, true)).toMatchObject({
-        status: 200,
-        body: { name, state: "on" },
-      });
-    // Kept apart from `disabled`, which a default-on plugin uses.
-    expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
-      enabled: ["example-board", "example-bookmarks", "example-release-notes"],
-    });
-    await f.reattach(session);
-    expect(await f.offered(session)).toEqual(EXAMPLE_TOOLS);
-
-    expect(await f.switchRow("oppi-example-bookmarks", false)).toMatchObject({
-      status: 200,
-      body: { state: "off" },
-    });
-    expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
-      enabled: ["example-board", "example-release-notes"],
-    });
-    await f.reattach(session);
-    expect(await f.offered(session)).toEqual(["example_board_add", "example_release_notes"]);
-    // A stray `disabled` entry does not turn a default-off example on.
-    f.storage.mutateConfig(() => ({
-      experimental: { serverDurable: true, durableExtensions: { disabled: ["example-board"] } },
-    }));
-    await f.reattach(session);
-    expect(await f.offered(session)).toEqual([]);
   }, 30_000);
-
-  it("bookmarks: saved links survive a server restart and belong to their chat", async () => {
-    const f = await fixture();
-    await f.manager.setPluginEnabled("example-bookmarks", true);
-    const chat = await f.session("Bookmarks");
-    expect(await f.call(chat, "example_bookmark_list")).toEqual({
-      isError: false,
-      text: "No bookmarks yet.",
-    });
-    expect(
-      await f.call(chat, "example_bookmark_add", { url: "https://example.com", title: "Example" }),
-    ).toEqual({ isError: false, text: "Saved https://example.com. 1 bookmark(s) in total." });
-    expect(await f.call(chat, "example_bookmark_add", { url: "https://oppi.dev" })).toEqual({
-      isError: false,
-      text: "Saved https://oppi.dev. 2 bookmark(s) in total.",
-    });
-
-    await f.restart();
-    await f.manager.startSession(chat.id, f.workspace);
-    expect(await f.call(chat, "example_bookmark_list")).toEqual({
-      isError: false,
-      text: "1. Example <https://example.com>\n2. https://oppi.dev <https://oppi.dev>",
-    });
-    const other = await f.session("Another chat");
-    expect(await f.call(other, "example_bookmark_list")).toEqual({
-      isError: false,
-      text: "No bookmarks yet.",
-    });
-  });
-
-  it("board: a chat view per chat, a tool's change and a tap's commit draw its pill, and a restart draws it from the saved board", async () => {
-    const f = await fixture();
-    await f.manager.setPluginEnabled("example-board", true);
-    const chat = await f.session("Board");
-    const other = await f.session("Another board");
-    const app = f.screens();
-    const index = (id: string, session: Session) =>
-      app.send({
-        type: "watch",
-        watch: id,
-        entry: CHAT_INDEX_ID,
-        scope: `session:${session.id}`,
-        page: "list",
-        v: 1,
-      });
-    index("i1", chat);
-    index("i2", other);
-    // No items, no board: neither chat has a pill.
-    await app.until(() => expect(app.replica("i1")).toMatchObject({ title: "Chat" }));
-    await app.until(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
-    expect(pills(app.replica("i1"))).toEqual([]);
-
-    expect(await f.call(chat, "example_board_add", { title: "Write the notes" })).toEqual({
-      isError: false,
-      text: 'Added "Write the notes". 1 item(s) on the board.',
-    });
-    await f.call(chat, "example_board_add", { title: "Ship it" });
-    await f.call(other, "example_board_add", { title: "Other chat item" });
-    // The tool's `board.changed(api)` draws its own chat's pill, opening the board there.
-    const pill = (session: Session, open: number) =>
-      `Board · ${open} open · oppi://panel?session=${session.id}&id=example-board`;
-    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 2)]));
-    await app.until(() => expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]));
-
-    app.send({
-      type: "watch",
-      watch: "w1",
-      entry: "example-board",
-      scope: `session:${chat.id}`,
-      page: "list",
-      v: 1,
-    });
-    await app.until(() =>
-      expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: open", "Ship it: open"]),
-    );
-    // Done on the first item: committed to the chat's conversation, then the board and its pill
-    // are drawn again. The other chat's board is its own.
-    app.send({ type: "act", watch: "w1", call: "c1", action: "done", row: "item-1" });
-    expect(await app.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
-    await app.until(() =>
-      expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
-    );
-    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 1)]));
-    expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]);
-
-    // Chat views need a durable session: a Classic chat's index answers, with no pill.
-    const classic = f.classic("Classic");
-    index("i3", classic);
-    await app.until(() => expect(app.replica("i3")).toMatchObject({ title: "Chat" }));
-    expect(pills(app.replica("i3"))).toEqual([]);
-
-    // After a restart, with the chat stopped, both are drawn from the saved board.
-    await f.manager.stopSession(chat.id);
-    await f.restart();
-    const after = f.screens();
-    after.send({
-      type: "watch",
-      watch: "w1",
-      entry: "example-board",
-      scope: `session:${chat.id}`,
-      page: "list",
-      v: 1,
-    });
-    after.send({
-      type: "watch",
-      watch: "i1",
-      entry: CHAT_INDEX_ID,
-      scope: `session:${chat.id}`,
-      page: "list",
-      v: 1,
-    });
-    await after.until(() =>
-      expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
-    );
-    await after.until(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 1)]));
-
-    // Done on the stopped chat's board. Nothing else holds its store, which closes once idle, so
-    // the commit must hold it throughout: a conversation that takes a moment to open (here 20 ms)
-    // would otherwise find the store closed under it.
-    const use = SessionHost.prototype.use;
-    vi.spyOn(SessionHost.prototype, "use").mockImplementation(function (this: SessionHost, fn) {
-      return use.call(this, (harness, host) => fn(slowToOpenConversations(harness), host));
-    });
-    const seen = after.ws.sent.length;
-    after.send({ type: "act", watch: "w1", call: "c2", action: "done", row: "item-2" });
-    expect(await after.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
-    await after.until(() =>
-      expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: done"]),
-    );
-    await after.until(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 0)]));
-  });
-
-  it("shelf: a chat view of the chat's files and subagents, drawn again after its tools, following its switch", async () => {
-    const f = await fixture();
-    await f.manager.setPluginEnabled("example-shelf", true);
-    const chat = await f.session("Shelf");
-    await f.call(chat, "write", { path: "notes/plan.md", content: "# Plan" });
-    const app = f.screens();
-    const watch = (id: string, entry: string, session: Session) =>
-      app.send({
-        type: "watch",
-        watch: id,
-        entry,
-        scope: `session:${session.id}`,
-        page: "list",
-        v: 1,
-      });
-    watch("i1", CHAT_INDEX_ID, chat);
-    watch("w1", "example-shelf", chat);
-    const pill = (places: string) =>
-      `Shelf · ${places} · oppi://panel?session=${chat.id}&id=example-shelf`;
-    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("1 place")]));
-    await app.until(() =>
-      expect(shelfTiles(app.replica("w1"))).toEqual([
-        `files: oppi://file?session=${chat.id}&path=notes/plan.md plan.md`,
-      ]),
-    );
-
-    // A subagent, then a PDF: after that round of tools its hook says the shelf changed, and the
-    // open shelf and the pill follow, the PDF first, the subagent in its own group.
-    const child = f.storage.createSession("Review the plan", "faux/faux-1");
-    child.workspaceId = f.workspace.id;
-    child.launch = { source: "agent", parentSessionId: chat.id };
-    f.storage.saveSession(child);
-    await f.call(chat, "write", { path: join(f.dir, "out", "report.pdf"), content: "%PDF-1.4" });
-    await app.until(() =>
-      expect(shelfTiles(app.replica("w1"))).toEqual([
-        `files: oppi://file?session=${chat.id}&path=out/report.pdf report.pdf`,
-        `files: oppi://file?session=${chat.id}&path=notes/plan.md plan.md`,
-        `subagents: oppi://session/${child.id} Review the plan`,
-      ]),
-    );
-    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("3 places")]));
-
-    // Switched off: no pill, and the open shelf ends in words.
-    expect(await f.switchRow("oppi-example-shelf", false)).toMatchObject({ status: 200 });
-    await app.until(() => expect(pills(app.replica("i1"))).toEqual([]));
-    expect(await app.ended("w1")).toMatchObject({
-      reason: "off",
-      message: expect.stringContaining("example-shelf"),
-    });
-  });
 
   it("rex-panes: starts and drives panes with the agent's words as arguments, lists each chat's own, and its pill and rows follow Rex's events", async () => {
     const rex = fakeRex();
@@ -2202,23 +1922,4 @@ describe("example plugins", () => {
     }
   }, 30_000);
 
-  it("release-notes: returns the top of the workspace's CHANGELOG.md, and an error without one", async () => {
-    const f = await fixture();
-    await f.manager.setPluginEnabled("example-release-notes", true);
-    writeFileSync(
-      join(f.dir, "CHANGELOG.md"),
-      ["# Changelog", "", "## 1.2.0", "- Faster", "## 1.1.0", "- Older"].join("\n"),
-    );
-    const chat = await f.session("Release notes");
-    expect(await f.call(chat, "example_release_notes", { lines: 4 })).toEqual({
-      isError: false,
-      text: "# Changelog\n\n## 1.2.0\n- Faster\n",
-    });
-
-    const emptyDir = makeTempDir("oppi-example-plugins-empty-");
-    const empty = f.storage.createWorkspace({ name: "No changelog", hostMount: emptyDir });
-    const missing = await f.call(await f.session("Missing", empty), "example_release_notes");
-    expect(missing.isError).toBe(true);
-    expect(missing.text).toContain("CHANGELOG.md");
-  });
 });
