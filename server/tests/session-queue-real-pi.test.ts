@@ -86,6 +86,7 @@ export default function (pi) {
     onEnd: vi.fn(),
   });
   cleanups.push(async () => {
+    (backend.session as unknown as { _isAgentRunActive: boolean })._isAgentRunActive = false;
     await backend.dispose();
     rmSync(cwd, { recursive: true, force: true });
     rmSync(agentDir, { recursive: true, force: true });

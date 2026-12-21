@@ -819,7 +819,7 @@ describe("MCP routes through real bundled Pi", () => {
     }
   }, 30_000);
   it("lists a healthy scope while another scope's probe hangs until its deadline", async () => {
-    const { service, agentDir, project } = fixture(undefined, 6000);
+    const { service, agentDir, project } = fixture(undefined, 3000);
     const hanging = await listen(
       createServer(() => {
         /* deliberately never answers initialize */
@@ -840,7 +840,7 @@ describe("MCP routes through real bundled Pi", () => {
       // waiting out a deadline of its own.
       expect(run.mock.calls.filter(([args]) => args[0] === "list")).toHaveLength(2);
       expect(snapshot).toEqual(coalesced);
-      expect(snapshot.scope.errors).toEqual(["This scope's live probe timed out after 6 seconds."]);
+      expect(snapshot.scope.errors).toEqual(["This scope's live probe timed out after 3 seconds."]);
       expect(projectSnapshot.scope).toMatchObject({
         projectTrust: "trusted",
         errors: [],
@@ -1088,7 +1088,7 @@ describe("MCP routes through real bundled Pi", () => {
   );
   it("cancel/expiry are terminal despite late child exit; duplicate and post-terminal submissions are rejected", async () => {
     // Pi's login child needs more than 1.5s to publish the URL on a busy host.
-    const { service } = fixture(8000);
+    const { service } = fixture(6000);
     const remote = await oauthServer();
     await service.add("global", { name: "remote", url: remote + "/mcp" });
     const flow = await service.login("global", "remote", "phone_browser");

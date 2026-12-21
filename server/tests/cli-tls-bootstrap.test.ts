@@ -372,7 +372,7 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
         serveDir,
         connectedTailscaleEnv(root, tailnetHost, issueTailnetCert(root), {
           markerPath,
-          seconds: 4,
+          seconds: 3,
         }),
       );
 
@@ -408,7 +408,7 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
         serveDir,
         connectedTailscaleEnv(root, tailnetHost, issueTailnetCert(root), {
           markerPath,
-          seconds: 4,
+          seconds: 3,
         }),
       );
 
@@ -589,7 +589,7 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
       const markerPath = join(root, "cert-started");
       const slowEnv = connectedTailscaleEnv(root, tailnetHost, issueTailnetCert(root), {
         markerPath,
-        seconds: 4,
+        seconds: 3,
       });
 
       const pairing = runAsync(["pair", "--json"], { OPPI_DATA_DIR: dataDirForPair, ...slowEnv });
@@ -632,7 +632,7 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
       // Slow, certificate-capable Tailscale: would choose tailscale when it finishes.
       const slowEnv = connectedTailscaleEnv(root, tailnetHost, issueTailnetCert(root), {
         markerPath,
-        seconds: 4,
+        seconds: 3,
       });
       const first = runAsync(["pair", "--json"], { OPPI_DATA_DIR: sharedDataDir, ...slowEnv });
       const deadline = Date.now() + 20_000;

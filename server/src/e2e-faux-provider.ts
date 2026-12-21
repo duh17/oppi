@@ -194,7 +194,10 @@ function lastUserText(messages: readonly Message[]): string {
  * Only durable sessions use that runtime; classic sessions build their own from models.json.
  * The faux module is imported here so a normal server never loads it.
  */
-export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boolean> {
+export async function registerE2EFauxProvider(
+  models: ModelRuntime,
+  tokensPerSecond = E2E_FAUX_TOKENS_PER_SECOND,
+): Promise<boolean> {
   if (!e2eFauxProviderEnabled()) return false;
   const [{ createFauxCore, fauxAssistantMessage, fauxToolCall }, { createProvider }] =
     await Promise.all([
@@ -206,7 +209,7 @@ export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boo
     api: E2E_FAUX_PROVIDER_ID,
     provider: E2E_FAUX_PROVIDER_ID,
     models: [{ id: E2E_FAUX_MODEL_ID, name: "Oppi E2E Faux", reasoning: false, input: ["text"] }],
-    tokensPerSecond: E2E_FAUX_TOKENS_PER_SECOND,
+    tokensPerSecond,
   });
   const reply = (context: TranscriptContext): AssistantMessage => {
     const suggestionKind = suggestionRequestKind(context.messages);

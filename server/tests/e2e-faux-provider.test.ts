@@ -14,6 +14,8 @@ import {
 } from "../src/e2e-faux-provider.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
+const FAST_TOKENS_PER_SECOND = 100_000;
+
 async function modelRuntime(): Promise<ModelRuntime> {
   const dir = makeTempDir("oppi-e2e-faux-");
   return ModelRuntime.create({
@@ -42,7 +44,7 @@ describe("E2E faux provider", () => {
     vi.stubEnv("OPPI_E2E_FAUX_PROVIDER", faux);
     const models = await modelRuntime();
 
-    expect(await registerE2EFauxProvider(models)).toBe(false);
+    expect(await registerE2EFauxProvider(models, FAST_TOKENS_PER_SECOND)).toBe(false);
     expect(models.getRegisteredNativeProvider(E2E_FAUX_PROVIDER_ID)).toBeUndefined();
   });
 
@@ -50,7 +52,7 @@ describe("E2E faux provider", () => {
     vi.stubEnv("OPPI_E2E_UI_HARNESS", "1");
     vi.stubEnv("OPPI_E2E_FAUX_PROVIDER", "1");
     const models = await modelRuntime();
-    expect(await registerE2EFauxProvider(models)).toBe(true);
+    expect(await registerE2EFauxProvider(models, FAST_TOKENS_PER_SECOND)).toBe(true);
     await models.refresh({ allowNetwork: false });
 
     const model = models.getModel(E2E_FAUX_PROVIDER_ID, E2E_FAUX_MODEL_ID);
@@ -69,7 +71,7 @@ describe("E2E faux provider", () => {
     vi.stubEnv("OPPI_E2E_UI_HARNESS", "1");
     vi.stubEnv("OPPI_E2E_FAUX_PROVIDER", "1");
     const models = await modelRuntime();
-    expect(await registerE2EFauxProvider(models)).toBe(true);
+    expect(await registerE2EFauxProvider(models, FAST_TOKENS_PER_SECOND)).toBe(true);
     await models.refresh({ allowNetwork: false });
     const model = models.getModel(E2E_FAUX_PROVIDER_ID, E2E_FAUX_MODEL_ID)!;
 
