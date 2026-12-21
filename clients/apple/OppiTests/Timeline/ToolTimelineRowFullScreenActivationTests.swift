@@ -821,6 +821,9 @@ struct ToolTimelineRowFullScreenActivationTests {
 
     @Test("production activate-to-navigation keeps the diff across a stacked store miss")
     func productionActivateToNavigationKeepsDiffAcrossStackedStoreMiss() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         forgetSharedScopedLockFlags()
         FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff)
         defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff) }
@@ -856,6 +859,9 @@ struct ToolTimelineRowFullScreenActivationTests {
 
     @Test("true navigation pop releases the store and covering keeps a stacked payload")
     func trueNavigationPopReleasesStoreAndCoveringKeepsStackedPayload() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         forgetSharedScopedLockFlags()
         FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff)
         defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff) }
@@ -915,6 +921,9 @@ struct ToolTimelineRowFullScreenActivationTests {
 
     @Test("Back from the reader releases its payload once app navigation follows the pop")
     func backFromReaderReleasesItsPayload() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         forgetSharedScopedLockFlags()
         FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff)
         defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .diff) }

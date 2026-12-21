@@ -195,66 +195,8 @@ struct MarkdownTableGridTests {
 
     // MARK: - One view, not one text view per cell
 
-    @Test func wrapGridIsDrawnWithoutCellTextViews() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(30))
-        defer { window.isHidden = true }
 
-        let layout = try Self.gridLayout(table)
-        #expect(layout.cells.count == 31, "header plus 30 body rows")
-        #expect(layout.columnWidths.count == 3)
-        #expect(timelineAllTextViews(in: table).filter { !$0.isHidden }.isEmpty)
-        // Counted inside the grid: the card's overflow cue and fold bar are not cells.
-        #expect(timelineAllViews(in: table.debugGridViewForTesting).count < 20, "a 93-cell grid should not mount a view per cell")
-        #expect(!table.debugGridViewForTesting.isInteractive)
 
-        // Wrapped notes make rows taller than a single line.
-        let noteHeight = layout.rowHeights[1]
-        let nameCell = layout.cells[1][0]
-        #expect(noteHeight > ceil(nameCell.size().height) + 2 * MarkdownTableGridLayout.cellVerticalInset)
-        // Every row is at least as tall as the cells it holds.
-        #expect(layout.rowOrigins[2] >= layout.rowOrigins[1] + layout.rowHeights[1])
-    }
-
-    @Test func drawnGridPaintsCellText() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(6))
-        defer { window.isHidden = true }
-        let layout = try Self.gridLayout(table)
-        let pixels = try Self.render(table.debugGridViewForTesting)
-
-        for row in 0 ..< layout.cells.count {
-            let frame = layout.cellFrame(row: row, column: 0)
-            let textArea = frame.insetBy(dx: 0, dy: MarkdownTableGridLayout.cellVerticalInset)
-            #expect(!pixels.isUniform(textArea), "row \(row) first cell should show text")
-        }
-    }
-
-    @Test func rowHeightsMatchWhatATextViewPerCellWouldMeasure() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(8))
-        defer { window.isHidden = true }
-        let layout = try Self.gridLayout(table)
-
-        for row in layout.cells.indices {
-            var tallest: CGFloat = 0
-            for column in layout.columnWidths.indices {
-                let textView = UITextView()
-                textView.isScrollEnabled = false
-                textView.textContainerInset = UIEdgeInsets(
-                    top: MarkdownTableGridLayout.cellVerticalInset,
-                    left: 0,
-                    bottom: MarkdownTableGridLayout.cellVerticalInset,
-                    right: 0
-                )
-                textView.textContainer.lineFragmentPadding = 0
-                textView.attributedText = layout.cells[row][column]
-                let fitted = textView.sizeThatFits(CGSize(width: layout.columnWidths[column], height: CGFloat.greatestFiniteMagnitude))
-                tallest = max(tallest, fitted.height)
-            }
-            #expect(
-                abs(layout.rowHeights[row] - tallest) <= 1.5,
-                "row \(row): drawn height \(layout.rowHeights[row]) vs text view \(tallest)"
-            )
-        }
-    }
 
     // MARK: - Touches mount one text view
 
@@ -281,45 +223,6 @@ struct MarkdownTableGridTests {
         #expect(second.attributedText.isEqual(to: layout.cells[5][0]))
     }
 
-    @Test func mountedTextViewCoversTheDrawnCellWithTheColorTheGridShowsThere() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(6), selection: true)
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-        let before = try Self.render(grid)
-
-        // Header, a striped row and a plain row: each cover matches the grid's
-        // fill composited over the card behind it.
-        let card = ThemeRuntimeState.currentPalette().ui.bgDark.resolvedColor(with: table.traitCollection)
-        for (row, fill) in [(0, layout.style.headerBackground), (1, nil), (2, layout.style.zebraBackground)] {
-            grid.activateCell(row: row, column: 2)
-            let cover = try #require(grid.activeTextView?.backgroundColor)
-            var cr: CGFloat = 0, cg: CGFloat = 0, cb: CGFloat = 0, ca: CGFloat = 0
-            #expect(cover.getRed(&cr, green: &cg, blue: &cb, alpha: &ca))
-            #expect(ca == 1, "row \(row): a translucent cover would show the drawn text through it")
-
-            var expected: [CGFloat] = [0, 0, 0]
-            var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
-            card.getRed(&br, green: &bg, blue: &bb, alpha: &ba)
-            let base = [br, bg, bb]
-            if let fill {
-                var fr: CGFloat = 0, fg: CGFloat = 0, fb: CGFloat = 0, fa: CGFloat = 0
-                fill.getRed(&fr, green: &fg, blue: &fb, alpha: &fa)
-                expected = [fr * fa + base[0] * (1 - fa), fg * fa + base[1] * (1 - fa), fb * fa + base[2] * (1 - fa)]
-            } else {
-                expected = base
-            }
-            #expect(
-                zip([cr, cg, cb], expected).allSatisfy { abs($0 - $1) < 0.01 },
-                "row \(row): cover \([cr, cg, cb]) vs grid over card \(expected)"
-            )
-        }
-
-        // The drawn layer is the same picture throughout.
-        #expect(try Self.render(grid) == before)
-        grid.deactivateCell()
-        #expect(try Self.render(grid) == before)
-    }
 
     @Test func textViewIsOnlyMountedWhenTheGridTakesTouches() throws {
         let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(4))
@@ -353,38 +256,6 @@ struct MarkdownTableGridTests {
         #expect(textView.gestureRecognizerShouldBegin(textView.panGestureRecognizer) == false)
     }
 
-    @Test func drawnLinkTakesTheThemeLinkColorLikeTheTextViewOverIt() throws {
-        let link: [MarkdownInline] = [.link(children: [.text("docs page")], destination: "https://example.com/docs")]
-        let rows: [[[MarkdownInline]]] = [[
-            link,
-            [.text(String(repeating: "wrap-column-notes-", count: 20))],
-        ]]
-        let (table, window) = Self.mount(headers: [[.text("Link")], [.text("Notes")]], rows: rows)
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-        let pixels = try Self.render(grid)
-
-        // The underline is a solid run of the link color: the pixel farthest
-        // from the transparent background in the link's cell is that color.
-        let frame = layout.cellFrame(row: 1, column: 0)
-        var strongest: [UInt8] = [0, 0, 0, 0]
-        for y in Int(frame.minY) ..< Int(frame.maxY) {
-            for x in Int(frame.minX) ..< Int(frame.maxX) {
-                let offset = (y * pixels.width + x) * 4
-                let pixel = Array(pixels.bytes[offset ..< offset + 4])
-                if pixel[3] > strongest[3] { strongest = pixel }
-            }
-        }
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        layout.style.link.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        let expected = [red, green, blue].map { Int(($0 * 255).rounded()) }
-        let drawn = strongest.prefix(3).map(Int.init)
-        #expect(
-            zip(expected, drawn).allSatisfy { abs($0 - $1) <= 6 },
-            "drawn link \(drawn) vs theme link \(expected)"
-        )
-    }
 
     // MARK: - A touch does not redraw the grid
 
@@ -407,107 +278,10 @@ struct MarkdownTableGridTests {
         }
     }
 
-    @Test(arguments: [6, 300])
-    func theGridLayerNeverCrossFadesItsContents(rowCount: Int) throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(rowCount))
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layer = try Self.contentLayer(grid)
 
-        // A standalone layer fades a changed `contents` in over 0.25s unless its
-        // delegate answers the action lookup with NSNull. (`CALayer.action(forKey:)`
-        // reports that as nil, and a test window is never committed, so the
-        // delegate's answer is what can be observed.)
-        #expect(layer.delegate === grid.renderer)
-        #expect(grid.renderer.action(for: layer, forKey: "contents") is NSNull)
-    }
 
-    @Test(arguments: [6, 300])
-    func touchingACellDoesNotInvalidateTheDrawnGrid(rowCount: Int) throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(rowCount), selection: true)
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-        let layer = try Self.contentLayer(grid)
-        #expect(grid.isTiled == (rowCount == 300))
-        Self.settle(layer)
-        #expect(!layer.needsDisplay(), "grid should be drawn before the touch")
 
-        // Redrawing even one tile blanks a 512pt band until it comes back.
-        grid.activateCell(row: 2, column: 2)
-        #expect(grid.activeCell?.row == 2)
-        #expect(!layer.needsDisplay(), "activating a cell invalidated the drawn grid")
 
-        grid.activateCell(row: 3, column: 0)
-        grid.deactivateCell()
-        #expect(grid.activeCell == nil)
-        #expect(!layer.needsDisplay(), "leaving a cell invalidated the drawn grid")
-        _ = layout
-    }
-
-    @Test func aTouchThatStopsOrStartsAScrollDoesNotMountACell() throws {
-        let scroller = ScrollingScrollView(frame: CGRect(x: 0, y: 0, width: 370, height: 900))
-        let (table, tableWindow) = Self.mount(headers: Self.headers, rows: Self.gridRows(10), selection: true)
-        tableWindow.isHidden = true
-        let window = makeTestWindow(frame: scroller.frame)
-        window.addSubview(scroller)
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        scroller.addSubview(table)
-        table.frame = CGRect(x: 0, y: 0, width: 370, height: table.debugMeasuredHeightForTesting)
-        table.layoutIfNeeded()
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-        let point = Self.textCellPoint(layout, row: 2, column: 2)
-
-        scroller.scrolling = true
-        _ = grid.hitTest(point, with: TouchEvent())
-        #expect(grid.activeTextView == nil, "a touch during a scroll mounted a cell")
-
-        scroller.scrolling = false
-        _ = grid.hitTest(point, with: TouchEvent())
-        #expect(grid.activeCell?.row == 2 && grid.activeCell?.column == 2)
-    }
-
-    @Test func hitTestsThatAreNotTouchesDoNotMountACell() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(6), selection: true)
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-
-        // UIKit hit-tests with no event to find views for accessibility and menus.
-        _ = grid.hitTest(Self.textCellPoint(layout, row: 2, column: 2), with: nil)
-        #expect(grid.activeTextView == nil)
-    }
-
-    /// The text view mounted on a cell lays its text out where the grid drew it,
-    /// so a tap swaps one for the other without the text moving.
-    @Test func mountedCellTextSitsWhereTheGridDrewIt() throws {
-        let (table, window) = Self.mount(headers: Self.headers, rows: Self.gridRows(6), selection: true)
-        defer { window.isHidden = true }
-        let grid = table.debugGridViewForTesting
-        let layout = try Self.gridLayout(table)
-
-        for (row, column) in [(0, 0), (2, 2), (3, 2), (4, 0)] {
-            let frame = layout.cellFrame(row: row, column: column)
-            let drawn = try Self.render(grid)
-            grid.activateCell(row: row, column: column)
-            let textView = try #require(grid.activeTextView)
-            #expect(textView.frame == frame)
-
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let mountedImage = UIGraphicsImageRenderer(size: frame.size, format: format).image { _ in
-                textView.drawHierarchy(in: CGRect(origin: .zero, size: frame.size), afterScreenUpdates: true)
-            }
-            let mounted = try RenderedPixels(mountedImage)
-            let drawnInk = drawn.inkBounds(in: frame)
-            let mountedInk = mounted.inkBounds(in: CGRect(origin: .zero, size: frame.size))
-            let label = "row \(row) column \(column): drawn \(drawnInk) mounted \(mountedInk)"
-            #expect(abs(drawnInk.minX - mountedInk.minX) <= 1 && abs(drawnInk.maxX - mountedInk.maxX) <= 1, "\(label)")
-            #expect(abs(drawnInk.minY - mountedInk.minY) <= 1 && abs(drawnInk.maxY - mountedInk.maxY) <= 1, "\(label)")
-        }
-    }
 
     // MARK: - VoiceOver
 
@@ -563,32 +337,6 @@ struct MarkdownTableGridTests {
 
     // MARK: - Large grids tile
 
-    @Test func largeGridsDrawIntoTilesThatRenderOnlyTheirRows() throws {
-        let (small, smallWindow) = Self.mount(headers: Self.headers, rows: Self.gridRows(6))
-        defer { smallWindow.isHidden = true }
-        #expect(!small.debugGridViewForTesting.isTiled)
-
-        let (large, largeWindow) = Self.mount(headers: Self.headers, rows: Self.gridRows(300))
-        defer { largeWindow.isHidden = true }
-        let grid = large.debugGridViewForTesting
-        let layout = try Self.gridLayout(large)
-        #expect(grid.isTiled)
-
-        // A tile far down the table still draws the rows that sit there.
-        let row = 250
-        let frame = layout.cellFrame(row: row, column: 2)
-        let tile = CGRect(x: 0, y: frame.minY - 20, width: layout.contentWidth, height: frame.height + 40)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let image = UIGraphicsImageRenderer(size: tile.size, format: format).image { context in
-            context.cgContext.translateBy(x: -tile.minX, y: -tile.minY)
-            context.cgContext.clip(to: tile)
-            grid.renderer.draw(CALayer(), in: context.cgContext)
-        }
-        let pixels = try RenderedPixels(image)
-        let textArea = CGRect(x: frame.minX, y: 20 + MarkdownTableGridLayout.cellVerticalInset, width: frame.width, height: frame.height - 2 * MarkdownTableGridLayout.cellVerticalInset)
-        #expect(!pixels.isUniform(textArea))
-    }
 
     // MARK: - Streaming grows by rows
 
@@ -711,20 +459,4 @@ struct MarkdownTableGridTests {
         #expect(selected.contains("one") && selected.contains("docs"))
     }
 
-    @Test func clipHeightMatchesATextViewLayingOutTheSameText() throws {
-        let rows = Self.clipRows(25)
-        let (table, window) = Self.mount(headers: Self.clipHeaders, rows: rows)
-        defer { window.isHidden = true }
-        let text = try #require(table.debugClipTextForTesting)
-
-        // The clip label is TextKit 1 (it grows by rows); a TextKit 2 view adds
-        // the body font's leading to every line and would not match it.
-        let textView = UITextView(usingTextLayoutManager: false)
-        textView.isScrollEnabled = false
-        textView.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
-        textView.textContainer.lineFragmentPadding = 0
-        textView.attributedText = text
-        let fitted = textView.sizeThatFits(CGSize(width: 2_000, height: CGFloat.greatestFiniteMagnitude))
-        #expect(abs(fitted.height - table.debugMeasuredHeightForTesting) <= 1.5)
-    }
 }

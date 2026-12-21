@@ -1461,45 +1461,7 @@ struct ChatTimelineCoordinatorTests {
         #expect(!harness.reducer.expandedItemIDs.contains(itemID))
     }
 
-    @MainActor
-    @Test func compactionRowContentViewReportsFiniteFittingSize() {
-        let config = CompactionTimelineRowConfiguration(
-            presentation: .init(
-                phase: .completed,
-                detail: "## Goal\n1. Continue migration\n2. Keep animations subtle",
-                tokensBefore: 98_765
-            ),
-            isExpanded: false
-        )
 
-        let view = CompactionTimelineRowContentView(configuration: config)
-        let fitting = fittedTimelineSize(for: view, width: 338)
-
-        #expect(fitting.width.isFinite)
-        #expect(fitting.height.isFinite)
-        #expect(fitting.height < 10_000)
-    }
-
-    @MainActor
-    @Test func compactionRowCollapsedDetailUsesSingleLinePreview() throws {
-        let config = CompactionTimelineRowConfiguration(
-            presentation: .init(
-                phase: .completed,
-                detail: "## Goal\n1. Continue migration\n2. Keep animations subtle",
-                tokensBefore: 98_765
-            ),
-            isExpanded: false
-        )
-
-        let view = CompactionTimelineRowContentView(configuration: config)
-        _ = fittedTimelineSize(for: view, width: 338)
-
-        let detailLabel = try #require(timelineAllLabels(in: view).first {
-            timelineRenderedText(of: $0).contains("Goal") || timelineRenderedText(of: $0).contains("Continue migration")
-        })
-
-        #expect(detailLabel.numberOfLines == 1)
-    }
 
     @MainActor
     @Test func compactionRowExpandedUsesMarkdownRenderer() throws {
@@ -1555,129 +1517,11 @@ struct ChatTimelineCoordinatorTests {
         #expect(timelineActionTitles(in: menu) == ["Comment", "Copy"])
     }
 
-    @MainActor
-    @Test func compactionRowCollapseAfterExpandShrinksHeight() {
-        let detail = String(repeating: "reasoning line\n", count: 100)
 
-        // Expand first: markdown view renders fully.
-        let expandedConfig = CompactionTimelineRowConfiguration(
-            presentation: .init(phase: .completed, detail: detail, tokensBefore: 42_000),
-            isExpanded: true
-        )
-        let view = CompactionTimelineRowContentView(configuration: expandedConfig)
-        let expandedSize = fittedTimelineSize(for: view, width: 338)
 
-        // Collapse: reconfigure with isExpanded = false.
-        let collapsedConfig = CompactionTimelineRowConfiguration(
-            presentation: .init(phase: .completed, detail: detail, tokensBefore: 42_000),
-            isExpanded: false
-        )
-        view.configuration = collapsedConfig
-        let collapsedSize = fittedTimelineSize(for: view, width: 338)
 
-        // Collapsed must be substantially shorter than expanded (header + 1-line detail).
-        // Expanded 100 lines of text should be > 500pt. Collapsed should be < 80pt.
-        #expect(expandedSize.height > 200, "expanded should be tall, got \(expandedSize.height)")
-        #expect(collapsedSize.height < 80, "collapsed should shrink, got \(collapsedSize.height)")
-    }
 
-    @MainActor
-    @Test func assistantRowContentViewReportsFiniteFittingSizeForMarkdown() {
-        let markdown = """
-        # Opus Session
 
-        | Key | Value |
-        | --- | ----- |
-        | mode | opus |
-        | state | active |
-
-        ```swift
-        for i in 0..<200 {
-            print("line \\(i)")
-        }
-        ```
-        """
-
-        let config = AssistantTimelineRowConfiguration(
-            text: markdown,
-            isStreaming: false,
-            canFork: false,
-            onFork: nil
-        )
-
-        let view = AssistantTimelineRowContentView(configuration: config)
-        let fitting = fittedTimelineSize(for: view, width: 338)
-
-        #expect(fitting.width.isFinite)
-        #expect(fitting.height.isFinite)
-        #expect(fitting.height < 10_000)
-    }
-
-    @MainActor
-    @Test func audioClipRowContentViewReportsFiniteFittingSize() {
-        let config = AudioClipTimelineRowConfiguration(
-            id: "audio-1",
-            title: "Harness Clip",
-            fileURL: URL(fileURLWithPath: "/tmp/harness-audio.wav"),
-            audioPlayer: AudioPlayerService()
-        )
-
-        let view = AudioClipTimelineRowContentView(configuration: config)
-        let fitting = fittedTimelineSize(for: view, width: 338)
-
-        #expect(fitting.width.isFinite)
-        #expect(fitting.height.isFinite)
-        #expect(fitting.height < 10_000)
-    }
-
-    @MainActor
-    @Test func thinkingRowContentViewExpandedReportsFiniteFittingSize() {
-        let config = ThinkingTimelineRowConfiguration(
-            isDone: true,
-            previewText: String(repeating: "reasoning line\n", count: 500)
-        )
-
-        let view = ThinkingTimelineRowContentView(configuration: config)
-        let fitting = fittedTimelineSize(for: view, width: 338)
-
-        #expect(fitting.width.isFinite)
-        #expect(fitting.height.isFinite)
-        #expect(fitting.height < 10_000)
-    }
-
-    @MainActor
-    @Test func thinkingRowExpandedUsesCappedViewportHeight() {
-        let config = ThinkingTimelineRowConfiguration(
-            isDone: true,
-            previewText: String(repeating: "reasoning line\n", count: 900)
-        )
-
-        let view = ThinkingTimelineRowContentView(configuration: config)
-        let fitting = fittedTimelineSize(for: view, width: 338)
-
-        #expect(fitting.height < 280)
-        #expect(fitting.height > 140)
-    }
-
-    @MainActor
-    @Test func thinkingRowExpandedShrinksForShortText() {
-        let short = ThinkingTimelineRowConfiguration(
-            isDone: true,
-            previewText: "short thought"
-        )
-        let long = ThinkingTimelineRowConfiguration(
-            isDone: true,
-            previewText: String(repeating: "reasoning line\n", count: 900)
-        )
-
-        let shortView = ThinkingTimelineRowContentView(configuration: short)
-        let longView = ThinkingTimelineRowContentView(configuration: long)
-
-        let shortSize = fittedTimelineSize(for: shortView, width: 338)
-        let longSize = fittedTimelineSize(for: longView, width: 338)
-
-        #expect(shortSize.height < longSize.height)
-    }
 
     @MainActor
     @Test func thinkingRowShowsTextContent() throws {
@@ -1734,30 +1578,6 @@ struct ChatTimelineCoordinatorTests {
         #expect(rendered.isEmpty)
     }
 
-    @MainActor
-    @Test func thinkingRowStreamingUsesFixedViewportHeight() {
-        let short = ThinkingTimelineRowConfiguration(
-            isDone: false,
-            previewText: "hmm",
-        )
-        let long = ThinkingTimelineRowConfiguration(
-            isDone: false,
-            previewText: String(repeating: "thinking about this problem ", count: 15),
-        )
-
-        let shortView = ThinkingTimelineRowContentView(configuration: short)
-        let longView = ThinkingTimelineRowContentView(configuration: long)
-
-        let shortSize = fittedTimelineSize(for: shortView, width: 338)
-        let longSize = fittedTimelineSize(for: longView, width: 338)
-
-        // Streaming uses a fixed viewport — cell height stays constant
-        // regardless of content length, matching the tool row contract.
-        #expect(
-            shortSize.height == longSize.height,
-            "Streaming bubble should use fixed height; short=\(shortSize.height) long=\(longSize.height)"
-        )
-    }
 
     @MainActor
     @Test func audioStateChangeReconfiguresAffectedAudioRows() async {

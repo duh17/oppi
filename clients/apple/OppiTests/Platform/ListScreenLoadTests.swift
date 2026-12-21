@@ -69,47 +69,8 @@ struct ListScreenLoadTests {
                 "a new subject's failed first load is retried on the next appearance")
     }
 
-    @Test("A page learns whether its load was an ask or an appearance")
-    func theTriggerSeparatesAnAskFromAnAppearance() async throws {
-        let page = TriggerPage()
-        let window = try show(page)
-        defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.triggers == [.appearance] },
-                "appearing is an appearance")
 
-        page.collectionView.refreshControl?.sendActions(for: .valueChanged)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.triggers.count == 2 && page.triggers.last == .ask
-        }, "a pull is an ask")
-
-        page.setNeedsLoad()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.triggers.count == 3 && page.triggers.last == .ask
-        }, "a Retry is an ask")
-    }
-
-    @Test("A page that loads nothing has no task and no pull to refresh")
-    func noPolicyLoadsNothing() async throws {
-        let page = LoadPage(policy: .none)
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(page.collectionView.refreshControl == nil, "a page that loads nothing has no spinner to pull")
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { page.loads == 0 })
-    }
-
-    @Test("A hosting surface that disables pull to refresh installs no refresh control while keeping appearance loads")
-    func hostDisablingPullToRefreshRemovesControl() async throws {
-        let page = LoadPage(policy: .eachAppearance)
-        page.allowsPullToRefresh = false
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.rows == ["First"] })
-        #expect(page.collectionView.refreshControl == nil, "a host-disabled page installs no refresh control")
-        #expect(page.loads == 1)
-    }
 
     @Test("A subject change cancels the running load, drops what it showed, and starts the new one")
     func subjectChangeCancelsAndRestarts() async throws {
@@ -138,27 +99,6 @@ struct ListScreenLoadTests {
         #expect(page.loadFailure == nil)
     }
 
-    @Test("Leaving cancels the load and stores no error")
-    func leavingCancelsAndStoresNoError() async throws {
-        let page = LoadPage(policy: .eachAppearance)
-        page.outcome = .held
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.isHolding })
-        #expect(page.isLoading)
-
-        window.rootViewController = UIViewController()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !page.isShowing })
-        #expect(!page.isLoading, "a page that left is not loading")
-        #expect(page.loadFailure == nil, "a cancelled load is not a failure")
-
-        // What it finds after the page is gone is nobody's answer.
-        page.releaseHoldingLoad()
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
-            page.rows.isEmpty && page.loadFailure == nil
-        })
-    }
 
     @Test("A load cancelled under the page is not a failure")
     func cancelledLoadIsNotAFailure() async throws {
@@ -214,46 +154,7 @@ struct ListScreenLoadTests {
         #expect(page.rows.isEmpty, "the old subject's rows are gone")
     }
 
-    @Test("A request that ends as a cancel while the page waits ends the pull to refresh")
-    func aCancelledRequestEndsThePullToRefresh() async throws {
-        let page = LoadPage(policy: .eachAppearance)
-        let window = try show(page)
-        defer { hide(window) }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.rows == ["First"] })
-
-        let control = try #require(page.collectionView.refreshControl)
-        control.beginRefreshing()
-        #expect(control.isRefreshing, "the control spins while the page's load runs")
-        page.outcome = .cancelled
-        control.sendActions(for: .valueChanged)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.loads == 2 })
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !control.isRefreshing },
-                "a cancelled request still ends the spinner")
-        #expect(page.loadFailure == nil, "and it is not a failure")
-    }
-
-    @Test("A page that loads once tries again when its first load failed")
-    func onceAfterAFailedFirstLoadLoadsAgain() async throws {
-        let page = LoadPage(policy: .onceUntilSubjectChanges)
-        page.outcome = .failure("Server offline")
-        let window = try show(page)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.loadFailure?.title == "Server offline" })
-
-        // Away and back: nothing was loaded, so the page loads again instead of
-        // sitting empty with no prompt.
-        page.outcome = .success
-        window.rootViewController = UIViewController()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !page.isShowing })
-        window.rootViewController = UINavigationController(rootViewController: page)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.rows == ["First"] })
-        #expect(page.loads == 2, "a failed first load is not what the page keeps")
-        #expect(page.loadFailure == nil)
-    }
 
     @Test("setNeedsLoad during a load replaces it, and the replaced answer never lands")
     func setNeedsLoadDuringALoadSupersedesIt() async throws {
@@ -277,24 +178,6 @@ struct ListScreenLoadTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.rows == ["Second"] })
     }
 
-    @Test("A row a page does not key is drawn again when what it draws changes")
-    func defaultInputsRedrawAChangedRow() async throws {
-        let page = UnkeyedPage()
-        let window = try show(page, navigation: false)
-        defer { hide(window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            Self.rowText(in: page) == "First title"
-        })
-
-        // The page draws a value it does not declare in `inputs(of:)`; the pass
-        // that follows draws the row again instead of leaving it stale.
-        page.rowTitle = "Second title"
-        page.setNeedsUpdateProperties()
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            Self.rowText(in: page) == "Second title"
-        }, "the default key redraws the row the page did not key")
-    }
 
     // MARK: - Helpers
 

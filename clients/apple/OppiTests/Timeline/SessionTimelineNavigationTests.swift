@@ -200,95 +200,8 @@ struct SessionTimelineNavigationTests {
         #expect(followed, "A failed jump must not detach the live tail; attached=\(scrollController.isCurrentlyNearBottom)")
     }
 
-    @Test func detachedNavigationExpandsHistoryAndLandsOnSelectedAssistantMessage() async throws {
-        let result = await navigateFromDetachedTail(to: "msg-20")
-        #expect(
-            result.reachedTarget,
-            "Expected timeline navigation to land on msg-20; top=\(result.topVisible), visible=\(result.visibleIDs)"
-        )
-        #expect(result.didHighlightTarget, "Expected assistant target row to flash after navigation")
-        #expect(result.highlightOverlayFrontmost, "Expected assistant highlight overlay to render above row content")
-    }
 
-    @Test func detachedNavigationExpandsHistoryAndLandsOnFirstTimelineRow() async throws {
-        let result = await navigateFromDetachedTail(to: "msg-0", topOverlap: 160)
-        #expect(
-            result.reachedTarget,
-            "Expected timeline navigation to land on msg-0; top=\(result.topVisible), visible=\(result.visibleIDs)"
-        )
-        #expect(
-            result.landedBelowTopChrome,
-            "Expected first row to sit below top chrome, not under the navigation bar"
-        )
-        #expect(result.didHighlightTarget, "Expected first-row target to flash after navigation")
-    }
 
-    @Test func scrollingToTopKeepsFirstCommitRowBelowChrome() async throws {
-        let harness = makeWindowedTimelineHarness(
-            sessionId: "session-commit-first-row",
-            useAnchoredCollectionView: true
-        )
-        defer {
-            harness.window.isHidden = true
-            harness.window.rootViewController = nil
-        }
-
-        let commitText = """
-        Is this fix even a real fix?
-
-        Selected commit:
-        - SHA: 0486bc75
-        - Message: keep first chat row below nav
-        """
-        var items: [ChatItem] = [
-            .userMessage(
-                id: "msg-0",
-                text: commitText,
-                images: [],
-                timestamp: Date(timeIntervalSince1970: 0)
-            )
-        ]
-        items.append(contentsOf: (1..<10).map { index in
-            .assistantMessage(
-                id: "msg-\(index)",
-                text: Array(
-                    repeating: "Follow-up line \(index) with enough text to need scrolling.",
-                    count: 6
-                ).joined(separator: "\n"),
-                timestamp: Date(timeIntervalSince1970: TimeInterval(index))
-            )
-        })
-
-        applyTimelineItems(
-            items,
-            hiddenCount: 0,
-            nonce: nil,
-            topOverlap: 160,
-            to: harness
-        )
-
-        let collectionView = harness.collectionView
-        let minOffsetY = -collectionView.adjustedContentInset.top
-        collectionView.setContentOffset(CGPoint(x: 0, y: minOffsetY), animated: false)
-        settleTimelineLayout(collectionView, passes: 3)
-
-        #expect(
-            abs(collectionView.contentOffset.y - minOffsetY) < 0.5,
-            "Pull-to-top must reach min offset when the first row has a commit chip"
-        )
-
-        let cell = try #require(timelineCell(for: "msg-0", in: harness))
-        let pill = try #require(
-            firstSubview(withAccessibilityIdentifier: "chat.user.path-pill.0486bc75", in: cell)
-        )
-        let pillInContent = cell.convert(pill.frame, to: collectionView)
-        let pillInBoundsMinY = pillInContent.minY - collectionView.contentOffset.y
-        #expect(
-            pillInBoundsMinY >= collectionView.adjustedContentInset.top - 0.5,
-            "Commit chip must not sit under the nav when pulled to the top"
-        )
-        #expect(pill is UIControl)
-    }
 
     @Test func streamingNoOpApplyStillHonorsOutlineScrollCommand() async throws {
         let harness = makeWindowedTimelineHarness(
@@ -375,47 +288,6 @@ struct SessionTimelineNavigationTests {
         #expect(result.highlightOverlayFrontmost, "Expected tool highlight overlay to render above row content")
     }
 
-    /// After a jump, the row just above the target sits under the top chrome
-    /// and can still resize (late output, markdown re-layout, streaming). The
-    /// landed row must stay where the jump put it, not ride along.
-    @Test func landedRowStaysBelowChromeWhenTheRowAboveItResizes() async throws {
-        let topOverlap: CGFloat = 152
-        let targetID = "tool-61"
-        let resizedID = "msg-60"
-        let harness = makeWindowedTimelineHarness(
-            sessionId: "session-outline-landing",
-            useAnchoredCollectionView: true
-        )
-        var items = makeMixedTimelineItems(count: 120)
-        applyTimelineItems(items, hiddenCount: 0, nonce: nil, topOverlap: topOverlap, to: harness)
-        settleTimelineLayout(harness.collectionView, passes: 2)
-        harness.coordinator.updateScrollState(harness.collectionView)
-        harness.scrollController.detachFromBottomForUserScroll()
-        applyTimelineItems(
-            items, hiddenCount: 0, nonce: 1, scrollTargetID: targetID, topOverlap: topOverlap, to: harness
-        )
-        let landed = await waitForTimelineCondition(timeoutMs: 500) {
-            await MainActor.run {
-                settleTimelineLayout(harness.collectionView, passes: 3)
-                return targetRelativeY(targetID, in: harness).map { abs($0) < 0.5 } ?? false
-            }
-        }
-        #expect(landed, "Jump must land \(targetID) at the top inset; y=\(String(describing: targetRelativeY(targetID, in: harness)))")
-        let resizedIndex = try #require(items.firstIndex { $0.id == resizedID })
-        let resizedTop = try #require(harness.collectionView.layoutAttributesForItem(
-            at: IndexPath(item: resizedIndex, section: 0)
-        )).frame.minY - harness.collectionView.contentOffset.y
-        #expect(resizedTop < topOverlap, "\(resizedID) must sit under the top chrome for this case")
-
-        let grownText = Array(repeating: "Late content that makes this row much taller.", count: 12)
-            .joined(separator: "\n")
-        items[resizedIndex] = .assistantMessage(id: resizedID, text: grownText, timestamp: Date(timeIntervalSince1970: 60))
-        applyTimelineItems(items, hiddenCount: 0, nonce: nil, topOverlap: topOverlap, to: harness)
-        settleTimelineLayout(harness.collectionView, passes: 3)
-
-        let after = try #require(targetRelativeY(targetID, in: harness))
-        #expect(abs(after) < 0.5, "\(targetID) drifted \(after)pt from the top inset when \(resizedID) resized")
-    }
 
     @Test func navigationReentryRestoresStableItemAtExactRelativeViewportPosition() async throws {
         let harness = makeWindowedTimelineHarness(

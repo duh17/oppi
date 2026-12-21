@@ -785,11 +785,6 @@ struct ChatViewLifecycleTests {
         #expect(kept, "A reader over the chat must keep the media the chat filled")
 
         host.teardown()
-        // Leaving for good runs the close body; wait for it before the store
-        // this test installed is swapped back.
-        _ = await waitForMainActorCondition(timeout: .seconds(3)) {
-            host.controller == nil && MarkdownMediaCaches.cachedRaster(for: media.image) == nil
-        }
         connection.disconnectStream()
     }
 

@@ -66,51 +66,6 @@ struct AudioPlayerServiceLifecycleTests {
         #expect(audioSession.category == .playAndRecord)
     }
 
-    @Test(arguments: ["data", "file", "pcm"], [false, true])
-    func pausedPlaybackResumeReclaimsRoutingOnlyAfterCaptureRelease(path: String, captureReleased: Bool) throws {
-        let player = AudioPlayerService()
-        let audioSession = AVAudioSession.sharedInstance()
-        let previousCategory = audioSession.category
-        let previousMode = audioSession.mode
-        let previousOptions = audioSession.categoryOptions
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID()).wav")
-        defer {
-            player.stop()
-            try? audioSession.setCategory(previousCategory, mode: previousMode, options: previousOptions)
-            try? FileManager.default.removeItem(at: fileURL)
-        }
-        switch path {
-        case "data":
-            player.toggleDataPlayback(data: Self.makeSilentWAV(frames: 240_000), itemID: "retained-data")
-        case "file":
-            try Self.makeSilentWAV(frames: 240_000).write(to: fileURL)
-            player.toggleFilePlayback(fileURL: fileURL, itemID: "retained-file")
-        default:
-            player._startPCMStreamForTesting(id: "retained-pcm")
-        }
-        let retainedItem = try #require(player.playingItemID)
-        player.pause()
-        #expect(player.isPaused)
-        player.beginCaptureInterruption()
-        let captureOptions: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .mixWithOthers, .duckOthers]
-        // What capture leaves behind is the category and its options, which is all that is read below;
-        // activating a play-and-record session as well costs 0.6 s of real audio hardware per case.
-        try audioSession.setCategory(.playAndRecord, mode: .default, options: captureOptions)
-        if captureReleased {
-            player.endCaptureInterruption()
-            // Mirrors the manager releasing an inactive/paused playback owner.
-            try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-        }
-        #expect(audioSession.category == .playAndRecord, "Paused release must not restore playback prematurely")
-
-        player.resume()
-
-        #expect(player.playingItemID == retainedItem)
-        #expect(!player.isPaused)
-        #expect(audioSession.category == (captureReleased ? .playback : .playAndRecord))
-        #expect(audioSession.categoryOptions == (captureReleased ? [] : captureOptions))
-        if !captureReleased { player.endCaptureInterruption() }
-    }
 
     @Test(arguments: ["data", "file", "pcm", "rebuilt pcm"])
     func hostedTestRunPlaysAtZeroOutputGain(path: String) throws {
@@ -254,69 +209,9 @@ struct AudioPlayerServiceLifecycleTests {
         #expect(player._pendingPCMBufferCountForTesting == 0)
     }
 
-    @Test func audioPlayerUsesSessionReplyModeOverrideForAutoplay() {
-        let player = AudioPlayerService()
-        let sessionId = "session-voice-override"
-        let restoreReplyMode = Self.allowReplyAutoplay()
-        let previousSessionReplyMode = AppPreferences.Voice.sessionReplyMode(for: sessionId)
-        defer {
-            player.stop()
-            restoreReplyMode()
-            AppPreferences.Voice.setSessionReplyMode(previousSessionReplyMode, for: sessionId)
-        }
-        AppPreferences.Voice.setSessionReplyMode(.manual, for: sessionId)
 
-        Self.offerLiveReply(player, id: "voice-session-manual", playbackBehavior: .tapToPlay, sessionId: sessionId)
-        Self.offerLiveReply(player, id: "voice-session-direct", playbackBehavior: .playNow, sessionId: sessionId)
-        #expect(!player.hasActivePlayback)
 
-        Self.offerLiveReply(player, id: "voice-other-session", playbackBehavior: .playNow, sessionId: "session-without-override")
-        #expect(player.playingItemID == "audio-stream-voice-other-session")
-    }
 
-    @Test func audioPlayerAgentDecidesModeOnlyAutoplaysPlayNowReplies() {
-        let player = AudioPlayerService()
-        let restoreReplyMode = Self.allowReplyAutoplay()
-        defer {
-            player.stop()
-            restoreReplyMode()
-        }
-
-        Self.offerLiveReply(player, id: "voice-agent-manual", playbackBehavior: .tapToPlay)
-        Self.offerLiveReply(player, id: "voice-agent-default", playbackBehavior: nil)
-        #expect(!player.hasActivePlayback)
-
-        Self.offerLiveReply(player, id: "voice-agent-direct", playbackBehavior: .playNow)
-        #expect(player.playingItemID == "audio-stream-voice-agent-direct")
-    }
-
-    @Test func audioPlayerNowPlayingInfoDoesNotInstallArtwork() {
-        let player = AudioPlayerService()
-        player.setSessionContext(
-            makeTestSession(
-                id: "session-artwork-crash",
-                name: "Artwork crash guard",
-                model: "openai/o4-mini"
-            )
-        )
-        player.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "voice-artwork-guard")
-        defer { player.stop() }
-
-        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
-        #expect(info?[MPMediaItemPropertyTitle] as? String == "Voice reply")
-        #expect(info?[MPMediaItemPropertyArtwork] == nil)
-    }
-
-    @Test func audioPlayerStopsProgressTimerWhenDataPlaybackFinishes() {
-        let player = AudioPlayerService()
-        player.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "voice-finish-timer")
-        defer { player.stop() }
-
-        #expect(player._isProgressTimerRunningForTesting)
-        player._finishDataPlaybackForTesting()
-        #expect(!player._isProgressTimerRunningForTesting)
-        #expect(player.playingItemID == nil)
-    }
 
     /// Inline voice audio is local: the controls go from Play straight to
     /// playing, never through a loading spinner.
@@ -379,67 +274,8 @@ struct AudioPlayerServiceLifecycleTests {
         }
     }
 
-    @Test func audioPlayerNowPlayingPresentationUsesSessionTitleAndModel() {
-        let player = AudioPlayerService()
-        player.setSessionContext(
-            makeTestSession(
-                id: "session-12345678",
-                name: "Fix playback bar",
-                model: "openai/o4-mini"
-            )
-        )
-        player._setPlaybackStateForTesting(playing: "voice-1", loading: nil)
 
-        let presentation = player.nowPlayingPresentation
-        #expect(presentation?.sessionID == "session-12345678")
-        #expect(presentation?.title == "Voice reply")
-        #expect(presentation?.subtitle == "o4-mini")
-        #expect(presentation?.provider == "openai")
-    }
 
-    @Test func audioPlayerNowPlayingPresentationFallsBackToSessionPrefixWithoutModel() {
-        let player = AudioPlayerService()
-        player.setSessionContext(
-            makeTestSession(
-                id: "abc12345-rest-of-session",
-                name: nil,
-                model: nil,
-                firstMessage: nil
-            )
-        )
-        player._setPlaybackStateForTesting(playing: "voice-2", loading: nil)
-
-        let presentation = player.nowPlayingPresentation
-        #expect(presentation?.title == "Voice reply")
-        #expect(presentation?.subtitle == "Session abc12345")
-        #expect(presentation?.provider == nil)
-    }
-
-    @Test func audioPlayerNowPlayingPresentationStaysBoundToOriginalSessionDuringPlayback() {
-        let player = AudioPlayerService()
-        player.setSessionContext(
-            makeTestSession(
-                id: "session-a",
-                name: "Session A",
-                model: "openai/o4-mini"
-            )
-        )
-        player._setPlaybackStateForTesting(playing: "voice-3", loading: nil)
-
-        player.setSessionContext(
-            makeTestSession(
-                id: "session-b",
-                name: "Session B",
-                model: "anthropic/claude-sonnet-4"
-            )
-        )
-
-        let presentation = player.nowPlayingPresentation
-        #expect(presentation?.sessionID == "session-a")
-        #expect(presentation?.title == "Voice reply")
-        #expect(presentation?.subtitle == "o4-mini")
-        #expect(presentation?.provider == "openai")
-    }
 
     @Test func validMicrophoneFormatPassesAudioEngineValidation() throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))

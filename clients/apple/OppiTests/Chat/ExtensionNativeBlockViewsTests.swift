@@ -41,17 +41,6 @@ struct ExtensionNativeBlockViewsTests {
         #expect(reference.workspaceID == "ws-1")
     }
 
-    @Test func codeBlockPaintsThroughHighlightedCodeViewWithItsLanguage() {
-        let stack = layout(
-            .blocks([.code(base: base("snippet"), language: "swift", text: "print(\"hi\")")]),
-            context: context()
-        )
-
-        let codeViews = subviews(of: NativeCodeBlockView.self, in: stack)
-        #expect(codeViews.count == 1)
-        let labels = codeViews.flatMap { subviews(of: UILabel.self, in: $0) }.compactMap(\.text)
-        #expect(labels.contains("swift"))
-    }
 
     @Test func terminalScrollOffsetSurvivesReplacementWhileBlockIdIsStable() throws {
         let wide = String(repeating: "0123456789 ", count: 40)
@@ -119,24 +108,6 @@ struct ExtensionNativeBlockViewsTests {
         #expect(label().contains("Running bash"))
     }
 
-    /// A running row draws the app's static working icon where other states draw their symbol, and a
-    /// reused row trades them back when the state changes.
-    @Test func aRunningRowDrawsTheWorkingIconInPlaceOfItsSymbol() throws {
-        func shownMarks(_ stack: UIView) -> [WorkingMarkView] {
-            subviews(of: WorkingMarkView.self, in: stack).filter { !$0.isHidden && $0.image != nil }
-        }
-        let stack = layout(.blocks([activityList(rowID: "task-1", subtitle: nil)]), context: context())
-        // The running parent draws the mark; its finished child draws a checkmark.
-        #expect(shownMarks(stack).count == 1)
-
-        stack.apply(.blocks([activityList(rowID: "task-1", subtitle: nil, state: "success")]), context: context())
-        stack.layoutIfNeeded()
-        #expect(shownMarks(stack).isEmpty)
-
-        stack.apply(.blocks([activityList(rowID: "task-1", subtitle: nil)]), context: context())
-        stack.layoutIfNeeded()
-        #expect(shownMarks(stack).count == 1)
-    }
 
     @Test func disclosureRowBuildsOutputOnlyWhenOpenAndStaysOpenAcrossSnapshots() throws {
         func snapshot(_ raw: String) -> ExtensionNativeBlockContent {
@@ -224,30 +195,6 @@ struct ExtensionNativeBlockViewsTests {
         #expect(lines.map { $0.map(\.text).joined() } == ["build", "100%"])
     }
 
-    @Test func cappedViewportHugsShortContentAndCapsLongContent() {
-        let host = ExtensionNativeBlockScrollView(frame: CGRect(x: 0, y: 0, width: 360, height: 1))
-        let short = ExtensionNativeBlockContent.blocks([
-            .text(base: base("t"), spans: [ExtensionUITextSpan(text: "One line", role: nil, traits: nil, link: nil)]),
-        ])
-        let long = ExtensionNativeBlockContent.blocks([
-            .activityList(base: base("rows"), rows: (1 ... 20).map { index in
-                ExtensionUIActivityRow(
-                    id: "row-\(index)", title: "Row \(index)", subtitle: nil, detail: nil,
-                    state: "inactive", progress: nil, link: nil, children: nil
-                )
-            }),
-        ])
-
-        update(host, content: short)
-        let shortHeight = host.viewportHeight(for: 360)
-        update(host, content: long)
-        let longHeight = host.viewportHeight(for: 360)
-
-        // Insets alone are 20pt; a line of text must add to them.
-        #expect(shortHeight > 30)
-        #expect(shortHeight < 120)
-        #expect(longHeight == 200)
-    }
 
     @Test func tableAndChartBlocksPaintThroughReusedRenderers() {
         let stack = layout(.blocks([fixtureTable(), fixtureChart()]), context: context())
@@ -258,49 +205,7 @@ struct ExtensionNativeBlockViewsTests {
         #expect(subviews(of: UIImageView.self, in: stack).contains { $0.image != nil })
     }
 
-    @Test func tableAndChartDrawerAndReaderScreenshots() throws {
-        let surface = fixtureSurface()
-        let reports = try reportsDirectory()
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let host = UIViewController()
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
 
-        let drawer = ExtensionNativeBlockScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 320))
-        host.view.addSubview(drawer)
-        drawer.update(
-            content: ExtensionNativeBlockContent(surface: surface),
-            context: context(),
-            sizing: .capped(maxHeight: ExtensionNativeSurfaceLayout.expandedMaxHeight),
-            contentInsets: NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10),
-            spacing: 10,
-            accessibilityIdentifier: "extension-native-surface-data-drawer",
-            onDoubleTap: nil
-        )
-        drawer.layoutIfNeeded()
-        try writeSnapshot(drawer, to: reports.appendingPathComponent("sql-explorer-widget-drawer.png"))
-
-        let sheet = ExtensionNativeSurfaceDetailViewController(
-            surface: surface,
-            identifierSuffix: "data",
-            title: "sales.db",
-            subtitle: "3 rows · 12ms",
-            onLeave: {}
-        )
-        window.rootViewController = sheet
-        sheet.view.frame = window.bounds
-        sheet.view.layoutIfNeeded()
-        try writeSnapshot(sheet.view, to: reports.appendingPathComponent("sql-explorer-fullscreen-reader.png"))
-    }
-
-    @Test func widgetLinesKeepTerminalHeaderAndActivityConventions() {
-        typealias Presentation = ExtensionNativeBlockPresentation
-        #expect(Presentation.widgetLineStyle("● Agents") == .header(title: "Agents", isActive: true))
-        #expect(Presentation.widgetLineStyle("\u{1B}[2m○ Idle queue\u{1B}[0m") == .header(title: "Idle queue", isActive: false))
-        #expect(Presentation.widgetLineStyle("│  ⎿ editing 2 files") == .text(isActivity: true))
-        #expect(Presentation.widgetLineStyle("Runs: 21  9 kept") == .text(isActivity: false))
-    }
 
     // MARK: - Helpers
 

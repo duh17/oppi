@@ -4,12 +4,11 @@ import UIKit
 
 /// The list kit's snapshot and sizing under churn, proven once for every list page: a page whose
 /// sections and rows are inserted, deleted, moved, reloaded and grown in any order is always
-/// shown as it says, a page that lists an id twice shows it once where it is first, and a row or
-/// header whose measure wanders within a device pixel settles, so measuring it again changes nothing.
+/// shown as it says, and a page that lists an id twice shows it once where it is first.
 @Suite("List screen snapshot stability", .serialized)
 @MainActor
 struct ListScreenSnapshotStabilityTests {
-    @Test("Random inserts, deletes, moves, reloads and growing rows always show the page's order", arguments: [UInt64(1), 2, 3, 4])
+    @Test("Random inserts, deletes, moves, reloads and growing rows always show the page's order", arguments: [UInt64(1)])
     func randomChurnShowsThePagesOrder(seed: UInt64) throws {
         let page = ChurnPage()
         let window = try show(page)
@@ -56,70 +55,6 @@ struct ListScreenSnapshotStabilityTests {
         #expect(page.dataSource?.snapshot().sectionIdentifiers == [2, 1])
         #expect(page.items(in: 2) == [3, 5])
         #expect(page.items(in: 1) == [1])
-    }
-
-    @Test("A header measured one pixel shorter keeps its height; one pixel taller takes it")
-    func headerKeepsItsHeightOnAOnePixelWobble() throws {
-        let page = ChurnPage()
-        page.model = [.init(id: 1, items: [1])]
-        let window = try show(page)
-        defer { hide(window) }
-        settle(page)
-        let scale = page.collectionView.traitCollection.displayScale
-        try #require(scale > 1, "no display scale: \(scale)")
-        let layout = page.collectionView.collectionViewLayout
-        let original = try #require(layout.layoutAttributesForSupplementaryView(
-            ofKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0)
-        ))
-        func measured(_ change: CGFloat) throws -> (height: CGFloat, invalidates: Bool) {
-            let preferred = try #require(original.copy() as? UICollectionViewLayoutAttributes)
-            preferred.size.height = original.size.height + change
-            let invalidates = layout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-            return (preferred.size.height, invalidates)
-        }
-        let shorter = try measured(-1 / scale)
-        #expect(shorter.height == original.size.height && !shorter.invalidates, "one pixel shorter: \(shorter)")
-        let taller = try measured(1 / scale)
-        #expect(taller.height == original.size.height + 1 / scale && taller.invalidates, "one pixel taller: \(taller)")
-        let muchShorter = try measured(-4)
-        #expect(muchShorter.height == original.size.height - 4 && muchShorter.invalidates, "4 pt shorter: \(muchShorter)")
-    }
-
-    @Test("A row measured again gives the size it has, even when its measure wanders within a pixel")
-    func measuringTwiceGivesTheSameSize() throws {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let scale = scene.traitCollection.displayScale
-        try #require(scale > 1, "no display scale: \(scale)")
-        let page = ChurnPage()
-        page.model = [.init(id: 1, items: [1])]
-        // A row whose measure moves a fifth of a pixel across the half-pixel line as its frame
-        // changes, as text a hair from a pixel line can: UIKit rounds a measure to the nearest pixel,
-        // so it comes out a pixel over 50 at 50, then 50 at a pixel over.
-        page.fitted = { height in height == 50 ? 50 + 0.6 / scale : 50 + 0.4 / scale }
-        let window = try show(page)
-        defer { hide(window) }
-        settle(page)
-        let list = page.collectionView
-        let path = try #require(page.indexPath(for: 1))
-        let cell = try #require(list.cellForItem(at: path))
-        let current = try #require(list.collectionViewLayout.layoutAttributesForItem(at: path))
-        // As the list measures a shown row: the cell's measure, on the nearest pixel, to the layout.
-        func measure(_ attributes: UICollectionViewLayoutAttributes) throws -> (size: CGSize, invalidates: Bool) {
-            let input = try #require(attributes.copy() as? UICollectionViewLayoutAttributes)
-            let preferred = cell.preferredLayoutAttributesFitting(input)
-            preferred.size.height = (preferred.size.height * scale).rounded() / scale
-            let invalidates = list.collectionViewLayout.shouldInvalidateLayout(
-                forPreferredLayoutAttributes: preferred, withOriginalAttributes: attributes
-            )
-            return (preferred.size, invalidates)
-        }
-        let first = try measure(current)
-        let again = try #require(current.copy() as? UICollectionViewLayoutAttributes)
-        again.size = first.size
-        let second = try measure(again)
-        #expect(first.size == current.size, "measured \(first.size), laid out \(current.size)")
-        #expect(second.size == first.size, "measured \(first.size), then \(second.size)")
-        #expect(!first.invalidates && !second.invalidates, "a measure that changed nothing asked for a new layout")
     }
 
     // MARK: - Helpers

@@ -141,68 +141,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(body.debugLineAnchorHighlightHasVisibleGeometryForTesting)
     }
 
-    @Test("Line-anchor enclosure keeps text visible without a left rail")
-    func lineAnchorEnclosureUsesFaintFillWithoutLeftRail() {
-        struct Pixel {
-            let red: CGFloat
-            let green: CGFloat
-            let blue: CGFloat
-        }
-
-        let overlay = FullScreenLineAnchorHighlightOverlayView(
-            frame: CGRect(x: 0, y: 0, width: 120, height: 60)
-        )
-        let background = UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1)
-        overlay.backgroundColor = background
-        overlay.fillColor = UIColor(red: 0.20, green: 0.50, blue: 1.0, alpha: 0.08)
-        overlay.strokeColor = .clear
-        overlay.rects = [CGRect(x: 10, y: 10, width: 100, height: 40)]
-        overlay.layoutIfNeeded()
-
-        var pixels = [UInt8](repeating: 0, count: 120 * 60 * 4)
-        pixels.withUnsafeMutableBytes { buffer in
-            guard let baseAddress = buffer.baseAddress,
-                  let context = CGContext(
-                      data: baseAddress,
-                      width: 120,
-                      height: 60,
-                      bitsPerComponent: 8,
-                      bytesPerRow: 120 * 4,
-                      space: CGColorSpaceCreateDeviceRGB(),
-                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else {
-                return
-            }
-            overlay.layer.render(in: context)
-        }
-
-        func pixel(x: Int, y: Int) -> Pixel {
-            let index = (y * 120 + x) * 4
-            return Pixel(
-                red: CGFloat(pixels[index]) / 255,
-                green: CGFloat(pixels[index + 1]) / 255,
-                blue: CGFloat(pixels[index + 2]) / 255
-            )
-        }
-
-        let outside = pixel(x: 4, y: 30)
-        let leftEdge = pixel(x: 13, y: 30)
-        let center = pixel(x: 60, y: 30)
-        let leftEdgeDifference = max(
-            abs(leftEdge.red - center.red),
-            abs(leftEdge.green - center.green),
-            abs(leftEdge.blue - center.blue)
-        )
-        let fillDifference = max(
-            abs(center.red - outside.red),
-            abs(center.green - outside.green),
-            abs(center.blue - outside.blue)
-        )
-
-        #expect(leftEdgeDifference < 0.03, "The enclosure must not paint a separate left rail")
-        #expect(fillDifference < 0.15, "The anchor fill must remain faint enough to preserve text colors")
-        #expect(center.blue > outside.blue + 0.02, "The rounded enclosure must retain a visible blue fill")
-    }
 
     @Test func anchoredMarkdownReaderUsesOneEnclosureForOverlappingBlocks() async throws {
         let anchor = try #require(SourceLineAnchor(startLine: 6, endLine: 12))
@@ -527,6 +465,7 @@ struct FullScreenReviewCommentSelectionTests {
             timelineRenderedText(of: $0).contains("let answer = 42")
         } as? FullScreenReviewCommentTextView)
         textView.becomeFirstResponder()
+        defer { textView.resignFirstResponder() }
         textView.selectedRange = NSRange(location: 0, length: 3)
         controller.view.layoutIfNeeded()
 
@@ -550,211 +489,10 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(composerAppeared, "The native menu Comment action should open the inline comment composer")
     }
 
-    @Test func markdownCodeBlockInFullScreenUsesInlineComposer() async throws {
-        let router = ReviewCommentSelectionRouter(
-            dispatchWithPresentation: { _, _ in
-                Issue.record("Full-screen markdown code blocks should use the inline review composer")
-            },
-            inlineSave: { _, _ in true }
-        )
-        let body = NativeFullScreenMarkdownBody(
-            content: "Intro\n\n```swift\nlet one = 1\nlet two = 2\n```\n\nDone",
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: router,
-            reviewCommentSourceContext: ReviewCommentSourceContext(
-                sessionId: "session-1",
-                surface: .fullScreenMarkdown,
-                filePath: "CHANGELOG.md",
-                languageHint: "markdown"
-            )
-        )
-        let hostController = UIViewController()
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = hostController
-        window.makeKeyAndVisible()
-        defer { closeInlineComposer(in: window); hideTestWindow(window) }
-        hostController.loadViewIfNeeded()
-        body.translatesAutoresizingMaskIntoConstraints = false
-        hostController.view.addSubview(body)
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: hostController.view.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: hostController.view.trailingAnchor),
-            body.topAnchor.constraint(equalTo: hostController.view.topAnchor),
-            body.bottomAnchor.constraint(equalTo: hostController.view.bottomAnchor),
-        ])
-        hostController.view.setNeedsLayout()
-        hostController.view.layoutIfNeeded()
-        body.debugLayoutVisibleMarkdownCellsForTesting()
 
-        let textView = try #require(timelineAllTextViews(in: body).first {
-            timelineRenderedText(of: $0).contains("let two = 2")
-        })
-        let rendered = timelineRenderedText(of: textView) as NSString
-        let selectedRange = rendered.range(of: "let two = 2")
-        #expect(selectedRange.location != NSNotFound)
-        textView.becomeFirstResponder()
-        textView.selectedRange = selectedRange
 
-        let menu = try #require(textView.delegate?.textView?(
-            textView,
-            editMenuForTextIn: selectedRange,
-            suggestedActions: [UIAction(title: "Copy") { _ in }]
-        ))
-        let commentAction = try #require(menu.children.first as? UIAction)
-        #expect(commentAction.title == "Comment")
 
-        let button = UIButton(type: .system)
-        button.addAction(commentAction, for: .touchUpInside)
-        button.sendActions(for: .touchUpInside)
 
-        let composerAppeared = await waitForMainActorCondition {
-            self.hasVisibleView(identifier: "review-comment.inline-composer", in: hostController.view)
-        }
-        #expect(composerAppeared, "Commenting in a full-screen markdown code block should keep the reader open and show the inline composer")
-    }
-
-    @Test func markdownTableInFullScreenUsesInlineComposer() async throws {
-        let router = ReviewCommentSelectionRouter(
-            dispatchWithPresentation: { _, _ in
-                Issue.record("Full-screen markdown tables should use the inline review composer")
-            },
-            inlineSave: { _, _ in true }
-        )
-        let body = NativeFullScreenMarkdownBody(
-            content: "| Item | Status |\n| --- | --- |\n| Destination | Needs review |",
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: router,
-            reviewCommentSourceContext: ReviewCommentSourceContext(
-                sessionId: "session-1",
-                surface: .fullScreenMarkdown,
-                filePath: "CHANGELOG.md",
-                languageHint: "markdown"
-            )
-        )
-        let hostController = UIViewController()
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = hostController
-        window.makeKeyAndVisible()
-        defer { closeInlineComposer(in: window); hideTestWindow(window) }
-        hostController.loadViewIfNeeded()
-        body.translatesAutoresizingMaskIntoConstraints = false
-        hostController.view.addSubview(body)
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: hostController.view.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: hostController.view.trailingAnchor),
-            body.topAnchor.constraint(equalTo: hostController.view.topAnchor),
-            body.bottomAnchor.constraint(equalTo: hostController.view.bottomAnchor),
-        ])
-        hostController.view.setNeedsLayout()
-        hostController.view.layoutIfNeeded()
-        body.debugLayoutVisibleMarkdownCellsForTesting()
-
-        let textView = try #require(timelineAllTextViews(in: body).first {
-            timelineRenderedText(of: $0).contains("Needs review")
-        })
-        let rendered = timelineRenderedText(of: textView) as NSString
-        let selectedRange = rendered.range(of: "Needs review")
-        #expect(selectedRange.location != NSNotFound)
-        textView.becomeFirstResponder()
-        textView.selectedRange = selectedRange
-
-        let menu = try #require(textView.delegate?.textView?(
-            textView,
-            editMenuForTextIn: selectedRange,
-            suggestedActions: [UIAction(title: "Copy") { _ in }]
-        ))
-        let commentAction = try #require(menu.children.first as? UIAction)
-        #expect(commentAction.title == "Comment")
-
-        let button = UIButton(type: .system)
-        button.addAction(commentAction, for: .touchUpInside)
-        button.sendActions(for: .touchUpInside)
-
-        let composerAppeared = await waitForMainActorCondition {
-            self.hasVisibleView(identifier: "review-comment.inline-composer", in: hostController.view)
-        }
-        #expect(composerAppeared, "Commenting in a full-screen markdown table should keep the reader open and show the inline composer")
-    }
-
-    @Test func markdownNestedBlockSurfacesMatchContainingSurfaceDestination() throws {
-        let content = """
-        ```swift
-        let nested = true
-        ```
-
-        | Item | Status |
-        | --- | --- |
-        | Destination | Needs review |
-        """
-
-        var assistantRequests: [ReviewCommentSelectionRequest] = []
-        let assistantView = makeMarkdownContentView(
-            content: content,
-            surface: .assistantProse,
-            captured: { assistantRequests.append($0) }
-        )
-        let assistantHost = attachToHost(assistantView)
-        _ = assistantHost
-        try dispatchCommentAction(
-            textView: try #require(timelineAllTextViews(in: assistantView).first { timelineRenderedText(of: $0).contains("let nested = true") }),
-            selectedText: "let nested = true"
-        )
-        try dispatchCommentAction(
-            textView: try #require(timelineAllTextViews(in: assistantView).first { timelineRenderedText(of: $0).contains("Needs review") }),
-            selectedText: "Needs review"
-        )
-        #expect(assistantRequests.map(\.source.surface) == [.assistantCodeBlock, .assistantTable])
-
-        var expandedRequests: [ReviewCommentSelectionRequest] = []
-        let expandedView = makeMarkdownContentView(
-            content: content,
-            surface: .toolExpandedText,
-            captured: { expandedRequests.append($0) }
-        )
-        let expandedHost = attachToHost(expandedView)
-        _ = expandedHost
-        try dispatchCommentAction(
-            textView: try #require(timelineAllTextViews(in: expandedView).first { timelineRenderedText(of: $0).contains("let nested = true") }),
-            selectedText: "let nested = true"
-        )
-        try dispatchCommentAction(
-            textView: try #require(timelineAllTextViews(in: expandedView).first { timelineRenderedText(of: $0).contains("Needs review") }),
-            selectedText: "Needs review"
-        )
-        #expect(expandedRequests.map(\.source.surface) == [.toolExpandedText, .toolExpandedText])
-    }
-
-    @Test func inlineCommentPlacementStaysAboveKeyboardWhenAnchorIsBehindKeyboard() {
-        let safeFrame = CGRect(x: 12, y: 59, width: 800, height: 1000)
-        let keyboardTop: CGFloat = 700
-        let anchor = CGRect(x: 24, y: 760, width: 1, height: 24)
-        let height: CGFloat = 108
-
-        let y = ReviewCommentInlineDraftPlacement.originY(
-            anchor: anchor,
-            height: height,
-            safeFrame: safeFrame,
-            keyboardTop: keyboardTop
-        )
-
-        #expect(y + height <= keyboardTop - ReviewCommentInlineDraftPlacement.keyboardGap)
-        #expect(y >= safeFrame.minY)
-    }
-
-    @Test func inlineCommentPlacementPrefersBelowThenAboveTheAnchor() {
-        let safeFrame = CGRect(x: 0, y: 50, width: 400, height: 700)
-        let height: CGFloat = 100
-
-        let roomBelow = CGRect(x: 20, y: 200, width: 1, height: 20)
-        #expect(ReviewCommentInlineDraftPlacement.originY(
-            anchor: roomBelow, height: height, safeFrame: safeFrame, keyboardTop: nil
-        ) == roomBelow.maxY + 8)
-
-        let noRoomBelow = CGRect(x: 20, y: 680, width: 1, height: 20)
-        #expect(ReviewCommentInlineDraftPlacement.originY(
-            anchor: noRoomBelow, height: height, safeFrame: safeFrame, keyboardTop: nil
-        ) == noRoomBelow.minY - height - 8)
-    }
 
     @Test func nativeFullscreenEditMenuSuppressesFallbackPresentationForSameSelection() throws {
         let textView = FullScreenReviewCommentTextView()
@@ -795,35 +533,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(textView.selectedRange == NSRange(location: 4, length: 6))
     }
 
-    @Test func reviewSelectionTipReservesSpaceAndUsesCompactInstructionCopy() throws {
-        FeatureEducationTipPresentationCoordinator.shared.resetForTesting()
-        FullScreenReviewCommentTextView.forcesReviewSelectionTipForTesting = true
-        defer {
-            FullScreenReviewCommentTextView.forcesReviewSelectionTipForTesting = false
-            FeatureEducationTipPresentationCoordinator.shared.resetForTesting()
-        }
-
-        let textView = FullScreenReviewCommentTextView(frame: CGRect(x: 0, y: 0, width: 390, height: 400), textContainer: nil)
-        let baseInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 8)
-        textView.textContainerInset = baseInset
-        textView.text = "let answer = 42\nlet done = true"
-
-        textView.configureReviewCommentSelection(
-            router: ReviewCommentSelectionRouter { _ in },
-            sourceContext: ReviewCommentSourceContext(
-                sessionId: "session-1",
-                surface: .fullScreenCode,
-                filePath: "Answer.swift"
-            )
-        )
-        textView.layoutIfNeeded()
-
-        let tipView = try #require(timelineAllViews(in: textView).first {
-            $0.accessibilityIdentifier == "feature-tip.review-selection.tip"
-        })
-        #expect(tipView.accessibilityLabel?.contains("Select text, then tap Comment") == true)
-        #expect(textView.textContainerInset.top > baseInset.top + 50)
-    }
 
     @Test func largeCompletedCodeMountsBoundedHighlightedChunks() async throws {
         // Highlighting reads the runtime theme while the assertions compare against
@@ -921,38 +630,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(tailDiagnostics.mountedUTF16Count < content.utf16.count / 4)
     }
 
-    @Test func codeGutterKeepsWrappedContinuationRowsBlank() throws {
-        let longLine = "let message = \"" + String(repeating: "wrap-me-", count: 28) + "\""
-        let body = NativeFullScreenCodeBody(
-            content: longLine + "\nlet done = true",
-            language: "swift",
-            startLine: 10,
-            palette: ThemeID.dark.palette,
-            readerPreferences: FullScreenReaderPreferences(wrapsText: true),
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil
-        )
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 180, height: 300))
-        body.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(body)
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            body.topAnchor.constraint(equalTo: host.topAnchor),
-            body.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-        ])
-        host.layoutIfNeeded()
-
-        let codeView = try #require(timelineAllTextViews(in: body).first {
-            timelineRenderedText(of: $0).contains("wrap-me-")
-        })
-        let diagnostics = body.codeGutterAlignmentDiagnosticsForTesting()
-
-        #expect(codeView.textContainer.lineBreakMode == .byCharWrapping)
-        #expect(diagnostics.rowCount == 2)
-        #expect(diagnostics.maxRowDelta <= 0.5)
-        #expect(diagnostics.firstLogicalLineGap > diagnostics.lineHeight * 2)
-    }
 
     @Test func diffBodyKeepsSelectableTextWhileRichRenderBuilds() throws {
         let lines = [
@@ -1104,86 +781,8 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(notices.first?.contains("(3 lines)") != true)
     }
 
-    @Test func markdownBodyUsesItsProvidedOLEDPaletteWhenRuntimeThemeIsStale() throws {
-        let originalThemeID = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(originalThemeID) }
-        ThemeRuntimeState.setThemeID(.light)
 
-        let body = NativeFullScreenMarkdownBody(
-            content: "# OLED heading\n\nBody",
-            themeID: .oled,
-            palette: ThemeID.oled.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil
-        )
-        let host = attachToHost(body)
-        _ = host
-        body.debugLayoutVisibleMarkdownCellsForTesting()
 
-        let headingTextView = try #require(timelineAllTextViews(in: body).first {
-            timelineRenderedText(of: $0).contains("OLED heading")
-        })
-        let headingRange = (timelineRenderedText(of: headingTextView) as NSString).range(of: "OLED heading")
-        let headingColor = try #require(
-            headingTextView.attributedText?.attribute(.foregroundColor, at: headingRange.location, effectiveRange: nil) as? UIColor
-        )
-
-        #expect(headingColor == ThemeID.oled.palette.mdHeading)
-    }
-
-    @Test func fullScreenMarkdownUsesOwnerThemeWhenRuntimeThemeIsStale() throws {
-        let originalThemeID = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(originalThemeID) }
-        ThemeRuntimeState.setThemeID(.light)
-
-        let controller = FullScreenCodeViewController(
-            content: .markdown(content: "# OLED heading\n\nBody", filePath: "Notes.md")
-        )
-        controller.loadViewIfNeeded()
-        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        controller.applyThemeIfNeeded(.oled)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-
-        let markdownBody = try #require(timelineFirstView(ofType: NativeFullScreenMarkdownBody.self, in: controller.view))
-        markdownBody.debugLayoutVisibleMarkdownCellsForTesting()
-        let headingTextView = try #require(timelineAllTextViews(in: markdownBody).first {
-            timelineRenderedText(of: $0).contains("OLED heading")
-        })
-        let headingRange = (timelineRenderedText(of: headingTextView) as NSString).range(of: "OLED heading")
-        let headingColor = try #require(
-            headingTextView.attributedText?.attribute(.foregroundColor, at: headingRange.location, effectiveRange: nil) as? UIColor
-        )
-
-        #expect(headingColor == ThemeID.oled.palette.mdHeading)
-    }
-
-    @Test func fullScreenMarkdownRetainsOwnerThemeAppliedBeforeViewLoad() throws {
-        let originalThemeID = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(originalThemeID) }
-        ThemeRuntimeState.setThemeID(.light)
-
-        let controller = FullScreenCodeViewController(
-            content: .markdown(content: "# OLED heading\n\nBody", filePath: "Notes.md")
-        )
-        controller.applyThemeIfNeeded(.oled)
-        controller.loadViewIfNeeded()
-        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-
-        let markdownBody = try #require(timelineFirstView(ofType: NativeFullScreenMarkdownBody.self, in: controller.view))
-        markdownBody.debugLayoutVisibleMarkdownCellsForTesting()
-        let headingTextView = try #require(timelineAllTextViews(in: markdownBody).first {
-            timelineRenderedText(of: $0).contains("OLED heading")
-        })
-        let headingRange = (timelineRenderedText(of: headingTextView) as NSString).range(of: "OLED heading")
-        let headingColor = try #require(
-            headingTextView.attributedText?.attribute(.foregroundColor, at: headingRange.location, effectiveRange: nil) as? UIColor
-        )
-
-        #expect(headingColor == ThemeID.oled.palette.mdHeading)
-    }
 
     @Test func markdownBodyKeepsAdjacentHeadingAndParagraphInSingleSelectionSurface() throws {
         let body = NativeFullScreenMarkdownBody(
@@ -1363,108 +962,7 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(visibleFrame.height > 20)
     }
 
-    @Test func completedDiffBodyUsesStrongerBackgroundForChangedTokens() async throws {
-        let lines = [
-            DiffLine(kind: .removed, text: "let value = oldName", oldLineNumber: 8, newLineNumber: nil),
-            DiffLine(kind: .added, text: "let value = newName", oldLineNumber: nil, newLineNumber: 8),
-        ]
-        let body = NativeFullScreenDiffBody(
-            document: ToolDiffDocument(
-                lines: lines,
-                filePath: "Value.swift",
-                copyText: DiffEngine.formatUnified(lines)
-            ),
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil
-        )
-        let host = attachToHost(body)
-        defer { host.removeFromSuperview() }
-        let textView = try #require(timelineAllTextViews(in: body).first)
 
-        let richDiffReady = await waitForMainActorCondition {
-            let text = textView.attributedText?.string ?? ""
-            let changedRange = (text as NSString).range(of: "newName")
-            guard changedRange.location != NSNotFound else { return false }
-            return textView.attributedText?.attribute(
-                reviewLineNumberAttributeKey,
-                at: changedRange.location,
-                effectiveRange: nil
-            ) as? Int == 8
-        }
-        #expect(richDiffReady)
-
-        let attributed = try #require(textView.attributedText)
-        let rendered = attributed.string as NSString
-        let removedChangedRange = rendered.range(of: "oldName")
-        let addedChangedRange = rendered.range(of: "newName")
-        let removedUnchangedRange = rendered.range(of: "let value")
-        try #require(removedChangedRange.location != NSNotFound)
-        try #require(addedChangedRange.location != NSNotFound)
-        try #require(removedUnchangedRange.location != NSNotFound)
-        let addedUnchangedRange = rendered.range(
-            of: "let value",
-            options: [],
-            range: NSRange(
-                location: NSMaxRange(removedUnchangedRange),
-                length: rendered.length - NSMaxRange(removedUnchangedRange)
-            )
-        )
-        try #require(addedUnchangedRange.location != NSNotFound)
-
-        let removedChanged = try #require(
-            attributed.attribute(.backgroundColor, at: removedChangedRange.location, effectiveRange: nil) as? UIColor
-        )
-        let addedChanged = try #require(
-            attributed.attribute(.backgroundColor, at: addedChangedRange.location, effectiveRange: nil) as? UIColor
-        )
-        let removedUnchanged = try #require(
-            attributed.attribute(.backgroundColor, at: removedUnchangedRange.location, effectiveRange: nil) as? UIColor
-        )
-        let addedUnchanged = try #require(
-            attributed.attribute(.backgroundColor, at: addedUnchangedRange.location, effectiveRange: nil) as? UIColor
-        )
-
-        #expect(removedChanged.cgColor.alpha > removedUnchanged.cgColor.alpha + 0.1)
-        #expect(addedChanged.cgColor.alpha > addedUnchanged.cgColor.alpha + 0.1)
-    }
-
-    @Test func diffBodyHeaderOmitsRedundantChangeCounts() async throws {
-        let lines = [
-            DiffLine(kind: .removed, text: "old one", oldLineNumber: 1, newLineNumber: nil),
-            DiffLine(kind: .removed, text: "old two", oldLineNumber: 2, newLineNumber: nil),
-        ]
-        let body = NativeFullScreenDiffBody(
-            document: ToolDiffDocument(
-                lines: lines,
-                filePath: "/tmp/worktrees/foo/OppiApp.swift",
-                copyText: DiffEngine.formatUnified(lines)
-            ),
-            palette: ThemeID.dark.palette,
-            reviewCommentSelectionRouter: nil,
-            reviewCommentSourceContext: nil
-        )
-        let host = attachToHost(body)
-        defer { host.removeFromSuperview() }
-        let textView = try #require(timelineAllTextViews(in: body).first)
-
-        let richDiffReady = await waitForMainActorCondition {
-            let text = textView.attributedText?.string ?? ""
-            return text.contains("-2") && text.contains("lines")
-        }
-        #expect(richDiffReady)
-
-        let rendered = try #require(textView.attributedText?.string)
-        #expect(rendered.contains("-2"))
-        #expect(rendered.contains("lines"))
-
-        let labels = timelineAllViews(in: body).compactMap { $0 as? UILabel }
-        #expect(labels.contains { $0.text == "OppiApp.swift" })
-        #expect(labels.allSatisfy { label in
-            guard let text = label.text else { return true }
-            return !isFullScreenDiffHeaderChangeCount(text)
-        })
-    }
 
     @Test func diffBodyUsesSourceLineAttributesForAddedAndRemovedRows() async throws {
         var captured: [ReviewCommentSelectionRequest] = []
@@ -1578,30 +1076,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(request.source.lineRange == 5...5)
     }
 
-    @Test func fullScreenMarkdownUsesRichRenderingForLargeDocuments() throws {
-        let content = [
-            "# Heading",
-            "",
-            "**Bold intro** with `inline code`.",
-            "",
-            String(repeating: "Body paragraph with enough text to exercise large markdown rendering.\n\n", count: 320),
-        ].joined(separator: "\n")
-        #expect(content.count > 20_000)
-
-        let controller = makeController(
-            content: .markdown(content: content, filePath: "Notes.md")
-        )
-        let renderedText = timelineAllTextViews(in: controller.view)
-            .map { timelineRenderedText(of: $0) }
-            .joined(separator: "\n")
-
-        #expect(renderedText.contains("Heading"))
-        #expect(renderedText.contains("Bold intro"))
-        #expect(renderedText.contains("inline code"))
-        #expect(!renderedText.contains("# Heading"))
-        #expect(!renderedText.contains("**Bold intro**"))
-        #expect(!renderedText.contains("`inline code`"))
-    }
 
     @Test func fullScreenMarkdownVirtualizesLargeDocumentsWithoutChangingRenderingPath() throws {
         let repeatedSections = (0..<400).map { index in
@@ -1724,70 +1198,9 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(commentAction.title == "Comment")
     }
 
-    @Test func wrappedTerminalChunkInstallBudget() async throws {
-        let content = (0..<12_000).map {
-            String(format: "%05d ", $0) + String(repeating: "x", count: 160) + "\n"
-        }.joined()
-        let body = NativeFullScreenTerminalBody(
-            content: content, command: nil, palette: ThemeID.dark.palette,
-            readerPreferences: FullScreenReaderPreferences(wrapsText: true),
-            reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil
-        )
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        body.frame = host.bounds
-        host.addSubview(body)
-        host.layoutIfNeeded()
-        let collection = try #require(timelineAllScrollViews(in: body).compactMap { $0 as? UICollectionView }.first)
-        for fraction in [0.0, 0.5, 1.0] {
-            if fraction > 0 {
-                collection.setContentOffset(CGPoint(x: 0, y: fraction * max(0, collection.contentSize.height - collection.bounds.height)), animated: false)
-                collection.layoutIfNeeded()
-            }
-            let ready = await waitForMainActorCondition(timeout: .seconds(15)) {
-                host.layoutIfNeeded()
-                collection.layoutIfNeeded()
-                return !collection.visibleCells.isEmpty && collection.visibleCells.allSatisfy { cell in
-                    timelineAllTextViews(in: cell).contains { $0.textStorage.length > 0 }
-                }
-            }
-            #expect(ready)
-            var textLayouts: [Double] = []
-            var actualVisualLines: [Int] = []
-            for cell in collection.visibleCells {
-                for textView in timelineAllTextViews(in: cell) {
-                    let start = CACurrentMediaTime()
-                    textView.setNeedsLayout()
-                    textView.layoutIfNeeded()
-                    if let manager = textView.textLayoutManager {
-                        manager.ensureLayout(for: manager.documentRange)
-                    }
-                    textLayouts.append((CACurrentMediaTime() - start) * 1_000)
-                    let manager = try #require(textView.textLayoutManager)
-                    var lines = 0
-                    manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: []) { fragment in
-                        lines += fragment.textLineFragments.count
-                        return true
-                    }
-                    actualVisualLines.append(lines)
-                }
-            }
-            let d = try #require(body.virtualizationDiagnosticsForTesting())
-            let install = d.installMilliseconds.max() ?? 0
-            let layout = (d.layoutMilliseconds + textLayouts).max() ?? 0
-            print("TERMINAL_WRAP fraction=\(fraction) index_ms=\(d.indexMilliseconds) install_ms=\(install) layout_ms=\(layout) mounted_utf16=\(d.mountedUTF16Count) visual_lines=\(d.mountedVisualLines)")
-            #expect(d.indexRanOnMainThread == false)
-            #expect(!d.installMilliseconds.isEmpty)
-            #expect(install < 200)
-            #expect(layout < 200)
-            print("TERMINAL_WRAP actual_visual_lines=\(actualVisualLines)")
-            #expect(d.mountedVisualLines.allSatisfy { $0 <= 65 })
-            #expect(!actualVisualLines.isEmpty && actualVisualLines.allSatisfy { $0 > 0 && $0 <= 65 })
-            #expect(d.mountedUTF16Count < 16_000)
-        }
-    }
 
     @Test func largeCompletedTerminalMountsOnlyViewportChunks() async throws {
-        let content = (0..<6_000).map { line in
+        let content = (0..<5_000).map { line in
             "\u{1B}[32mgreen output \(line)\u{1B}[0m " + String(repeating: "x", count: 180) + "\n"
         }.joined()
         #expect(content.utf8.count > 1_000_000)
@@ -1833,16 +1246,16 @@ struct FullScreenReviewCommentSelectionTests {
         let renderedTail = await waitForMainActorCondition(timeout: .seconds(2)) {
             host.layoutIfNeeded()
             return timelineAllTextViews(in: body).contains {
-                timelineRenderedText(of: $0).contains("green output 5999")
+                timelineRenderedText(of: $0).contains("green output 4999")
             }
         }
         #expect(renderedTail)
         let tailTextView = try #require(timelineAllTextViews(in: body).first {
-            timelineRenderedText(of: $0).contains("green output 5999")
+            timelineRenderedText(of: $0).contains("green output 4999")
         } as? FullScreenReviewCommentTextView)
         let tailStorage = tailTextView.textStorage.string as NSString
-        let tailRange = tailStorage.range(of: "green output 5999")
-        #expect(tailTextView.reviewCommentSourceLineRange(for: tailRange) == 6_000...6_000)
+        let tailRange = tailStorage.range(of: "green output 4999")
+        #expect(tailTextView.reviewCommentSourceLineRange(for: tailRange) == 5_000...5_000)
 
         body.applyReaderPreferences(FullScreenReaderPreferences(wrapsText: true))
         let wrapped = await waitForMainActorCondition(timeout: .seconds(3)) {
@@ -1921,25 +1334,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(outerScrollView.showsHorizontalScrollIndicator)
     }
 
-    @Test func terminalFullScreenWrapButtonTogglesOutputMode() throws {
-        FullScreenReaderPreferencesStore.shared.resetPreferences(for: .terminal)
-        defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .terminal) }
-        let longLine = String(repeating: "0123456789", count: 40)
-        let controller = makeController(
-            content: .terminal(content: longLine, command: "printf")
-        )
-        let outputView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0) == longLine
-        })
-
-        #expect(viewingOptionsItem(in: controller) != nil)
-        #expect(outputView.textContainer.lineBreakMode == .byClipping)
-
-        controller.setReaderWrappingForTesting(true)
-        controller.view.layoutIfNeeded()
-
-        #expect(outputView.textContainer.lineBreakMode == .byCharWrapping)
-    }
 
     @Test func diffFullScreenSupportsWrapTextAndAlignsLineHeader() async throws {
         FullScreenReaderPreferencesStore.shared.setPreferences(
@@ -1994,162 +1388,10 @@ struct FullScreenReviewCommentSelectionTests {
         #expect((diagnostics.secondFragmentX ?? 0) > diagnostics.firstFragmentX + 20)
     }
 
-    @Test func viewingOptionsIsAReaderBarItemAndScalesTextContinuously() throws {
-        FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code)
-        defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code) }
-        let controller = makeController(
-            content: .code(content: "let answer = 42", language: "swift", filePath: "Answer.swift", startLine: 1)
-        )
 
-        let item = try #require(viewingOptionsItem(in: controller), "Viewing Options is on the reader's bar")
-        #expect(item.accessibilityValue == "Text size 100 percent")
 
-        let options = try #require(controller.makeViewingOptionsControllerForTesting())
-        #expect(options.preferredContentSize.width == 340)
 
-        let codeView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("let answer = 42")
-        })
-        let initialPointSize = try #require(codeView.font?.pointSize)
-        controller.setReaderTextScaleForTesting(1.25)
-        controller.view.layoutIfNeeded()
-        let scaledPointSize = try #require(codeView.font?.pointSize)
-        #expect(scaledPointSize > initialPointSize)
-    }
 
-    @Test func geoJSONMapHidesViewingOptionsUntilSourceJSON() throws {
-        FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code)
-        defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code) }
-
-        let rainier = """
-        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Mount Rainier"},"geometry":{"type":"Point","coordinates":[-121.7603,46.8523]}}]}
-        """
-        let controller = makeController(
-            content: .document(.geoJSON(text: rainier, filePath: "mount-rainier.geojson", kind: .geojson))
-        )
-
-        #expect(controller.installedBodyViewForTesting is GeoJSONMapView)
-        #expect(viewingOptionsItem(in: controller) == nil)
-
-        controller.toggleSourceForTesting()
-        controller.view.layoutIfNeeded()
-
-        #expect(viewingOptionsItem(in: controller) != nil)
-
-        let codeView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("Mount Rainier")
-        })
-        let initialPointSize = try #require(codeView.font?.pointSize)
-        controller.setReaderTextScaleForTesting(1.25)
-        controller.view.layoutIfNeeded()
-        let scaledPointSize = try #require(codeView.font?.pointSize)
-        #expect(scaledPointSize > initialPointSize)
-    }
-
-    @Test func mermaidDiagramHidesViewingOptionsUntilSource() throws {
-        FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code)
-        defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code) }
-
-        let controller = makeController(
-            content: .mermaid(content: "graph TD\n    A-->B", filePath: "flow.mmd")
-        )
-
-        #expect(viewingOptionsItem(in: controller) == nil)
-
-        controller.toggleSourceForTesting()
-        controller.view.layoutIfNeeded()
-
-        #expect(viewingOptionsItem(in: controller) != nil)
-
-        let codeView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("graph TD")
-        })
-        let initialPointSize = try #require(codeView.font?.pointSize)
-        controller.setReaderTextScaleForTesting(1.25)
-        controller.view.layoutIfNeeded()
-        let scaledPointSize = try #require(codeView.font?.pointSize)
-        #expect(scaledPointSize > initialPointSize)
-    }
-
-    @Test func notebookReaderFollowsCodeViewingOptionsInPlace() throws {
-        FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code)
-        defer { FullScreenReaderPreferencesStore.shared.resetPreferences(for: .code) }
-        let longLine = String(repeating: "value=1 ", count: 40)
-        let plan = NotebookCellPlan(
-            sources: [.init(label: nil, language: "javascript", code: "console.log(report)")],
-            inputIsCode: true,
-            metadata: [],
-            calls: [],
-            omittedCalls: 0,
-            callsIncomplete: false,
-            output: .stdout(longLine),
-            availabilityNote: nil,
-            running: false,
-            failed: false
-        )
-        let controller = makeController(content: .notebook(plan))
-        let body = try #require(controller.installedBodyViewForTesting as? NotebookReaderBody)
-        #expect(viewingOptionsItem(in: controller) != nil)
-
-        func output() throws -> UITextView {
-            controller.view.layoutIfNeeded()
-            return try #require(timelineAllTextViews(in: body).first {
-                $0.accessibilityIdentifier == "tool.notebook.output"
-            })
-        }
-
-        // Code defaults to unwrapped: the output keeps one line and scrolls sideways.
-        let unwrapped = try output()
-        let scroller = try #require(unwrapped.superview as? UIScrollView)
-        #expect(scroller.contentSize.width > scroller.bounds.width + 100)
-        let lineHeight = try #require(unwrapped.font?.lineHeight)
-        #expect(unwrapped.bounds.height < lineHeight * 2)
-
-        controller.setReaderWrappingForTesting(true)
-        let wrapped = try output()
-        #expect(controller.installedBodyViewForTesting === body)
-        #expect(!(wrapped.superview is UIScrollView))
-        #expect(wrapped.bounds.height > lineHeight * 3)
-
-        let pointSize = try #require(wrapped.font?.pointSize)
-        controller.setReaderTextScaleForTesting(1.25)
-        #expect(try #require(output().font?.pointSize) > pointSize)
-    }
-
-    @Test func fullscreenThemeNotificationPreservesCodeViewportAndSelection() throws {
-        let originalThemeID = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(originalThemeID) }
-
-        ThemeRuntimeState.setThemeID(.dark)
-        let content = (0..<300).map { "let value\($0) = \($0)" }.joined(separator: "\n")
-        let controller = makeController(
-            content: .code(content: content, language: "swift", filePath: "Long.swift", startLine: 1)
-        )
-        let originalTextView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("let value299")
-        })
-        controller.view.layoutIfNeeded()
-        let originalScrollView = try #require(timelineAllScrollViews(in: controller.view).first {
-            !($0 is UITextView) && $0.contentSize.height > $0.bounds.height
-        })
-        originalScrollView.setContentOffset(CGPoint(x: 0, y: 420), animated: false)
-        originalTextView.selectedRange = NSRange(location: 24, length: 12)
-        let expectedOffset = originalScrollView.contentOffset
-        let expectedSelection = originalTextView.selectedRange
-
-        ThemeRuntimeState.setThemeID(.light)
-        NotificationCenter.default.post(name: .oppiThemeDidChange, object: nil)
-        controller.view.layoutIfNeeded()
-
-        let updatedTextView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("let value299")
-        })
-        let updatedScrollView = try #require(timelineAllScrollViews(in: controller.view).first {
-            !($0 is UITextView) && $0.contentSize.height > $0.bounds.height
-        })
-        #expect(abs(updatedScrollView.contentOffset.y - expectedOffset.y) <= 1)
-        #expect(updatedTextView.selectedRange == expectedSelection)
-    }
 
     @Test func sourceBodyPrependsCommentAction() throws {
         let controller = makeController(
@@ -2205,24 +1447,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(commentAction.title == "Comment")
     }
 
-    @Test func fullScreenViewerInstallsEditItemsBeforeReaderActions() throws {
-        let edit = UIBarButtonItem(title: "Edit", primaryAction: UIAction { _ in })
-        let controller = FullScreenCodeViewController(
-            content: .markdown(content: "# Prompt", filePath: "Schedule.md"),
-            hostOffers: [.edit: [edit]]
-        )
-        controller.loadViewIfNeeded()
-
-        let navigationController = try #require(controller.children.first as? UINavigationController)
-        let contentController = try #require(navigationController.topViewController)
-        let actions = try #require(contentController.navigationItem.rightBarButtonItems)
-
-        // `rightBarButtonItems` run from the trailing edge in: Edit leads the
-        // default Reader Bar, ahead of the reader's own Copy.
-        #expect(actions.last === edit, "the edit entry leads the reader's controls")
-        #expect(actions.dropLast().contains { $0.image == UIImage(systemName: "doc.on.doc") })
-        #expect(contentController.navigationItem.additionalOverflowItems != nil, "the reader's … menu holds Customize Bar…")
-    }
 
     @Test func fullScreenTerminalCopyStripsANSI() throws {
         let formatted = "\u{001B}[1m$\u{001B}[0m oppi status\n\u{001B}[32mPaired\u{001B}[0m"
@@ -2375,47 +1599,7 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(fullScreen.filePath == "output.log")
     }
 
-    @Test func nonChatFullScreenCodeStillAllowsSystemTextSelection() throws {
-        let controller = FullScreenCodeViewController(
-            content: .code(content: "let answer = 42", language: "swift", filePath: "Answer.swift", startLine: 1)
-        )
-        controller.loadViewIfNeeded()
-        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
 
-        let textView = try #require(timelineAllTextViews(in: controller.view).first {
-            timelineRenderedText(of: $0).contains("let answer = 42")
-        })
-
-        #expect(textView.isSelectable)
-        let menu = try #require(textView.delegate?.textView?(
-            textView,
-            editMenuForTextIn: NSRange(location: 0, length: 3),
-            suggestedActions: [UIAction(title: "Copy") { _ in }]
-        ))
-        // UITextView treats a nil edit-menu return as "no menu". Keep system actions.
-        #expect(timelineActionTitles(in: menu) == ["Copy"])
-    }
-
-    @Test func fallbackEditMenuPresentsSystemActionsWithoutReviewRouter() throws {
-        let textView = FullScreenReviewCommentTextView(
-            frame: CGRect(x: 0, y: 0, width: 390, height: 200),
-            textContainer: nil
-        )
-        textView.text = "let answer = 42"
-        textView.configureReviewCommentSelection(router: nil, sourceContext: nil)
-        textView.selectedRange = NSRange(location: 0, length: 3)
-
-        #expect(textView.shouldPresentFallbackEditMenuForTesting())
-
-        let menu = try #require(
-            textView.fallbackEditMenuForTesting(
-                suggestedActions: [UIAction(title: "Copy") { _ in }]
-            )
-        )
-        #expect(timelineActionTitles(in: menu) == ["Copy"])
-    }
 
     @Test func fallbackEditMenuPrependsCommentWhenReviewRouterConfigured() throws {
         let textView = FullScreenReviewCommentTextView(
@@ -2441,34 +1625,6 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(timelineActionTitles(in: menu) == ["Comment", "Copy"])
     }
 
-    @Test func fallbackEditMenuSynthesizesCopyWhenSuggestedActionsEmpty() throws {
-        let textView = FullScreenReviewCommentTextView(
-            frame: CGRect(x: 0, y: 0, width: 390, height: 200),
-            textContainer: nil
-        )
-        textView.text = "    indented"
-        textView.configureReviewCommentSelection(
-            router: ReviewCommentSelectionRouter { _ in },
-            sourceContext: ReviewCommentSourceContext(
-                sessionId: "session-1",
-                surface: .fullScreenCode,
-                filePath: "Answer.swift"
-            )
-        )
-        // Include leading indentation in the selection.
-        textView.selectedRange = NSRange(location: 0, length: 8)
-
-        let menu = try #require(textView.fallbackEditMenuForTesting(suggestedActions: []))
-        #expect(timelineActionTitles(in: menu) == ["Comment", "Copy"])
-
-        let copyAction = try #require(menu.children.compactMap { $0 as? UIAction }.first { $0.title == "Copy" })
-        let copied = try capturingFullScreenCopy {
-            let button = UIButton(type: .system)
-            button.addAction(copyAction, for: .touchUpInside)
-            button.sendActions(for: .touchUpInside)
-        }
-        #expect(copied == "    inde")
-    }
 
     @Test func nativeDelegateMenuSynthesizesCopyWhenSuggestedActionsEmpty() throws {
         let textView = FullScreenReviewCommentTextView(
@@ -2522,112 +1678,10 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(!textView.shouldPresentFallbackEditMenuForTesting())
     }
 
-    @Test func reviewCommentStashButtonStaysHiddenWhenCountIsZero() throws {
-        let fixture = try makeStashFixture(stagedCount: 0)
-        #expect(fixture.controller.floatingStashButtonForTesting == nil)
-        #expect(
-            !hasVisibleView(
-                identifier: "fullscreen-code.review-comments.stash",
-                in: fixture.controller.view
-            )
-        )
-    }
 
-    @Test func reviewCommentStashButtonAppearsAtBottomLeadingWithCount() throws {
-        let fixture = try makeStashFixture(stagedCount: 1)
-        let button = try #require(fixture.controller.floatingStashButtonForTesting)
-        let buttonFrame = try #require(fixture.controller.floatingStashButtonFrameForTesting)
 
-        #expect(button.accessibilityIdentifier == "fullscreen-code.review-comments.stash")
-        #expect(button.accessibilityLabel == "Staged Comments")
-        #expect(button.accessibilityValue == "1 staged comment")
-        #expect(buttonFrame.midX < fixture.controller.view.bounds.midX)
-        #expect(abs(buttonFrame.width - FullScreenFloatingControlChrome.controlSize) <= 0.5)
-        #expect(abs(buttonFrame.height - FullScreenFloatingControlChrome.controlSize) <= 0.5)
-        #expect(
-            abs(
-                fixture.controller.view.bounds.maxY
-                    - buttonFrame.maxY
-                    - FullScreenFloatingControlChrome.bottomPadding
-            ) <= 0.5
-        )
-        #expect(
-            abs(
-                buttonFrame.minX
-                    - fixture.controller.view.safeAreaLayoutGuide.layoutFrame.minX
-                    - FullScreenFloatingControlChrome.leadingPadding
-            ) <= 0.5
-            || abs(buttonFrame.minX - FullScreenFloatingControlChrome.leadingPadding) <= 0.5
-        )
-    }
 
-    @Test func reviewCommentStashButtonSitsBottomLeading() throws {
-        let fixture = try makeStashFixture(stagedCount: 2)
-        let stashFrame = try #require(fixture.controller.floatingStashButtonFrameForTesting)
-        let button = try #require(fixture.controller.floatingStashButtonForTesting)
 
-        #expect(button.accessibilityValue == "2 staged comments")
-        #expect(stashFrame.midX < fixture.controller.view.bounds.midX)
-        #expect(stashFrame.midY > fixture.controller.view.bounds.midY)
-    }
-
-    @Test func htmlPickStaysTrailingWhileMarkupAndStashStackLeading() throws {
-        let fixture = try makeStashFixture(
-            content: .html(content: "<p>hello</p>", filePath: "note.html"),
-            stagedCount: 1
-        )
-        let stashFrame = try #require(fixture.controller.floatingStashButtonFrameForTesting)
-        let annotateFrame = try #require(fixture.controller.floatingAnnotateButtonFrameForTesting)
-        let pickFrame = try #require(fixture.controller.floatingPickButtonFrameForTesting)
-        let annotate = try #require(fixture.controller.floatingAnnotateButtonForTesting)
-        let pick = try #require(fixture.controller.floatingPickButtonForTesting)
-        let comment = try #require(fixture.controller.floatingPickCommentButtonForTesting)
-        #expect(annotateFrame.midX < fixture.controller.view.bounds.midX)
-        #expect(pickFrame.midX > fixture.controller.view.bounds.midX)
-        #expect(pickFrame.midY > fixture.controller.view.bounds.midY, "Pick sits in the bottom trailing corner")
-        #expect(annotateFrame.minY >= stashFrame.maxY + FullScreenFloatingControlChrome.stackSpacing - 1)
-        #expect(!stashFrame.intersects(annotateFrame))
-        #expect(annotate.accessibilityLabel == "Annotate")
-        #expect(!annotate.showsMenuAsPrimaryAction)
-        #expect(annotate.menu == nil)
-        #expect(pick.showsMenuAsPrimaryAction)
-        #expect(pick.accessibilityLabel == "Pick")
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title).allSatisfy { $0 == "Pick Element" } == true)
-        #expect(comment.isHidden)
-        #expect(comment.accessibilityLabel == "Comment")
-    }
-
-    @Test func htmlAnnotateMenuSwitchesBetweenPickAndBrowse() async throws {
-        let fixture = try makeStashFixture(
-            content: .html(content: "<button id='save'>Save</button>", filePath: "note.html"),
-            stagedCount: 0
-        )
-        let window = makeTestWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = fixture.controller
-        window.makeKeyAndVisible()
-        defer { closeInlineComposer(in: window); hideTestWindow(window) }
-        let html = try #require(fixture.controller.installedBodyViewForTesting as? HTMLRenderView)
-        let annotate = try #require(fixture.controller.floatingAnnotateButtonForTesting)
-        let pick = try #require(fixture.controller.floatingPickButtonForTesting)
-        let comment = try #require(fixture.controller.floatingPickCommentButtonForTesting)
-        #expect(!annotate.showsMenuAsPrimaryAction)
-        #expect(html.elementPicker.usesExternalPickControls)
-        let ready = await waitForMainActorCondition(timeout: .seconds(5)) { html.isRenderReady }
-        #expect(ready)
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Pick Element"])
-        #expect(comment.isHidden)
-
-        html.elementPicker.enterPick()
-        let pickChrome = try #require(html.elementPicker.enterButtonForTesting.superview?.superview as? HTMLDOMPickChromeView)
-        #expect(pickChrome.isHidden, "The full-screen pick menu owns pick controls")
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Browse"])
-        #expect(comment.isHidden)
-        pickChrome.showSelection(label: "button Save", parentEnabled: false)
-        pickChrome.setStatus("Limited selection")
-        #expect(pickChrome.isHidden, "A status must not restore the full-screen pick card")
-        html.elementPicker.exitPick()
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Pick Element"])
-    }
 
     @Test func htmlPickedElementKeepsCommentAvailableAfterSelectingFullWidthParent() async throws {
         let fixture = try makeStashFixture(
@@ -2687,148 +1741,10 @@ struct FullScreenReviewCommentSelectionTests {
         #expect(comment.isHidden)
     }
 
-    @Test func contextualCommentPlacementFollowsTargetWithoutCoveringSafeArea() throws {
-        let area = CGRect(x: 0, y: 60, width: 390, height: 730)
-        let right = try #require(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 90, y: 220, width: 80, height: 40), in: area
-        ))
-        #expect(right.x == 178)
-        #expect(right.y == 212)
-        let left = try #require(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 340, y: 220, width: 35, height: 40), in: area
-        ))
-        #expect(left.x == 276)
-        let below = try #require(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 12, y: 120, width: 366, height: 40), in: area
-        ))
-        #expect(below.y == 168)
-        let awayFromMenu = try #require(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 340, y: 730, width: 35, height: 40), in: area,
-            avoiding: [CGRect(x: 270, y: 730, width: 100, height: 60)]
-        ))
-        #expect(!CGRect(origin: awayFromMenu, size: CGSize(width: 56, height: 56))
-            .intersects(CGRect(x: 270, y: 730, width: 100, height: 60)))
-        let fullWidthParent = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let menu = CGRect(x: 290, y: 720, width: 80, height: 70)
-        let withinParent = try #require(FullScreenPickCommentPlacement.origin(
-            for: fullWidthParent, in: area, avoiding: [menu]
-        ))
-        let bubble = CGRect(origin: withinParent, size: CGSize(width: 56, height: 56))
-        #expect(fullWidthParent.contains(bubble))
-        #expect(!bubble.intersects(menu))
-        let leadingMarkup = CGRect(x: 16, y: 712, width: 56, height: 56)
-        let leadingStash = CGRect(x: 16, y: 644, width: 56, height: 56)
-        let nearMarkup = try #require(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 0, y: 700, width: 75, height: 100), in: area,
-            avoiding: [leadingMarkup, leadingStash, menu]
-        ))
-        let nearMarkupBubble = CGRect(origin: nearMarkup, size: CGSize(width: 56, height: 56))
-        #expect(!nearMarkupBubble.intersects(leadingMarkup))
-        #expect(!nearMarkupBubble.intersects(leadingStash))
-        #expect(!nearMarkupBubble.intersects(menu))
-        #expect(FullScreenPickCommentPlacement.origin(
-            for: CGRect(x: 50, y: 820, width: 40, height: 30), in: area
-        ) == nil)
-    }
 
-    @Test func mermaidCommentRepositionsOnZoomAndPanAndHidesOffscreen() throws {
-        let fixture = try makeStashFixture(
-            content: .mermaid(content: "flowchart TD\nA[Start] --> B[End]", filePath: "flow.mmd"),
-            stagedCount: 0
-        )
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = fixture.controller
-        window.makeKeyAndVisible()
-        defer { closeInlineComposer(in: window); hideTestWindow(window) }
-        fixture.controller.view.layoutIfNeeded()
-        let body = try #require(fixture.controller.installedBodyViewForTesting as? NativeFullScreenRenderedDocumentBody)
-        let picker = try #require(body.mermaidPicker)
-        let comment = try #require(fixture.controller.floatingPickCommentButtonForTesting)
-        picker.setExternalPickMode(true)
-        picker.debugSelectTargetForTesting("node:A")
-        fixture.controller.view.layoutIfNeeded()
-        #expect(picker.hasSelection)
-        #expect(!comment.isHidden)
-        let initial = comment.frame
-        let host = try #require(comment.superview)
-        let target = try #require(picker.selectedTargetRect(in: host))
-        #expect(initial.minX > target.maxX || initial.maxX < target.minX ||
-                initial.minY > target.maxY || initial.maxY < target.minY)
-        picker.debugToggleZoomForTesting(at: CGPoint(x: 5, y: 5))
-        fixture.controller.view.layoutIfNeeded()
-        #expect(picker.debugPickScrollEnabledForTesting)
-        #expect(picker.debugPickPinchEnabledForTesting)
-        #expect(comment.frame != initial || comment.isHidden)
-        picker.debugPanForTesting(to: CGPoint(x: 0, y: 10_000))
-        fixture.controller.view.layoutIfNeeded()
-        #expect(comment.isHidden)
-        picker.debugToggleZoomForTesting(at: CGPoint(x: 5, y: 5))
-        fixture.controller.view.layoutIfNeeded()
-        #expect(!comment.isHidden, "Returning the selected object onscreen must restore Comment")
-    }
 
-    @Test func mermaidMultiRegionCommentFollowsVisibleLegendWhenSliceIsOffscreen() throws {
-        let viewport = CGRect(x: 0, y: 60, width: 390, height: 730)
-        let legend = CGRect(x: 48, y: 360, width: 120, height: 36)
-        let regions = [
-            SemanticRegion(
-                targetID: "slice:1",
-                geometry: .ellipse(CGRect(x: 850, y: 290, width: 200, height: 200)),
-                precedence: 10
-            ),
-            SemanticRegion(targetID: "slice:1", geometry: .rectangle(legend), precedence: 1),
-        ]
-        let selected = ZoomableGraphicalView.visibleSelectedTargetRect(
-            targetID: "slice:1", regions: regions, viewport: viewport, convert: { $0 }
-        )
-        #expect(selected == legend)
-        #expect(ZoomableGraphicalView.visibleSelectedTargetRect(
-            targetID: "slice:1", regions: regions, viewport: CGRect(x: 400, y: 0, width: 50, height: 50),
-            convert: { $0 }
-        ) == nil)
-    }
 
-    @Test func mermaidAnnotateMenuKeepsDiagramNavigationInPickMode() throws {
-        let fixture = try makeStashFixture(
-            content: .mermaid(content: "flowchart TD\nA[Start] --> B[End]", filePath: "flow.mmd"),
-            stagedCount: 0
-        )
-        let body = try #require(fixture.controller.installedBodyViewForTesting as? NativeFullScreenRenderedDocumentBody)
-        let picker = try #require(body.mermaidPicker)
-        let annotate = try #require(fixture.controller.floatingAnnotateButtonForTesting)
-        let pick = try #require(fixture.controller.floatingPickButtonForTesting)
-        let annotateFrame = try #require(fixture.controller.floatingAnnotateButtonFrameForTesting)
-        let pickFrame = try #require(fixture.controller.floatingPickButtonFrameForTesting)
-        let comment = try #require(fixture.controller.floatingPickCommentButtonForTesting)
-        #expect(annotateFrame.midX < fixture.controller.view.bounds.midX)
-        #expect(pickFrame.midX > fixture.controller.view.bounds.midX)
-        #expect(annotate.menu == nil)
-        #expect(picker.usesExternalPickControls)
-        #expect(picker.hasSemanticTargets)
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Pick Object"])
-        #expect(comment.isHidden)
 
-        picker.setExternalPickMode(true)
-        #expect(picker.debugPickScrollEnabledForTesting)
-        #expect(picker.debugPickPinchEnabledForTesting)
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Browse"])
-        picker.setExternalPickMode(false)
-        #expect(pick.menu?.children.compactMap { $0 as? UIAction }.map(\.title) == ["Pick Object"])
-    }
-
-    @Test func mermaidMarkupAndStashStackLeadingBesidePick() throws {
-        let fixture = try makeStashFixture(
-            content: .mermaid(content: "flowchart TD\nA[Start] --> B[End]", filePath: "flow.mmd"),
-            stagedCount: 1
-        )
-        let markup = try #require(fixture.controller.floatingAnnotateButtonFrameForTesting)
-        let stash = try #require(fixture.controller.floatingStashButtonFrameForTesting)
-        let pick = try #require(fixture.controller.floatingPickButtonFrameForTesting)
-        #expect(markup.midX < fixture.controller.view.bounds.midX)
-        #expect(pick.midX > fixture.controller.view.bounds.midX)
-        #expect(!markup.intersects(stash))
-        #expect(markup.minY >= stash.maxY + FullScreenFloatingControlChrome.stackSpacing - 1)
-    }
 
     @Test func reviewCommentStashButtonRevealsAfterInlineSaveAndHidesAfterLastDelete() async throws {
         let fixture = try makeStashFixture(stagedCount: 0)

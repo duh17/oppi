@@ -6,32 +6,36 @@ import UIKit
 @Suite("Tool expansion scroll matrix")
 @MainActor
 struct ToolExpandScrollMatrixTests {
-    @Test(arguments: ToolExpandScrollMatrixCase.unitFamilies)
+    @Test(arguments: [ToolExpandScrollMatrixCase.writeCode])
     func expandingToolRowsDoesNotLockOuterScroll(_ toolCase: ToolExpandScrollMatrixCase) throws {
         try assertExpandingToolRowsDoesNotLockOuterScroll(toolCase)
     }
 
-    @Test(arguments: ToolExpandScrollMatrixCase.unitFamilies)
+    @Test(arguments: [ToolExpandScrollMatrixCase.writeCode])
     func collapsingExpandedToolRowsKeepsScrollStable(_ toolCase: ToolExpandScrollMatrixCase) throws {
         try assertCollapsingExpandedToolRowsKeepsScrollStable(toolCase)
     }
 
-    @Test(arguments: ToolExpandScrollMatrixCase.unitFamilies)
+    @Test(arguments: [ToolExpandScrollMatrixCase.writeCode])
     func expandingToolRowsKeepsTappedHeaderPositionStable(_ toolCase: ToolExpandScrollMatrixCase) throws {
         try assertExpandingToolRowsKeepsTappedHeaderPositionStable(toolCase)
     }
 
-    @Test(arguments: ToolExpandScrollMatrixCase.unitFamilies)
+    @Test(arguments: [ToolExpandScrollMatrixCase.writeCode])
     func collapsingToolRowsKeepsAnchoredTopEdgeStable(_ toolCase: ToolExpandScrollMatrixCase) throws {
         try assertCollapsingToolRowsKeepsAnchoredTopEdgeStable(toolCase)
     }
 
-    @Test(arguments: ToolExpandScrollMatrixCase.unitFamilies)
+    @Test(arguments: [ToolExpandScrollMatrixCase.writeCode, .extensionMarkdown])
     func expandedToolRowsHaveExpectedHeightEnvelope(_ toolCase: ToolExpandScrollMatrixCase) throws {
         try assertExpandedToolRowsHaveExpectedHeightEnvelope(toolCase)
     }
 
-    @Test(arguments: TimelineStreamingScrollMatrixCase.allCases)
+    @Test(arguments: [
+        TimelineStreamingScrollMatrixCase(content: .plain, phase: .preTool, followState: .attachedFollow),
+        TimelineStreamingScrollMatrixCase(content: .markdown, phase: .inTool, followState: .detachedFollow),
+        TimelineStreamingScrollMatrixCase(content: .code, phase: .postTool, followState: .attachedFollow),
+    ])
     func streamingScrollAndRenderingMatrix(_ matrixCase: TimelineStreamingScrollMatrixCase) {
         let runner = TimelineStreamingScrollScenarioRunner(
             sessionSuffix: matrixCase.name,

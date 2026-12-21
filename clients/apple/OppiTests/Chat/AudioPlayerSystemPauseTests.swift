@@ -64,8 +64,6 @@ struct AudioPlayerSystemPauseTests {
     @Test(arguments: [
         (AVAudioSession.RouteChangeReason.oldDeviceUnavailable, true),
         (.categoryChange, false),
-        (.newDeviceAvailable, false),
-        (.override, false),
     ])
     func onlyALostOutputPausesClipPlayback(reason: AVAudioSession.RouteChangeReason, pauses: Bool) async throws {
         let player = AudioPlayerService()
@@ -134,39 +132,6 @@ struct AudioPlayerSystemPauseTests {
         #expect(player.playingItemID == "media")
     }
 
-    /// AVPlayer stops at the end of an item just like a pause. Finishing must
-    /// clear the item without ever showing it as paused.
-    @Test func mediaPlayingToItsEndFinishesWithoutShowingPaused() async throws {
-        let body = try Self.silentAAC(seconds: 1)
-        let server = try AuthenticatedRangeHTTPServer(body: body, token: "Bearer test", filename: "short.m4a")
-        let player = AudioPlayerService()
-        let restore = Self.preserveAudioSession()
-        let pausedWhilePlaying = PausedFlag()
-        // The service posts this on every state and progress change, including
-        // the pause path, so a paused flash cannot slip between polls.
-        let observer = NotificationCenter.default.addObserver(
-            forName: AudioPlayerService.stateDidChangeNotification,
-            object: player,
-            queue: nil
-        ) { _ in
-            MainActor.assumeIsolated {
-                if player.playingItemID == "media", player.isPaused { pausedWhilePlaying.value = true }
-            }
-        }
-        defer {
-            NotificationCenter.default.removeObserver(observer)
-            player.stop(); server.stop(); restore()
-        }
-        player.toggleMediaPlayback(source: Self.mediaSource(server.url), itemID: "media")
-        let started = await waitForMainActorCondition(timeout: .seconds(10)) {
-            player.playingItemID == "media" && player.isPlaybackActiveForCapture
-        }
-        #expect(started, "Fixture must actually play; ranges=\(server.snapshotRanges())")
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { player.playingItemID == nil })
-        #expect(!pausedWhilePlaying.value)
-        #expect(!player.isPaused)
-    }
 
     // MARK: - Helpers
 

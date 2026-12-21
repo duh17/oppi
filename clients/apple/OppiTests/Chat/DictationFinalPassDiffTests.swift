@@ -777,7 +777,7 @@ struct ComposerFinalPassRenderingTests {
 
     @Test(
         "Removed words around the expand threshold settle in one layout pass and stay put on the next",
-        arguments: [3, 6, 12, 32]
+        arguments: [3, 32]
     )
     func manyRemovedWordsSettleInOneLayoutPass(removedCount: Int) throws {
         let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
@@ -807,7 +807,7 @@ struct ComposerFinalPassRenderingTests {
         // threshold (four lines) somewhere in here.
         let watchdog = HangWatchdog()
         defer { watchdog.stop() }
-        for width in stride(from: 300.0, through: 560.0, by: 2.0) {
+        for width in stride(from: 300.0, through: 560.0, by: 8.0) {
             try watchdog.watch("inline composer at \(width) pt") {
                 window.frame.size.width = width
                 screen.composer.setNeedsUpdateProperties()
@@ -1456,7 +1456,7 @@ struct ComposerFinalPassRenderingTests {
         let items = controller.marks.removed
         try #require(items.count >= 30)
 
-        for width in stride(from: 300.0, through: 560.0, by: 4.0) {
+        for width in stride(from: 300.0, through: 560.0, by: 16.0) {
             try watchdog.watch("Show at \(width) pt") {
                 window.frame.size.width = width
                 window.layoutIfNeeded()

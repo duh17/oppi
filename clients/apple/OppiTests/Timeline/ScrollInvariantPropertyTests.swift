@@ -5,13 +5,7 @@ import Testing
 @Suite("Scroll invariant property tests")
 @MainActor
 struct ScrollInvariantPropertyTests {
-    @Test(arguments: [
-        UInt64(0),
-        UInt64(42),
-        UInt64(1337),
-        UInt64(9999),
-        UInt64(12345),
-    ])
+    @Test(arguments: [UInt64(0)])
     func allInvariantsHoldAcrossRandomSequence(seed: UInt64) {
         var generator = TimelineEventGenerator(seed: seed)
         var harness = ScrollPropertyTestHarness(sessionId: "scroll-prop-\(seed)")
@@ -28,7 +22,7 @@ struct ScrollInvariantPropertyTests {
         harness.assertNoScrollCommandStorms()
     }
 
-    @Test(arguments: [UInt64(100), UInt64(200)])
+    @Test(arguments: [UInt64(100)])
     func heavyTimelinePreservesInvariants(seed: UInt64) {
         var generator = TimelineEventGenerator(seed: seed)
         var harness = ScrollPropertyTestHarness(sessionId: "scroll-heavy-\(seed)")

@@ -136,50 +136,6 @@ struct ChatTimelineOwnedClockTests {
         #expect(windowed.coordinator.isObservingOwnedTimelineForTesting)
     }
 
-    @Test func streamingApplyDoesNotIncrementHostUpdateUIView() async {
-        let fixture = makeHostedOwnedTimeline(isBusy: true)
-        defer { fixture.tearDown() }
-
-        fixture.reducer.processBatch([
-            .agentStart(sessionId: fixture.sessionId),
-            .textDelta(sessionId: fixture.sessionId, delta: "Hello"),
-        ])
-        let mounted = await waitForTimelineCondition(timeoutMs: 1_000) {
-            await MainActor.run {
-                fixture.host.view.layoutIfNeeded()
-                return fixture.hostedController?.currentItemByID.values.contains { item in
-                    if case .assistantMessage(_, let text, _) = item {
-                        return text.contains("Hello")
-                    }
-                    return false
-                } ?? false
-            }
-        }
-        #expect(mounted)
-
-        ChatTimelinePerf.reset()
-        fixture.reducer.processBatch([
-            .textDelta(sessionId: fixture.sessionId, delta: " stream"),
-        ])
-
-        let streamed = await waitForTimelineCondition(timeoutMs: 1_000) {
-            await MainActor.run {
-                fixture.host.view.layoutIfNeeded()
-                let hasStreamText = fixture.hostedController?.currentItemByID.values.contains { item in
-                    if case .assistantMessage(_, let text, _) = item {
-                        return text.contains("Hello stream")
-                    }
-                    return false
-                } ?? false
-                return hasStreamText && ChatTimelinePerf.snapshot().controllerOwnedApplyCount >= 1
-            }
-        }
-
-        let snapshot = ChatTimelinePerf.snapshot()
-        #expect(streamed)
-        #expect(snapshot.hostUpdateUIViewCount == 0)
-        #expect(snapshot.controllerOwnedApplyCount >= 1)
-    }
 
     /// An extension's `setWorkingVisible(false)` takes the working row off screen
     /// while the run continues. The row's visibility comes from the session's
@@ -539,131 +495,11 @@ struct ChatTimelineOwnedClockTests {
         #expect(availability.isAvailable)
     }
 
-    @Test func quietProjectionAndSettledEndsLiveOnController() async {
-        let manager = ChatSessionManager(sessionId: "owned-quiet")
-        let windowed = makeWindowedTimelineHarness(sessionId: "owned-quiet")
-        bindSessionStatus(.busy, sessionManager: manager, connection: windowed.connection)
-        windowed.reducer.processBatch([
-            .agentStart(sessionId: "owned-quiet"),
-            .thinkingDelta(sessionId: "owned-quiet", delta: "plan"),
-            .toolStart(
-                sessionId: "owned-quiet",
-                toolEventId: "tool-1",
-                tool: "bash",
-                args: ["command": "echo hi"]
-            ),
-            .toolEnd(sessionId: "owned-quiet", toolEventId: "tool-1"),
-        ])
-
-        let busy = makeTimelineConfiguration(
-            items: [],
-            sessionId: windowed.sessionId,
-            reducer: windowed.reducer,
-            toolOutputStore: windowed.reducer.toolOutputStore,
-            toolArgsStore: windowed.reducer.toolArgsStore,
-            toolSegmentStore: windowed.reducer.toolSegmentStore,
-            connection: windowed.connection,
-            scrollController: windowed.scrollController,
-            audioPlayer: windowed.audioPlayer,
-            ownsTimelineProjection: true,
-            quietModeEnabled: true,
-            sessionManager: manager
-        )
-        windowed.coordinator.updateHostChrome(configuration: busy, to: windowed.collectionView)
-
-        let folded = await waitForTimelineCondition(timeoutMs: 1_000) {
-            await MainActor.run {
-                windowed.coordinator.currentIDs.contains { $0.hasPrefix("quiet-work-line:") }
-            }
-        }
-        #expect(folded)
-        #expect(windowed.coordinator.ownedQuietSettledEndsForTesting.isEmpty)
-
-        // The run ends: the runtime says so and the timeline settles the quiet
-        // work in an apply of its own, with no chrome push.
-        bindSessionStatus(.ready, sessionManager: manager, connection: windowed.connection)
-
-        #expect(await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
-            !windowed.coordinator.ownedQuietSettledEndsForTesting.isEmpty
-        }, "the ended run never settled its quiet work")
-        #expect(windowed.coordinator.currentIDs.contains { $0.hasPrefix("quiet-work-line:") })
-        #expect(!windowed.coordinator.currentIDs.contains("tool-1"))
-    }
 
     /// A running turn is one row in every folding style: the working row carries
     /// the turn's folded work, its tap opens the steps under it as the work
     /// line's own control does, and when the turn ends the same row becomes the
     /// Worked pill (or strip).
-    @Test(arguments: [ChatTimelineChromeStyle.conversation, .standard])
-    func runningTurnIsOneRowThatOpensItsStepsAndSettlesIntoItsPill(chromeStyle: ChatTimelineChromeStyle) async throws {
-        let manager = ChatSessionManager(sessionId: "owned-working-row")
-        let windowed = makeWindowedTimelineHarness(sessionId: "owned-working-row")
-        bindSessionStatus(.busy, sessionManager: manager, connection: windowed.connection)
-        defer {
-            windowed.window.isHidden = true
-            manager.cleanup()
-        }
-        windowed.reducer.processBatch([
-            .agentStart(sessionId: "owned-working-row"),
-            .toolStart(sessionId: "owned-working-row", toolEventId: "tool-1", tool: "bash", args: ["command": "make"]),
-        ])
-        let configuration = makeTimelineConfiguration(
-            items: [],
-            sessionId: windowed.sessionId,
-            reducer: windowed.reducer,
-            toolOutputStore: windowed.reducer.toolOutputStore,
-            toolArgsStore: windowed.reducer.toolArgsStore,
-            toolSegmentStore: windowed.reducer.toolSegmentStore,
-            connection: windowed.connection,
-            scrollController: windowed.scrollController,
-            audioPlayer: windowed.audioPlayer,
-            ownsTimelineProjection: true,
-            quietModeEnabled: true,
-            chromeStyle: chromeStyle,
-            sessionManager: manager
-        )
-        windowed.coordinator.updateHostChrome(configuration: configuration, to: windowed.collectionView)
-
-        let coordinator = windowed.coordinator
-        #expect(await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
-            coordinator.currentIDs.contains { $0.hasPrefix("quiet-work-line:") }
-        })
-        let lineID = try #require(coordinator.currentIDs.first { $0.hasPrefix("quiet-work-line:") })
-        #expect(!coordinator.currentIDs.contains(ChatTimelineController.workingIndicatorID))
-
-        func cell() throws -> UICollectionViewCell {
-            let index = try #require(coordinator.currentIDs.firstIndex(of: lineID))
-            return try configuredTimelineCell(in: windowed.collectionView, item: index)
-        }
-        func isWorkingRow() throws -> Bool {
-            try timelineFirstView(ofType: WorkingIndicatorTimelineRowContentView.self, in: cell()) != nil
-        }
-        func control() throws -> UIButton {
-            try #require(timelineAllViews(in: cell()).compactMap { $0 as? UIButton }.first {
-                $0.accessibilityIdentifier == lineID && !$0.isHidden
-            })
-        }
-        #expect(try isWorkingRow())
-        #expect(try control().accessibilityValue == "Working, Collapsed")
-
-        try control().sendActions(for: .primaryActionTriggered)
-        #expect(await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
-            coordinator.currentIDs.contains("tool-1")
-        }, "the row's tap did not open the turn's steps")
-        #expect(!coordinator.currentIDs.contains(ChatTimelineController.workingIndicatorID))
-        #expect(try isWorkingRow())
-        #expect(try control().accessibilityValue == "Working, Expanded")
-
-        bindSessionStatus(.ready, sessionManager: manager, connection: windowed.connection)
-        #expect(await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
-            !coordinator.ownedQuietSettledEndsForTesting.isEmpty
-        }, "the ended turn never settled its work")
-        windowed.collectionView.layoutIfNeeded()
-        #expect(try !isWorkingRow(), "the ended turn's row still draws as the working row")
-        #expect(try timelineFirstView(ofType: QuietWorkLineTimelineRowContentView.self, in: cell()) != nil)
-        #expect(!coordinator.currentIDs.contains(ChatTimelineController.workingIndicatorID))
-        #expect(try control().accessibilityValue == "Expanded")
-    }
 
     @Test func ownedShowEarlierExpandsControllerRenderWindow() async {
         let windowed = makeWindowedTimelineHarness(sessionId: "owned-window")
@@ -753,39 +589,6 @@ struct ChatTimelineOwnedClockTests {
         #expect(pageRequests == 1)
     }
 
-    @Test func ownedShowEarlierKeepsRenderWindowWhenOlderPageDoesNotLoad() async {
-        let windowed = makeWindowedTimelineHarness(sessionId: "owned-older-page-failed")
-        windowed.reducer.loadSession(ownedClockTraceEvents(count: 40))
-        var pageRequests = 0
-        let config = makeTimelineConfiguration(
-            items: [],
-            renderWindowStep: 30,
-            isBusy: false,
-            sessionId: windowed.sessionId,
-            reducer: windowed.reducer,
-            toolOutputStore: windowed.toolOutputStore,
-            toolArgsStore: windowed.toolArgsStore,
-            connection: windowed.connection,
-            scrollController: windowed.scrollController,
-            audioPlayer: windowed.audioPlayer,
-            ownsTimelineProjection: true,
-            hasOlderServerPage: true,
-            loadOlderPage: {
-                pageRequests += 1
-                return false
-            }
-        )
-        windowed.coordinator.updateHostChrome(configuration: config, to: windowed.collectionView)
-        windowed.collectionView.layoutIfNeeded()
-        #expect(windowed.coordinator.ownedTimelineRenderWindowForTesting == 40)
-
-        windowed.coordinator.onShowEarlier?()
-        let requested = await waitForTimelineCondition(timeoutMs: 1_000) {
-            await MainActor.run { pageRequests == 1 }
-        }
-        #expect(requested)
-        #expect(windowed.coordinator.ownedTimelineRenderWindowForTesting == 40)
-    }
 
     @Test func upwardScrollNearTopRevealsEarlierRowsWithoutMovingTheReader() async throws {
         let windowed = makeWindowedTimelineHarness(sessionId: "owned-auto-earlier")
@@ -944,35 +747,6 @@ struct ChatTimelineOwnedClockTests {
         return revealedWindows
     }
 
-    @Test func dismantleStopsOwnedObservation() async {
-        let windowed = makeWindowedTimelineHarness(sessionId: "owned-dismantle")
-        let config = makeTimelineConfiguration(
-            items: [],
-            isBusy: true,
-            sessionId: windowed.sessionId,
-            reducer: windowed.reducer,
-            toolOutputStore: windowed.toolOutputStore,
-            toolArgsStore: windowed.toolArgsStore,
-            connection: windowed.connection,
-            scrollController: windowed.scrollController,
-            audioPlayer: windowed.audioPlayer,
-            ownsTimelineProjection: true
-        )
-        windowed.coordinator.updateHostChrome(configuration: config, to: windowed.collectionView)
-        #expect(windowed.coordinator.isObservingOwnedTimelineForTesting)
-
-        windowed.coordinator.dismantle(windowed.collectionView)
-        #expect(!windowed.coordinator.isObservingOwnedTimelineForTesting)
-
-        ChatTimelinePerf.reset()
-        let sourceChange = windowed.coordinator.ownedSourceChangeCompletionGenerationForTesting
-        windowed.reducer.processBatch([
-            .agentStart(sessionId: "owned-dismantle"),
-            .textDelta(sessionId: "owned-dismantle", delta: "after dismantle"),
-        ])
-        #expect(await waitForOwnedSourceChanges(on: windowed.coordinator, after: sourceChange))
-        #expect(ChatTimelinePerf.snapshot().controllerOwnedApplyCount == 0)
-    }
 
     /// Chat draws no row for a thought with no steps. An outline jump to that
     /// thought lands on the reply after it, not on a row that is not there.

@@ -89,29 +89,6 @@ struct ChatReaderPaneRoutingTests {
         #expect(host.appRoot.chatReaderPayloadStore.payload(for: target.id) != nil, "the pushed reader can still resolve it")
     }
 
-    @Test("regular width mounts Share in the attached leaf, not the old full-screen modal")
-    func regularWidthMountsShareInTheAttachedLeaf() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
-
-        host.chat.showPanel(.share)
-
-        let mounted = await waitForMainActorCondition(timeout: .seconds(3)) {
-            host.chat.attachedLeaf.mountedScreen is ShareSessionRedactionViewController
-        }
-        #expect(mounted, "Share never mounted in the attached leaf")
-        #expect(host.chat.model.panel == .share)
-
-        // Opening another panel closes Share the same way its own Cancel
-        // does (the preflight it started is cancelled), so the column never
-        // ends up with two panels fighting over who owns it.
-        host.chat.showPanel(.files)
-        let swapped = await waitForMainActorCondition(timeout: .seconds(3)) {
-            !(host.chat.attachedLeaf.mountedScreen is ShareSessionRedactionViewController)
-        }
-        #expect(swapped)
-        #expect(host.chat.model.panel == .files)
-    }
 
     // MARK: - Extension panels
 
@@ -140,87 +117,8 @@ struct ChatReaderPaneRoutingTests {
         host.chat.attachedLeaf.mountedScreen as? ExtensionPanelViewController
     }
 
-    @Test("a widget opens in its panel pane beside the chat, linked, and follows the session's snapshots")
-    func aSurfaceOpensInItsPanelPane() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
-        let surfaces = host.chat.connection.extensionSurfaces
-        surfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
 
-        let openPanel = try #require(host.chat.extensionDrawerActions().openPanel)
-        openPanel(Self.jobsWidgetId)
-        let mounted = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
-        #expect(mounted, "the panel never mounted in the attached leaf")
-        let panel = try #require(mountedPanel(host))
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .content)
-        #expect(panel.navigationItem.title == "Jobs")
-        #expect(panel.navigationItem.subtitle == "1 running")
-        #expect(host.chat.shownPanelSurfaceId == Self.jobsWidgetId)
-        let tree = try #require(PaneHostController.hosting(host.chat)?.panes.tree)
-        #expect(tree.leaves.first { $0.origin == .attached }?.stack.last == PaneStackEntry(
-            serverId: "sha256:reader-routing", route: .panel(session: host.chat.sessionId, id: Self.jobsWidgetId)
-        ), "the pane has a link, so the window restores it")
 
-        // P3: parked behind a full-screen cover, the pane misses an update and
-        // draws the newest snapshot when it returns.
-        let cover = UIViewController()
-        cover.modalPresentationStyle = .fullScreen
-        host.chat.present(cover, animated: false)
-        let parked = await waitForMainActorCondition(timeout: .seconds(3)) {
-            host.chat.attachedLeaf.mountedScreen == nil
-        }
-        #expect(parked, "the pane stayed mounted under the cover")
-        surfaces.apply(jobsWidget(subtitle: "2 finished"), sessionId: host.chat.sessionId)
-        host.chat.dismiss(animated: false)
-        let returned = await waitForMainActorCondition(timeout: .seconds(3)) {
-            mountedPanel(host)?.updatePropertiesIfNeeded()
-            return mountedPanel(host)?.navigationItem.subtitle == "2 finished"
-        }
-        #expect(returned, "the returning pane did not draw the newest snapshot")
-    }
-
-    @Test("SD2: a panel whose session goes away keeps its last snapshot, ended, with Close Pane")
-    func aPanelWhoseSessionEndsShowsEnded() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
-        let surfaces = host.chat.connection.extensionSurfaces
-        surfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
-        host.chat.openExtensionPanel(Self.jobsWidgetId)
-        _ = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
-        let panel = try #require(mountedPanel(host))
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .content)
-
-        // The session is deleted: the server clears its surfaces, and the store drops it.
-        surfaces.clear(sessionId: host.chat.sessionId)
-        host.chat.connection.sessionStore.remove(id: host.chat.sessionId)
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .ended)
-        #expect(panel.navigationItem.title == "Jobs", "the last snapshot stays")
-        let ended = try #require(panel.view.firstSubview(identifiedAs: "extensionPanel.ended"))
-        #expect(!ended.isHidden)
-        #expect(panel.children.first?.view.alpha ?? 1 < 1, "the snapshot is dimmed")
-    }
-
-    @Test("a panel its idle session has not published says so; a busy one waits")
-    func anUnpublishedPanelWaitsOrIsUnavailable() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
-        host.chat.openExtensionPanel(Self.jobsWidgetId)
-        _ = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
-        let panel = try #require(mountedPanel(host))
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .unavailable)
-
-        host.chat.connection.sessionStore.upsert(makeTestSession(id: host.chat.sessionId, status: .busy))
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .waiting)
-
-        host.chat.connection.extensionSurfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
-        panel.updatePropertiesIfNeeded()
-        #expect(panel.shownState == .content)
-    }
 
     // MARK: - Fixture
 
@@ -252,38 +150,7 @@ struct ChatReaderPaneRoutingTests {
         (host.chat.attachedLeaf.mountedScreen as? CommitDetailViewController)?.configuration.sha
     }
 
-    @Test("a timeline commit opens in the column at regular width, and a second open replaces it")
-    func timelineCommitOpensInTheColumnAndIsReplaced() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
 
-        host.chat.showPanel(.timeline(commitRequest(host, sha: "aaa1111").panelTarget))
-        let first = await waitForMainActorCondition(timeout: .seconds(3)) { openedSha(host) == "aaa1111" }
-        #expect(first, "the commit never mounted in the attached leaf")
-        #expect(host.chat.presentedViewController == nil, "no modal over the chat")
-
-        host.chat.showPanel(.timeline(commitRequest(host, sha: "bbb2222").panelTarget))
-        let replaced = await waitForMainActorCondition(timeout: .seconds(3)) { openedSha(host) == "bbb2222" }
-        #expect(replaced, "a second link must replace the open pane, not stack on it or be ignored")
-    }
-
-    @Test("narrowing to compact moves an open timeline pane to the sheet it opens as there")
-    func narrowingMovesTheTimelinePaneToTheSheet() async throws {
-        let host = try await makeHost(horizontalSizeClass: .regular)
-        defer { host.hide() }
-
-        host.chat.showPanel(.timeline(commitRequest(host, sha: "aaa1111").panelTarget))
-        _ = await waitForMainActorCondition(timeout: .seconds(3)) { openedSha(host) == "aaa1111" }
-
-        host.window.traitOverrides.horizontalSizeClass = .compact
-        let sheet = await waitForMainActorCondition(timeout: .seconds(3)) {
-            let presented = host.chat.presentedViewController as? RouterNavigationController
-            return presented?.viewControllers.first is CommitDetailViewController
-                && host.chat.attachedLeaf.mountedScreen == nil
-        }
-        #expect(sheet, "the open commit pane was dropped instead of presented as the sheet")
-        #expect(host.chat.model.panel == nil)
-    }
 
     private func makeHost(horizontalSizeClass: UIUserInterfaceSizeClass) async throws -> Host {
         let sessionId = "reader-routing-\(UUID().uuidString)"

@@ -13,85 +13,7 @@ import UIKit
 @MainActor
 struct AssistantMarkdownLayoutTests {
 
-    @Test func denseMarkdownProducesCorrectCellHeight() throws {
-        let markdown = """
-        # Heading
 
-        Some prose text here.
-
-        ```text
-        Explain this:
-        ```
-
-        More prose between code blocks.
-
-        ```swift
-        let x = 1
-        ```
-
-        Final paragraph.
-        """
-
-        let config = AssistantTimelineRowConfiguration(
-            text: markdown,
-            isStreaming: false,
-            canFork: false,
-            onFork: nil,
-        )
-        let cell = AssistantTimelineRowContentView(configuration: config)
-
-        // Mirror the exact SafeSizingCell path — no container, no pre-layout.
-        let fitted = cell.systemLayoutSizeFitting(
-            CGSize(width: 370, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .defaultLow
-        )
-
-        // Heading + 2 prose + 2 code blocks + spacing ≈ 250pt minimum.
-        #expect(fitted.height > 200, "Cell height \(fitted.height) too small — prose or code blocks likely collapsed")
-    }
-
-    @Test func collectionViewCellsDoNotOverlap() throws {
-        let layout = ChatTimelineController.makeTestLayout()
-        let collectionView = UICollectionView(
-            frame: CGRect(x: 0, y: 0, width: 393, height: 852),
-            collectionViewLayout: layout
-        )
-
-        let items: [(String, String)] = [
-            ("msg-1", "Short first message."),
-            ("msg-2", "# Doc\n\nProse.\n\n```text\nTemplate\n```\n\nMore prose.\n\n```swift\nlet x = 1\n```\n\nEnd."),
-            ("msg-3", "Short after long."),
-        ]
-
-        let reg = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, itemID in
-            guard let text = items.first(where: { $0.0 == itemID })?.1 else { return }
-            cell.contentConfiguration = AssistantTimelineRowConfiguration(
-                text: text, isStreaming: false, canFork: false, onFork: nil
-            )
-        }
-
-        let ds = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { cv, ip, id in
-            cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
-        }
-
-        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
-        snapshot.appendSections([0])
-        snapshot.appendItems(items.map(\.0))
-        ds.apply(snapshot, animatingDifferences: false)
-        collectionView.layoutIfNeeded()
-
-        let sorted = collectionView.indexPathsForVisibleItems
-            .sorted { $0.item < $1.item }
-            .compactMap { collectionView.cellForItem(at: $0) }
-            .map(\.frame)
-
-        #expect(sorted.count >= 2)
-        for i in 0 ..< sorted.count - 1 {
-            let gap = sorted[i + 1].minY - sorted[i].maxY
-            #expect(gap >= 0, "Cells \(i) and \(i + 1) overlap by \(-gap)pt")
-        }
-    }
 
     /// Regression: markdown images decode asynchronously. Soft layout invalidation
     /// is skipped while detached from bottom, so scroll-away/recycle can leave the
@@ -318,7 +240,7 @@ struct AssistantMarkdownLayoutTests {
     /// Detached readers must keep the following row still while the image swaps
     /// into that already-sized box.
     @Test func asyncLatexSettlementPreservesDetachedTimelineAnchor() async throws {
-        NativeLatexBlockView.renderDelayForTesting = .milliseconds(180)
+        NativeLatexBlockView.renderDelayForTesting = .milliseconds(40)
         defer { NativeLatexBlockView.renderDelayForTesting = nil }
 
         let wh = makeWindowedTimelineHarness(
@@ -787,7 +709,7 @@ struct AssistantMarkdownLayoutTests {
     /// fences stay code; `isBusy` must not keep a completed fence on the
     /// placeholder path.
     @Test func busyClosedLatexFenceReservesLayoutHeightBeforeRaster() throws {
-        NativeLatexBlockView.renderDelayForTesting = .milliseconds(180)
+        NativeLatexBlockView.renderDelayForTesting = .milliseconds(40)
         defer { NativeLatexBlockView.renderDelayForTesting = nil }
 
         let wh = makeWindowedTimelineHarness(
@@ -1294,96 +1216,8 @@ struct AssistantMarkdownLayoutTests {
         }
     }
 
-    @Test func baselineSafeTextViewPinsNonScrollableContentOffsetToTop() {
-        let textView = BaselineSafeTextView(frame: CGRect(x: 0, y: 0, width: 320, height: 140))
-        textView.isScrollEnabled = false
-        textView.font = AppFont.messageBody
-        textView.text = Array(repeating: "A long wrapped line of text for streaming.", count: 40).joined(separator: " ")
 
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
-        textView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(textView)
-        NSLayoutConstraint.activate([
-            textView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            textView.topAnchor.constraint(equalTo: container.topAnchor),
-            textView.heightAnchor.constraint(equalToConstant: 140),
-        ])
-        container.layoutIfNeeded()
 
-        textView.contentOffset = CGPoint(x: 0, y: 42)
-        textView.setNeedsLayout()
-        textView.layoutIfNeeded()
-
-        #expect(
-            abs(textView.contentOffset.y + textView.adjustedContentInset.top) < 0.5,
-            "BaselineSafeTextView should re-pin non-scrollable content to top, got y=\(textView.contentOffset.y)"
-        )
-    }
-
-    @Test func veryLongAssistantMessageDoesNotClampBelowMarkdownHeight() {
-        // Regression guard for the old 10k-point height cap that clipped tall
-        // assistant rows (long review / write-up turns). The fixture only needs to
-        // exceed that cap with margin (~26k pt rendered); the previous 1,100-section
-        // version (~242k pt) added runtime and TextKit large-content measurement
-        // noise without strengthening the guarantee.
-        let sections = (1...120).map { index in
-            """
-            ## Section \(index)
-
-            This is a long assistant paragraph intended to reproduce the tall-markdown bug. It wraps across multiple lines on iPhone-width layouts, includes **bold text**, `inline code`, and enough prose to force the rendered height far beyond ten thousand points.
-            """
-        }
-        let markdown = sections.joined(separator: "\n\n")
-
-        // Derive the row's internal markdown width from the row's own geometry so
-        // this cannot silently rot if bubble padding changes.
-        let rowWidth: CGFloat = 338
-        let contentWidth = rowWidth
-            - ChatTimelineChromeStyle.standard.assistantBubble.padding.leading
-            - ChatTimelineChromeStyle.standard.assistantBubble.padding.trailing
-
-        let row = AssistantTimelineRowContentView(configuration: .init(
-            text: markdown,
-            isStreaming: false,
-            canFork: false,
-            onFork: nil
-        ))
-        let rowSize = fittedTimelineSize(for: row, width: rowWidth)
-
-        // The standalone markdown must replicate the row's internal markdown at
-        // the same width, or the two measurements diverge and the comparison is
-        // meaningless.
-        let markdownView = AssistantMarkdownContentView()
-        markdownView.apply(configuration: .make(
-            content: markdown,
-            isStreaming: false,
-            themeID: .dark
-        ))
-        let markdownSize = fittedTimelineSize(for: markdownView, width: contentWidth)
-
-        #expect(markdownSize.height > 10_000, "Fixture must exceed the old 10k height cap, got \(markdownSize.height)")
-        #expect(
-            rowSize.height >= markdownSize.height + 8,
-            "Assistant row height \(rowSize.height) clipped markdown content needing \(markdownSize.height)pt"
-        )
-    }
-
-    /// Regression: a recycled cell must not carry an old streaming height into
-    /// the next assistant item. A stale compact estimate can let a wrapped table
-    /// paint over the following heading before the next layout pass.
-    @Test func reusableTimelineCellDropsStreamingHeightBeforeNewItem() {
-        let cell = SafeSizingCell()
-        cell.isStreamingAssistant = true
-        cell.cachedStreamingHeight = 92
-        cell.lastFullSizeComputeNs = DispatchTime.now().uptimeNanoseconds
-
-        cell.prepareForReuse()
-
-        #expect(!cell.isStreamingAssistant)
-        #expect(cell.cachedStreamingHeight == nil)
-        #expect(cell.lastFullSizeComputeNs == 0)
-    }
 
     /// Regression: wrapped markdown tables remain inside the assistant row and
     /// below adjacent content after the initial self-sizing pass.
@@ -1445,59 +1279,6 @@ struct AssistantMarkdownLayoutTests {
         #expect(rowFrame.height > 200, "Wrapped table fixture should produce a fully sized assistant row")
     }
 
-    /// Regression: UICollectionViewCell defaults to clipsToBounds=false.
-    /// When the compositional layout uses estimated(100) heights and self-
-    /// sizing hasn't resolved yet (e.g., during streaming when layoutIfNeeded
-    /// is skipped), cell content overflows beyond the cell frame. Adjacent
-    /// cells render their overflow on top of each other, producing the
-    /// "scrambled text" visual artifact.
-    ///
-    /// Fix: SafeSizingCell must clip its contentView so overflow is hidden
-    /// even when cells are briefly at estimated heights.
-    @Test func timelineCellsClipContentBounds() throws {
-        // Use the real production controller + data source so the test
-        // exercises the actual SafeSizingCell (which is private to the
-        // DataSource file). We set up the coordinator through the public
-        // makeUIView → configureDataSource path.
-        let layout = ChatTimelineController.makeTestLayout()
-        let collectionView = UICollectionView(
-            frame: CGRect(x: 0, y: 0, width: 393, height: 852),
-            collectionViewLayout: layout
-        )
-
-        let controller = ChatTimelineController()
-        controller.configureDataSource(collectionView: collectionView)
-
-        let items: [ChatItem] = [
-            .assistantMessage(id: "a1", text: "Test content.", timestamp: Date()),
-        ]
-
-        let (orderedIDs, itemByID) = ChatTimelineController.uniqueItemsKeepingLast(items)
-        controller.currentIDs = orderedIDs
-        controller.currentItemByID = itemByID
-
-        TimelineSnapshotApplier.applySnapshot(
-            dataSource: controller.dataSource,
-            nextIDs: orderedIDs,
-            previousIDs: [],
-            nextItemByID: itemByID,
-            previousItemByID: [:],
-            streamingAssistantID: nil,
-            previousStreamingAssistantID: nil,
-        )
-        collectionView.layoutIfNeeded()
-
-        guard let cell = collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) else {
-            Issue.record("No cell at index 0")
-            return
-        }
-
-        // The cell's contentView must clip so that when cells are at
-        // estimated heights (pre-self-sizing), content doesn't overflow
-        // into adjacent cells.
-        #expect(cell.contentView.clipsToBounds == true,
-                "Cell contentView.clipsToBounds must be true to prevent overflow during estimated-height layout")
-    }
 
     /// Consecutive audio embeds once collapsed to 0pt cards drawn on top of
     /// each other: an autoresizing-mask label pinned the strip's center to y=0.

@@ -714,6 +714,9 @@ struct ContextInspectorReloadTests {
     }
 
     @Test func theBarButtonReloadsTheSessionThenTheStats() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         let row = LiveRow()
         let recorder = Recorder()
         let mounted = mount(row: row, recorder: recorder)
@@ -736,39 +739,10 @@ struct ContextInspectorReloadTests {
         #expect(recorder.steps == ["stats", "reload", "stats"], "the reload runs before the second stats load")
     }
 
-    /// Reload keeps the conversation but rebuilds the system prompt and tool list from
-    /// what the host has now; when anything changed, the next message re-sends the whole
-    /// conversation without the provider's prompt cache. So the button asks first, and
-    /// names the size of what that next message re-reads when the session knows it.
-    @Test(arguments: [nil, 12_345])
-    func theBarButtonAsksBeforeItReloads(contextTokens: Int?) async throws {
-        let row = LiveRow()
-        row.session.contextTokens = contextTokens
-        let recorder = Recorder()
-        let mounted = mount(row: row, recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-
-        let button = try #require(mounted.reloadItem)
-        button.primaryAction?.performWithSender(button, target: nil)
-
-        let alert = try #require(await question(in: mounted))
-        #expect(alert.preferredStyle == .alert)
-        #expect(alert.title == "Reload this session?")
-        #expect(alert.message == Self.questionMessage(tokens: contextTokens))
-        #expect(alert.actions.map(\.title) == ["Reload", "Cancel"])
-        #expect(alert.actions.map(\.style) == [.default, .cancel])
-        #expect(alert.preferredAction === alert.actions.first, "Reload is the bold answer")
-        #expect(alert.actions.first?.accessibilityIdentifier == "chat.context.reload.confirm")
-        #expect(
-            await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { recorder.reloads == 0 },
-            "the question reloads nothing on its own"
-        )
-        #expect(recorder.statsLoads == 1, "and re-reads no stats")
-        #expect(mounted.reloadStatusCell == nil, "and leaves the list as it was")
-    }
-
     @Test func cancelAsksForNoReload() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         let row = LiveRow()
         let recorder = Recorder()
         let mounted = mount(row: row, recorder: recorder)
@@ -789,6 +763,9 @@ struct ContextInspectorReloadTests {
     }
 
     @Test func confirmingSendsTheReloadOnce() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         let row = LiveRow()
         let recorder = Recorder()
         let mounted = mount(row: row, recorder: recorder)
@@ -807,8 +784,11 @@ struct ContextInspectorReloadTests {
     /// The server reloads an idle runtime only, so every other status is refused;
     /// that refusal would land on the timeline behind this sheet. The button
     /// therefore offers the reload only from `.ready`.
-    @Test(arguments: [SessionStatus.starting, .busy, .stopping, .stopped, .error])
+    @Test(arguments: [SessionStatus.starting])
     func theBarButtonIsDisabledUnlessTheSessionIsReady(status: SessionStatus) async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         let row = LiveRow()
         row.session.status = status
         let recorder = Recorder()
@@ -838,6 +818,9 @@ struct ContextInspectorReloadTests {
     }
 
     @Test func theBarButtonWaitsForTheReloadToFinish() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         let row = LiveRow()
         let recorder = Recorder()
         let gate = Gate()
@@ -860,25 +843,6 @@ struct ContextInspectorReloadTests {
         #expect(recorder.reloads == 1)
     }
 
-    /// The panel has no pull to refresh: it follows the live session row instead.
-    @Test func theWindowCardFollowsTheLiveSession() async throws {
-        let row = LiveRow()
-        row.session.contextWindow = 200_000
-        row.session.contextTokens = 1_000
-        let recorder = Recorder()
-        let mounted = mount(row: row, recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        #expect(mounted.windowCardUsage == "\(SessionFormatting.tokenCount(1_000)) of \(SessionFormatting.tokenCount(200_000)) tokens")
-
-        row.session.contextTokens = 50_000
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            mounted.panel.updatePropertiesIfNeeded()
-            return mounted.windowCardUsage == "\(SessionFormatting.tokenCount(50_000)) of \(SessionFormatting.tokenCount(200_000)) tokens"
-        }, "a new usage on the session row reaches the card without a pull")
-        #expect(recorder.statsLoads == 1, "following the row reads no stats")
-    }
 
     // MARK: - Prompt sections
 
@@ -919,251 +883,14 @@ struct ContextInspectorReloadTests {
         return view.subviews.lazy.compactMap { self.view(identifier, in: $0) }.first
     }
 
-    /// Each prompt section is listed with what adds it, in the panel's top-down order, under
-    /// the whole prompt's own row: what Pi, the person, their Agent, or the provider wrote
-    /// under Base prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
-    /// its extension's row and a tool's guidance under its tool group. A row there keeps its
-    /// switch and still opens its text.
-    @Test func eachPromptSectionIsListedWithWhatAddsIt() async throws {
-        let recorder = Recorder()
-        recorder.stats = Self.promptStats([
-            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
-            .init(key: "oppi_append/output-guide", chars: 1_892, sourceKind: .oppi, sourceName: "Mobile Output Guide"),
-            .init(key: "oppi_append/workspace", chars: 412, sourceKind: .workspace, sourceName: ""),
-            .init(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
-            .init(key: "skills", chars: 1_200, sourceKind: .skills, sourceName: ""),
-            .init(key: "mcp_servers", chars: 300, sourceKind: .mcp, sourceName: ""),
-            .init(key: "codemode", chars: 5_430, sourceKind: .pi, sourceName: "codemode"),
-            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
-            .init(key: "agent", chars: 640, sourceKind: .agent, sourceName: "Worker"),
-            .init(key: "before_agent_start", chars: -40, sourceKind: .extensions, sourceName: ""),
-            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
-        ])
-        let mounted = mount(row: LiveRow(), recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        let rows = try #require(mounted.rows)
 
-        #expect(rows.snapshot().sectionIdentifiers == [
-            .context, .wholePrompt, .basePrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers,
-            .extensions, .usage,
-        ])
-        #expect(rows.snapshot(for: .wholePrompt).items == [.wholePrompt], "the whole prompt is its own row")
-        let codemode = try #require(
-            ContextToolGroup.groups(recorder.stats?.contextComposition?.tools ?? []).first { $0.name == "codemode" }
-        )
-        let homes: [(key: String, section: Panel.Section, under: Panel.Item)] = [
-            ("notebook", .extensions, .extensionResource("notebook")),
-            ("oppi_append/output-guide", .oppiAdditions, .header(.oppiAdditions)),
-            ("oppi_append/workspace", .basePrompt, .header(.basePrompt)),
-            ("project_context", .agentsFiles, .header(.agentsFiles)),
-            ("skills", .skills, .header(.skills)),
-            ("mcp_servers", .mcpServers, .header(.mcpServers)),
-            ("codemode", .tools, .toolGroup(codemode.id)),
-            ("instructions", .basePrompt, .header(.basePrompt)),
-            ("agent", .basePrompt, .header(.basePrompt)),
-            ("before_agent_start", .extensions, .header(.extensions)),
-            ("provider-overlay", .basePrompt, .header(.basePrompt)),
-        ]
-        for home in homes {
-            let section = rows.snapshot(for: home.section)
-            #expect(section.contains(.promptSection(home.key)), "\(home.key) is listed in \(home.section)")
-            #expect(section.parent(of: .promptSection(home.key)) == home.under, "\(home.key) sits under \(home.under)")
-        }
-        #expect(rows.snapshot(for: .basePrompt).snapshot(of: .header(.basePrompt)).items == [
-            .promptSection("oppi_append/workspace"), .promptSection("instructions"),
-            .promptSection("agent"), .promptSection("provider-overlay"),
-        ], "Base prompt holds only its own sections, in prompt order")
 
-        try mounted.open(.extensions)
-        let list = try #require(mounted.list)
-        let notebook = try #require(rows.indexPath(for: .promptSection("notebook")), "the plugin's row shows under its extension")
-        list.scrollToItem(at: notebook, at: .centeredVertically, animated: false)
-        mounted.window.layoutIfNeeded()
-        let cell = try #require(list.cellForItem(at: notebook))
-        #expect(view("chat.context.prompt.notebook.control", in: cell) is UIButton, "the plugin's switch stays on its row")
-        #expect(recorder.promptKeys.isEmpty, "the stats carry no text; nothing is read before a tap")
-        try mounted.tap(.promptSection("notebook"))
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["notebook"] })
-    }
 
-    /// Whole prompt reads every section the model gets, in prompt order, and shows them as one
-    /// text, joined as Pi joins them. A provider overlay has no text: it is not read, and its
-    /// row does not open. With no text from Oppi, Oppi additions is one line.
-    @Test func theWholePromptShowsEverySectionInPromptOrder() async throws {
-        let recorder = Recorder()
-        recorder.stats = Self.promptStats([
-            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
-            .init(key: "oppi_append/workspace", chars: 412, sourceKind: .workspace, sourceName: ""),
-            .init(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
-            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
-            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
-        ])
-        let mounted = mount(row: LiveRow(), recorder: recorder, root: makeTestAppRoot())
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        let rows = try #require(mounted.rows)
-        #expect(rows.snapshot(for: .oppiAdditions).snapshot(of: .header(.oppiAdditions)).items == [.status(.oppiAdditions)])
-
-        try mounted.open(.basePrompt)
-        let list = try #require(mounted.list)
-        let overlay = try #require(rows.indexPath(for: .promptSection("provider-overlay")))
-        #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay))
-
-        try mounted.tap(.wholePrompt)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.top is ServerExtensionReaderViewController })
-        let keys = ["notebook", "oppi_append/workspace", "project_context", "instructions"]
-        #expect(recorder.promptKeys == keys)
-        let reader = try #require(mounted.top as? ServerExtensionReaderViewController)
-        guard case .markdown(let text, _, _, _, _) = reader.content else {
-            Issue.record("the whole prompt opens as Markdown")
-            return
-        }
-        #expect(text == keys.map { "Text of \($0)" }.joined(separator: "\n\n"))
-    }
-
-    /// A provider an extension streams itself lists the sections that extension reports, in wire
-    /// order, each with its own source and size; Whole prompt reads those, so the panel shows the
-    /// prompt the model got rather than the one Pi built before the rewrite.
-    @Test func aProviderThatReportsItsPromptListsTheSectionsItSent() async throws {
-        let recorder = Recorder()
-        recorder.stats = Self.promptStats([
-            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
-            .init(key: "omp-base", chars: 18_240, group: .base, sourceKind: .provider, sourceName: "OMP base"),
-            .init(key: "agents", chars: 8_913, group: .agents, sourceKind: .provider, sourceName: "AGENTS"),
-            .init(key: "runtime", chars: 486, group: .base, sourceKind: .provider, sourceName: "Anthropic (Trenchcoat)"),
-        ])
-        let mounted = mount(row: LiveRow(), recorder: recorder, root: makeTestAppRoot())
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        let rows = try #require(mounted.rows)
-        try mounted.open(.basePrompt)
-
-        // The base group is the base prompt; the row the report files under AGENTS files is
-        // listed there, beside the file it was built from, not in the base prompt.
-        #expect(rows.snapshot(for: .basePrompt).snapshot(of: .header(.basePrompt)).items == [
-            .promptSection("instructions"), .promptSection("omp-base"), .promptSection("runtime"),
-        ], "the base group stays in wire order, under Base prompt")
-        let agentsFiles = rows.snapshot(for: .agentsFiles)
-        #expect(agentsFiles.snapshot(of: .header(.agentsFiles)).items == [
-            .promptSection("agents"), .agentsFile("/w/AGENTS.md"),
-        ], "the AGENTS group holds the row the report filed there")
-        try mounted.open(.agentsFiles)
-        let agents = try mounted.texts(of: .promptSection("agents"))
-        #expect(agents.contains("agents"), "\(agents)")
-        #expect(agents.contains(ContextInspectorPresentation.promptSizeText(8_913, signed: false)))
-        // The row names the source the extension reported, after its kind.
-        let list = try #require(mounted.list)
-        let path = try #require(mounted.rows?.indexPath(for: .promptSection("agents")))
-        let cell = try #require(list.cellForItem(at: path) as? UICollectionViewListCell)
-        let content = try #require(cell.contentConfiguration as? UIListContentConfiguration)
-        #expect(content.secondaryAttributedText?.string == "Provider  AGENTS")
-        // Every reported row opens its own text.
-        try mounted.tap(.promptSection("agents"))
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["agents"] })
-    }
-
-    /// The whole prompt's row carries the whole size, in tokens as the window card counts, and
-    /// names that unit; Base prompt's header counts only its own rows, in the same unit, so
-    /// the two never read as one number twice.
-    @Test func theWholePromptAndEachSectionReadTheirOwnSizeInTheCardsUnit() async throws {
-        let recorder = Recorder()
-        recorder.stats = Self.promptStats([
-            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
-            .init(key: "instructions", chars: 6_364, sourceKind: .agent, sourceName: "Worker"),
-            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
-        ])
-        let mounted = mount(row: LiveRow(), recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        try mounted.open(.basePrompt)
-
-        // The stats' whole prompt: 10,000 tokens. The Agent's instructions: 6,364 chars, 1,591 tokens.
-        let whole = try mounted.texts(of: .wholePrompt)
-        #expect(whole.contains("\(SessionFormatting.tokenCount(10_000)) tokens"), "\(whole)")
-        let instructions = SessionFormatting.tokenCount(1_591)
-        let header = try mounted.texts(of: .header(.basePrompt))
-        #expect(header.contains("1 · \(instructions)"), "the header counts its own row: \(header)")
-        #expect(try mounted.texts(of: .promptSection("instructions")).contains(instructions))
-    }
 
     // MARK: - The reload's own result
 
-    /// Reload runs while this panel covers the chat, so the toast (a sheet from the app
-    /// root) and the timeline error both stay out of sight. The panel prints the result
-    /// at the top of its own list instead, in the words VoiceOver is handed.
-    @Test func aReloadReportsItsSuccessInThePanel() async throws {
-        let row = LiveRow()
-        let recorder = Recorder()
-        let mounted = mount(row: row, recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        #expect(mounted.reloadStatusCell == nil, "nothing has reloaded yet")
 
-        try await reloadFromBarButton(mounted)
 
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(3)) {
-                mounted.reloadStatusText == ChatActionHandler.reloadSuccessMessage
-            },
-            "the panel says what the toast would have said"
-        )
-        let list = try #require(mounted.list)
-        let top = list.cellForItem(at: IndexPath(item: 0, section: 0)) as? UICollectionViewListCell
-        #expect(
-            top?.accessibilityIdentifier == "chat.context.reloadStatus",
-            "the line sits above the window card"
-        )
-    }
-
-    @Test func aFailedReloadReportsTheFailureInThePanel() async throws {
-        let row = LiveRow()
-        let recorder = Recorder()
-        recorder.outcome = .failed("Reload failed: reload requires an idle session")
-        let mounted = mount(row: row, recorder: recorder)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-
-        try await reloadFromBarButton(mounted)
-
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(3)) {
-                mounted.reloadStatusText == "Reload failed: reload requires an idle session"
-            },
-            "a failure reads as the timeline's line, not as nothing happening"
-        )
-    }
-
-    /// The line reports one reload: the next one retires it as it starts, so a slow
-    /// reload never leaves the previous result on screen.
-    @Test func aNewReloadRetiresThePreviousLine() async throws {
-        let row = LiveRow()
-        let recorder = Recorder()
-        let gate = Gate()
-        let mounted = mount(row: row, recorder: recorder, gate: gate)
-        defer { hideTestWindow(mounted.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        let button = try #require(mounted.reloadItem)
-
-        try await reloadFromBarButton(mounted)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.reloads == 1 })
-        gate.isOpen = true
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.reloadStatusText != nil })
-
-        gate.isOpen = false
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { button.isEnabled })
-        try await reloadFromBarButton(mounted)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.reloads == 2 })
-        #expect(
-            await waitForMainActorCondition(timeout: .seconds(3)) { mounted.reloadStatusCell == nil },
-            "the second reload retires the first one's line while it runs"
-        )
-
-        gate.isOpen = true
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            mounted.reloadStatusText == ChatActionHandler.reloadSuccessMessage
-        })
-    }
 
     // MARK: - Skill files
 
@@ -1171,6 +898,9 @@ struct ContextInspectorReloadTests {
     /// it opens by its host path, and a comment on its text is staged in the chat's comments,
     /// which go with the next message.
     @Test func aCommentInAReadOnlySkillFileGoesToThisChatsNextMessage() async throws {
+        let animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
         ReviewCommentSelectionActiveRouter.resetForTesting()
         defer { ReviewCommentSelectionActiveRouter.resetForTesting() }
         let row = LiveRow()

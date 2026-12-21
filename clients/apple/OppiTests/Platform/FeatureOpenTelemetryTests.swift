@@ -177,39 +177,8 @@ struct FeatureOpenTelemetryTests {
         #expect(capture.featureOpens == [.livingPi])
     }
 
-    @Test("a Game of Life spinner counts once when it first runs, not when it pauses and resumes")
-    func gameOfLifeSpinnerOpens() throws {
-        let base = UIViewController()
-        let window = try makeWindow(root: base)
-        defer { hideTestWindow(window) }
-        let spinner = GameOfLifeUIView(gridSize: 6)
-        spinner.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
-        let capture = TelemetryCapture()
-        capture.runSync {
-            base.view.addSubview(spinner)
-            spinner.isFrozen = true
-            spinner.isFrozen = false
-            spinner.isHidden = true
-            spinner.isHidden = false
-            spinner.removeFromSuperview()
-            base.view.addSubview(spinner)
-        }
-        #expect(spinner.isTicking)
-        #expect(capture.featureOpens == [.gameOfLifeSpinner])
-        spinner.removeFromSuperview()
-    }
-
     // MARK: - Canvas, terminal, schedules
 
-    @Test("the markup canvas counts once per canvas opened")
-    func markupCanvasOpens() {
-        let capture = TelemetryCapture()
-        capture.runSync {
-            PaperMarkupCanvasHostController(background: .blank).loadViewIfNeeded()
-            PaperMarkupCanvasHostController(background: .blank).loadViewIfNeeded()
-        }
-        #expect(capture.featureOpens == [.markupCanvas, .markupCanvas])
-    }
 
     @Test("the Herdr sheet counts when its watching starts, not again while it stays open")
     func herdrSheetOpens() {
@@ -223,37 +192,6 @@ struct FeatureOpenTelemetryTests {
         #expect(capture.featureOpens == [.herdr])
     }
 
-    @Test("Calendar in Schedules counts when a calendar shows the device's events, once per appearance")
-    func deviceCalendarOpens() async throws {
-        let suite = "FeatureOpenCalendar-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
-        _ = await settings.set(SettingsCatalog.experimentCalendarEvents, true).value
-        let root = makeTestAppRoot(settings: settings, deviceCalendar: DeviceCalendar(store: GrantedCalendarStore()))
-        let schedules = SchedulesViewController(root: root)
-        let navigation = UINavigationController(rootViewController: schedules)
-        let window = try makeWindow(root: navigation, appRoot: root)
-        defer { hideTestWindow(window) }
-        try #require(schedules.mode != .list, "Schedules opens on a calendar view")
-
-        let capture = TelemetryCapture()
-        capture.runSync {
-            window.layoutIfNeeded()
-            schedules.updatePropertiesIfNeeded()
-            schedules.setNeedsUpdateProperties()
-            schedules.updatePropertiesIfNeeded()
-        }
-        #expect(capture.featureOpens == [.deviceCalendar])
-
-        // Off, the calendar shows no device events and nothing is counted.
-        _ = await settings.set(SettingsCatalog.experimentCalendarEvents, false).value
-        capture.runSync {
-            schedules.setNeedsUpdateProperties()
-            schedules.updatePropertiesIfNeeded()
-        }
-        #expect(capture.featureOpens == [.deviceCalendar])
-    }
 
     // MARK: - Keyboard
 

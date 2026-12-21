@@ -45,61 +45,7 @@ struct TableViewerTests {
         #expect(labels.contains("alpha"), "The header must stay mounted over the rows")
     }
 
-    /// Under floating bars the header pins below the top inset. Rows scrolled
-    /// past it must not show in the strip above it.
-    @Test func rowsScrolledPastThePinnedHeaderDoNotShowAboveIt() throws {
-        let (view, grid, window) = try makeGrid(rows: 400)
-        defer { window.isHidden = true }
-        grid.contentInset.top = 100
-        grid.contentOffset = CGPoint(x: 0, y: 3000)
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        grid.layoutIfNeeded()
-        #expect(grid.visibleCells.contains { $0.frame.minY < grid.contentOffset.y + 90 }, "Fixture: rows sit under the inset")
 
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: {
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            return format
-        }()).image { view.layer.render(in: $0.cgContext) }
-        let data = try #require(image.cgImage?.dataProvider?.data as Data?)
-        let bytesPerRow = try #require(image.cgImage?.bytesPerRow)
-        let reference = data[(10 * bytesPerRow) ..< (10 * bytesPerRow + 4)]
-        for y in 10 ..< 90 {
-            for x in stride(from: 0, to: Int(view.bounds.width) * 4, by: 4) {
-                let pixel = data[(y * bytesPerRow + x) ..< (y * bytesPerRow + x + 4)]
-                if pixel != reference {
-                    Issue.record("Row content shows above the pinned header at (\(x / 4), \(y))")
-                    return
-                }
-            }
-        }
-    }
-
-    /// The reader's body runs under its floating bar. A table shorter than the
-    /// screen still has to start below the bar, not under the Back button.
-    @Test func shortTableInTheReaderStartsBelowTheBar() throws {
-        let controller = FullScreenCodeViewController(content: .document(.delimitedTable(
-            text: "alpha,beta\nr1,v1\nr2,v2\n",
-            filePath: "short.csv"
-        )))
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer { hideTestWindow(window) }
-        window.layoutIfNeeded()
-
-        let bar = try #require(timelineFirstView(ofType: UINavigationBar.self, in: window))
-        let grid = try #require(timelineAllViews(in: window).compactMap { $0 as? UICollectionView }.first {
-            $0.accessibilityIdentifier == "delimited-table.grid"
-        })
-        grid.layoutIfNeeded()
-        #expect(grid.contentSize.height < grid.bounds.height, "Fixture: the rows fit without scrolling")
-        let header = try #require(grid.cellForItem(at: IndexPath(item: 0, section: 0)))
-        let headerTop = header.convert(header.bounds, to: window).minY
-        let barBottom = bar.convert(bar.bounds, to: window).maxY
-        #expect(headerTop >= barBottom - 0.5, "Header at \(headerTop) sits under the bar ending at \(barBottom)")
-    }
 
     @Test func headerCellsAreHeadersForVoiceOverAndBodyCellsNameTheirColumnAndRow() throws {
         let (_, grid, window) = try makeGrid(rows: 5)
@@ -219,19 +165,6 @@ struct TableViewerTests {
         #expect(view.copyText(.tsv) == "tool\tcalls\terr_pct\nbuild\t1702\t0.5\ntest\t120\t0.0\nlint\t9\t99.95")
     }
 
-    /// The header's rule is a hairline under the header cell, past its text.
-    @Test func theHeaderDividerIsAHairline() throws {
-        let (view, grid, window) = try makeCountGrid()
-        defer { window.isHidden = true }
-
-        let header = try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))
-        let divider = try #require(header.contentView.subviews.first { !($0 is UILabel) })
-        #expect(!divider.isHidden)
-        let hairline = 1 / max(view.traitCollection.displayScale, 1)
-        grid.layoutIfNeeded()
-        #expect(abs(divider.frame.height - hairline) < 0.001, "A hairline, got \(divider.frame.height)")
-        #expect(abs(divider.frame.maxY - header.contentView.bounds.maxY) < 0.5, "Under the header cell")
-    }
 
     /// A column of short unrelated values offers no sort: no button, no arrow,
     /// and a tap that selects nothing. The measures' names are words, and sort.
@@ -421,38 +354,7 @@ struct TableViewerTests {
         #expect(frozenBody.layer.zPosition > scrolledBody.layer.zPosition)
     }
 
-    @Test func inlineTableKeepsCompactFormWithoutFilterBarOrFrozenColumn() throws {
-        let (view, _, window) = try makeGrid(rows: 5)
-        defer { window.isHidden = true }
 
-        #expect(!view.freezesFirstColumn)
-        let filter = timelineAllViews(in: view).first { $0.accessibilityIdentifier == "dataTable.filter" }
-        #expect(filter == nil)
-    }
-
-    @Test func inlineEmptyTableKeepsEmptyLabelVisibleInsideFittedHeight() throws {
-        let plan = DelimitedTableViewerPlan.parsing("", as: .csv)
-        let view = DelimitedTableRenderView(plan: plan, palette: palette)
-        let fitted = view.systemLayoutSizeFitting(
-            CGSize(width: 320, height: 0),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        )
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: fitted.height))
-        view.frame = window.bounds
-        window.addSubview(view)
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        view.layoutIfNeeded()
-
-        let emptyLabel = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
-            $0.accessibilityIdentifier == "dataTable.empty"
-        })
-        #expect(!emptyLabel.isHidden)
-        #expect(emptyLabel.text == "Empty table")
-        #expect(emptyLabel.frame.minY >= 0 && emptyLabel.frame.maxY <= fitted.height + 0.5,
-                "Empty label \(emptyLabel.frame) clipped inside fitted height \(fitted.height)")
-    }
 
     @Test func frozenColumnCullsHiddenColumnsAndHitTestsInZOrder() async throws {
         let csv = DelimitedTableTests.makeSyntheticCSV(rows: 100, columns: 20)

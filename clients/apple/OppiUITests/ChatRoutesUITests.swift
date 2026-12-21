@@ -22,10 +22,9 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     // MARK: - Top bar
 
     // Which buttons a layout puts on the bar and in the … menu, and in what
-    // order, is `ChatTopBarLayoutTests` and `BarPlacementTests`; what
-    // Customize shows and writes is `BarCustomizePageTests`; the bar at 375 pt
-    // is `ChatTopBarOverflowTests`. These tests are the bar the chat draws
-    // from a stored layout, its … menu, and Customize as a sheet.
+    // order, is `BarPlacementTests`; what Customize shows and writes is
+    // `BarCustomizePageTests`. These tests are the bar the chat draws from a
+    // stored layout, its … menu, and Customize as a sheet.
 
     /// The default bar (the context ring alone, with Files, Git, Outline, and
     /// Terminal in the … menu) and its one-time hint: it shows under the bar

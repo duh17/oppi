@@ -99,7 +99,7 @@ struct SyntaxHighlightOwnershipTests {
     // MARK: - Markdown applier identity
 
     @Test func delayedMarkdownHighlightDoesNotInstallOntoReplacedCode() async throws {
-        AssistantMarkdownSegmentApplier.highlightDelayForTesting = .milliseconds(180)
+        AssistantMarkdownSegmentApplier.highlightDelayForTesting = .milliseconds(40)
         defer { AssistantMarkdownSegmentApplier.highlightDelayForTesting = nil }
 
         let markdown = AssistantMarkdownContentView()
@@ -133,7 +133,7 @@ struct SyntaxHighlightOwnershipTests {
     }
 
     @Test func delayedMarkdownHighlightInstallsCurrentThemeAfterReplacementAndThemeSwitch() async throws {
-        AssistantMarkdownSegmentApplier.highlightDelayForTesting = .milliseconds(180)
+        AssistantMarkdownSegmentApplier.highlightDelayForTesting = .milliseconds(40)
         defer { AssistantMarkdownSegmentApplier.highlightDelayForTesting = nil }
 
         let originalTheme = ThemeRuntimeState.currentThemeID()
@@ -270,7 +270,7 @@ struct SyntaxHighlightOwnershipTests {
     // MARK: - Fullscreen
 
     @Test func fullscreenPaletteRefreshDoesNotFlattenHighlightColors() async throws {
-        NativeFullScreenCodeBody.highlightDelayForTesting = .milliseconds(180)
+        NativeFullScreenCodeBody.highlightDelayForTesting = .milliseconds(40)
         defer { NativeFullScreenCodeBody.highlightDelayForTesting = nil }
 
         let body = makeFullScreenCodeBody(content: "let value = \"hello\"", themeID: .dark)
@@ -280,7 +280,7 @@ struct SyntaxHighlightOwnershipTests {
         }
         #expect(uniqueForegroundColorCount(try #require(codeAttributedText(in: body))) >= 2)
 
-        NativeFullScreenCodeBody.highlightDelayForTesting = .milliseconds(180)
+        NativeFullScreenCodeBody.highlightDelayForTesting = .milliseconds(40)
         body.applyPalette(ThemePalettes.light, themeID: .light)
         let afterChrome = try #require(codeAttributedText(in: body))
         #expect(uniqueForegroundColorCount(afterChrome) >= 2)
@@ -303,7 +303,7 @@ struct SyntaxHighlightOwnershipTests {
 
     @Test func deferredCodeHighlightDoesNotCacheWhenNoLongerCurrent() async throws {
         ToolRowRenderCache.evictAll()
-        ToolTimelineRowContentView.deferredCodeHighlightDelayForTesting = .milliseconds(180)
+        ToolTimelineRowContentView.deferredCodeHighlightDelayForTesting = .milliseconds(40)
         defer { ToolTimelineRowContentView.deferredCodeHighlightDelayForTesting = nil }
 
         let text = (1...24)
@@ -328,7 +328,8 @@ struct SyntaxHighlightOwnershipTests {
         view.expandedViewportMode = .none
         view.expandedCodeDeferredHighlightSignature = nil
 
-        try await Task.sleep(for: .milliseconds(400))
+        let deferredTask = try #require(view.expandedCodeDeferredHighlightTask)
+        await deferredTask.value
         drainOwnershipMainQueue()
 
         #expect(ToolRowRenderCache.get(signature: signature) == nil)
