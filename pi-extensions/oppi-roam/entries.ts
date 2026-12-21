@@ -1,0 +1,111 @@
+// A Roam conversation's entries as Oppi's projection reads them. Both are Durable's `EntryRecord`; what differs is
+// Roam's own input entry (who sent it, what they said, what they mentioned) and its images, which come as references.
+
+import { inputAuthor, inputMentions, saidParts } from "@earendil-works/p4/v1/harness";
+import { type Entry, type EntryView, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "./core/oppi.js";
+
+/** Roam's file mention type and the subject it stores. */
+export const FILE_MENTION = "pi.files.file";
+export type FileSubject = { readonly machine: string; readonly path: string };
+
+/** Where an attachment id leads: an image of an entry's message, or a file a person's message mentions. */
+export type AttachmentTarget =
+  | { readonly kind: "image"; readonly entry: number; readonly message: number; readonly part: number }
+  | { readonly kind: "mention"; readonly entry: number; readonly index: number };
+
+export function attachmentId(target: AttachmentTarget): string {
+  return target.kind === "image"
+    ? `e${target.entry}-${target.message}-${target.part}`
+    : `m${target.entry}-${target.index}`;
+}
+
+export function attachmentTarget(id: string): AttachmentTarget | undefined {
+  const image = /^e(\d+)-(\d+)-(\d+)$/.exec(id);
+  if (image) return { kind: "image", entry: Number(image[1]), message: Number(image[2]), part: Number(image[3]) };
+  const mention = /^m(\d+)-(\d+)$/.exec(id);
+  return mention ? { kind: "mention", entry: Number(mention[1]), index: Number(mention[2]) } : undefined;
+}
+
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  heic: "image/heic",
+};
+
+/** The image type a file's name says, or undefined for another file. */
+export function imageTypeOf(name: string): string | undefined {
+  return IMAGE_TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
+}
+
+/** An image reference as the app reads it. */
+function imageBlock(session: string, id: string, mimeType: string, more: JsonRecord = {}): JsonRecord {
+  return { type: "image", mimeType, attachment: { kind: "image", id, mimeType, sessionId: session, ...more } };
+}
+
+/** `content` with Roam's image references as attachments the app loads from this plugin. */
+function withAttachments(content: unknown, session: string, entry: number, message: number): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.map((block: JsonRecord, part) =>
+    block?.type === "image" && block.ref !== undefined
+      ? imageBlock(session, attachmentId({ kind: "image", entry, message, part }), String(block.mimeType), {
+          ...(typeof block.width === "number" ? { width: block.width } : {}),
+          ...(typeof block.height === "number" ? { height: block.height } : {}),
+        })
+      : block,
+  );
+}
+
+type QueuedOrEntry = { readonly kind: string; readonly data?: unknown };
+
+/** What a person typed in input `entry`, whose message has `content`: without the images, which show as pictures. */
+export function saidText(content: unknown, entry: QueuedOrEntry | undefined): string {
+  const parts = Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : [];
+  let text = parts.map((part) => (part.type === "text" ? String(part.text) : "")).join("");
+  // From the last, so the earlier positions stay right.
+  for (const { type, label, at, end } of [...inputMentions(entry)].reverse())
+    if (type === FILE_MENTION && imageTypeOf(label) !== undefined) text = text.slice(0, at) + text.slice(end);
+  return text.trim();
+}
+
+/** The user message the app shows for a person's input: the text they typed, then their pictures. */
+function personMessage(entry: Entry, session: string): JsonRecord {
+  const message = entry.model?.[0] ?? {};
+  const pictures = inputMentions(entry).flatMap((mention, index) => {
+    const mimeType = mention.type === FILE_MENTION ? imageTypeOf(mention.label) : undefined;
+    return mimeType === undefined
+      ? []
+      : [imageBlock(session, attachmentId({ kind: "mention", entry: entry.id, index }), mimeType, { fileName: mention.label })];
+  });
+  return {
+    role: "user",
+    timestamp: message.timestamp,
+    content: [{ type: "text", text: saidText(message.content, entry) }, ...pictures],
+  };
+}
+
+/** Committed entry `entry` as the app shows it. */
+export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry): EntryView {
+  const author = inputAuthor(entry);
+  const call = (name: string, args: unknown) => renderToolCall(renderers, name, args);
+  const tools = { call, committedCall: () => undefined };
+  if (author?.kind === "person")
+    return projectEntry({ id: entry.id, kind: "pi.user", model: [personMessage(entry, session)] }, renderers, tools);
+  if (author !== undefined) {
+    // Another agent's message, a subagent's report, a plugin's news: a card, so it never reads as the person's words.
+    const message = entry.model?.[0];
+    const parts = Array.isArray(message?.content) ? saidParts(message.content as JsonRecord[], entry) : [];
+    const body = parts.map((part) => (part.type === "text" ? String(part.text) : "")).join("").trim();
+    const at = typeof message?.timestamp === "number" ? message.timestamp : 0;
+    return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", title: author.name, body, at } };
+  }
+  const model = entry.model?.map((message, index) => {
+    const content = withAttachments(message.content, session, entry.id, index);
+    if (content === message.content || message.role !== "toolResult") return { ...message, content };
+    const media = (content as JsonRecord[]).flatMap((block) => (block.attachment ? [block.attachment] : []));
+    return { ...message, content, details: { ...((message.details as JsonRecord | undefined) ?? {}), ...(media.length ? { media } : {}) } };
+  });
+  return projectEntry(model ? { ...entry, model } : entry, renderers, tools);
+}

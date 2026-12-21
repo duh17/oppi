@@ -1,0 +1,26 @@
+{
+  "name": "oppi-roam",
+  "version": "0.1.0",
+  "description": "Pi Roam plugin that serves the Oppi app: pair an iPhone and use this Pi's sessions natively.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Chaos Donkey",
+  "keywords": ["pi-roam-plugin", "oppi", "mobile", "coding-agent"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duh17/oppi.git",
+    "directory": "pi-extensions/oppi-roam"
+  },
+  "bugs": "https://github.com/duh17/oppi/issues",
+  "homepage": "https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#readme",
+  "files": ["*.ts", "plugin.json", "core/oppi.js", "core/oppi.d.ts", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "node scripts/build-core.mjs",
+    "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test \"test/*.test.ts\"",
+    "check": "npm run build && npm run typecheck && npm test",
+    "prepack": "npm run check"
+  },
+  "peerDependencies": { "@earendil-works/p4": "^1.10.0" },
+  "devDependencies": { "@earendil-works/p4": "1.10.0" }
+}

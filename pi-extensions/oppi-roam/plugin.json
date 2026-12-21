@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "oppi.mobile",
+  "version": "0.1.0",
+  "title": "Oppi",
+  "description": "Serves the Oppi app: pair an iPhone or iPad and use this Pi's sessions natively."
+}
