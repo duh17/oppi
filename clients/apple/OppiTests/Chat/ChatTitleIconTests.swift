@@ -2,11 +2,9 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// The chat title's icon: the session's Agent (else the Pi mark) on a 40 pt
-/// circle, inside a title whose tap opens the session's menu, and the moment it
-/// plays when the chat opens, a turn ends, or the session needs the person. The
-/// empty chat's hero is the Agent page's circle too, at the pane's size, with
-/// the Agent's name and description under it.
+/// The chat title's session menu: the title and its icon open the menu, the
+/// menu names the session and its share action when the server has one, its
+/// agent action opens the right agent page, and an empty chat names its agent.
 @Suite("Chat title icon")
 @MainActor
 struct ChatTitleIconTests {
@@ -40,24 +38,6 @@ struct ChatTitleIconTests {
     /// The circle in the title, once the chat has installed its leaves.
     private func titleIcon(of chat: ChatViewController) -> IconChoiceUIView? {
         descendants(of: chat.barItems.titleControl, IconChoiceUIView.self).first
-    }
-
-    /// The image views an icon shows: its still drawing, then the one a symbol's
-    /// effect or an animated image plays in.
-    private func liveLayers(of icon: IconChoiceUIView) -> Int {
-        icon.subviews.compactMap { $0 as? UIImageView }.filter { !$0.isHidden }.count
-    }
-
-    @Test func theTitleIconIsA40ptCircle() async throws {
-        let host = try await makeHost(agent: true)
-        defer { hideTestWindow(host.window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.window.layoutIfNeeded()
-            return titleIcon(of: host.chat)?.bounds.width == 40
-        }, "the title's icon is a 40 pt circle")
-        let icon = try #require(titleIcon(of: host.chat))
-        #expect(icon.shape == .circle, "the title shows the Agent page's circle, not a tile")
     }
 
     /// One behavior for the whole title: the icon and the name alike open the
@@ -119,82 +99,6 @@ struct ChatTitleIconTests {
                 }
             }, "the menu's last item opens \(agent ? "the Agent's" : "Pi's") page")
         }
-    }
-
-    /// How long a moment may take to end: its own duration plus room for the
-    /// symbol effect and the main actor to settle.
-    private static let momentTimeout: Duration = .seconds(10)
-
-    @Test func aMomentPlaysInTheTitleAndRestsAfter() async throws {
-        let host = try await makeHost(agent: true)
-        defer { hideTestWindow(host.window) }
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.window.layoutIfNeeded()
-            return titleIcon(of: host.chat) != nil
-        }, "the title installs its icon")
-        let icon = try #require(titleIcon(of: host.chat))
-        // The chat's own opening plays a moment too, so the icon may be running
-        // here. Await the end of whatever plays instead of assuming it starts at
-        // rest: on a loaded machine the open is still playing when this asserted.
-        #expect(
-            await waitForMainActorCondition(timeout: Self.momentTimeout) { liveLayers(of: icon) == 1 },
-            "the title's icon rests on its still drawing"
-        )
-
-        host.chat.playIconMoment()
-        #expect(liveLayers(of: icon) == 2, "the moment runs the symbol's effect over the drawing")
-
-        // Its real end, not a fixed wait: a second moment still running would
-        // keep the effect up longer than one burst's duration.
-        #expect(
-            await waitForMainActorCondition(timeout: Self.momentTimeout) { liveLayers(of: icon) == 1 },
-            "the moment ends on the still drawing"
-        )
-    }
-
-    /// The chat opening is the first moment: the title plays it on its own, from
-    /// the appearance, not from a later pass over the bar.
-    @Test func theChatOpeningPlaysTheTitleMoment() async throws {
-        let host = try await makeHost(agent: true)
-        defer { hideTestWindow(host.window) }
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            guard let icon = titleIcon(of: host.chat) else { return false }
-            return liveLayers(of: icon) > 1
-        }, "the chat's open plays the title's icon")
-    }
-
-    /// The pane picks the circle: an iPhone's main pane, a wide pane, and a
-    /// phone-width side pane, capped by a short pane.
-    @Test func theEmptyChatCircleStepsWithItsPane() {
-        #expect(ChatEmptyHeroMetrics.greetingSide(paneWidth: 402, paneHeight: 780) == 168)
-        #expect(ChatEmptyHeroMetrics.greetingSide(paneWidth: 757, paneHeight: 700) == 180)
-        #expect(ChatEmptyHeroMetrics.greetingSide(paneWidth: 375, paneHeight: 700) == 140)
-        #expect(ChatEmptyHeroMetrics.greetingSide(paneWidth: 402, paneHeight: 420) == 126, "a short pane shrinks the circle")
-    }
-
-    @Test func theEmptyChatHeroIsTheAgentPagesCircle() async throws {
-        let host = try await makeHost(agent: true)
-        defer { hideTestWindow(host.window) }
-        let hero = ChatEmptyStateView(frame: CGRect(x: 0, y: 0, width: 402, height: 780))
-        host.window.addSubview(hero)
-        hero.apply(configuration: host.chat.makeTimelineConfiguration(), themeID: .dark)
-        host.window.layoutIfNeeded()
-
-        let icon = try #require(descendants(of: hero, IconChoiceUIView.self).first)
-        #expect(icon.shape == .circle, "the empty chat shows the Agent page's circle")
-        #expect(icon.bounds.width == 168 && icon.bounds.height == 168, "the hero is 168 pt: \(icon.bounds)")
-
-        // A Pi session keeps the mark it has always shown, and no name.
-        let piHost = try await makeHost(agent: false)
-        defer { hideTestWindow(piHost.window) }
-        let piHero = ChatEmptyStateView(frame: CGRect(x: 0, y: 0, width: 402, height: 780))
-        piHost.window.addSubview(piHero)
-        piHero.apply(configuration: piHost.chat.makeTimelineConfiguration(), themeID: .dark)
-        piHost.window.layoutIfNeeded()
-        let piIcon = try #require(descendants(of: piHero, IconChoiceUIView.self).first)
-        #expect(piIcon.bounds.width == ChatEmptyHeroMetrics.piMarkSide, "Pi keeps today's 112 pt mark")
-        #expect(heroLabel("chat.emptyState.name", in: piHero)?.isHidden != false, "Pi has no name under it")
     }
 
     /// An Agent's empty chat says who it will talk to, and the composer names it

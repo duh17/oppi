@@ -134,12 +134,20 @@ struct ComposerBarTests {
         let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentThemeID().palette)
         panel.apply(content: .empty, colors: colors)
         for _ in 0..<2 {
-            UIView.animate(withDuration: 0.3) { panel.apply(content: .empty, colors: colors) }
-            try await Task.sleep(for: .milliseconds(600))
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                UIView.animate(withDuration: 0.3) {
+                    panel.apply(content: .empty, colors: colors)
+                } completion: { _ in
+                    continuation.resume()
+                }
+            }
         }
         let command = SlashCommand(name: "compact", description: "Compact the session", source: .extension)
         panel.apply(content: .slash([command]), colors: colors)
-        try await Task.sleep(for: .milliseconds(600))
+        _ = await waitForMainActorCondition(timeout: .seconds(1)) {
+            window.layoutIfNeeded()
+            return (panel.layer.animationKeys() ?? []).isEmpty
+        }
         #expect(!panel.isHidden, "the first update with rows shows the panel")
     }
 
@@ -2622,10 +2630,12 @@ struct ComposerDictatedCommentRowTests {
         selection.isEditable = false
         screen.view.addSubview(selection)
         screen.composer.setNeedsUpdateProperties()
-        try await Task.sleep(for: .milliseconds(400))
+        screen.composer.updatePropertiesIfNeeded()
+        screen.view.layoutIfNeeded()
         selection.becomeFirstResponder()
         selection.selectedRange = NSRange(location: 4, length: 20)
-        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waitForMainActorCondition(timeout: .seconds(1)) { selection.isFirstResponder },
+                "the selected timeline text never became first responder")
 
         // ChatViewController.handleReviewCommentSelection with startsDictation.
         screen.content.actionRow = ComposerActionRow(
@@ -2642,9 +2652,13 @@ struct ComposerDictatedCommentRowTests {
         )
         screen.content.placeholderOverride = "Comment…"
         screen.composer.setNeedsUpdateProperties()
+        screen.composer.updatePropertiesIfNeeded()
         screen.composer.requestFocus()
         screen.composer.requestDictation(owner: .reviewCommentMenu)
-        try await Task.sleep(for: .milliseconds(500))
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            screen.content.voiceInputManager?.isRecording == true
+        }, "dictation never started for the comment")
+        screen.view.layoutIfNeeded()
 
         let attach = try #require(screen.view.firstDescendant { $0.accessibilityIdentifier == "chat.attach" })
         let row = try #require(attach.superview as? UIStackView)
@@ -2661,8 +2675,11 @@ struct ComposerDictatedCommentRowTests {
         screen.content.actionRow = toolbar
         screen.content.placeholderOverride = nil
         screen.composer.setNeedsUpdateProperties()
-        try await Task.sleep(for: .milliseconds(500))
+        screen.composer.updatePropertiesIfNeeded()
         screen.view.layoutIfNeeded()
+        _ = await waitForMainActorCondition(timeout: .seconds(1)) {
+            screen.view.firstDescendant { $0.accessibilityIdentifier == "session.toolbar.thinking" } != nil
+        }
         let thinking = try #require(screen.view.firstDescendant {
             $0.accessibilityIdentifier == "session.toolbar.thinking"
         })

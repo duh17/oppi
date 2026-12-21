@@ -385,6 +385,7 @@ struct VoiceInputManagerTests {
             routeResolver: VoiceInputRouteResolver(isAvailable: { _, _ in true }),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         var failures = 0
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { _ in failures += 1 })
         // The consumer pauses across both sides of a route rebuild. More than
@@ -807,6 +808,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         session.yieldEvent(.partialTranscript("keep these words"))
         let received = await waitForTestCondition(timeoutMs: 500) {
@@ -839,6 +841,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         await manager.handleAudioRouteChange(
@@ -863,6 +866,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         for reason: AVAudioSession.RouteChangeReason in [
@@ -901,6 +905,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         let first = Task {
@@ -945,6 +950,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         let rebuild = Task {
@@ -976,6 +982,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         await manager.handleAudioRouteChange(
             rawReason: AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
@@ -1000,6 +1007,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         await manager.handleLostBluetoothRoute(
             rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
@@ -1023,6 +1031,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         await manager._testRebuildActiveCapture(trigger: "stall")
         #expect(manager.state == .recording)
@@ -1042,6 +1051,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         await manager._testRebuildActiveCapture(trigger: "stall")
@@ -1068,6 +1078,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         manager.setPlaybackInterrupter(playback)
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         await manager.handleLostBluetoothRoute(
@@ -1102,6 +1113,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
         await manager.handleLostBluetoothRoute(
             rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
@@ -1134,6 +1146,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         var draft = "Keep original draft"
         var prefix: String?
         var suppressed = false
@@ -1264,6 +1277,7 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess(),
             showsFinalPassChanges: { true }
         )
+        manager.captureRebuildSettleDelay = .zero
         var draft = "Note:"
         var prefix: String?
         let text = DraftValue(get: { draft }, set: { draft = $0 })
@@ -1310,6 +1324,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         var draft = "Take A draft"
         var prefix: String?
         var inlineSuppressed = false
@@ -1372,6 +1387,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "old")
         old.finishEvents(throwing: TestVoiceError("late stream failure"))
         await entered.wait()
@@ -1423,6 +1439,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         var draft = "Keep exact draft"
         var prefix: String?
         var focusID = 0
@@ -1581,6 +1598,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         var draft = "Keep exact draft"
         var prefix: String?
         let text = DraftValue(get: { draft }, set: { draft = $0 })
@@ -1752,6 +1770,7 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess(),
             systemEvents: systemEvents
         )
+        manager.captureRebuildSettleDelay = .zero
         var kept: String?
         let capture = TelemetryCapture()
         try await capture.run {
@@ -1856,6 +1875,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         let capture = TelemetryCapture()
         try await capture.run {
             try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
@@ -1914,6 +1934,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         let draft = CaptureFailureTestDraft()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -2058,6 +2079,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.captureRebuildSettleDelay = .zero
         let start = Task { try await manager.startRecording(keyboardLanguage: "en-US", source: "test") }
         await entered.wait()
 
@@ -2093,6 +2115,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         let start = Task { try await manager.startRecording(keyboardLanguage: "en-US", source: "test") }
         await entered.wait()
         await manager.handleLostBluetoothRoute(
@@ -2124,6 +2147,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         let loss = Task {
             await manager.handleLostBluetoothRoute(
@@ -2164,6 +2188,7 @@ struct VoiceInputManagerTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
+        manager.captureRebuildSettleDelay = .zero
         let start = Task { try await manager.startRecording(keyboardLanguage: "en-US", source: "old") }
         await entered.wait()
         await manager.handleLostBluetoothRoute(
@@ -2755,6 +2780,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
+        manager.captureRebuildSettleDelay = .zero
         manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(
             host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
@@ -2803,6 +2829,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
+        manager.captureRebuildSettleDelay = .zero
         manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(
             host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
@@ -2886,6 +2913,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [modernProvider]),
             systemAccess: systemAccess
         )
+        manager.captureRebuildSettleDelay = .zero
         manager.setEngineSelection(.init(mode: .onDevice))
 
         try await manager.startRecording(source: "test")

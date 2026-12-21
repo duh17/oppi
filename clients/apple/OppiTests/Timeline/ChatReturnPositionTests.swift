@@ -218,9 +218,12 @@ struct ChatReturnPositionTests {
         /// The owned timeline applies on the next main-actor turns.
         func settle() async throws {
             for _ in 0..<4 {
-                try await Task.sleep(for: .milliseconds(60))
                 window.layoutIfNeeded()
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
             }
+            window.layoutIfNeeded()
         }
 
         func tearDown() {

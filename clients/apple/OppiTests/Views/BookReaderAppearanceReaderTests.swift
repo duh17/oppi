@@ -439,7 +439,12 @@ private final class ReaderFixture {
             if let menu = reader.presentedViewController as? BookReaderAppearanceMenuViewController,
                menu.view.window != nil,
                menu.view.bounds.height > 0 {
-                try await Task.sleep(for: .milliseconds(700))
+                _ = await waitForMainActorCondition(timeout: .seconds(2)) {
+                    window.layoutIfNeeded()
+                    return !menu.isBeingPresented
+                        && menu.transitionCoordinator == nil
+                        && (menu.view.layer.animationKeys() ?? []).isEmpty
+                }
                 window.layoutIfNeeded()
                 return menu
             }

@@ -70,10 +70,16 @@ private actor FakeCohereEngine: CohereTranscribing {
 
     let residentBytes: Int
     nonisolated let liveWordTimer: (any CohereLiveWordTiming)?
+    private let residencyRefreshLock = Mutex(0)
+    nonisolated var residencyRefreshCount: Int { residencyRefreshLock.withLock { $0 } }
+    nonisolated func refreshResidency() {
+        residencyRefreshLock.withLock { $0 += 1 }
+    }
     var recordedCalls: [(samples: [Float], language: String?, mode: String)] = []
     /// The bias each batch or scored call in `recordedCalls` decoded with.
     var recordedBiases: [CohereBias?] = []
     var recordedWindowCalls: [WindowCall] = []
+    private(set) var windowFailures = 0
     var result: Result<String, Error>
     var windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)?
     /// Answers batch call N (0-based) instead of `result` when set.
@@ -150,7 +156,12 @@ private actor FakeCohereEngine: CohereTranscribing {
             )
         )
         if let windowHandler {
-            return try windowHandler(index, samples)
+            do {
+                return try windowHandler(index, samples)
+            } catch {
+                windowFailures += 1
+                throw error
+            }
         }
         return CohereWindowResult(text: try result.get(), tokens: [1])
     }
@@ -2491,10 +2502,7 @@ struct CohereSessionTests {
         }
 
         let capture = try #require(activeCapture)
-        for _ in 0 ..< 4 {
-            capture.pushSamples(Self.loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 4, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             events.withLock { events in
                 events.contains { event in
@@ -2575,7 +2583,7 @@ struct CohereSessionTests {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
 
-        try await push(activeCapture, chunks: 7)
+        try await push(activeCapture, chunks: 7, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             events.withLock { events in
                 events.contains { event in
@@ -2639,7 +2647,7 @@ struct CohereSessionTests {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
 
-        try await push(activeCapture, chunks: 7)
+        try await push(activeCapture, chunks: 7, stepping: engine)
         try await pushSilence(activeCapture, chunks: 8)
         #expect(await waitForTestCondition(timeout: .seconds(3)) {
             events.withLock { $0 }.contains { if case .pausePass = $0 { true } else { false } }
@@ -2655,7 +2663,7 @@ struct CohereSessionTests {
         // The take keeps stripping after the pass, and the next revision starts where the
         // cleaned displayed text puts it, not where the raw text with "…" would.
         resumed.withLock { $0 = true }
-        try await push(activeCapture, chunks: 5)
+        try await push(activeCapture, chunks: 5, stepping: engine)
         try await pushSilence(activeCapture, chunks: 8)
         #expect(await waitForTestCondition(timeout: .seconds(3)) {
             pausePassRevisions(in: events.withLock { $0 }).count >= 2
@@ -2680,8 +2688,8 @@ struct CohereSessionTests {
         let capture = try #require(capture)
         for _ in 0 ..< chunks {
             capture.pushSamples(Self.silentChunk)
-            try await Task.sleep(for: .milliseconds(30))
         }
+        await Task.yield()
     }
 
     @Test("A preview kept only on screen is not settled as the take's text when the final pass hears nothing")
@@ -2714,7 +2722,7 @@ struct CohereSessionTests {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
 
-        try await push(activeCapture, chunks: 6)
+        try await push(activeCapture, chunks: 6, stepping: engine)
         // The live loop runs one step at a time: a decode of five chunks means the
         // four-chunk step that heard nothing has finished.
         #expect(await waitForTestCondition(timeout: .seconds(3)) {
@@ -2766,10 +2774,7 @@ struct CohereSessionTests {
             return collected
         }
         let capture = try #require(activeCapture)
-        for _ in 0 ..< 3 {
-            capture.pushSamples(Self.loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 3)
 
         thermal.withLock { $0 = .critical }
         await session.stop()
@@ -2838,10 +2843,7 @@ struct CohereSessionTests {
             return collected
         }
         let capture = try #require(activeCapture)
-        for _ in 0 ..< 3 {
-            capture.pushSamples(Self.loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 3)
         await session.stop()
         let events = try await collectTask.value
 
@@ -3035,7 +3037,11 @@ struct CohereSessionTests {
 
         held.release()
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { provider.isEngineLoaded })
-        try await push(activeCapture, chunks: 2)
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 2 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
         #expect(await engine.recordedWindowCalls.isEmpty)
     }
 
@@ -3148,11 +3154,27 @@ struct CohereSessionTests {
         return (session, events)
     }
 
-    private func push(_ capture: FakeCohereCapture?, chunks: Int) async throws {
+    private func push(
+        _ capture: FakeCohereCapture?,
+        chunks: Int,
+        stepping engine: FakeCohereEngine? = nil
+    ) async throws {
         let capture = try #require(capture)
         for _ in 0 ..< chunks {
+            let stepsBefore = engine?.residencyRefreshCount ?? 0
+            let failuresBefore = await engine?.windowFailures ?? 0
             capture.pushSamples(Self.loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
+            guard let engine else {
+                await Task.yield()
+                continue
+            }
+            // Wait for the live loop to take this chunk as its own step, and stop
+            // once the engine has failed.
+            if failuresBefore == 0 {
+                _ = await waitForMainActorCondition(timeout: .seconds(1), poll: .milliseconds(1)) {
+                    engine.residencyRefreshCount > stepsBefore
+                }
+            }
         }
     }
 
@@ -3239,7 +3261,13 @@ struct CohereSessionTests {
         ) { activeCapture = $0 }
 
         let (session, events) = try await startTake(provider)
-        try await push(activeCapture, chunks: 4)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            loads.lock.withLock { loads.first } != nil
+        })
+        do {
+            let engine = try #require(loads.lock.withLock { loads.first })
+            try await push(activeCapture, chunks: 4, stepping: engine)
+        }
         #expect(loads.lock.withLock { loads.first } != nil)
 
         provider.handleMemoryWarning()
@@ -3275,16 +3303,24 @@ struct CohereSessionTests {
             weak var first: FakeCohereEngine?
         }
         let loads = Loads()
+        let firstEngine = Mutex<FakeCohereEngine?>(nil)
         var activeCapture: FakeCohereCapture?
         let provider = makeLiveProvider(
             store: store,
             load: {
-                let engine = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
-                    CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
-                }
-                loads.lock.withLock {
+                let engine = loads.lock.withLock { () -> FakeCohereEngine in
                     loads.count += 1
-                    if loads.count == 1 { loads.first = engine }
+                    if loads.count == 1 {
+                        let engine = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+                            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+                        }
+                        loads.first = engine
+                        firstEngine.withLock { $0 = engine }
+                        return engine
+                    }
+                    return FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+                        CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+                    }
                 }
                 return engine
             },
@@ -3314,11 +3350,15 @@ struct CohereSessionTests {
             },
             operation: {
                 try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
-                try await push(activeCapture, chunks: 4)
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                    firstEngine.withLock { $0 } != nil
+                })
+                try await push(activeCapture, chunks: 4, stepping: firstEngine.withLock { $0 })
                 #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                     manager.currentTranscript == "ship it tonight"
                 })
                 #expect(loads.lock.withLock { loads.first } != nil)
+                firstEngine.withLock { $0 = nil }
 
                 provider.handleMemoryWarning()
                 #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
@@ -3357,7 +3397,12 @@ struct CohereSessionTests {
         let provider = makeLiveProvider(store: store, load: { engine }, apple: { _ in }) { activeCapture = $0 }
 
         let (session, events) = try await startTake(provider)
-        try await push(activeCapture, chunks: 5)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { provider.isEngineLoaded })
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 5 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
         await session.stop()
         let collected = try await events.value
 
@@ -3382,20 +3427,25 @@ struct CohereSessionTests {
             return CohereWindowResult(text: "words", tokens: [1])
         }
         var active = true
+        var observedInactive = false
         var activeCapture: FakeCohereCapture?
         let provider = makeLiveProvider(
             store: store,
             load: { engine },
-            isAppActive: { active },
+            isAppActive: {
+                if !active { observedInactive = true }
+                return active
+            },
             apple: { _ in }
         ) { activeCapture = $0 }
 
         let (session, events) = try await startTake(provider)
         active = false
         try await push(activeCapture, chunks: 10)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { observedInactive })
         #expect(await engine.recordedWindowCalls.isEmpty)
         active = true
-        try await push(activeCapture, chunks: 2)
+        try await push(activeCapture, chunks: 2, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             windows.withLock { $0 } >= 1
         })
@@ -3415,6 +3465,7 @@ struct CohereSessionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
         let active = Mutex(true)
+        var observedInactive = false
         let engine = FakeCohereEngine(result: .success("Batch after the pause.")) { index, _ in
             if index == 3 {
                 active.withLock { $0 = false }
@@ -3426,12 +3477,17 @@ struct CohereSessionTests {
         let provider = makeLiveProvider(
             store: store,
             load: { engine },
-            isAppActive: { active.withLock { $0 } },
+            isAppActive: {
+                let isActive = active.withLock { $0 }
+                if !isActive { observedInactive = true }
+                return isActive
+            },
             apple: { _ in Issue.record("Apple's pass should not run for a pause") }
         ) { activeCapture = $0 }
 
         let (session, events) = try await startTake(provider)
-        try await push(activeCapture, chunks: 5)
+        try await push(activeCapture, chunks: 5, stepping: engine)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { observedInactive })
         active.withLock { $0 = true }
         await session.stop()
         let collected = try await events.value
@@ -3545,7 +3601,7 @@ struct CohereSessionTests {
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         // Agreement holds back the newest word: four of the five are committed.
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             events.withLock { events in
@@ -3616,7 +3672,7 @@ struct CohereSessionTests {
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
-        try await push(activeCapture, chunks: 60)
+        try await push(activeCapture, chunks: 60, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(5)) {
             await engine.recordedWindowCalls.count >= 50
         })
@@ -3673,7 +3729,7 @@ struct CohereSessionTests {
         lateContinuation.finish()
         _ = try await session.start()
         let drain = Task { for try await _ in session.events {} }
-        try await push(activeCapture, chunks: 20)
+        try await push(activeCapture, chunks: 20, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(5)) {
             await !engine.recordedWindowCalls.isEmpty
         })
@@ -3735,7 +3791,7 @@ struct CohereSessionTests {
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(5)) {
             events.withLock { collected in
                 collected.contains {
@@ -3807,7 +3863,7 @@ struct CohereSessionTests {
         let collectTask = Task<Void, Error> {
             for try await event in session.events { events.withLock { $0.append(event) } }
         }
-        try await push(activeCapture, chunks: 30)
+        try await push(activeCapture, chunks: 30, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(5)) {
             await engine.recordedWindowCalls.count >= 25
         })
@@ -3815,7 +3871,7 @@ struct CohereSessionTests {
         try await push(activeCapture, chunks: 4)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { observedInactive })
         active = true
-        try await push(activeCapture, chunks: 30)
+        try await push(activeCapture, chunks: 30, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(5)) {
             await engine.recordedWindowCalls.count >= 50
         })
@@ -4044,14 +4100,8 @@ struct CohereSessionTests {
         }
 
         // Feed 4 x 160 ms of voiced audio (>= 0.5 s speech) so live agreement commits "ship it" and holds "tonight".
-        let loudChunk = (0 ..< 2_560).map { i in
-            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
-        }
         let capture = try #require(activeCapture)
-        for _ in 0 ..< 4 {
-            capture.pushSamples(loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 4, stepping: fakeEngine)
 
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             recordedEvents.withLock { events in
@@ -4162,10 +4212,7 @@ struct CohereSessionTests {
         let capture = try #require(activeCapture)
 
         // First 4 steps commit live text.
-        for _ in 0 ..< 4 {
-            capture.pushSamples(loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 4, stepping: fakeEngine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             recordedEvents.withLock { events in
                 events.contains { event in
@@ -4179,7 +4226,14 @@ struct CohereSessionTests {
 
         // 5th chunk triggers mid-take engine error; stream must NOT throw and live text must stay.
         capture.pushSamples(loudChunk)
-        try await Task.sleep(for: .milliseconds(60))
+        #expect(await waitForTestCondition(timeout: .seconds(3)) {
+            await fakeEngine.windowFailures > 0
+        })
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            recordedEvents.withLock { events in
+                events.contains { if case .engineLost = $0 { true } else { false } }
+            }
+        })
         #expect(streamError.withLock { $0 } == nil, "Mid-take live error must not terminate the take")
         // User keeps speaking after the error; audio continues into the kept PCM buffer.
         capture.pushSamples(loudChunk)
@@ -4249,14 +4303,8 @@ struct CohereSessionTests {
             }
         }
 
-        let loudChunk = (0 ..< 2_560).map { i in
-            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
-        }
         let capture = try #require(activeCapture)
-        for _ in 0 ..< 5 {
-            capture.pushSamples(loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 5, stepping: fakeEngine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             recordedEvents.withLock { events in
                 events.contains {
@@ -4336,13 +4384,7 @@ struct CohereSessionTests {
             operation: {
                 try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
                 let capture = try #require(activeCapture)
-                let loudChunk = (0 ..< 2_560).map { i in
-                    Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
-                }
-                for _ in 0 ..< 4 {
-                    capture.pushSamples(loudChunk)
-                    try await Task.sleep(for: .milliseconds(30))
-                }
+                try await push(capture, chunks: 4, stepping: fakeEngine)
 
                 #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                     manager.currentTranscript == "ship it tonight"
@@ -4455,10 +4497,7 @@ struct CohereSessionTests {
                 #expect(!provider.isEngineLoaded)
 
                 let capture = try #require(activeCapture)
-                for _ in 0 ..< 4 {
-                    capture.pushSamples(Self.loudChunk)
-                    try await Task.sleep(for: .milliseconds(30))
-                }
+                try await push(capture, chunks: 4)
                 #expect(manager.currentTranscript.isEmpty)
                 #expect(await engine.recordedWindowCalls.isEmpty)
 
@@ -4542,13 +4581,7 @@ struct CohereSessionTests {
         var kept: String?
         try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
         let capture = try #require(activeCapture)
-        let loudChunk = (0 ..< 2_560).map { i in
-            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
-        }
-        for _ in 0 ..< 6 {
-            capture.pushSamples(loudChunk)
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await push(capture, chunks: 6, stepping: fakeEngine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
         #expect(kept == "never lose a take")
     }
@@ -4595,7 +4628,7 @@ struct CohereSessionTests {
             try await manager.startRecording(
                 keyboardLanguage: "en-US", source: owner.rawValue, onInterrupted: { kept = $0 }
             )
-            try await push(activeCapture, chunks: 4)
+            try await push(activeCapture, chunks: 4, stepping: fakeEngine)
             #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                 manager.currentTranscript == "ship it tonight"
             })
@@ -4701,7 +4734,7 @@ extension CohereSessionTests {
         let capture = TelemetryCapture()
         try await capture.run {
             try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
-            try await push(activeCapture, chunks: 4)
+            try await push(activeCapture, chunks: 4, stepping: engine)
             #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
 
             lost = true
@@ -4745,7 +4778,7 @@ extension CohereSessionTests {
         let capture = TelemetryCapture()
         try await capture.run {
             try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
-            try await push(activeCapture, chunks: 4)
+            try await push(activeCapture, chunks: 4, stepping: engine)
             #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
         }
 
@@ -4776,7 +4809,7 @@ extension CohereSessionTests {
         )
         var kept: String?
         try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
 
         #expect(kept == "ship it tonight")
@@ -4806,7 +4839,7 @@ extension CohereSessionTests {
             capture: { activeCapture = $0 }
         )
         try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
 
         active = false
@@ -4844,7 +4877,7 @@ extension CohereSessionTests {
             capture: { activeCapture = $0 }
         )
         try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
 
         let started = ContinuousClock.now
@@ -4887,7 +4920,7 @@ extension CohereSessionTests {
         let collectTask = Task<Void, Error> {
             for try await _ in session.events {}
         }
-        try await push(activeCapture, chunks: 4)
+        try await push(activeCapture, chunks: 4, stepping: engine)
         #expect(await waitForTestCondition(timeout: .seconds(3)) {
             await !engine.recordedWindowCalls.isEmpty
         })
@@ -4948,7 +4981,7 @@ extension CohereSessionTests {
             try await manager.startRecording(keyboardLanguage: keyboardID, source: "composer_mic")
             #expect(manager.activeEngine == .cohere)
             #expect(manager.activeLanguageLabel == nil, "Cohere auto-detect must not show keyboard language")
-            try await push(activeCapture, chunks: 4)
+            try await push(activeCapture, chunks: 4, stepping: engine)
             #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                 manager.currentTranscript == "ship it tonight"
             })

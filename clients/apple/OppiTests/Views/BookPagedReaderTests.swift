@@ -720,7 +720,15 @@ private final class PagedBookFixture {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
             }
-            try await Task.sleep(for: .milliseconds(20))
+        }
+        if let presented = reader.presentedViewController {
+            _ = await waitForMainActorCondition(timeout: .seconds(2)) {
+                window.layoutIfNeeded()
+                return !presented.isBeingPresented
+                    && !presented.isBeingDismissed
+                    && presented.transitionCoordinator == nil
+                    && reader.transitionCoordinator == nil
+            }
         }
         window.layoutIfNeeded()
     }
@@ -844,7 +852,12 @@ private final class PagedBookFixture {
             if let menu = reader.presentedViewController as? BookReaderAppearanceMenuViewController,
                menu.view.window != nil,
                menu.view.bounds.height > 0 {
-                try await Task.sleep(for: .milliseconds(700))
+                _ = await waitForMainActorCondition(timeout: .seconds(2)) {
+                    window.layoutIfNeeded()
+                    return !menu.isBeingPresented
+                        && menu.transitionCoordinator == nil
+                        && (menu.view.layer.animationKeys() ?? []).isEmpty
+                }
                 window.layoutIfNeeded()
                 return menu
             }

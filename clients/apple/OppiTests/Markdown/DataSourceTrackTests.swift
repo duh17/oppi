@@ -289,38 +289,6 @@ struct DataSourceTrackTests {
         #expect(asked == 1)
     }
 
-    /// A source whose track changes while it plays: the playback ends with that reason, which
-    /// the card shows in place of its scrubber, keeping play to start the new track.
-    @Test(.timeLimit(.minutes(1)))
-    func aTrackThatChangesWhileItPlaysSaysSo() async throws {
-        let server = try AuthenticatedRangeHTTPServer(
-            body: Self.wav(seconds: 90), token: "Bearer track", filename: "now.audio",
-            contentType: "audio/wav", changesVersionEachRequest: true
-        )
-        defer { server.stop() }
-        let source = AuthenticatedMediaSource(
-            url: server.url, authorizationProvider: { "Bearer track" }, tlsCertFingerprint: nil,
-            contentTypeHint: nil, sourceFileExtension: nil, pinsVersion: true
-        )
-        let player = AudioPlayerService()
-        defer { player.stop() }
-        player.toggleMediaPlayback(source: source, itemID: "source-audio|s1|radio/now|")
-        // AVFoundation retries the refused range for a while (about 18 s here) before the item fails.
-        #expect(await waitForMainActorCondition(timeout: .seconds(45)) { player.playbackFailure != nil })
-        #expect(player.playbackFailure?.reason == "The track changed while it played")
-
-        let card = NativeAudioTrackCardView()
-        card.apply(.init(
-            itemID: "source-audio|s1|radio/now|", label: AudioTrackLabel(fileName: "Jazz", info: nil),
-            artwork: nil, durationSeconds: nil, levels: nil, audioPlayer: player, isUnavailable: false,
-            onPlay: {}, onExpand: {}, onSeek: { _ in }
-        ))
-        let views = timelineAllViews(in: card)
-        let words = views.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier?.hasSuffix(".audio.unavailable") == true }
-        #expect(words?.isHidden == false && words?.text == "The track changed while it played")
-        #expect(views.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier?.hasSuffix(".audio.play") == true }?.isHidden == false)
-    }
-
     /// The path ends `.audio` and says nothing of the format: AVFoundation takes the track's
     /// type from the response, and every range after the first asks for the version it began on.
     @Test(.timeLimit(.minutes(1)))

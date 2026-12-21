@@ -472,6 +472,8 @@ final class VoiceInputManager {
     private var onDevicePauseSettleTask: Task<Void, Never>?
     private var onDevicePauseSettleGeneration = 0
     var onDevicePauseSettleDelay: Duration = .milliseconds(700)
+    /// Delay before rebuilding capture after a route reset or a failed start.
+    var captureRebuildSettleDelay: Duration = .milliseconds(250)
     /// Upper bound on pre-mic Dictation Dictionary HTTP reads so a sleeping server never stalls startup.
     var dictionaryFetchTimeout: Duration = .milliseconds(350)
     /// Upper bound on a dictionary read no take waits for: Cohere's, and the device copy's
@@ -1547,7 +1549,7 @@ final class VoiceInputManager {
             )
             // Preferred-input/data-source changes can reconfigure hardware.
             // Build the new engine only after the reset's settling interval.
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(for: captureRebuildSettleDelay)
             try ensureStartRequestActive(requestID)
 
             if routeEngine == .serverDictation {
@@ -1815,7 +1817,7 @@ final class VoiceInputManager {
             // Do not re-run setupAudioSession here: category selection could
             // overwrite a newly settling route or replace active A2DP with HFP.
             // The OS already changed the route; wait, then rebuild the engine.
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(for: captureRebuildSettleDelay)
             guard activeStartRequestID == takeID, nextStartRequestID == generation else { return }
             guard state == .recording else { return }
             try await sessionMonitor.rebuildAudioCapture()

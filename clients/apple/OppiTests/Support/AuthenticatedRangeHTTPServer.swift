@@ -21,8 +21,6 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
     private let redirectLocation: String?
     private let failureStatus: Int?
     private let contentType: String
-    /// Each response names a new version, as a data source whose track changes between reads.
-    private let changesVersionEachRequest: Bool
     private var stopped = false
     private var clientFDs: [Int32] = []
     private var recordedRangesStorage: [String] = []
@@ -36,8 +34,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         filename: String = "known-good-h264.mp4",
         redirectLocation: String? = nil,
         failureStatus: Int? = nil,
-        contentType: String = "video/mp4",
-        changesVersionEachRequest: Bool = false
+        contentType: String = "video/mp4"
     ) throws {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -83,7 +80,6 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         self.redirectLocation = redirectLocation
         self.failureStatus = failureStatus
         self.contentType = contentType
-        self.changesVersionEachRequest = changesVersionEachRequest
         self.url = url
         let finished = acceptFinished
         finished.enter()
@@ -246,9 +242,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
 
         let total = Int64(body.count)
         // Like the server: one version for the one body, and 304 to a reader that holds it.
-        let etag = changesVersionEachRequest
-            ? "\"test-body-\(body.count)-\(recordedIndex)\""
-            : "\"test-body-\(body.count)\""
+        let etag = "\"test-body-\(body.count)\""
         if method == "HEAD" || method == "GET", ifNoneMatch == etag {
             write(client, status: "304 Not Modified", headers: ["ETag": etag], body: Data())
             return

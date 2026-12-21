@@ -45,7 +45,16 @@ struct MinimumServerVersionNoticeTests {
     @Test("A 0.57 server gets no notice")
     func serverAtTheFloorShowsNoNotice() async throws {
         try await withSessionList(serverVersion: "0.57.0") { list in
-            #expect(await waitForMainActorConditionToStayTrue(for: .seconds(1)) {
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                list.view.layoutIfNeeded()
+                guard let collection = Self.view(id: "workspace.sessionList", in: list.view) as? UICollectionView else {
+                    return false
+                }
+                collection.layoutIfNeeded()
+                return collection.visibleCells.contains { $0.window != nil }
+            }, "the inbox never rendered a row or its empty-state cell")
+            #expect(Self.view(id: Self.noticeId, in: list.view) == nil)
+            #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
                 Self.view(id: Self.noticeId, in: list.view) == nil
             })
         }

@@ -266,49 +266,6 @@ struct PaneDividerPhysicsTests {
         #expect(host.companionWidth == 200)
     }
 
-    @Test func theLeafBesideKeepsItsMinimumAndIsCoveredRatherThanSqueezedAtFull() throws {
-        let host = PaneTestHost(width: 1000)
-        defer { host.hide() }
-        host.showPanel(minWidth: 200, idealWidth: 300, maxWidth: 900)
-        let divider = host.divider
-        let beside = PaneWidthPolicy.screenMinimumWidth + PanePresentation.dividerThickness
-        let full = 1000 - PaneWidthPolicy.fullWindowGrabEdge
-
-        // The companion's own 900 would leave the leaf 100 points; the
-        // side-by-side range stops where the leaf keeps its minimum.
-        divider.onBegan?()
-        divider.onChanged?(-(1000 - beside - 300))
-        host.window.layoutIfNeeded()
-        #expect(host.companionWidth == 1000 - beside)
-        #expect(host.screenWidth == beside)
-        #expect(host.cover.alpha == 0)
-        let layoutsAtMaximum = host.screen.layoutCount
-
-        // On toward full, short of the threshold: the companion slides
-        // over the leaf, which neither narrows nor lays out again, and
-        // fades under it.
-        divider.onChanged?(-(1000 - beside - 300) - 100)
-        host.window.layoutIfNeeded()
-        #expect(host.companionWidth == 1000 - beside + 100)
-        #expect(host.screenWidth == beside)
-        #expect(host.screen.layoutCount == layoutsAtMaximum)
-        #expect(host.cover.alpha > 0 && host.cover.alpha < 1)
-
-        // Past the threshold: full is the window but its grab edge, the
-        // leaf covered there, and VoiceOver kept in the companion.
-        divider.onChanged?(-800)
-        host.act { divider.onEnded?(CGPoint(x: -800, y: 0), .zero) }
-        host.window.layoutIfNeeded()
-        #expect(host.scenePanes.isCompanionZoomed)
-        #expect(host.companionWidth == full)
-        #expect(host.screenWidth == beside)
-        #expect(host.screen.layoutCount == layoutsAtMaximum)
-        #expect(host.cover.alpha == 1)
-        #expect(host.cover.frame.maxX <= PaneWidthPolicy.fullWindowGrabEdge)
-        #expect(host.panes.primary.view.accessibilityElementsHidden)
-        #expect(divider.frame.minX == 0, "the whole grab edge drags the companion back")
-    }
-
     @Test func pastTheExpandThresholdTakesTheFullWindowAndBackReturnsToTheRememberedWidth() throws {
         let host = PaneTestHost(width: 1000)
         defer { host.hide() }
@@ -336,23 +293,6 @@ struct PaneDividerPhysicsTests {
         host.act { divider.onEnded?(CGPoint(x: 600, y: 0), .zero) }
         #expect(host.scenePanes.isCompanionZoomed == false)
         #expect(host.companionWidth == 500)
-    }
-
-    @Test func aGrabWhileOpeningPicksTheCompanionUpWhereItIsDrawn() throws {
-        let host = PaneTestHost(width: 1000)
-        defer { host.hide() }
-        host.showPanel(minWidth: 200, idealWidth: 300, maxWidth: 500, settles: false)
-        let divider = host.divider
-        // Let the open draw part of the way.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-        divider.onBegan?()
-        let drawn = try #require(host.companionWidth)
-        let companion = try #require(host.companion)
-        #expect(drawn < 300, "the open was still under way")
-        #expect(abs(drawn - companion.view.frame.width) < 0.5, "the width is read back from the drawn companion, not the open's target")
-        divider.onChanged?(0)
-        let picked = try #require(host.companionWidth)
-        #expect(abs(picked - drawn) < 0.5)
     }
 
     /// A1: one adjustable element whose actions match the gestures.

@@ -121,15 +121,24 @@ extension PaneTestHost {
 
 /// Runs the main run loop until the window's pane host has no spring in
 /// flight (an open, snap or close moves its leaves' frames), then once more
-/// so completions run. Only the host's own children count: a caret's blink
-/// inside a leaf never ends.
+/// so completions run. A leaf's own animation (a caret's blink, a pacing
+/// animation) does not count: only frames still moving toward their model
+/// values do.
 @MainActor
 func settlePaneMotion(in window: UIWindow, timeout: TimeInterval = 2) {
     func animating() -> Bool {
         let host = window.rootViewController.flatMap { root in
             root as? PaneHostController ?? root.children.lazy.compactMap { $0 as? PaneHostController }.first
         }
-        return host?.view.subviews.contains { !($0.layer.animationKeys() ?? []).isEmpty } ?? false
+        return host?.view.subviews.contains { view in
+            guard let presented = view.layer.presentation() else { return false }
+            let model = view.layer.frame
+            let drawn = presented.frame
+            return abs(drawn.minX - model.minX) > 0.5
+                || abs(drawn.minY - model.minY) > 0.5
+                || abs(drawn.width - model.width) > 0.5
+                || abs(drawn.height - model.height) > 0.5
+        } ?? false
     }
     // A close starts after the leaf's search has ended, a turn later.
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
