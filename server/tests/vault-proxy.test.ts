@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { promises as dnsPromises, type LookupAddress } from "node:dns";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import { connect as tlsConnect, createServer as createTlsServer, type TLSSocket } from "node:tls";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import type { Credential, OAuthCredential } from "@earendil-works/pi-ai";
 import { MAX_WAITING_ROUTES, VaultBroker, WAITING_ROUTE_TTL_MS } from "../src/vault/broker.js";
@@ -73,7 +74,7 @@ interface CapturedRequest {
   body: string;
 }
 
-async function startUpstream(bindHost = "127.0.0.1"): Promise<{
+async function startUpstream(): Promise<{
   port: number;
   requests: CapturedRequest[];
 }> {
@@ -96,7 +97,7 @@ async function startUpstream(bindHost = "127.0.0.1"): Promise<{
       res.end('{"ok":true}');
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, bindHost, resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("upstream did not bind");
@@ -673,10 +674,20 @@ describe("vault control socket and proxy", () => {
 
   it("refuses an approved private destination until the route explicitly allows private hosts", async () => {
     const paths = makePaths();
-    // Bind dual-stack ("::") so real dns.lookup("localhost") connects whether it picks ::1 or 127.0.0.1.
-    const upstream = await startUpstream("::");
+    const upstream = await startUpstream();
+    // The proxy resolves an approved host itself and refuses it when any address is private. Answer
+    // that lookup here: the host's resolver is shared machine state that can stall on a busy gate
+    // host, and a reserved `.test` name it can never answer proves the proxy asked this one.
+    const resolveHost = dnsPromises.lookup;
+    const lookup = vi
+      .spyOn(dnsPromises, "lookup")
+      .mockImplementation(((hostname: string, options: { all: true }) =>
+        hostname === "private-gateway.test"
+          ? Promise.resolve<LookupAddress[]>([{ address: "127.0.0.1", family: 4 }])
+          : resolveHost(hostname, options)) as typeof dnsPromises.lookup);
+    cleanups.push(() => lookup.mockRestore());
     const broker = await startBroker(paths, {
-      portOverrides: { localhost: upstream.port },
+      portOverrides: { "private-gateway.test": upstream.port },
     });
     const client = clientFor(paths);
     await client.put("anthropic", { type: "api_key", key: "sk-ant-api03-PRIVATEKEY0123456789" });
@@ -686,14 +697,14 @@ describe("vault control socket and proxy", () => {
     writeAdminRoutes(paths, [
       validateAdminRoute({
         providerId: "anthropic",
-        origin: "https://localhost",
+        origin: "https://private-gateway.test",
         pathPrefix: "/v1/messages",
         methods: ["POST"],
         reason: "local gateway",
         credentialHeaders: ["authorization"],
       }),
     ]);
-    const refused = await requestThroughProxy(paths, "localhost", {
+    const refused = await requestThroughProxy(paths, "private-gateway.test", {
       method: "POST",
       path: "/v1/messages",
       headers: { Authorization: `Bearer ${placeholder}` },
@@ -702,11 +713,12 @@ describe("vault control socket and proxy", () => {
     expect(refused).toContain("HTTP/1.1 403");
     expect(refused).toContain("private or loopback");
     expect(upstream.requests).toHaveLength(0);
+    expect(lookup).toHaveBeenCalledWith("private-gateway.test", { all: true });
 
     writeAdminRoutes(paths, [
       validateAdminRoute({
         providerId: "anthropic",
-        origin: "https://localhost",
+        origin: "https://private-gateway.test",
         pathPrefix: "/v1/messages",
         methods: ["POST"],
         reason: "local gateway",
@@ -714,7 +726,7 @@ describe("vault control socket and proxy", () => {
         allowPrivate: true,
       }),
     ]);
-    const allowed = await requestThroughProxy(paths, "localhost", {
+    const allowed = await requestThroughProxy(paths, "private-gateway.test", {
       method: "POST",
       path: "/v1/messages",
       headers: { Authorization: `Bearer ${placeholder}` },

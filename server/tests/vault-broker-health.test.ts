@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelCatalog } from "../src/model-catalog.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
@@ -28,7 +28,14 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<v
 const cleanupDirs: string[] = [];
 const activeBrokers: VaultBroker[] = [];
 
+// A model refresh with a stored credential otherwise fetches the provider's catalog from pi.dev
+// (three 4 s attempts), so recovery would wait on the network instead of the broker.
+beforeEach(() => {
+  vi.stubEnv("PI_OFFLINE", "1");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   while (activeBrokers.length > 0) {
     await activeBrokers.pop()?.stop();
   }

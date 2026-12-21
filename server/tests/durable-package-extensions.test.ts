@@ -77,6 +77,7 @@ beforeEach(() => {
 afterEach(async () => {
   await Promise.all(managers.splice(0).map((manager) => manager.close()));
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 });
@@ -1471,7 +1472,13 @@ describe("plugins on the extension list", () => {
     await f.manager.stopSession(warned.id);
   });
 
-  it("refuses an Agent naming a held-back plugin by its extension name (off, safe mode, removed built-in)", async () => {
+  /**
+   * Owner plugin `live-browser`, whose extension is `browser_live_view`, and Agents naming it and
+   * built-in `oppi-sql-explorer` by extension name. Each held-back case is its own test: every
+   * plugin load and reload costs real time on a busy host, and one test holding them all ran past
+   * its budget.
+   */
+  async function heldBackFixture() {
     writePlugin("live-browser", probeFacet("browser_live_view"));
     const f = await fixture(callsTool("unused"));
     const ownerExtAgent = f.storage.getAgentDefinitionStore().createAgent({
@@ -1496,54 +1503,61 @@ describe("plugins on the extension list", () => {
       await mgr.startSession(session.id, f.workspace);
       return session;
     };
+    return { f, ownerExtAgent, builtInExtAgent, startWithAgent };
+  }
 
-    // 1. Turning off owner plugin `live-browser` refuses an Agent naming `browser_live_view`.
+  /** Whether `err` is the typed refusal naming `plugin` among the unavailable ones. */
+  const refusesNaming = (plugin: string) => (err: unknown) =>
+    err instanceof AgentConfigurationError &&
+    err.code === "agent_plugins_unavailable" &&
+    err.details.unavailablePlugins?.includes(plugin) === true;
+
+  it("refuses an Agent naming an off plugin by its extension name, also after a restart", async () => {
+    const { f, ownerExtAgent, startWithAgent } = await heldBackFixture();
+
+    // Turning off owner plugin `live-browser` refuses an Agent naming `browser_live_view`.
     const row = rowNamed(await f.rows(), "live-browser");
     await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: false });
     expect(f.storage.getConfig().experimental?.durableExtensions?.pluginExtensions).toMatchObject({
       "live-browser": "browser_live_view",
     });
     await expect(startWithAgent(ownerExtAgent.id)).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof AgentConfigurationError &&
-        err.code === "agent_plugins_unavailable" &&
-        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+      refusesNaming("browser_live_view"),
     );
 
-    // 2. Across a fresh restart (new SessionManager reading persisted config, never importing
+    // Across a fresh restart (new SessionManager reading persisted config, never importing
     // `live-browser`), naming `browser_live_view` is STILL refused.
     const freshManager = new SessionManager(f.storage);
     managers.push(freshManager);
     await expect(startWithAgent(ownerExtAgent.id, freshManager)).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof AgentConfigurationError &&
-        err.code === "agent_plugins_unavailable" &&
-        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+      refusesNaming("browser_live_view"),
     );
+  });
 
-    // 3. Re-enable `live-browser`, then enter OPPI_SAFE_MODE=1: naming `browser_live_view` is refused.
+  it("refuses an Agent naming a plugin turned back on by its extension name in safe mode", async () => {
+    const { f, ownerExtAgent, startWithAgent } = await heldBackFixture();
+    // Turning `live-browser` off records that it provides `browser_live_view`; turn it back on,
+    // then enter OPPI_SAFE_MODE=1.
+    const row = rowNamed(await f.rows(), "live-browser");
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: false });
     await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: true });
     vi.stubEnv("OPPI_SAFE_MODE", "1");
     await f.reload();
     await expect(startWithAgent(ownerExtAgent.id)).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof AgentConfigurationError &&
-        err.code === "agent_plugins_unavailable" &&
-        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+      refusesNaming("browser_live_view"),
     );
-    vi.unstubAllEnvs();
-    await f.reload();
+  });
 
-    // 4. Removing built-in `oppi-sql-explorer` refuses an Agent naming `sql-explorer` (even on a
-    // fresh SessionManager before the built-in was ever evaluated).
+  it("refuses an Agent naming a removed built-in by its extension name, also before it ever loads", async () => {
+    const { f, builtInExtAgent, startWithAgent } = await heldBackFixture();
+
+    // Removing built-in `oppi-sql-explorer` refuses an Agent naming `sql-explorer`.
     const sqlRow = rowNamed(await f.rows(), "oppi-sql-explorer");
     await f.route("PUT", `/server/resources/extensions/${sqlRow.id}/removed`, { removed: true });
     await expect(startWithAgent(builtInExtAgent.id)).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof AgentConfigurationError &&
-        err.code === "agent_plugins_unavailable" &&
-        err.details.unavailablePlugins?.includes("sql-explorer") === true,
+      refusesNaming("sql-explorer"),
     );
+    // So does a fresh SessionManager before the built-in was ever evaluated.
     const coldBuiltInManager = new SessionManager(f.storage);
     managers.push(coldBuiltInManager);
     // Strip pluginExtensions to prove BUILT_IN_EXTENSION_NAMES covers cold removed built-ins too.
@@ -1554,14 +1568,12 @@ describe("plugins on the extension list", () => {
       },
     }));
     await expect(startWithAgent(builtInExtAgent.id, coldBuiltInManager)).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof AgentConfigurationError &&
-        err.code === "agent_plugins_unavailable" &&
-        err.details.unavailablePlugins?.includes("sql-explorer") === true,
+      refusesNaming("sql-explorer"),
     );
+  });
 
-    // 5. Pin BUILT_IN_EXTENSION_NAMES against all actual built-in plugins whose extension differs.
-    await f.route("PUT", `/server/resources/extensions/${sqlRow.id}/removed`, { removed: false });
+  it("names every built-in whose extension differs from its plugin in BUILT_IN_EXTENSION_NAMES", async () => {
+    const f = await fixture(callsTool("unused"));
     const builtInActual = Object.fromEntries(
       (await f.manager.listPlugins()).plugins
         .filter(
