@@ -1025,7 +1025,9 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
                     isError: false,
                     isDone: false
                 ))
-                if toolArgsStore.args(for: id) != args { toolArgsStore.setPreview(args, for: id); changed = true }
+                let argsRevision = toolArgsStore.argsRevision(for: id)
+                toolArgsStore.setPreview(args, for: id)
+                if toolArgsStore.argsRevision(for: id) != argsRevision { changed = true }
                 if let segments = view?.callSegments, toolSegmentStore.callSegments(for: id) != segments {
                     toolSegmentStore.setCallSegments(segments, for: id)
                     changed = true
@@ -2031,7 +2033,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
     private func handleToolStart(toolEventId: String, tool: String, args: [String: JSONValue], callSegments: [StyledSegment]?, startsExecution: Bool) -> Bool {
         let before = renderMutationCheckpoint()
         let beforeExpandedItemIDs = expandedItemIDs
-        let previousArgs = toolArgsStore.args(for: toolEventId)
+        let previousArgsRevision = toolArgsStore.argsRevision(for: toolEventId)
         let previousCallSegments = toolSegmentStore.callSegments(for: toolEventId)
         let existingToolState: (isError: Bool, isDone: Bool)?
         if let idx = indexForID(toolEventId),
@@ -2121,7 +2123,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         }
         return renderMutationCheckpoint() != before ||
             expandedItemIDs != beforeExpandedItemIDs ||
-            toolArgsStore.args(for: toolEventId) != previousArgs ||
+            toolArgsStore.argsRevision(for: toolEventId) != previousArgsRevision ||
             toolSegmentStore.callSegments(for: toolEventId) != previousCallSegments
     }
 

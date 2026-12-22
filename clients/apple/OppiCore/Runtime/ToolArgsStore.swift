@@ -11,11 +11,17 @@ final class ToolArgsStore {
     private var displays: [String: ToolDisplay] = [:]
     private var outputs: [String: ToolOutputPresentation] = [:]
     private var availability: [String: ToolOutputAvailability] = [:]
-    /// Moves each time a call's arguments are stored. A call's `ChatItem` keeps
+    /// Calls whose arguments the model is still writing (`setPreview`), until the
+    /// complete ones are stored (`set`).
+    private var streaming: Set<String> = []
+    /// Moves each time a call's arguments change or become complete. A call's `ChatItem` keeps
     /// only a short argument summary, so a streamed argument that grows past it
     /// (a write's content) leaves the item unchanged; the timeline compares this
     /// to reconfigure the running row and its live reader.
+    /// A revision is never used twice, also after `clearAll`: a rebuilt history
+    /// whose arguments read the same still configures the row again.
     @ObservationIgnored private var argsRevisions: [String: UInt64] = [:]
+    @ObservationIgnored private var lastRevision: UInt64 = 0
 
     func setOutputPresentation(_ value: ToolOutputPresentation, for id: String) { outputs[id] = value }
     func outputPresentation(for id: String) -> ToolOutputPresentation? { outputs[id] }
@@ -31,19 +37,29 @@ final class ToolArgsStore {
     static let maxPreviewStringBytes = 256 * 1024
 
     func set(_ args: [String: JSONValue], for id: String) {
-        record(args, for: id)
+        record(args, isStreaming: false, for: id)
     }
 
+    /// Complete arguments stay complete: an update sent once the call runs (a
+    /// result that changes its display, say) repeats them and is no preview.
     func setPreview(_ args: [String: JSONValue], for id: String) {
-        record(Self.previewArgs(args), for: id)
+        guard store[id] == nil || streaming.contains(id) else { return set(args, for: id) }
+        record(Self.previewArgs(args), isStreaming: true, for: id)
     }
 
     /// A replayed update, or a capped preview that no longer grows, stores the
     /// same arguments and keeps the revision.
-    private func record(_ args: [String: JSONValue], for id: String) {
-        guard store[id] != args else { return }
+    private func record(_ args: [String: JSONValue], isStreaming: Bool, for id: String) {
+        guard store[id] != args || streaming.contains(id) != isStreaming else { return }
         store[id] = args
-        argsRevisions[id, default: 0] &+= 1
+        if isStreaming { streaming.insert(id) } else { streaming.remove(id) }
+        lastRevision &+= 1
+        argsRevisions[id] = lastRevision
+    }
+
+    /// Whether the model is still writing the call's arguments.
+    func isStreaming(_ id: String) -> Bool {
+        streaming.contains(id)
     }
 
     func args(for id: String) -> [String: JSONValue]? {
@@ -56,6 +72,7 @@ final class ToolArgsStore {
 
     func clearAll() {
         store.removeAll()
+        streaming.removeAll()
         argsRevisions.removeAll()
         presentations.removeAll()
         displays.removeAll()

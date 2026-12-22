@@ -47,6 +47,41 @@ struct NativeFullScreenTerminalWindowTests {
         #expect(copied == "working 100%\n")
     }
 
+    /// The command is drawn once, however often its output grows, also when a
+    /// long output moves into chunks.
+    @Test(arguments: [1, 120]) func outputGrowthKeepsTheCommandHighlight(commandLines: Int) async throws {
+        let command = (0..<commandLines).map { "echo 'step \($0)' && ls -la" }.joined(separator: "\n")
+        let body = NativeFullScreenTerminalBody(content: "start\n", command: command, isStreaming: false,
+            palette: ThemeRuntimeState.currentThemeID().palette,
+            reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil)
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        body.frame = host.bounds
+        host.addSubview(body)
+        host.layoutIfNeeded()
+        // Opened on a finished frame, so it stays at the command, not the tail.
+        var output = "start\n"
+        for index in 0..<5 {
+            output += "line \(index)\n"
+            body.apply(TerminalSnapshot(output: output, command: command, isDone: false))
+        }
+        output += String(repeating: "a long line of output\n", count: 1_200)
+        body.apply(TerminalSnapshot(output: output, command: command, isDone: true))
+        let coloured = await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.layoutIfNeeded()
+            let shown = Self.textViews(in: body).filter { $0.textStorage.string == command }
+            return body.virtualizationDiagnosticsForTesting() != nil && shown.count == 2 && shown.allSatisfy { view in
+                var colors: Set<UIColor> = []
+                let text = view.textStorage
+                text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                    if let color = value as? UIColor { colors.insert(color) }
+                }
+                return colors.count >= 2
+            }
+        }
+        #expect(coloured)
+        #expect(body.debugCommandHighlightWorkCountForTesting == 1)
+    }
+
     /// With the find bar showing, new output drops the marks without searching
     /// or scrolling; the next Next searches the new output, and a search after
     /// the output grows into chunks finds every match in them.

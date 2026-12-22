@@ -345,95 +345,102 @@ struct BashToolRowViewTests {
         #expect(firstAttr === secondAttr || firstAttr.string == secondAttr.string)
     }
 
-    @Test("streamed command deltas append in place and colour the tail via one coalesced highlight")
-    func streamingCommandAppendsAndColoursTail() async throws {
+    @Test("a command still being written is appended plain, and coloured once when it starts to run")
+    func streamingCommandIsPlainUntilItRuns() throws {
+        ToolRowRenderCache.evictAll()
         let view = BashToolRowView()
-        let lines = ["cat > /tmp/a.sh <<'EOF'", "echo 'one' && ls -la", "echo 'two' | wc -l", "EOF"]
+        view.commandLabel.isSelectable = true
+        let lines = ["cat > /tmp/run.sh <<'EOF'", "echo 'one' && ls -la", "echo 'two' | wc -l", "EOF"]
 
-        func apply(_ command: String, streaming: Bool) {
+        func apply(_ command: String, writing: Bool, output: String? = nil, done: Bool = false) {
             _ = view.apply(
                 input: BashRenderInput(
-                    command: command, output: nil, unwrapped: false,
-                    isError: false, isStreaming: streaming
+                    command: command, output: output, unwrapped: false,
+                    isError: false, isStreaming: !done, isCommandStreaming: writing
                 ),
                 outputColor: .white,
                 wasOutputVisible: false
             )
         }
 
-        apply(lines[0], streaming: true)
-        let storage = view.commandLabel.textStorage
-        let firstLength = storage.length
-        let prefixBefore = storage.attributedSubstring(from: NSRange(location: 0, length: firstLength))
-        let workAfterFirst = view.debugCommandHighlightWorkCountForTesting
-
-        var command = lines[0]
-        var deltas = 0
-        for line in lines.dropFirst() {
-            command += "\n" + line
-            deltas += 1
-            apply(command, streaming: true)
-            // Synchronously: text appended in place, no highlighter work on main.
-            #expect(view.commandLabel.textStorage === storage)
+        let painted = NSAttributedString.Key("oppi.painted")
+        var command = ""
+        for line in lines {
+            command += (command.isEmpty ? "" : "\n") + line
+            apply(command, writing: true)
+            let storage = view.commandLabel.textStorage
             #expect(storage.string == command)
-            #expect(view.debugCommandHighlightWorkCountForTesting == workAfterFirst)
+            #expect(uniqueForegroundColorCount(storage) == 1)
+            if line == lines[0] { storage.addAttribute(painted, value: true, range: NSRange(location: 0, length: 1)) }
         }
+        #expect(view.debugCommandHighlightWorkCountForTesting == 0)
+        // The first chunk was never painted again.
+        #expect(view.commandLabel.textStorage.attribute(painted, at: 0, effectiveRange: nil) != nil)
 
-        // The coalesced job colours the tail while the call is still streaming.
-        await view.drainStreamingCommandHighlightForTesting()
-        #expect(view.commandLabel.textStorage === storage)
-        #expect(storage.string == command)
-        let jobs = view.debugCommandHighlightWorkCountForTesting - workAfterFirst
-        #expect(jobs >= 1 && jobs <= deltas)
-        let tailRange = NSRange(location: firstLength, length: storage.length - firstLength)
-        let tail = storage.attributedSubstring(from: tailRange)
-        #expect(uniqueForegroundColorCount(tail) >= 2)
-        let prefixAfter = storage.attributedSubstring(from: NSRange(location: 0, length: firstLength))
-        #expect(prefixAfter.isEqual(to: prefixBefore))
+        view.commandLabel.selectedRange = NSRange(location: 4, length: 9)
+        let height = view.commandLabel.sizeThatFits(CGSize(width: 300, height: CGFloat.infinity)).height
+        apply(command, writing: false)
+        #expect(uniqueForegroundColorCount(view.commandLabel.textStorage) >= 2)
+        #expect(view.commandLabel.selectedRange == NSRange(location: 4, length: 9))
+        #expect(view.commandLabel.sizeThatFits(CGSize(width: 300, height: CGFloat.infinity)).height == height)
 
-        // Completion keeps the painted text and colours; no second pass is needed.
-        let jobsBeforeFinish = view.debugCommandHighlightWorkCountForTesting
-        apply(command, streaming: false)
-        #expect(view.commandLabel.textStorage === storage)
-        #expect(view.debugCommandHighlightWorkCountForTesting == jobsBeforeFinish)
-        #expect(storage.string == command)
-        #expect(uniqueForegroundColorCount(storage) >= 2)
+        apply(command, writing: false, output: "one\n")
+        apply(command, writing: false, output: "one\ntwo\n")
+        apply(command, writing: false, output: "one\ntwo\n", done: true)
+        #expect(view.debugCommandHighlightWorkCountForTesting == 1)
     }
 
-    @Test("repeat applies of the same command while a stream highlight runs do no extra work")
-    func repeatApplyDuringStreamHighlightIsIdle() async throws {
-        BashToolRowView.deferredCommandHighlightDelayForTesting = .milliseconds(200)
-        defer { BashToolRowView.deferredCommandHighlightDelayForTesting = nil }
+    @Test("a long finished command is coloured once off the main thread, in place")
+    func longCommandIsColouredInPlace() async {
+        ToolRowRenderCache.evictAll()
         let view = BashToolRowView()
-
-        func apply(_ command: String, streaming: Bool) {
+        view.commandLabel.isSelectable = true
+        let command = (0..<120).map { "echo 'line \($0)' && ls -la" }.joined(separator: "\n")
+        func apply(writing: Bool, output: String? = nil) {
             _ = view.apply(
                 input: BashRenderInput(
-                    command: command, output: nil, unwrapped: false,
-                    isError: false, isStreaming: streaming
+                    command: command, output: output, unwrapped: false,
+                    isError: false, isStreaming: true, isCommandStreaming: writing
                 ),
                 outputColor: .white,
                 wasOutputVisible: false
             )
         }
+        apply(writing: true)
+        view.commandLabel.selectedRange = NSRange(location: 10, length: 20)
+        apply(writing: false)
+        #expect(uniqueForegroundColorCount(view.commandLabel.textStorage) == 1)
+        // Output that arrives while the highlight runs does not start it again.
+        apply(writing: false, output: "line 0\n")
+        let coloured = await waitForMainActorCondition(timeout: .seconds(5)) {
+            uniqueForegroundColorCount(view.commandLabel.textStorage) >= 2
+        }
+        #expect(coloured)
+        #expect(view.commandLabel.selectedRange == NSRange(location: 10, length: 20))
+        #expect(view.debugCommandHighlightWorkCountForTesting == 1)
+    }
 
-        apply("echo 'a'", streaming: true)
-        let command = "echo 'a' && echo 'b' | wc -l"
-        apply(command, streaming: true) // appends, starts the (delayed) job
-        let storage = view.commandLabel.textStorage
-        let work = view.debugCommandHighlightWorkCountForTesting
-
-        // Output streaming and completion re-apply the same command mid-job.
-        apply(command, streaming: true)
-        apply(command, streaming: false)
-        #expect(view.commandLabel.textStorage === storage)
-        #expect(storage.string == command)
-        #expect(view.debugCommandHighlightWorkCountForTesting == work)
-
-        await view.drainStreamingCommandHighlightForTesting()
-        #expect(view.debugCommandHighlightWorkCountForTesting == work + 1)
-        #expect(storage.string == command)
-        #expect(uniqueForegroundColorCount(storage) >= 2)
+    @Test("a streaming command repaints in the new theme")
+    func streamingCommandFollowsTheme() {
+        let original = ThemeRuntimeState.currentThemeID()
+        defer { ThemeRuntimeState.setThemeID(original) }
+        let view = BashToolRowView()
+        func apply(_ command: String) {
+            _ = view.apply(
+                input: BashRenderInput(
+                    command: command, output: nil, unwrapped: false,
+                    isError: false, isStreaming: true, isCommandStreaming: true
+                ),
+                outputColor: .white,
+                wasOutputVisible: false
+            )
+        }
+        ThemeRuntimeState.setThemeID(.dark)
+        apply("echo 'a'")
+        ThemeRuntimeState.setThemeID(.light)
+        apply("echo 'a' && ls")
+        #expect(uniqueForegroundColorCount(view.commandLabel.textStorage) == 1)
+        #expect(view.commandLabel.textColor == ThemePalettes.light.fg)
     }
 
     @Test("highlighted command keeps mixed syntax colors after applyTheme")

@@ -160,6 +160,20 @@ struct JSONCodeBlockWrapTests {
         #expect(displayed.contains("  "))
     }
 
+    /// JSON can parse while its fence can still grow: it stays as streamed.
+    @Test func openJSONFenceIsNotPrettyPrintedOrColoured() async throws {
+        let view = NativeCodeBlockView()
+        view.apply(language: "json", code: compactJSON, palette: ThemePalettes.dark, isOpen: true, themeID: .dark)
+        _ = fit(view)
+        try #require(findWrapControl(in: view)).sendActions(for: .touchUpInside)
+        layout(view)
+        #expect(displayedCode(in: view) == compactJSON)
+
+        view.apply(language: "json", code: compactJSON, palette: ThemePalettes.dark, isOpen: false, themeID: .dark)
+        layout(view)
+        #expect(displayedCode(in: view).contains("\n"))
+    }
+
     @Test func timelineRemeasuresWhenWrapOnJSONFenceBecomesValid() async throws {
         let incompleteJSON = #"{ "ok": tru"#
         let wh = makeWindowedTimelineHarness(

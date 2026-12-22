@@ -8,6 +8,12 @@ import Foundation
 /// policy to determine the render tier (cheap/deferred/full) instead of
 /// making independent `isStreaming` decisions. One place to tune
 /// thresholds, one place to test tier logic.
+///
+/// The rule: text still streaming in is shown plain, and highlighted once,
+/// when that piece is complete. The piece is the smallest finished unit: a
+/// command or script when its arguments are complete (the call starts to run,
+/// whatever its output still does), a code fence when it closes. Call sites
+/// pass whether their piece is still streaming and never decide on their own.
 @MainActor
 enum StreamingRenderPolicy {
 
@@ -213,11 +219,11 @@ enum StreamingRenderPolicy {
     ///
     /// Syntax-bearing `.code` composes decorative admission first, then the
     /// existing bounded sync/deferred size schedule. Streaming is still cheap.
-    /// Export and full-screen readers do not use this tier; they keep their
-    /// own deterministic/explicit surfaces.
+    /// Export and the full-screen file reader do not use this tier; they keep
+    /// their own deterministic/explicit surfaces.
     ///
     /// - Parameters:
-    ///   - isStreaming: Whether the tool is still receiving content.
+    ///   - isStreaming: Whether this content is still arriving.
     ///   - contentKind: What type of content is being rendered.
     ///   - byteCount: Total byte count of the content.
     ///   - lineCount: Total line count of the content.
@@ -281,6 +287,27 @@ enum StreamingRenderPolicy {
 
         // Text, markdown, diff, bash: always full when not streaming
         return .full
+    }
+
+    /// The tier for a command, script or file the user opened. Text that is
+    /// still streaming is plain whatever its size, so it is never scanned.
+    static func tier(
+        forCode text: String,
+        language: CodeLanguageCategory,
+        isStreaming: Bool,
+        pressure: ResourcePressure = .nominal
+    ) -> RenderTier {
+        guard !isStreaming else { return .cheap }
+        let profile = ContentProfile.from(text: text)
+        return tier(
+            isStreaming: false,
+            contentKind: .code(language: language),
+            byteCount: profile.byteCount,
+            lineCount: profile.lineCount,
+            maxLineByteCount: profile.maxLineByteCount,
+            pressure: pressure,
+            consumer: .explicit
+        )
     }
 
     /// Code-specific tier logic. This policy owns the deferred-highlight thresholds.

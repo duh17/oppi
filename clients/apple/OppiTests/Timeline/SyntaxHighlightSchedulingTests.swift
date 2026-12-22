@@ -567,3 +567,73 @@ private func waitUntil(
         Issue.record("Timed out waiting for syntax scheduling condition")
     }
 }
+
+/// A call's arguments stream in, then the call runs: the chat's rows get their
+/// colours at that boundary, from both session transports.
+@Suite("Tool input highlights when its arguments are complete")
+@MainActor
+struct ToolInputHighlightBoundaryTests {
+    private let input = ToolInputPresentation(fields: ["command": .init(role: "command", language: "shell")])
+    private let terminal = ToolOutputPresentation(kind: "terminal")
+    private let args: [String: JSONValue] = ["command": .string("echo 'boundary' && ls -la")]
+
+    @Test("a command turns from plain to coloured when it starts, not when it ends")
+    func classicStart() throws {
+        ToolRowRenderCache.evictAll()
+        let windowed = makeWindowedTimelineHarness(sessionId: "highlight-boundary")
+        defer { hideTestWindow(windowed.window) }
+        windowed.reducer.expandedItemIDs.insert("call")
+        windowed.reducer.process(.agentStart(sessionId: "s"))
+        windowed.reducer.process(.toolUpdate(
+            sessionId: "s", toolEventId: "call", tool: "bash", args: args, inputPresentation: input, outputPresentation: terminal
+        ))
+        windowed.applyReducerState(isBusy: true)
+        #expect(try commandColors(in: windowed) == 1)
+
+        // The same arguments again, now complete.
+        let version = windowed.reducer.renderVersion
+        windowed.reducer.process(.toolStart(
+            sessionId: "s", toolEventId: "call", tool: "bash", args: args, inputPresentation: input, outputPresentation: terminal
+        ))
+        #expect(windowed.reducer.renderVersion != version)
+        windowed.applyReducerState(isBusy: true)
+        #expect(try commandColors(in: windowed) >= 2)
+
+        // A result that changes the tool's display repeats the arguments in an
+        // update while the call still runs.
+        let revision = windowed.reducer.toolArgsStore.argsRevision(for: "call")
+        windowed.reducer.process(.toolUpdate(
+            sessionId: "s", toolEventId: "call", tool: "bash", args: args, display: ToolDisplay(title: "Shell")
+        ))
+        #expect(!windowed.reducer.toolArgsStore.isStreaming("call"))
+        #expect(windowed.reducer.toolArgsStore.argsRevision(for: "call") == revision)
+        windowed.applyReducerState(isBusy: true)
+        #expect(try commandColors(in: windowed) >= 2)
+    }
+
+    @Test("a durable call's arguments are complete once its answer is committed")
+    func durableCommit() {
+        let reducer = TimelineReducer()
+        var tail = TimelineLiveTail()
+        tail.isRunning = true
+        tail.blocks = [.toolCall(id: "call", name: "bash", args: args, view: nil)]
+        reducer.applyLiveTail(tail)
+        #expect(reducer.toolArgsStore.isStreaming("call"))
+        let revision = reducer.toolArgsStore.argsRevision(for: "call")
+
+        reducer.applyConversationCommitted([
+            TraceEvent(id: "call", type: .toolCall, timestamp: "2026-01-01T00:00:01Z", tool: "bash", args: args),
+        ])
+        tail.blocks = []
+        reducer.applyLiveTail(tail)
+        #expect(!reducer.toolArgsStore.isStreaming("call"))
+        // The row is configured again although its arguments read the same.
+        #expect(reducer.toolArgsStore.argsRevision(for: "call") != revision)
+    }
+
+    private func commandColors(in windowed: WindowedTimelineHarness) throws -> Int {
+        let row = try #require(timelineAllViews(in: windowed.collectionView).compactMap { $0 as? BashToolRowView }.first)
+        #expect(row.commandLabel.text == "echo 'boundary' && ls -la")
+        return uniqueForegroundColorCount(row.commandLabel.textStorage)
+    }
+}

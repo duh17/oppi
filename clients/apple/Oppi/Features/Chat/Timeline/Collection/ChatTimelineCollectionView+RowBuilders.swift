@@ -723,8 +723,10 @@ extension ChatTimelineController {
             elapsedSeconds: reducer?.toolElapsed(for: itemID)
         )
 
+        let isWritingArguments = !isDone && toolArgsStore?.isStreaming(itemID) == true
         context.inspection = inspection
         context.notebook = notebook
+        context.notebook?.isWritingInput = isWritingArguments
         context.display = inspection.display
         context.outputAvailability = inspection.availability
         let interactionCtx = self.interactionContext
@@ -738,6 +740,7 @@ extension ChatTimelineController {
             isInterrupted: reducer?.isToolInterrupted(itemID) == true,
             context: context
         )
+        configuration.isWritingArguments = isWritingArguments
         configuration.resourcePressure = resourcePressure
         configuration.rowWidth = timelineRowWidth()
         if let intent = configuration.currentFileOpenIntent,

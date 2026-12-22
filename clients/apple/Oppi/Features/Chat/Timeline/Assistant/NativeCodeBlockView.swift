@@ -163,6 +163,7 @@ final class NativeCodeBlockView: UIView {
     private var highlightedText: NSAttributedString?
     private var currentPalette: ThemePalette?
     private var currentThemeID: ThemeID = ThemeRuntimeState.currentThemeID()
+    private var isFenceOpen = false
     private var desiredHighlightIdentity: SyntaxHighlightIdentity?
     private var installedHighlightIdentity: SyntaxHighlightIdentity?
     private var highlightTask: Task<Void, Never>?
@@ -341,6 +342,7 @@ final class NativeCodeBlockView: UIView {
         isCompact compact: Bool = false
     ) {
         setCompact(compact)
+        isFenceOpen = isOpen
         currentPalette = palette
         currentThemeID = themeID
         backgroundColor = palette.ui.bgDark
@@ -688,8 +690,10 @@ final class NativeCodeBlockView: UIView {
         language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "json"
     }
 
+    /// An open fence stays as it streams in: a prefix that happens to parse is
+    /// not the finished document.
     private func prettyJSONForCurrentSource() -> String? {
-        guard isLineWrappingEnabled, isJSONFenceLanguage(currentLanguage) else { return nil }
+        guard !isFenceOpen, isLineWrappingEnabled, isJSONFenceLanguage(currentLanguage) else { return nil }
         return JSONPrettyPrinter.prettyPrinted(currentCode)
     }
 

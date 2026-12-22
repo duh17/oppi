@@ -78,25 +78,12 @@ struct ToolRowCodeRenderStrategy {
 
         if shouldRerender {
             let renderStartNs = ChatTimelinePerf.timestampNs()
-            let languageCategory = Self.languageCategory(for: language)
-
-            // Fast path: streaming always uses .cheap tier, skip the
-            // content profile scan (avoids iterating entire text UTF-8).
-            let tier: StreamingRenderPolicy.RenderTier
-            if isStreaming {
-                tier = .cheap
-            } else {
-                let profile = StreamingRenderPolicy.ContentProfile.from(text: displayText)
-                tier = StreamingRenderPolicy.tier(
-                    isStreaming: false,
-                    contentKind: .code(language: languageCategory),
-                    byteCount: profile.byteCount,
-                    lineCount: profile.lineCount,
-                    maxLineByteCount: profile.maxLineByteCount,
-                    pressure: resourcePressure,
-                    consumer: .explicit
-                )
-            }
+            let tier = StreamingRenderPolicy.tier(
+                forCode: displayText,
+                language: Self.languageCategory(for: language),
+                isStreaming: isStreaming,
+                pressure: resourcePressure
+            )
 
             if !isStreaming, let cached = ToolRowRenderCache.get(signature: signature) {
                 expandedLabel.text = nil

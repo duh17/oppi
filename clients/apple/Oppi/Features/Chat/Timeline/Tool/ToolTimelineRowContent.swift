@@ -35,6 +35,8 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     let collapsedImageMimeType: String?
     let isExpanded: Bool
     let isDone: Bool
+    /// The model is still writing the call's arguments, so a command shown from them can grow.
+    var isWritingArguments = false
     let isError: Bool
     /// Terminal without canonical tool_end/toolResult (old trace or forced stop).
     var isInterrupted: Bool = false
@@ -1252,6 +1254,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                     unwrapped: unwrapped,
                     isError: configuration.isError,
                     isStreaming: !configuration.isDone,
+                    isCommandStreaming: configuration.isWritingArguments,
                     sessionId: perfSessionId,
                     resourcePressure: configuration.resourcePressure,
                     previewNote: configuration.previewOutputNote

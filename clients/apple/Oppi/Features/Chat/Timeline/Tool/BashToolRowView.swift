@@ -7,7 +7,10 @@ struct BashRenderInput {
     let output: String?
     let unwrapped: Bool
     let isError: Bool
+    /// The call has not finished, so its output can still grow.
     let isStreaming: Bool
+    /// The model is still writing the command.
+    let isCommandStreaming: Bool
     let sessionId: String?
     let resourcePressure: StreamingRenderPolicy.ResourcePressure
     let terminalResolved: Bool
@@ -19,6 +22,7 @@ struct BashRenderInput {
         unwrapped: Bool,
         isError: Bool,
         isStreaming: Bool,
+        isCommandStreaming: Bool = false,
         sessionId: String? = nil,
         resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
         terminalResolved: Bool = false,
@@ -29,6 +33,7 @@ struct BashRenderInput {
         self.unwrapped = unwrapped
         self.isError = isError
         self.isStreaming = isStreaming
+        self.isCommandStreaming = isCommandStreaming
         self.sessionId = sessionId
         self.resourcePressure = resourcePressure
         self.terminalResolved = terminalResolved
@@ -123,8 +128,6 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
     private var deferredANSISignature: Int?
     private var deferredCommandTask: Task<Void, Never>?
     private var deferredCommandSignature: Int?
-    private var streamHighlightTask: Task<Void, Never>?
-    private var streamHighlightGeneration = 0
 
     #if DEBUG
     nonisolated(unsafe) static var deferredANSIDelayForTesting: Duration?
@@ -203,12 +206,9 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         // MARK: Command
 
         if let command = input.command, !command.isEmpty {
-            let displayCmd = ToolTimelineRowRenderMetrics.displayCommandText(command)
-            let signature = ToolTimelineRowRenderMetrics.commandSignature(displayCommand: displayCmd)
-            applyCommandHighlight(
-                displayCmd: displayCmd,
-                signature: signature,
-                isStreaming: input.isStreaming,
+            applyCommand(
+                displayCmd: ToolTimelineRowRenderMetrics.displayCommandText(command),
+                isStreaming: input.isCommandStreaming,
                 pressure: input.resourcePressure,
                 sessionId: input.sessionId
             )
@@ -409,79 +409,49 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         let attributed: NSAttributedString
     }
 
-    private func applyCommandHighlight(
+    /// While the model writes the command, only its new tail is appended, plain.
+    /// The first apply after that colours it once; output growing below it and
+    /// the call finishing find it painted.
+    private func applyCommand(
         displayCmd: String,
-        signature: Int,
         isStreaming: Bool,
         pressure: StreamingRenderPolicy.ResourcePressure,
         sessionId: String?
     ) {
-        if let cached = ToolRowRenderCache.get(signature: signature) {
-            if commandLabel.attributedText !== cached {
-                commandLabel.attributedText = cached
-            }
-            cancelDeferredCommandHighlight()
-            commandRenderSignature = signature
+        let signature = ToolTimelineRowRenderMetrics.commandSignature(displayCommand: displayCmd)
+        if !isStreaming, signature == commandRenderSignature,
+           commandShowsHighlight || deferredCommandSignature == signature {
+            return
+        }
+
+        cancelDeferredCommandHighlight()
+        commandRenderSignature = signature
+        if !isStreaming, let cached = ToolRowRenderCache.get(signature: signature) {
+            commandLabel.showHighlightedCode(cached)
             commandShowsHighlight = true
             return
         }
 
-        // A running stream highlight job already covers the painted text, so a
-        // repeat apply (output, other args, completion) must not redo the work.
-        if signature == commandRenderSignature, commandShowsHighlight || streamHighlightTask != nil {
-            return
-        }
-
-        let profile = StreamingRenderPolicy.ContentProfile.from(text: displayCmd)
-        let tier = StreamingRenderPolicy.tier(
-            isStreaming: false,
-            contentKind: .code(language: .known),
-            byteCount: profile.byteCount,
-            lineCount: profile.lineCount,
-            maxLineByteCount: profile.maxLineByteCount,
-            pressure: pressure,
-            consumer: .explicit
-        )
-
-        // The model is still writing the command: keep the painted prefix and
-        // its attributes, append only the new tail. Re-highlighting the whole
-        // text per delta repainted every colour run on each chunk. Colours for
-        // the grown text come from one coalesced off-main highlight that is
-        // diffed into the existing storage (see `requestStreamingHighlight`).
-        if isStreaming, appendStreamedCommandTail(displayCmd) {
-            cancelDeferredCommandHighlightOnly()
-            commandShowsHighlight = false
-            commandRenderSignature = signature
-            // Resource pressure still gates the highlight work itself.
-            if tier != .cheap { requestStreamingHighlight() }
-            return
-        }
-
         let startNs = ChatTimelinePerf.timestampNs()
-        switch tier {
-        case .cheap:
-            cancelDeferredCommandHighlight()
-            applyPlainCommand(displayCmd)
-            commandShowsHighlight = false
-
-        case .deferred:
-            applyPlainCommand(displayCmd)
-            commandShowsHighlight = false
-            scheduleDeferredCommandHighlight(
-                text: displayCmd,
-                signature: signature,
-                sessionId: sessionId
-            )
-
-        case .full:
-            cancelDeferredCommandHighlight()
+        let tier = StreamingRenderPolicy.tier(
+            forCode: displayCmd,
+            language: .known,
+            isStreaming: isStreaming,
+            pressure: pressure
+        )
+        commandShowsHighlight = tier == .full
+        if tier == .full {
             #if DEBUG
             debugCommandHighlightWorkCountForTesting += 1
             #endif
             let highlighted = ToolRowTextRenderer.bashCommandHighlighted(displayCmd)
             ToolRowRenderCache.set(signature: signature, attributed: highlighted)
-            commandLabel.attributedText = highlighted
-            commandShowsHighlight = true
+            commandLabel.showHighlightedCode(highlighted)
+        } else {
+            commandLabel.showPlainCode(displayCmd, font: AppFont.monoMedium, color: .themeFg)
+            if tier == .deferred {
+                scheduleDeferredCommandHighlight(text: displayCmd, signature: signature, sessionId: sessionId)
+            }
         }
 
         ChatTimelinePerf.recordRenderStrategy(
@@ -490,130 +460,19 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
             inputBytes: displayCmd.utf8.count,
             sessionId: sessionId
         )
-        commandRenderSignature = signature
-    }
-
-    /// Appends `text`'s new tail to the painted command when `text` extends it.
-    private func appendStreamedCommandTail(_ text: String) -> Bool {
-        let storage = commandLabel.textStorage
-        let painted = storage.string
-        let nsText = text as NSString
-        guard !painted.isEmpty, nsText.length > storage.length, text.utf16.starts(with: painted.utf16) else { return false }
-        let tail = nsText.substring(from: storage.length)
-        storage.append(NSAttributedString(string: tail, attributes: [
-            .font: AppFont.monoMedium,
-            .foregroundColor: UIColor.themeFg,
-        ]))
-        return true
-    }
-
-    private func applyPlainCommand(_ text: String) {
-        commandLabel.attributedText = nil
-        commandLabel.text = text
-        commandLabel.textColor = UIColor.themeFg
     }
 
     private func cancelDeferredCommandHighlight() {
-        cancelDeferredCommandHighlightOnly()
-        streamHighlightGeneration += 1
-        streamHighlightTask?.cancel()
-        streamHighlightTask = nil
-    }
-
-    private func cancelDeferredCommandHighlightOnly() {
         deferredCommandTask?.cancel()
         deferredCommandTask = nil
         deferredCommandSignature = nil
     }
-
-    // MARK: - Streaming command highlight
-
-    /// At most one job runs. A delta that lands while it runs only grows the
-    /// storage; the finished job sees the growth and starts the next job.
-    private func requestStreamingHighlight() {
-        guard streamHighlightTask == nil else { return }
-        startStreamingHighlight()
-    }
-
-    private func startStreamingHighlight() {
-        #if DEBUG
-        let artificialDelay = Self.deferredCommandHighlightDelayForTesting
-        #endif
-        let text = commandLabel.textStorage.string
-        let themeID = ThemeRuntimeState.currentThemeID()
-        let generation = streamHighlightGeneration
-        streamHighlightTask = Task.detached(priority: .utility) { [weak self] in
-            #if DEBUG
-            if let artificialDelay { try? await Task.sleep(for: artificialDelay) }
-            #endif
-            let highlighted = ToolRowTextRenderer.bashCommandHighlighted(text, themeID: themeID)
-            guard !Task.isCancelled else { return }
-            let result = DeferredCommandResult(attributed: highlighted)
-            await MainActor.run { [weak self] in
-                self?.finishStreamingHighlight(result, of: text, generation: generation)
-            }
-        }
-    }
-
-    private func finishStreamingHighlight(_ result: DeferredCommandResult, of text: String, generation: Int) {
-        guard generation == streamHighlightGeneration else { return }
-        streamHighlightTask = nil
-        let storage = commandLabel.textStorage
-        // A reset or rewritten command makes the result stale; drop it.
-        guard storage.string.utf16.starts(with: text.utf16) else { return }
-        #if DEBUG
-        debugCommandHighlightWorkCountForTesting += 1
-        #endif
-        applyHighlightInPlace(result.attributed)
-        if storage.length > result.attributed.length {
-            startStreamingHighlight()
-        } else {
-            commandShowsHighlight = true
-        }
-    }
-
-    /// Writes `highlighted` onto the existing storage, touching only runs
-    /// whose attributes differ, so unchanged colours never repaint.
-    private func applyHighlightInPlace(_ highlighted: NSAttributedString) {
-        let storage = commandLabel.textStorage
-        let limit = min(highlighted.length, storage.length)
-        var changes: [(attributes: [NSAttributedString.Key: Any], range: NSRange)] = []
-        highlighted.enumerateAttributes(in: NSRange(location: 0, length: limit)) { wanted, range, _ in
-            storage.enumerateAttributes(in: range) { current, sub, _ in
-                if !(current as NSDictionary).isEqual(to: wanted) {
-                    changes.append((wanted, sub))
-                }
-            }
-        }
-        guard !changes.isEmpty else { return }
-        storage.beginEditing()
-        for change in changes {
-            storage.setAttributes(change.attributes, range: change.range)
-        }
-        storage.endEditing()
-    }
-
-    #if DEBUG
-    /// Awaits the coalesced streaming highlight chain until it goes idle.
-    func drainStreamingCommandHighlightForTesting() async {
-        while let task = streamHighlightTask {
-            await task.value
-        }
-    }
-    #endif
 
     private func scheduleDeferredCommandHighlight(
         text: String,
         signature: Int,
         sessionId: String?
     ) {
-        if deferredCommandSignature == signature,
-           let task = deferredCommandTask,
-           !task.isCancelled {
-            return
-        }
-
-        cancelDeferredCommandHighlight()
         deferredCommandSignature = signature
         let themeID = ThemeRuntimeState.currentThemeID()
 
@@ -653,7 +512,7 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
                     inputBytes: text.utf8.count,
                     sessionId: sessionId
                 )
-                self.commandLabel.attributedText = result.attributed
+                self.commandLabel.showHighlightedCode(result.attributed)
                 self.commandShowsHighlight = true
             }
         }

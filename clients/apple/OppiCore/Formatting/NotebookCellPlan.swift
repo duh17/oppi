@@ -63,6 +63,8 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
     var availabilityNote: String?
     var running: Bool
     var failed: Bool
+    /// The model is still writing the sources. False once the call runs.
+    var isWritingInput = false
 
     /// Copy and live-reader text: the source, or the output when the call
     /// had no arguments.

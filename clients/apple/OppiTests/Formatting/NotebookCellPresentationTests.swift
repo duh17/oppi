@@ -841,6 +841,73 @@ struct NotebookCellPresentationTests {
         #expect(!short.debugHighlightPendingForTesting)
     }
 
+    /// The script grows in the text view already on screen, plain, and that view
+    /// is coloured once the call runs.
+    @Test(arguments: [true, false]) @MainActor func scriptBeingWrittenStaysPlainInOneTextView(wrapsText: Bool) async throws {
+        ToolRowRenderCache.evictAll()
+        let lines = (0..<120).map { "const row\($0) = await lookup(\"key \($0)\") // note" }
+        func plan(_ count: Int, writing: Bool, failed: Bool = false) -> NotebookCellPlan {
+            NotebookCellPlan(
+                sources: [.init(label: nil, language: "javascript", code: lines.prefix(count).joined(separator: "\n"))],
+                inputIsCode: true, metadata: [], calls: [], omittedCalls: 0, callsIncomplete: false,
+                output: .none, availabilityNote: nil, running: !failed, failed: failed, isWritingInput: writing
+            )
+        }
+        let view = NotebookCellView(mode: .reader(.init()))
+        var preferences = FullScreenReaderContentFamily.code.defaultPreferences
+        preferences.wrapsText = wrapsText
+        view.applyReaderPreferences(preferences)
+        func code() throws -> UITextView {
+            try #require(scrollViews(in: view).compactMap { $0 as? UITextView }
+                .first { $0.accessibilityIdentifier == "tool.notebook.code" })
+        }
+        func height() -> CGFloat {
+            view.systemLayoutSizeFitting(
+                CGSize(width: 360, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+
+        view.apply(plan(1, writing: true))
+        let text = try code()
+        var last = height()
+        for count in [2, 40, 120] {
+            view.apply(plan(count, writing: true))
+            #expect(try code() === text)
+            #expect(text.text == lines.prefix(count).joined(separator: "\n"))
+            #expect(foregroundColors(in: text.textStorage).count == 1)
+            #expect(!view.debugHighlightPendingForTesting)
+            #expect(height() > last)
+            last = height()
+        }
+
+        text.selectedRange = NSRange(location: 6, length: 4)
+        view.apply(plan(120, writing: false))
+        #expect(view.debugHighlightPendingForTesting)
+        let coloured = await waitForMainActorCondition(timeout: .seconds(5)) {
+            self.foregroundColors(in: text.textStorage).count >= 2
+        }
+        #expect(coloured)
+        #expect(try code() === text)
+        #expect(text.selectedRange == NSRange(location: 6, length: 4))
+        #expect(height() == last)
+
+        view.apply(plan(120, writing: false, failed: true))
+        #expect(view.debugDeferredHighlightCountForTesting == 1)
+        #expect(!view.debugHighlightPendingForTesting)
+    }
+
+    @Test @MainActor func inlineScriptBeingWrittenCountsItsHiddenLines() {
+        let view = NotebookCellView()
+        for count in [3, 20, 30] {
+            view.apply(NotebookCellPlan(
+                sources: [.init(label: nil, language: "javascript", code: (1...count).map { "step(\($0))" }.joined(separator: "\n"))],
+                inputIsCode: true, metadata: [], calls: [], omittedCalls: 0, callsIncomplete: false,
+                output: .none, availabilityNote: nil, running: true, failed: false, isWritingInput: true
+            ))
+            #expect(labels(in: view).filter { $0.contains("more line") } == (count > 12 ? ["+\(count - 12) more lines"] : []))
+        }
+    }
+
     @Test @MainActor func inlineRichOutputStaysAPreviewAndTheReaderKeepsTheDocument() {
         let tail = "TAIL_MARKER_SHOULD_NOT_PAINT"
         let body = (1...80).map { "paragraph \($0) of the formatted result" }.joined(separator: "\n")

@@ -36,6 +36,20 @@ Transport
   +-- SendableNSAttributedString  Immutable NSAttributedString across Task.detached
 ```
 
+## When Text Is Highlighted
+
+Text still streaming in is shown plain. It is highlighted once, when that piece is complete. The piece is the smallest finished unit, not the turn:
+
+| Piece | Complete when |
+|---|---|
+| Bash command, script or argument cell | The call starts to run (`ToolArgsStore.isStreaming` turns false), whatever its output still does |
+| Written file, edit, read output (code, diff and text rows) | The call is done |
+| Code fence | It closes; an open JSON fence is not pretty-printed either |
+
+`StreamingRenderPolicy` decides; call sites pass whether their piece is still streaming. While it streams, `UITextView.showPlainCode` appends only the new tail. The finished highlight goes on with `UITextView.showHighlightedCode`, which changes colors in place, so nothing moves and a selection stays. The full-screen terminal highlights its command once and keeps it while output grows.
+
+ANSI colors in command output come from the program, not from this highlighter, and are drawn as the output streams.
+
 ## Entry Points
 
 Token ranges come from OppiCore. Painters and the diff builder consume those ranges;
@@ -237,6 +251,9 @@ All current tree-sitter grammars meet these targets. Painters keep complete sour
 | `Oppi/Features/Chat/Timeline/Tool/NotebookCellView.swift` | Notebook source highlight scheduling |
 | `Oppi/Features/Chat/Timeline/Tool/ToolRowCodeRenderStrategy.swift` | Expanded code-row highlight scheduling |
 | `Oppi/Features/Chat/Timeline/Tool/BashToolRowView.swift` | Bash command highlight scheduling |
+| `Oppi/Features/Chat/Timeline/Tool/StreamingRenderPolicy.swift` | Decides plain, deferred or immediate highlighting |
+| `Oppi/Features/Chat/Timeline/Tool/UITextView+CodeText.swift` | Appends streaming text plain; colors finished text in place |
+| `Oppi/Core/Views/Reader/NativeFullScreenTerminalBody.swift` | Full-screen terminal command highlight |
 | `OppiCore/Formatting/SyntaxKeywords.swift` | Keyword sets for hand-written scanners |
 | `OppiCore/Formatting/BashEmbeddedLanguageDetector.swift` | Heredoc/inline script detection |
 | `Oppi/Core/Formatting/FullScreenCodeHighlighter.swift` | `SendableNSAttributedString` transport |

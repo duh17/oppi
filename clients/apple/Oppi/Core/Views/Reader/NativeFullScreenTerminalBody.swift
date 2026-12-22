@@ -110,7 +110,10 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
     private var virtualizedIndex: ANSIParser.TerminalChunkIndex? {
         didSet { findContentDidChange() }
     }
+    private var shownCommand: String?
+    /// `shownCommand` as drawn. The virtualized layout shows it as its first item.
     private var virtualizedCommand: NSAttributedString?
+    private var commandHighlightTask: Task<Void, Never>?
     // Identity of the mounted index, not the serialized replay in progress.
     // Starting a replay must not invalidate paints for the still-visible index.
     private var virtualizedGeneration = 0
@@ -121,6 +124,7 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
     private var virtualizedWrapColumns: Int?
     private var virtualizedSizingWidth: CGFloat?
     #if DEBUG
+    private(set) var debugCommandHighlightWorkCountForTesting = 0
     private var debugIndexRanOnMainThread: Bool?
     private var debugIndexMilliseconds: Double = 0
     #endif
@@ -199,6 +203,7 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
     deinit {
         renderTask?.cancel()
         sidecarTask?.cancel()
+        commandHighlightTask?.cancel()
         chunkRenderTasks.values.forEach { $0.cancel() }
     }
 
@@ -241,6 +246,7 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
         stack.spacing = 10
         stack.alignment = .fill
 
+        commandView.isHidden = true
         commandView.translatesAutoresizingMaskIntoConstraints = false
         commandView.isEditable = false
         commandView.isSelectable = true
@@ -354,21 +360,52 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
 
         renderedSnapshot = snapshot
 
-        if let command = snapshot.command,
-           !command.isEmpty {
-            commandView.isHidden = false
-            let attributedCommand = ToolRowTextRenderer.bashCommandHighlighted(command)
-            virtualizedCommand = attributedCommand
-            commandView.attributedText = attributedCommand
-        } else {
-            commandView.isHidden = true
-            virtualizedCommand = nil
-            commandView.attributedText = nil
-            commandView.text = nil
-        }
-
+        showCommand(snapshot.command.flatMap { $0.isEmpty ? nil : $0 })
         renderTerminalOutput(snapshot.output, isStreaming: !snapshot.isDone)
         tailFollowCoordinator.scheduleAutoFollowToBottomIfNeeded()
+    }
+
+    /// Draws the command once and keeps it while the output grows. It is never
+    /// still being written here: the reader opens on output, which a call has
+    /// only once it runs.
+    private func showCommand(_ command: String?) {
+        guard command != shownCommand else { return }
+        shownCommand = command
+        commandHighlightTask?.cancel()
+        commandView.isHidden = command == nil
+        guard let command else {
+            virtualizedCommand = nil
+            commandView.attributedText = nil
+            return
+        }
+        #if DEBUG
+        debugCommandHighlightWorkCountForTesting += 1
+        #endif
+        guard StreamingRenderPolicy.tier(forCode: command, language: .known, isStreaming: false) == .deferred else {
+            let highlighted = ToolRowTextRenderer.bashCommandHighlighted(command)
+            virtualizedCommand = highlighted
+            commandView.showHighlightedCode(highlighted)
+            return
+        }
+        commandView.showPlainCode(command, font: AppFont.monoMedium, color: .themeFg)
+        virtualizedCommand = NSAttributedString(attributedString: commandView.textStorage)
+        let themeID = ThemeRuntimeState.currentThemeID()
+        commandHighlightTask = Task { [weak self] in
+            guard let highlighted = await withCancellableDetachedTask(
+                priority: .userInitiated,
+                operation: {
+                    SendableNSAttributedString(ToolRowTextRenderer.bashCommandHighlighted(command, themeID: themeID))
+                }
+            )?.value, !Task.isCancelled, let self else { return }
+            virtualizedCommand = highlighted
+            commandView.showHighlightedCode(highlighted)
+            if !virtualizedCollectionView.isHidden,
+               let cell = virtualizedCollectionView.cellForItem(at: IndexPath(item: 0, section: 0))
+                as? FullScreenTerminalChunkCell,
+               cell.textView.textStorage.string == command {
+                cell.textView.showHighlightedCode(highlighted)
+            }
+        }
     }
 
     private func renderTerminalOutput(_ content: String, isStreaming: Bool) {

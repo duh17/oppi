@@ -68,6 +68,10 @@ final class NotebookCellView: UIView {
     private var highlightTask: Task<Void, Never>?
     private var highlightGeneration = 0
     private var nextHighlightToken = 0
+    /// The source views on screen and what they were built for. While only the
+    /// source text or its colours change they stay, and the text grows in them.
+    private var sourceRows: [SourceRow] = []
+    private var sourceLayout: SourceLayout?
     private var fittedHeightByWidth: [Int: CGFloat] = [:]
     private var fittedWidthBucket: Int?
     private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
@@ -174,9 +178,8 @@ final class NotebookCellView: UIView {
         // The first call shrinks the inline source budget.
         let sourceChanged = plan.sources != appliedPlan?.sources
             || plan.calls.isEmpty != (appliedPlan?.calls.isEmpty ?? true)
-            || plan.inputIsCode != appliedPlan?.inputIsCode
+            || plan.isWritingInput != appliedPlan?.isWritingInput
             || plan.metadata != appliedPlan?.metadata
-            || plan.failed != appliedPlan?.failed
             || theme != appliedTheme
         appliedPlan = plan
         appliedTheme = theme
@@ -331,52 +334,88 @@ final class NotebookCellView: UIView {
 
         if sourceChanged || cardStack.arrangedSubviews.isEmpty {
             cancelDeferredHighlight()
-            rebuildSource(plan, palette: palette, theme: theme)
+            paintSource(plan, palette: palette, theme: theme)
         }
         rebuildAttachments(plan, palette: palette, theme: theme)
         setNeedsLayout()
     }
 
-    private func rebuildSource(_ plan: NotebookCellPlan, palette: ThemePalette, theme: ThemeID) {
+    private struct SourceRow {
+        let text: UITextView
+        let more: UILabel?
+    }
+
+    /// Everything about the source card but its text.
+    private struct SourceLayout: Equatable {
+        let labels: [String?]
+        let trimmed: [Bool]
+        let metadata: [String]
+        let theme: ThemeID
+        let preferences: FullScreenReaderPreferences
+    }
+
+    private func paintSource(_ plan: NotebookCellPlan, palette: ThemePalette, theme: ThemeID) {
+        let shown = plan.sources.map { shownSource($0, hasCalls: !plan.calls.isEmpty) }
+        let layout = SourceLayout(
+            labels: plan.sources.map(\.label),
+            trimmed: shown.map { $0.hiddenLines > 0 },
+            metadata: plan.metadata,
+            theme: theme,
+            preferences: readerPreferences
+        )
+        if layout != sourceLayout {
+            sourceLayout = layout
+            rebuildSourceRows(layout, palette: palette)
+        }
+        var deferredHighlights: [NotebookDeferredHighlight] = []
+        for (row, (source, shown)) in zip(sourceRows, zip(plan.sources, shown)) {
+            if let deferred = paintCode(
+                shown.text, language: source.syntaxLanguage, isStreaming: plan.isWritingInput,
+                into: row.text, palette: palette, theme: theme
+            ) {
+                deferredHighlights.append(deferred)
+            }
+            row.more?.text = Self.moreText(lines: shown.hiddenLines)
+            (row.text.superview as? NotebookUnwrappedTextScroller)?.fitText()
+        }
+        scheduleDeferredHighlights(deferredHighlights)
+    }
+
+    private func shownSource(_ source: NotebookCellPlan.Source, hasCalls: Bool) -> Trimmed {
+        // Leading lines stay so review-comment line numbers match the source.
+        var code = Substring(source.code)
+        while code.last?.isNewline == true { code = code.dropLast() }
+        if isReader { return Trimmed(text: String(code), hiddenLines: 0) }
+        return hasCalls
+            ? Trimmed(String(code), lines: InlineLimit.codeLinesWithCalls, characters: InlineLimit.codeCharactersWithCalls)
+            : Trimmed(String(code), lines: InlineLimit.codeLines, characters: InlineLimit.codeCharacters)
+    }
+
+    private func rebuildSourceRows(_ layout: SourceLayout, palette: ThemePalette) {
         cardStack.arrangedSubviews.forEach {
             cardStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        var deferredHighlights: [NotebookDeferredHighlight] = []
-        for source in plan.sources {
-            if let label = source.label {
+        sourceRows = zip(layout.labels, layout.trimmed).map { label, trimmed in
+            if let label {
                 cardStack.addArrangedSubview(sectionCaption(label, color: palette.ui.comment))
             }
-            // Leading lines stay so review-comment line numbers match the source.
-            var code = Substring(source.code)
-            while code.last?.isNewline == true { code = code.dropLast() }
-            let shown = isReader
-                ? Trimmed(text: String(code), hiddenLines: 0)
-                : plan.calls.isEmpty
-                ? Trimmed(String(code), lines: InlineLimit.codeLines, characters: InlineLimit.codeCharacters)
-                : Trimmed(String(code), lines: InlineLimit.codeLinesWithCalls, characters: InlineLimit.codeCharactersWithCalls)
             let view = textView()
             view.accessibilityIdentifier = "tool.notebook.code"
-            if let deferred = paintCode(
-                shown.text, language: source.syntaxLanguage, into: view, palette: palette, theme: theme
-            ) {
-                deferredHighlights.append(deferred)
-            }
             cardStack.addArrangedSubview(lineLayout(view))
-            if shown.hiddenLines > 0 {
-                cardStack.addArrangedSubview(moreLabel(lines: shown.hiddenLines, palette: palette))
-            }
+            let more = trimmed ? caption("", color: palette.ui.comment) : nil
+            if let more { cardStack.addArrangedSubview(more) }
+            return SourceRow(text: view, more: more)
         }
-        if !plan.metadata.isEmpty {
+        if !layout.metadata.isEmpty {
             let meta = UILabel()
             meta.font = scaled(AppFont.monoSmall)
             meta.textColor = palette.ui.fgDim
             meta.numberOfLines = isReader ? 0 : 2
-            meta.text = plan.metadata.joined(separator: "\n")
+            meta.text = layout.metadata.joined(separator: "\n")
             cardStack.setCustomSpacing(10, after: cardStack.arrangedSubviews.last ?? meta)
             cardStack.addArrangedSubview(meta)
         }
-        scheduleDeferredHighlights(deferredHighlights)
     }
 
     /// Paints plain text immediately. Returns a highlight to run after the
@@ -386,41 +425,35 @@ final class NotebookCellView: UIView {
     private func paintCode(
         _ code: String,
         language: SyntaxLanguage,
+        isStreaming: Bool,
         into view: UITextView,
         palette: ThemePalette,
         theme: ThemeID
     ) -> NotebookDeferredHighlight? {
         let font = codeFont
-        view.font = font
-        view.textColor = palette.ui.fg
         view.tag = 0
-        guard shouldHighlight(code) else {
-            view.attributedText = nil
-            view.text = code
-            return nil
-        }
-        let profile = StreamingRenderPolicy.ContentProfile.from(text: code)
         let tier = StreamingRenderPolicy.tier(
-            isStreaming: false,
-            contentKind: .code(language: ToolRowCodeRenderStrategy.languageCategory(for: language)),
-            byteCount: profile.byteCount,
-            lineCount: profile.lineCount,
-            maxLineByteCount: profile.maxLineByteCount,
-            pressure: appliedPressure,
-            consumer: .explicit
+            forCode: code,
+            language: ToolRowCodeRenderStrategy.languageCategory(for: language),
+            isStreaming: isStreaming,
+            pressure: appliedPressure
         )
-        if tier == .full {
-            view.attributedText = highlighted(code, language: language, theme: theme, font: font)
+        guard tier != .cheap, shouldHighlight(code) else {
+            view.showPlainCode(code, font: font, color: palette.ui.fg)
             return nil
         }
-        view.attributedText = nil
-        view.text = code
-        guard tier == .deferred else { return nil }
         let signature = Self.highlightSignature(code: code, language: language, theme: theme, font: font)
         if let cached = ToolRowRenderCache.get(signature: signature) {
-            view.attributedText = cached
+            view.showHighlightedCode(cached)
             return nil
         }
+        if tier == .full {
+            let colored = highlighted(code, language: language, theme: theme, font: font)
+            ToolRowRenderCache.set(signature: signature, attributed: colored)
+            view.showHighlightedCode(colored)
+            return nil
+        }
+        view.showPlainCode(code, font: font, color: palette.ui.fg)
         nextHighlightToken += 1
         view.tag = nextHighlightToken
         return NotebookDeferredHighlight(
@@ -502,7 +535,7 @@ final class NotebookCellView: UIView {
     ) {
         guard expectedTokens.contains(token) else { return }
         for view in textViews(in: cardStack) where view.tag == token {
-            view.attributedText = colored
+            view.showHighlightedCode(colored)
         }
     }
 
@@ -626,7 +659,7 @@ final class NotebookCellView: UIView {
         ))
         section.addArrangedSubview(body)
         if hiddenLines > 0 {
-            section.addArrangedSubview(moreLabel(lines: hiddenLines, palette: palette))
+            section.addArrangedSubview(caption(Self.moreText(lines: hiddenLines), color: palette.ui.comment))
         }
         return section
     }
@@ -802,8 +835,8 @@ final class NotebookCellView: UIView {
         return label
     }
 
-    private func moreLabel(lines: Int, palette: ThemePalette) -> UILabel {
-        caption("+\(lines) more \(lines == 1 ? "line" : "lines")", color: palette.ui.comment)
+    private static func moreText(lines: Int) -> String {
+        "+\(lines) more \(lines == 1 ? "line" : "lines")"
     }
 
     private func caption(_ text: String, color: UIColor) -> UILabel {
@@ -965,7 +998,12 @@ final class NotebookReaderBody: UIScrollView, ReaderBody, UIScrollViewDelegate {
 /// still fills it. Only this block scrolls sideways; vertical pans fall
 /// through to the reader.
 private final class NotebookUnwrappedTextScroller: UIScrollView {
+    private let textView: UITextView
+    private let naturalWidth: NSLayoutConstraint
+
     init(_ textView: UITextView) {
+        self.textView = textView
+        naturalWidth = textView.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
         super.init(frame: .zero)
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = true
@@ -975,14 +1013,7 @@ private final class NotebookUnwrappedTextScroller: UIScrollView {
         textView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textView)
 
-        let text = textView.attributedText ?? NSAttributedString()
-        let natural = text.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin],
-            context: nil
-        )
-        // Slack keeps a rounding difference from wrapping the widest line.
-        let lineWidth = ceil(natural.width) + 2
+        fitText()
         let fill = textView.widthAnchor.constraint(equalTo: frameLayoutGuide.widthAnchor)
         fill.priority = .defaultLow
         NSLayoutConstraint.activate([
@@ -991,10 +1022,21 @@ private final class NotebookUnwrappedTextScroller: UIScrollView {
             textView.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
             textView.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor),
             textView.widthAnchor.constraint(greaterThanOrEqualTo: frameLayoutGuide.widthAnchor),
-            textView.widthAnchor.constraint(greaterThanOrEqualToConstant: lineWidth),
+            naturalWidth,
             fill,
             frameLayoutGuide.heightAnchor.constraint(equalTo: contentLayoutGuide.heightAnchor),
         ])
+    }
+
+    /// Widens the block to its text's longest line. Call after the text changes.
+    func fitText() {
+        let natural = textView.textStorage.boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin],
+            context: nil
+        )
+        // Slack keeps a rounding difference from wrapping the widest line.
+        naturalWidth.constant = ceil(natural.width) + 2
     }
 
     @available(*, unavailable)
