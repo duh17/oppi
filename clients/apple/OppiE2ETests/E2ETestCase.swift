@@ -1698,7 +1698,8 @@ class E2ETestCase: XCTestCase {
     }
 
     /// Types a message, sends it, and waits for the full round-trip to complete
-    /// (stop button appears then disappears, chat input reappears).
+    /// (stop button appears then disappears, chat input reappears). Fails when the turn ended
+    /// in an error, with the server's text.
     func sendMessageAndWaitForResponse(_ message: String, timeout: TimeInterval = 300) {
         sendMessage(message)
 
@@ -1717,6 +1718,24 @@ class E2ETestCase: XCTestCase {
             waitForElementToExist(app.textViews["chat.input"], timeout: 15),
             "Chat input did not reappear after response"
         )
+        assertLastTurnSucceeded(sessionId: waitForFocusedSessionId())
+    }
+
+    /// The server's catch-up events hold each answer in order, and a failed one as its error then
+    /// its own `message_end`. A retry that succeeds adds an answer with no error before it.
+    private func assertLastTurnSucceeded(sessionId: String) {
+        do {
+            let response = try e2eLabAPIJSON(method: "GET", path: "/sessions/\(sessionId)/events")
+            let events = try XCTUnwrap(response["events"] as? [[String: Any]], "Session events are missing")
+            XCTAssertEqual(response["catchUpComplete"] as? Bool, true, "The server no longer holds this session's turns")
+            let answer = events.lastIndex { $0["type"] as? String == "message_end" && $0["role"] as? String == "assistant" }
+            let last = try XCTUnwrap(answer, "The turn ended with no answer")
+            if last > 0, events[last - 1]["type"] as? String == "error" {
+                XCTFail("The turn ended in an error: \(events[last - 1]["error"] as? String ?? "no error text")")
+            }
+        } catch {
+            XCTFail("Could not read how the turn ended: \(error)")
+        }
     }
 
     /// The composer's text view, focused and ready for `typeText`.
