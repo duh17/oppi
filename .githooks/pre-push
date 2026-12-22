@@ -866,7 +866,9 @@ run_apple_gate() {
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/ax-id-guard.ts) || return $?
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/document-edit-guard.ts) || return $?
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/duplication-scan.ts --guardrails-only) || return $?
-  (cd "$REPO_ROOT/clients/apple" && "$SIM_POOL" run -- \
+  # Git exports GIT_DIR to a linked worktree's hook: with it sim-pool finds no checkout around its
+  # cwd and builds ~/workspace/oppi instead.
+  (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env "$SIM_POOL" run -- \
     xcodebuild -project Oppi.xcodeproj -scheme "$(apple_scheme)" build-for-testing) || return $?
 }
 
@@ -889,7 +891,7 @@ run_ios_unit_gate() {
     OPPI_UNIT_NAMED_TESTS="${NAMED_IOS_SELECTORS[*]}"
     export OPPI_UNIT_NAMED_TESTS
   fi
-  (cd "$REPO_ROOT/clients/apple" && bun scripts/unit-shards.ts "${args[@]}")
+  (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env bun scripts/unit-shards.ts "${args[@]}")
 }
 
 echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
