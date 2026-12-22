@@ -2,7 +2,7 @@
 
 Serves the Oppi app from Pi Roam: pair an iPhone or iPad with this Pi and use its sessions in Oppi's native chat, with no Oppi server.
 
-Experimental. It is not published yet, and Pi Roam's plugin API still changes between builds. Built against `@earendil-works/p4` 1.10.0.
+Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-works/pi-roam`); it needs that release or newer.
 
 ## What works
 
@@ -40,7 +40,7 @@ Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` ther
 ## Develop
 
 ```sh
-./scripts/dev-install.sh     # links the installed Pi Roam until @earendil-works/p4 is on npm
+npm install                  # Pi Roam and Node's types; the build and types also use ../../server's packages
 npm run check                # build, types, tests
 bun scripts/dev-roam.ts      # an isolated Pi Roam with a fake model; writes an invite to /tmp/oppi-roam-dev
 bun scripts/dev-client.ts    # a scripted phone: pairing, chat, pictures, Stop, reconnect, unpairing

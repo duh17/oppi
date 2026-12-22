@@ -3,15 +3,20 @@
 // part Tailscale plays for a real phone). `bun scripts/dev-roam.ts` runs until stopped and prints an invite.
 import { X509Certificate, createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 
 const dir = process.env.OPPI_ROAM_DEV_DIR ?? "/tmp/oppi-roam-dev";
 const plugin = join(import.meta.dir, "..");
+// The Pi Roam this plugin is built against, not the one installed on this machine. A copy of its own: Pi Roam refuses a
+// plugin folder it lies in itself, as it does in this plugin's `node_modules`.
+const { devDependencies } = await Bun.file(join(plugin, "package.json")).json();
+const pi = join(dir, "node_modules/@earendil-works/pi-roam/dist");
+const roam = join(pi, "pi-roam.js");
 const [roamPort, modelPort, tlsPort, gatePort] = [18799, 18999, 18443, 18798];
 mkdirSync(join(dir, "pi"), { recursive: true, mode: 0o700 });
 chmodSync(dir, 0o700);
+await $`npm install --prefix ${dir} --ignore-scripts --no-audit --no-fund @earendil-works/pi-roam@${devDependencies["@earendil-works/pi-roam"]}`.quiet();
 
 const key = join(dir, "key.pem");
 const cert = join(dir, "cert.pem");
@@ -112,13 +117,15 @@ Bun.serve<Upstream>({
 });
 
 const data = join(dir, "pi");
-await $`pi-roam start --dir ${data} --port ${roamPort}`.quiet();
-const installed = await $`pi-roam plugin list --dir ${data}`.text();
-if (!installed.includes("oppi.mobile")) console.log(await $`pi-roam plugin install ${plugin} --yes --dir ${data}`.nothrow().text());
-else console.log(await $`pi-roam apply --dir ${data}`.nothrow().text());
+// A home of its own: `--dir` moves a Pi's data, but uploads and scratch folders stay in the home's Pi folder.
+mkdirSync(join(dir, "home"), { recursive: true });
+$.env({ ...process.env, HOME: join(dir, "home") });
+await $`node ${roam} start --dir ${data} --port ${roamPort}`.quiet();
+const installed = await $`node ${roam} plugin list --dir ${data}`.text();
+if (!installed.includes("oppi.mobile")) console.log(await $`node ${roam} plugin install ${plugin} --yes --dir ${data}`.nothrow().text());
+else console.log(await $`node ${roam} apply --dir ${data}`.nothrow().text());
 
-const p4 = join(homedir(), "Library/Application Support/Pi/Install/current/node_modules/@earendil-works/p4/dist/src/local-socket.js");
-const { askServer } = (await import(p4)) as { askServer(dir: string, request: object, ms: number): Promise<{ answer?: { value?: { url: string } } }> };
+const { askServer } = (await import(join(pi, "src/local-socket.js"))) as { askServer(dir: string, request: object, ms: number): Promise<{ answer?: { value?: { url: string } } }> };
 const reply = await askServer(data, { kind: "command", name: "oppi-pair" }, 5000);
 if (!reply.answer?.value?.url) throw new Error(`no invite: ${JSON.stringify(reply)}`);
 writeFileSync(join(dir, "invite.txt"), reply.answer.value.url, { mode: 0o600 });
@@ -126,6 +133,6 @@ console.log(`invite: ${join(dir, "invite.txt")}`);
 const problems = readFileSync(join(data, "logs", "server.log"), "utf8").match(/^.*(activation_failed|route_failed).*$/gm);
 if (problems) console.log(`PROBLEMS\n${problems.slice(-3).join("\n")}`);
 process.on("SIGTERM", async () => {
-  await $`pi-roam stop --dir ${data}`.quiet().nothrow();
+  await $`node ${roam} stop --dir ${data}`.quiet().nothrow();
   process.exit(0);
 });

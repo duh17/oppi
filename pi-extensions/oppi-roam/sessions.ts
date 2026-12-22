@@ -14,10 +14,10 @@ import {
   Workspace,
   type WorkspaceId,
   withTicks,
-} from "@earendil-works/p4/v1";
-import { Project } from "@earendil-works/p4/v1/coding";
-import { SessionModels } from "@earendil-works/p4/v1/providers";
-import { AgentConversation, AgentKind, type SessionSummary, SessionWorkspace } from "@earendil-works/p4/v1/sessions";
+} from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { AgentConversation, AgentKind, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "./core/oppi.js";
 import { oppiMobile } from "./plugin.ts";
 

@@ -18,7 +18,7 @@ import {
   untilAborted,
   uuidv7,
   withTicks,
-} from "@earendil-works/p4/v1";
+} from "@earendil-works/pi-roam/v1";
 import {
   Authenticators,
   ConfigFiles,
@@ -35,8 +35,8 @@ import {
   ServerRuntime,
   serveSelections,
   type WebSocketHandle,
-} from "@earendil-works/p4/v1/server";
-import { SignIns } from "@earendil-works/p4/v1/server/sign-in";
+} from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Entry, type JsonRecord, oppiVersion } from "./core/oppi.js";
 import { type Address, Devices, type Phone } from "./devices.ts";
 import { attachmentContent, createUpload, mentionsOf, receiveUpload } from "./files.ts";
@@ -356,7 +356,7 @@ export default defineFacet((host, self) => {
             arch: process.arch,
             hostname: hostname(),
             nodeVersion: process.version,
-            piVersion: "1.10.0",
+            piVersion: "1.11.0",
             configVersion: 1,
             identity: { fingerprint: devices.identity.fingerprint, keyId: devices.identity.keyId, algorithm: "ed25519" },
             uploadProtocol: { version: 1 },

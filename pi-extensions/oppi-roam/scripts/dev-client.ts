@@ -142,7 +142,7 @@ check("an open chat renews its access", (await again.wait((frame) => frame.type 
 again.send({ type: "auth_renew", token: "at_other" });
 check("only with the phone's own token", (await again.wait((frame) => frame.type === "auth_renew_result" && !frame.ok))?.reason === "unknown_token");
 // A browser signed in to this Roam: its token works on Roam's own port, never by the phone's way in.
-const link = new URL((await $`pi-roam start --dir ${join(dir, "pi")}`.text()).match(/http:\S+/)![0]);
+const link = new URL((await $`node ${join(dir, "node_modules/@earendil-works/pi-roam/dist/pi-roam.js")} start --dir ${join(dir, "pi")}`.text()).match(/http:\S+/)![0]);
 const redeemed = await fetch(`${link.origin}${link.pathname}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: link.hash.slice(1) }) });
 const browser = { authorization: `Bearer ${((await redeemed.json()) as { token: string }).token}` };
 check("a browser's sign-in works in Roam", (await fetch(`${link.origin}/_pi-roam/signed-in`, { headers: browser })).ok);

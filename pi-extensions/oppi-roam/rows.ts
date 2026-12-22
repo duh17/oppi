@@ -1,6 +1,6 @@
 // Changes to a session's row: its name, and putting it away.
 
-import { type Ctx, Workspace, type WorkspaceId, withTicks } from "@earendil-works/p4/v1";
+import { type Ctx, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import { allowed, listing } from "./sessions.ts";
 
 export async function rename(ctx: Ctx, session: string, name: string): Promise<void> {

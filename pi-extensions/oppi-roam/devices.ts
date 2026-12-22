@@ -5,7 +5,7 @@
 import { randomBytes, sign } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PersonId, SignInId } from "@earendil-works/p4/v1";
+import type { PersonId, SignInId } from "@earendil-works/pi-roam/v1";
 import {
   type AuthConfig,
   DeviceAuthStore,

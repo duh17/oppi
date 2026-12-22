@@ -2,12 +2,12 @@
 // with the one-use addresses `Files` answers the signed-in person, so Roam's checks and its uploads folder apply.
 
 import { randomBytes } from "node:crypto";
-import { type Ctx, until, type WorkspaceId, withTicks } from "@earendil-works/p4/v1";
-import { Machines } from "@earendil-works/p4/v1/environments";
-import { Files } from "@earendil-works/p4/v1/files";
-import { inputMentions } from "@earendil-works/p4/v1/harness";
-import type { MentionPart } from "@earendil-works/p4/v1/mentions";
-import type { HttpRequest, HttpResponse } from "@earendil-works/p4/v1/server";
+import { type Ctx, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { Machines } from "@earendil-works/pi-roam/v1/environments";
+import { Files } from "@earendil-works/pi-roam/v1/files";
+import { inputMentions } from "@earendil-works/pi-roam/v1/harness";
+import type { MentionPart } from "@earendil-works/pi-roam/v1/mentions";
+import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import type { Entry, JsonRecord } from "./core/oppi.js";
 import { attachmentTarget, FILE_MENTION, type FileSubject, imageTypeOf } from "./entries.ts";
 import { allowed, openSession } from "./sessions.ts";

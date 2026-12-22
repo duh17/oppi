@@ -17,10 +17,10 @@
   "scripts": {
     "build": "node scripts/build-core.mjs",
     "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
-    "test": "node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test \"test/*.test.ts\"",
+    "test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test \"test/*.test.ts\"",
     "check": "npm run build && npm run typecheck && npm test",
     "prepack": "npm run check"
   },
-  "peerDependencies": { "@earendil-works/p4": "^1.10.0" },
-  "devDependencies": { "@earendil-works/p4": "1.10.0" }
+  "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0" },
+  "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12" }
 }

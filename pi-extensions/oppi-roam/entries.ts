@@ -1,7 +1,7 @@
 // A Roam conversation's entries as Oppi's projection reads them. Both are Durable's `EntryRecord`; what differs is
 // Roam's own input entry (who sent it, what they said, what they mentioned) and its images, which come as references.
 
-import { inputAuthor, inputMentions, saidParts } from "@earendil-works/p4/v1/harness";
+import { inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type Entry, type EntryView, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "./core/oppi.js";
 
 /** Roam's file mention type and the subject it stores. */

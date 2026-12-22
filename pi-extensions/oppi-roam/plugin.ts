@@ -1,5 +1,5 @@
 // The maker of the plugin's names. A module of its own that imports nothing of the plugin's.
-import { plugin } from "@earendil-works/p4/v1";
+import { plugin } from "@earendil-works/pi-roam/v1";
 
 export const oppiMobile = plugin("oppi.mobile");
 

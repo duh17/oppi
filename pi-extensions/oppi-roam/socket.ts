@@ -1,8 +1,8 @@
 // The app's two sockets: the app event stream (session rows as they change) and one session's focused stream (the chat).
 
-import { type Ctx, uuidv7, withTicks } from "@earendil-works/p4/v1";
-import type { HttpRequest, WebSocketHandle } from "@earendil-works/p4/v1/server";
-import type { WhenBusy } from "@earendil-works/p4/v1/sessions";
+import { type Ctx, uuidv7, withTicks } from "@earendil-works/pi-roam/v1";
+import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
+import type { WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
 import { ChatStream, type Frame, Projector, type View } from "./chat.ts";
 import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "./core/oppi.js";
 import { type AttachmentRef, mentionsOf } from "./files.ts";
