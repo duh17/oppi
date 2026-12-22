@@ -635,11 +635,20 @@ final class LocalServerPairingService {
         return token
     }
 
+    /// This Mac's own host name, lowercased as device lists show it. `ProcessInfo.hostName` does
+    /// reverse DNS on every interface address and can block the main actor for many seconds.
+    nonisolated static func localHostName() -> String {
+        var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN))
+        guard gethostname(&buffer, buffer.count) == 0 else { return "" }
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self).lowercased()
+    }
+
     /// Clean Mac device name sent to `/auth/local-enroll`. The server derives
     /// the `" (this Mac)"` suffix from the `"local"` pairing method.
     static func localDeviceName(
         deviceName: String? = nil,
-        hostName: String = ProcessInfo.processInfo.hostName
+        hostName: String = localHostName()
     ) -> String {
         let rawDevice = (deviceName ?? UIDevice.current.name)
             .trimmingCharacters(in: .whitespacesAndNewlines)

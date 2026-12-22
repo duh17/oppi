@@ -1,0 +1,1 @@
+- **Client:** The Mac app no longer freezes for several seconds while it pairs with the Oppi server on the same Mac.
