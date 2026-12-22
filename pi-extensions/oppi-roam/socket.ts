@@ -1,10 +1,11 @@
 // The app's two sockets: the app event stream (session rows as they change) and one session's focused stream (the chat).
 
-import { type Ctx, uuidv7, withTicks } from "@earendil-works/pi-roam/v1";
+import { type Ctx, reportError, uuidv7, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
-import type { WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
-import { ChatStream, type Frame, Projector, type View } from "./chat.ts";
+import { ConversationChoice, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
+import { ChatStream, contextTokens, type Frame, Projector, type View } from "./chat.ts";
 import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "./core/oppi.js";
+import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type AttachmentRef, mentionsOf } from "./files.ts";
 import { rename } from "./rows.ts";
 import { allowed, type AsServer, listing, type Model, modelsIn, type OpenSession, openLists, openSession, sessionView, workspaceIdOf } from "./sessions.ts";
@@ -12,8 +13,14 @@ import { allowed, type AsServer, listing, type Model, modelsIn, type OpenSession
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
 export const SESSION_COMMANDS = [
   "attach", "detach", "older", "prompt", "steer", "follow_up", "stop", "abort", "stop_session", "get_state",
-  "get_queue", "get_commands", "set_session_name", "set_model", "set_thinking_level", "compact",
+  "get_queue", "get_commands", "get_session_stats", "get_prompt_section", "set_session_name", "set_model",
+  "set_thinking_level", "compact",
 ] as const;
+
+/** Commands that only read what may be slow to come. They run beside the others, so a prompt or Stop never waits for one. */
+const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section"]);
+/** How long a session's worker may take to say what fills its context. The app itself waits 8 seconds. */
+const PARTS_MS = 3000;
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -49,13 +56,15 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
       if (before === row) continue;
       const workspaceId = workspaceIdOf(row, projectRows);
       const type = before === undefined ? "session_created" : "session_summary";
-      send({ type, sessionId, workspaceId, emittedAt, summary: sessionView(row, { projects: projectRows }) });
+      send({ type, sessionId, workspaceId, emittedAt, summary: sessionView(row, { projects: projectRows }, ctx) });
     }
     // Only a row that left the whole list is gone: past its page a session may just be older.
     if (call.value.moreAfter !== true)
       for (const [sessionId, row] of known)
-        if (!now.has(sessionId))
+        if (!now.has(sessionId)) {
+          dropLedger(ctx, sessionId);
           send({ type: "session_deleted", sessionId, workspaceId: workspaceIdOf(row, projectRows), emittedAt });
+        }
     known = now;
   });
   projects.start(async (call) => {
@@ -64,6 +73,12 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     send({ type: "workspaces_changed", emittedAt: Date.now() });
   });
   send({ type: "app_events_connected", serverTime: Date.now(), snapshotRequired: true });
+}
+
+/** The model `view`'s conversation uses, as Roam names it. */
+function modelOf({ docs }: View): string | undefined {
+  const model = docs["pi.agent"]?.model as { provider: string; modelId: string } | undefined;
+  return model && `${model.provider}/${model.modelId}`;
 }
 
 /** One session's chat. */
@@ -82,12 +97,18 @@ export async function sessionSocket(socket: WebSocketHandle, request: HttpReques
     // A closed socket still delivers what its phone sends until the phone answers the close: none of it counts.
     const closed = () => socket.readyState !== socket.OPEN;
     if (closed() || renewalOf(raw) !== undefined) return;
-    line = line
-      .then(async () => {
+    const failed = (error: unknown) => send({ type: "error", error: text(error) });
+    try {
+      const frame = JSON.parse(String(raw)) as JsonRecord;
+      const run = async () => {
         const chat = await opening;
-        if (!closed()) await chat.command(JSON.parse(String(raw)) as JsonRecord);
-      })
-      .catch((error) => send({ type: "error", error: text(error) }));
+        if (!closed()) await chat.command(frame);
+      };
+      if (BESIDE.has(frame.type)) void run().catch(failed);
+      else line = line.then(run).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
   });
   const open = await openSession(ctx, sessionId);
   const chat = await Chat.open(open, send, ctx, asServer);
@@ -107,6 +128,8 @@ class Chat {
   readonly #stream: ChatStream;
   #view: View;
   #running: boolean;
+  #context: number | undefined;
+  #model: string | undefined;
   stop: () => Promise<void> = async () => {};
 
   private constructor(open: OpenSession, view: View, models: Model[], send: (frame: JsonRecord | Frame) => void, ctx: Ctx) {
@@ -116,7 +139,10 @@ class Chat {
     this.#models = models;
     this.#view = view;
     this.#running = view.docs["pi.live"]?.run !== undefined;
-    this.#projector = new Projector(open.session, (thing) => models.find((model) => model.thing === thing)?.provider ?? thing);
+    this.#context = contextTokens(view);
+    this.#model = modelOf(view);
+    keepLedger(ctx, open.session, view);
+    this.#projector = new Projector(open.session, (thing) => this.#providerName(thing));
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send);
   }
 
@@ -131,17 +157,27 @@ class Chat {
     return chat;
   }
 
+  #providerName(thing: string): string {
+    return this.#models.find((model) => model.thing === thing)?.provider ?? thing;
+  }
+
   async close(): Promise<void> {
     this.#stream.detach();
     await this.stop();
   }
 
   async #advance(view: View): Promise<void> {
+    // Streamed words change no entry.
+    const context = view.entries === this.#view.entries ? this.#context : contextTokens(view);
+    const model = modelOf(view);
     this.#view = view;
+    keepLedger(this.#ctx, this.#open.session, view);
     this.#stream.advance(view);
     const running = view.docs["pi.live"]?.run !== undefined;
-    if (running === this.#running) return;
+    if (running === this.#running && context === this.#context && model === this.#model) return;
     this.#running = running;
+    this.#context = context;
+    this.#model = model;
     this.#send({ type: "state", session: await this.session() });
   }
 
@@ -151,15 +187,43 @@ class Chat {
     const row = lists.sessions.find((each) => each.row === this.#open.session);
     const agent = this.#projector.docs(this.#view).get("pi.agent");
     const model = agent?.model as { provider: string; modelId: string } | undefined;
+    const id = model && `${model.provider}/${model.modelId}`;
+    // A session knows its choice before its conversation does.
+    const chosen = this.#open.agent.model?.value;
+    const window = this.#models.find((each) => (id ? each.id === id : each.thing === chosen?.provider && each.model === chosen.model))?.contextWindow;
+    const { tokens, cost } = this.#spent();
     return {
       ...(row
-        ? sessionView(row, lists)
+        ? sessionView(row, lists, this.#ctx)
         : { id: this.#open.session, createdAt: 0, lastActivity: Date.now(), messageCount: 0, tokens: { input: 0, output: 0 }, cost: 0, engine: "durable", runtime: "oppi" }),
       status: this.#running ? "busy" : "ready",
       messageCount: this.#view.entries.length,
-      ...(model ? { model: `${model.provider}/${model.modelId}` } : {}),
+      tokens,
+      cost,
+      ...(this.#context === undefined ? {} : { contextTokens: this.#context }),
+      ...(window === undefined ? {} : { contextWindow: window }),
+      ...(id ? { model: id } : {}),
       ...(typeof agent?.thinkingLevel === "string" ? { thinkingLevel: agent.thinkingLevel } : {}),
     };
+  }
+
+  #spent() {
+    return spent(this.#view, (thing) => this.#providerName(thing));
+  }
+
+  /**
+   * What the prompt and tools are made of. Undefined for a person who may not configure the session, as in Roam, and
+   * while its worker doesn't say: one from before this plugin came or changed, or where the plugin failed to load.
+   */
+  async #parts(): Promise<ContextParts | undefined> {
+    const ctx = withAbortSignal(AbortSignal.timeout(PARTS_MS), this.#ctx);
+    try {
+      const context = await this.#ctx.get(SessionContext, { session: this.#open.session }, { readyTimeout: PARTS_MS });
+      return (await withTicks(context, "configure")?.read({ conversation: this.#open.conversation }, ctx)) as ContextParts | undefined;
+    } catch (error) {
+      reportError("oppi.mobile: reading what fills a session's context", error, this.#ctx);
+      return undefined;
+    }
   }
 
   async command(frame: JsonRecord): Promise<void> {
@@ -219,6 +283,15 @@ class Chat {
         return undefined;
       case "get_commands":
         return { commands: [] };
+      case "get_session_stats": {
+        const parts = await this.#parts();
+        return { ...this.#spent(), ...(parts ? composition(parts) : {}) };
+      }
+      case "get_prompt_section": {
+        const section = (await this.#parts())?.sections.find(({ key }) => key === frame.key);
+        if (section === undefined) throw new Error("This part of the prompt can't be read.");
+        return { key: section.key, text: section.text };
+      }
       case "set_session_name":
         await rename(ctx, this.#open.session, String(frame.name ?? ""));
         this.#send({ type: "state", session: await this.session() });
@@ -275,18 +348,22 @@ class Chat {
   }
 
   async #setModel(frame: JsonRecord): Promise<void> {
-    const agent = this.#view.docs["pi.agent"] as { model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
+    // As Roam's own picker: the conversation itself hears of a choice only later, maybe after the phone's next one.
+    const { model } = await this.#ctx.get(ConversationChoice, { session: this.#open.session, conversation: this.#open.conversation });
+    const now = model.value;
     const asked = typeof frame.model === "string" ? frame.model : frame.provider ? `${frame.provider}/${frame.modelId}` : undefined;
     const chosen = asked
       ? this.#models.find(({ id }) => id === asked)
-      : this.#models.find(({ thing, model }) => thing === agent?.model?.provider && model === agent.model.modelId);
+      : this.#models.find((each) => each.thing === now?.provider && each.model === now.model);
     if (chosen === undefined) throw new Error(asked ? `This session can't use ${asked}.` : "Choose a model first.");
-    const level = typeof frame.level === "string" ? frame.level : (agent?.thinkingLevel ?? "medium");
+    const level = typeof frame.level === "string" ? frame.level : (now?.thinking ?? "medium");
     if (!THINKING.includes(level)) throw new Error(`No thinking level ${level}.`);
     await allowed(withTicks(this.#open.agent, "configure"), "change its model").setModel(
-      { model: { provider: chosen.thing, model: chosen.model, thinking: chosen.reasoning ? level : "off" } as never },
+      // Without its conversation Roam changes only what new ones start with. The level stays for the next model, also
+      // under one that doesn't think.
+      { conversation: this.#open.conversation, model: { provider: chosen.thing, model: chosen.model, thinking: level } as never },
       this.#ctx,
     );
-    this.#send({ type: "state", session: { ...(await this.session()), model: chosen.id, thinkingLevel: level } });
+    this.#send({ type: "state", session: { ...(await this.session()), model: chosen.id, contextWindow: chosen.contextWindow, thinkingLevel: level } });
   }
 }

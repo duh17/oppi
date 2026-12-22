@@ -401,12 +401,12 @@ export default defineFacet((host, self) => {
         }),
         [at("GET", "/sessions/recent")]: route(async (_request, ctx) => {
           const lists = await listing(ctx);
-          return { sessions: lists.sessions.map((row) => sessionView(row, lists)) };
+          return { sessions: lists.sessions.map((row) => sessionView(row, lists, ctx)) };
         }),
         [at("GET", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
           const lists = await listing(ctx);
           const here = lists.sessions.filter((row) => workspaceIdOf(row, lists.projects) === request.params.workspace);
-          return { serverNow: Date.now(), workspaceId: request.params.workspace, sessions: here.map((row) => sessionView(row, lists)) };
+          return { serverNow: Date.now(), workspaceId: request.params.workspace, sessions: here.map((row) => sessionView(row, lists, ctx)) };
         }),
         [at("GET", "/workspaces/:workspace/session-buckets")]: route(async (request) => ({
           workspaceId: request.params.workspace,
@@ -432,7 +432,7 @@ export default defineFacet((host, self) => {
           const wanted = typeof body.model === "string" ? body.model : undefined;
           const model = wanted ? (await newModels(ctx)).find(({ id }) => id === wanted) : undefined;
           if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
-          const thinking = model?.reasoning ? (typeof body.thinking === "string" ? body.thinking : "medium") : "off";
+          const thinking = typeof body.thinking === "string" ? body.thinking : "medium";
           const id = await createSession(ctx, request.params.workspace ?? "", {
             ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
             ...(model ? { model: { provider: model.thing, model: model.model, thinking } } : {}),
@@ -464,7 +464,7 @@ export default defineFacet((host, self) => {
             route(async (request, ctx) => {
               const lists = await listing(ctx);
               const row = lists.sessions.find((each) => each.row === request.params.session);
-              return row && { session: sessionView(row, lists) };
+              return row && { session: sessionView(row, lists, ctx) };
             }),
           ]),
         ),
@@ -474,7 +474,7 @@ export default defineFacet((host, self) => {
           await allowed(withTicks(feed, "stop"), "stop it").abort(ctx);
           const lists = await listing(ctx);
           const row = lists.sessions.find((each) => each.row === request.params.session);
-          return { ok: true, ...(row ? { session: { ...sessionView(row, lists), status: "ready" } } : {}) };
+          return { ok: true, ...(row ? { session: { ...sessionView(row, lists, ctx), status: "ready" } } : {}) };
         }),
         [at("DELETE", session)]: route(async (request, ctx) => {
           await archive(ctx, request.params.session ?? "");

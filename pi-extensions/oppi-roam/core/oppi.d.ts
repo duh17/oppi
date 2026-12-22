@@ -78,6 +78,9 @@ export declare function projectEntry(
 export declare function previewToolOutput(view: EntryView, previewBytes: number): EntryView;
 export declare function renderToolCall(renderers: MobileRendererRegistry, name: string, args: unknown): unknown;
 export declare function toolCallsOf(message: unknown): { id: string; name: string; args: unknown }[];
+/** What an answer's `usage` measured, and a guess at one message's size: pi-ai's, as Durable counts. */
+export declare function calculateContextTokens(usage: unknown): number;
+export declare function estimateMessageTokens(message: unknown): number;
 export declare function diffRevisions(previous: JsonRecord, next: JsonRecord): unknown[];
 
 export type AttachRequest = {

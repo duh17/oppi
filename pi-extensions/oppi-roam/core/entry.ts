@@ -1,6 +1,7 @@
 // What this plugin takes from the Oppi server, bundled into `oppi.js` by `scripts/build-core.mjs`: a Pi Roam plugin is
 // built only from its own package's files. One source, so the app gets the frames and the sign-in it gets from Oppi.
 export { diffRevisions } from "@earendil-works/chord/delta";
+export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 export {
   CONVERSATION_CLIENT_DOCS,
   previewToolOutput,

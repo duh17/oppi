@@ -10,6 +10,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
 - New sessions, renaming, model and thinking level, compacting. Deleting a session in Oppi archives it in Pi Roam.
+- The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
 Not yet: push notifications, answering a question an agent asks, subagents' chats, terminals, file browsing, Git, search. The app hides or leaves empty what is not served. The list holds the 50 most recently used sessions. An answer that failed and was retried shows both attempts.
 

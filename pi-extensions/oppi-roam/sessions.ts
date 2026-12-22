@@ -18,6 +18,7 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { AgentConversation, AgentKind, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { lastTotals } from "./context.ts";
 import type { JsonRecord } from "./core/oppi.js";
 import { oppiMobile } from "./plugin.ts";
 
@@ -76,7 +77,7 @@ export function workspaceViews({ projects }: Listing): JsonRecord[] {
   return [...views, { id: GLOBAL, name: "Global", createdAt: 0, updatedAt: 0 }];
 }
 
-export function sessionView(row: SelectionRow, { projects }: Pick<Listing, "projects">): JsonRecord {
+export function sessionView(row: SelectionRow, { projects }: Pick<Listing, "projects">, ctx: Ctx): JsonRecord {
   const summary = row.summary as SessionSummary | null;
   const workspaceId = workspaceIdOf(row, projects);
   return {
@@ -89,8 +90,7 @@ export function sessionView(row: SelectionRow, { projects }: Pick<Listing, "proj
     lastActivity: row.touchedAt,
     ...(summary?.answeredAt ? { lastAgentReplyAt: summary.answeredAt } : {}),
     messageCount: summary?.answeredAt ? 1 : 0,
-    tokens: { input: 0, output: 0 },
-    cost: 0,
+    ...lastTotals(ctx, row.row),
     runtime: "oppi",
     engine: "durable",
   };

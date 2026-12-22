@@ -4,11 +4,13 @@
 
 import {
   type AttachRequest,
+  calculateContextTokens,
   CONVERSATION_CLIENT_DOCS,
   type DocPresenter,
   diffRevisions,
   type Entry,
   type EntryView,
+  estimateMessageTokens,
   type JsonRecord,
   MobileRendererRegistry,
   previewToolOutput,
@@ -37,11 +39,47 @@ type QueuedItem = {
 };
 
 /** The entries the model reads now: the newest head entry (a compaction or a reset) first, then those it keeps. */
-export function activeEntries(view: View): { head: Entry | undefined; entries: readonly Entry[] } {
+export function activeEntries(view: Pick<View, "entries">): { head: Entry | undefined; entries: readonly Entry[] } {
   const head = view.entries.findLast((entry) => entry.head !== undefined);
   if (head === undefined) return { head, entries: view.entries };
   const from = head.head as number;
   return { head, entries: [head, ...view.entries.filter((entry) => entry.head === undefined && entry.id >= from)] };
+}
+
+/** Answers the model doesn't read again, by how they ended. */
+const UNCOUNTED = new Set(["aborted", "error", "deferred"]);
+
+/** What a block Roam's feed emptied (a mention's expansion) held for the model. */
+type Emptied = { readonly emptied?: { readonly type: string; readonly chars?: number } };
+
+/** `message`'s size, estimated by pi-ai; an emptied block counts as what it held, as in Roam's own figures. */
+function estimated(message: JsonRecord): number {
+  let held = 0;
+  if (Array.isArray(message.content))
+    for (const { emptied } of message.content as readonly Emptied[])
+      if (emptied) held += emptied.type === "image" ? 4800 : (emptied.chars ?? 0);
+  return estimateMessageTokens(message) + Math.ceil(held / 3.5);
+}
+
+/**
+ * The context's size, as Roam's page counts it: what the newest answer measured, and an estimate of what came after.
+ * From a compaction to the next answer all of it is an estimate, never nothing: without a new size the app keeps the
+ * last. Undefined before anything was said, or when no measure is among the entries the view holds.
+ */
+export function contextTokens(view: Pick<View, "entries" | "before">): number | undefined {
+  const { head, entries } = activeEntries(view);
+  let tokens = 0;
+  for (const entry of entries.toReversed())
+    for (const message of (entry.model ?? []).toReversed()) {
+      if (message.role === "assistant") {
+        if (UNCOUNTED.has(String(message.stopReason))) continue;
+        // An answer kept from before the compaction measured what the context was then.
+        const measured = entry.id > (head?.id ?? 0) ? calculateContextTokens(message.usage) : 0;
+        if (measured > 0) return tokens + measured;
+      }
+      tokens += estimated(message);
+    }
+  return tokens > 0 && (head !== undefined || view.before === undefined) ? tokens : undefined;
 }
 
 /** Projects one session's entries and documents for the app, each entry once. */
