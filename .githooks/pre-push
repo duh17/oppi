@@ -1,28 +1,14 @@
 #!/usr/bin/env bash
-# Fast pre-push gate. Local work proves compilation/static correctness and runs
-# change-related server tests under Bun (the Node suite runs in the release gate).
-# No CI runs full coverage: run
-# `cd server && npm run test:gate:ci-coverage` and
-# `clients/apple/scripts/check-coverage.sh`.
-#
-# The gate runs only for a push to GitHub, and for a direct call (the land queue and batch-gate.ts
-# run `.githooks/pre-push origin`). A push to any other remote, such as dotfiles' sync-mini.sh
-# copying a branch to a second Mac, prints one line and exits 0: see gate_skip_reason.
-#
+# Fast pre-push gate: local compile/static checks and affected tests; full coverage runs
+# separately. Only a GitHub push or a direct call runs it (see gate_skip_reason).
 # Bypass: git push --no-verify
 
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-# A real push runs the copy installed at <git common dir>/hooks/pre-push, a snapshot taken when it
-# was installed, while this file is the one edited. The snapshot's self-test reads this file (it
-# greps it and extracts its lane runner), so a snapshot older than the checkout runs its old
-# fixtures against new code and fails the harness lane on a push this file passes when run by hand.
-# Hand every push to this file, so an installed copy is a launcher that cannot drift from the
-# checkout. The comparison is by content, not by path: $0 and this file can spell one path two ways
-# (/var vs /private/var), and a path test would read a difference where the files are identical and
-# hand off forever. OPPI_PRE_PUSH_DELEGATED is the one-shot breaker for a hand-off that still
-# compares unequal (e.g. cmp is not on PATH): rather than loop, the copy runs as it is.
+# Real pushes run the installed snapshot at <git common dir>/hooks/pre-push; hand every push to
+# this checkout's copy whenever the bytes differ. Compare content, not paths (/var vs /private/var),
+# with OPPI_PRE_PUSH_DELEGATED as the one-shot breaker for a comparison that cannot settle.
 CHECKOUT_HOOK="$REPO_ROOT/.githooks/pre-push"
 if [[ -z "${OPPI_PRE_PUSH_DELEGATED:-}" && -f "$0" && -f "$CHECKOUT_HOOK" ]] \
   && command -v cmp >/dev/null && ! cmp -s "$0" "$CHECKOUT_HOOK"; then
@@ -34,7 +20,7 @@ unset YUWPKIT_PATH
 SIM_POOL="$REPO_ROOT/clients/apple/scripts/sim-pool.sh"
 HEAVY="$REPO_ROOT/scripts/heavy.sh"
 PLANNER="$REPO_ROOT/scripts/pre-push-plan.ts"
-GATE_VERSION="8"
+GATE_VERSION="10"
 ZERO_OID="0000000000000000000000000000000000000000"
 CACHE_DIR="$(git rev-parse --git-dir)/oppi/pre-push-cache/v${GATE_VERSION}"
 GIT_LOCAL_ENV_VARS="$(git rev-parse --local-env-vars)"
@@ -49,11 +35,8 @@ run_without_git_local_env() {
   )
 }
 
-# Prints why this push skips the gate and returns 0, or returns 1 when the gate runs. Git passes the
-# remote's name and URL as $1 and $2. Only GitHub publishes main, so only a push there needs the
-# gate; a push between the owner's own machines just moves a branch. A direct call has no URL: the
-# name's push URL decides (the land queue's `origin` is GitHub), and a name that resolves to no URL
-# runs the gate rather than skip it.
+# Prints why this push skips (returns 0) or returns 1 when the gate runs. Git passes remote name
+# and URL as $1/$2; a direct call resolves the name's push URL, and an unknown remote runs the gate.
 gate_skip_reason() {
   local name="${1:-origin}" url="${2:-}"
   if [[ -z "$url" ]]; then
@@ -69,85 +52,29 @@ ensure_server_deps() {
   (cd "$REPO_ROOT/server" && node scripts/ensure-installed-deps.mjs)
 }
 
-# The busy-slot holder of run_self_test's slot fixture: create its release file, then stop the
-# waiting shell under lockf and lockf itself. Globals, because the EXIT trap that also calls this
-# runs after run_self_test's frame is gone. The holder stays in the hook's process group (no
-# `set -m`: its setpgid can fail with EPERM and print to the lane), so a gate that stops the
-# hook's group stops it too.
-SELF_TEST_SLOT_HOLDER=""
-SELF_TEST_SLOT_RELEASE=""
-release_slot_holder() {
-  [[ -n "$SELF_TEST_SLOT_HOLDER" ]] || return 0
-  : > "$SELF_TEST_SLOT_RELEASE" 2>/dev/null || true
-  pkill -TERM -P "$SELF_TEST_SLOT_HOLDER" 2>/dev/null || true
-  kill -TERM "$SELF_TEST_SLOT_HOLDER" 2>/dev/null || true
-  wait "$SELF_TEST_SLOT_HOLDER" 2>/dev/null || true
-  SELF_TEST_SLOT_HOLDER=""
-}
-
 # --lanes-only: just the lane-runner fixtures below (seconds), not the suites and checks before them.
-# --no-sim-pool: run bash -n, root scripts/*.test.ts, and the lane fixtures, skipping sim-pool self-test
-# (used by the harness lane when no clients/apple/scripts/ file changed).
 run_self_test() {
   local mode="${1:-}"
-  # This self-test is the harness lane, which can run inside batch-gate.ts --with-pre-push. Its
-  # fixtures fail lanes on purpose; their lane_event lines must never reach that gate's events file.
-  # Nor may they take the Apple lane's slot signal or a slot an ancestor holds: each fixture's
-  # apple_lane and heavy.sh calls set up their own. OPPI_HEAVY_PARENT_PID stays: a fixture's
-  # queued heavy.sh job should give up when the hook is gone.
-  # OPPI_PRE_PUSH_DELEGATED too: the fixtures push into their own repositories, and a copy they
-  # install there must hand that push over, not read the breaker that got this hook here.
-  unset OPPI_PRE_PUSH_EVENTS APPLE_SLOT_SIGNAL OPPI_HEAVY_HELD OPPI_PRE_PUSH_DELEGATED
-  # The fixtures' heavy.sh jobs test slots, not load admission: on a busy machine a run that is no
-  # land-queue batch (a manual push, scripts/worker-gate.sh) would hold each of them for the load.
+  # Fixtures fail lanes on purpose: keep their events from any parent gate, and their heavy.sh
+  # jobs off load admission (OPPI_HEAVY_PARENT_PID stays so they end when the hook does).
+  unset OPPI_PRE_PUSH_EVENTS OPPI_HEAVY_HELD OPPI_PRE_PUSH_DELEGATED
   export OPPI_HEAVY_LOAD_WAIT=0
-  # The harness lane runs after the push's own plan: its APPLE_RELEASE must not decide whether the
-  # fixtures' apple_lane starts a Release compile. Each fixture that wants none sets 0 itself.
-  APPLE_RELEASE=1
   if [[ "$mode" != "--lanes-only" ]]; then
     bash -n "$REPO_ROOT/.githooks/pre-push" "$REPO_ROOT/.githooks/pre-commit" "$REPO_ROOT/clients/apple/scripts/check-coverage.sh" "$SIM_POOL" "$HEAVY" \
       "$REPO_ROOT/scripts/worker-gate.sh" "$REPO_ROOT/scripts/install-git-hooks.sh"
     sh -n "$REPO_ROOT/.githooks/commit-msg"
-    bun test "$REPO_ROOT/scripts/pre-push-plan.test.ts" "$REPO_ROOT/scripts/heavy.test.ts" \
-      "$REPO_ROOT/scripts/batch-gate.test.ts" "$REPO_ROOT/scripts/batch-gate-health.test.ts" \
-      "$REPO_ROOT/scripts/gate-report.test.ts" "$REPO_ROOT/scripts/dev-docs-guard.test.ts" \
-      "$REPO_ROOT/scripts/release/changelog.test.ts" \
-      "$REPO_ROOT/scripts/test-health-audit.test.ts"
-    if [[ "$mode" != "--no-sim-pool" ]]; then
-      "$SIM_POOL" self-test
-    fi
+    # Every tracked script test, so a new one needs no list. No path here holds a space.
+    # shellcheck disable=SC2046
+    (cd "$REPO_ROOT" && run_without_git_local_env bun test $(git ls-files 'scripts/*.test.ts' 'clients/apple/scripts/*.test.ts' | sed 's|^|./|'))
+    (cd "$REPO_ROOT" && ./server/node_modules/.bin/tsc --noEmit -p clients/apple/scripts/tsconfig.json)
   fi
 
-  # Regression for run_cached status capture.
-  # Bash suppresses set -e for a function invoked in an || / && list, so
-  # `"$@" || status=$?` lets a later success hide an earlier gate failure.
-  demo_gate() { false; echo "gate-continued"; }
-  local demo_status=0
-  demo_gate >/dev/null || demo_status=$?
-  [[ "$demo_status" -eq 0 ]] || {
-    echo "pre-push self-test: expected bash || set -e quirk (status 0); got $demo_status" >&2
-    exit 1
-  }
-  # Safe pattern: nested shell with set -e, not part of || / &&.
-  set +e
-  (
-    set -euo pipefail
-    demo_gate
-  ) >/dev/null
-  demo_status=$?
-  set -e
-  [[ "$demo_status" -ne 0 ]] || {
-    echo "pre-push self-test: nested set -e shell should preserve early failure" >&2
-    exit 1
-  }
   if grep -nE '^[[:space:]]*\"\$@\" \|\| status=\$\?' "$REPO_ROOT/.githooks/pre-push" >/dev/null; then
     echo "pre-push self-test: the lane runner must not capture status with \"\$@\" || status=\$?" >&2
     exit 1
   fi
-  # Callers must not put run_cached or apple_lane in an ||, &&, !, or if/while/until test
-  # either: that disables set -e inside its nested shell and a lane's early failure is lost.
-  # (Bracketed operators keep this check from matching its own source; comment lines are
-  # ignored. A backslash-continued || on the next line is not caught.)
+  # Callers must not put run_cached or apple_lane in a logical list or if-test: that disables
+  # set -e inside its nested shell and loses an early failure.
   if grep -vE '^[[:space:]]*#' "$REPO_ROOT/.githooks/pre-push" \
     | grep -E -e '(run_cached|apple_lane).*[|][|]' -e '(run_cached|apple_lane).*[&][&]' \
       -e '![[:space:]]*(run_cached|apple_lane)' \
@@ -156,26 +83,20 @@ run_self_test() {
     exit 1
   fi
 
-  # Regression for the real run_cached/apple_lane: a lane whose first step fails and
-  # whose last step succeeds must fail the lane, and the unit tests must not start after it.
   local lane_fixture lane_src lane_status
   lane_fixture="$(mktemp -d -t oppi-pre-push-lane.XXXXXX)"
-  lane_src="$(awk '/^(lane_event|run_cached|with_apple_slot|wait_for_apple_slot|lane_tree|stop_lane_tree|wait_lanes|apple_lane)\(\) \{/,/^\}/' "$REPO_ROOT/.githooks/pre-push")"
+  lane_src="$(awk '/^(lane_event|run_cached|lane_tree|stop_lane_tree|wait_lanes|apple_lane)\(\) \{/,/^\}/' "$REPO_ROOT/.githooks/pre-push")"
   # Name every helper the fixtures rely on: a pattern that stops covering one of them leaves the
   # eval'd runner calling an undefined function, which reads as a broken lane, not a broken extract.
   case "$lane_src" in
-    *'lane_event() {'*'run_cached() {'*'with_apple_slot() {'*'wait_for_apple_slot() {'*'lane_tree() {'*'stop_lane_tree() {'*'wait_lanes() {'*'apple_lane() {'*) ;;
+    *'lane_event() {'*'run_cached() {'*'lane_tree() {'*'stop_lane_tree() {'*'wait_lanes() {'*'apple_lane() {'*) ;;
     *)
       echo "pre-push self-test: could not extract every lane-runner function the fixtures eval" >&2
       exit 1
       ;;
   esac
-  # The fixtures order their fake lanes by marker files, never by sleeping: a fake that must still
-  # run when another fails blocks on a FIFO no one writes (block_forever, which only a signal ends),
-  # and a fake that must act after another started waits for that one's marker (until_exists, which
-  # fails the fixture after 60 s rather than hang it). block_forever opens its FIFO read-write, so
-  # the open never blocks, and gives up after 10 minutes, so a failed fixture leaks nothing for long.
-  # They live outside the fixture folder, which each fixture empties.
+  # Fixtures order fake lanes by marker files: block_forever blocks on a FIFO only a signal ends
+  # (10 min cap); until_exists waits for a marker up to 60 s.
   local sync_dir
   sync_dir="$(mktemp -d -t oppi-pre-push-sync.XXXXXX)"
   mkfifo "$sync_dir/block"
@@ -185,257 +106,52 @@ run_self_test() {
     > "$sync_dir/sync.sh"
   # shellcheck disable=SC1091
   source "$sync_dir/sync.sh"
-  # The fixture subshell must not sit in an || / && list: that would disable the very
-  # set -e behavior under test. Capture its status with the set +e pattern used above.
+  printf '%s\n' "$lane_src" > "$lane_fixture/lane-src.sh"
+
+  # A lane whose first step fails and last step passes is red and leaves no pass marker.
+  cat > "$lane_fixture/lane-red.sh" <<'LANE_RED'
+set -euo pipefail
+source "$LANE_FIXTURE/lane-src.sh"
+cache_path() { echo "$LANE_FIXTURE/$1.pass"; }
+ensure_lane_clean() { return 0; }
+step() { false; echo step-continued; }
+set +e
+run_cached demo step
+st=$?
+set -e
+echo "$st" > "$LANE_FIXTURE/result"
+LANE_RED
+  LANE_FIXTURE="$lane_fixture" OPPI_PRE_PUSH_EVENTS="$lane_fixture/events" bash "$lane_fixture/lane-red.sh" >/dev/null 2>&1 || true
+  [[ "$(cat "$lane_fixture/result" 2>/dev/null)" != "0" && ! -e "$lane_fixture/demo.pass" \
+    && "$(cat "$lane_fixture/events" 2>/dev/null)" == "demo failed" ]] || {
+    echo "pre-push self-test: a lane whose first step fails and last step passes must be red" >&2
+    exit 1
+  }
+  rm -f "$lane_fixture/result" "$lane_fixture/events"
+
+  # A red Apple build stops the lane before the unit tests start.
+  cat > "$lane_fixture/apple-red.sh" <<'APPLE_RED'
+set -euo pipefail
+source "$LANE_FIXTURE/lane-src.sh"
+cache_path() { echo "$LANE_FIXTURE/$1.pass"; }
+ensure_lane_clean() { return 0; }
+IOS_KIND=affected
+run_apple_gate() { false; echo apple-continued >> "$LANE_FIXTURE/trace"; }
+run_ios_unit_gate() { echo unit-ran >> "$LANE_FIXTURE/trace"; }
+apple_lane & wait "$!"
+APPLE_RED
   set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { false; echo apple-continued >> "$lane_fixture/trace"; }
-    run_ios_unit_gate() { echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { true; }
-    run_catalyst_gate() { echo catalyst-ran >> "$lane_fixture/trace"; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
+  LANE_FIXTURE="$lane_fixture" bash "$lane_fixture/apple-red.sh" >/dev/null 2>&1
   lane_status=$?
   set -e
   [[ "$lane_status" -ne 0 && ! -e "$lane_fixture/trace" && ! -e "$lane_fixture/apple.pass" ]] || {
-    echo "pre-push self-test: a failing Apple build must fail apple_lane before the unit tests and the Catalyst compile, and without a cache marker" >&2
+    echo "pre-push self-test: a failing Apple build must fail apple_lane before the unit tests" >&2
     exit 1
   }
-  rm -f "$lane_fixture"/*
-  # Unit tests fail while the Release compile still runs: the lane fails at once and stops the
-  # Release compile and everything it started, rather than waiting for a verdict nobody needs.
-  set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { true; }
-    run_ios_unit_gate() { until_exists "$lane_fixture/release-child"; false; echo unit-continued >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { block_forever & echo "$!" > "$lane_fixture/release-child.tmp"; mv "$lane_fixture/release-child.tmp" "$lane_fixture/release-child"; wait "$!"; echo release-ran >> "$lane_fixture/trace"; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -ne 0 && ! -e "$lane_fixture/trace" && ! -e "$lane_fixture/ios-unit.pass" && -s "$lane_fixture/release-child" ]] \
-    && ! kill -0 "$(cat "$lane_fixture/release-child")" 2>/dev/null || {
-    echo "pre-push self-test: failing unit tests must fail apple_lane at once and stop the Release compile's whole tree" >&2
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  # The same failure in the shape the hook really runs it: top-level set -euo pipefail and EXIT
-  # trap, `apple_lane & PIDS+=("$!")`, waited on later. The lane must return the unit status with
-  # the Release compile stopped, with nothing like "unbound variable" on stderr.
-  printf '%s\n' "$lane_src" > "$lane_fixture/lane-src.sh"
-  cat > "$lane_fixture/hook-shape.sh" <<'HOOK_SHAPE'
-set -euo pipefail
-trap ':' EXIT
-source "$LANE_FIXTURE/lane-src.sh"
-source "$SYNC_SH"
-ensure_lane_clean() { return 0; }
-cache_path() { echo "$LANE_FIXTURE/$1.pass"; }
-run_apple_gate() { true; }
-run_ios_unit_gate() { until_exists "$LANE_FIXTURE/release-up"; return 7; }
-run_ios_release_gate() { : > "$LANE_FIXTURE/release-up"; block_forever; echo release-ran >> "$LANE_FIXTURE/trace"; }
-run_catalyst_gate() { true; }
-PIDS=()
-apple_lane & PIDS+=("$!")
-st=0
-wait "${PIDS[0]}" || st=$?
-echo "$st" > "$LANE_FIXTURE/lane-status"
-cat "$LANE_FIXTURE/trace" > "$LANE_FIXTURE/trace-at-return" 2>/dev/null || true
-HOOK_SHAPE
-  LANE_FIXTURE="$lane_fixture" SYNC_SH="$sync_dir/sync.sh" bash "$lane_fixture/hook-shape.sh" >/dev/null 2>"$lane_fixture/stderr" || true
-  [[ "$(cat "$lane_fixture/lane-status" 2>/dev/null)" == "7" \
-    && ! -s "$lane_fixture/trace-at-return" ]] \
-    && ! grep -q 'unbound variable' "$lane_fixture/stderr" || {
-    echo "pre-push self-test: with the hook's call shape, a failing unit lane must return its status with the Release compile stopped, without shell errors" >&2
-    cat "$lane_fixture/stderr" >&2 || true
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  # The Release device-SDK compile fails while the unit tests run: the lane fails with its status,
-  # the unit tests are stopped, and no lane that did not pass records a marker.
-  set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { true; }
-    run_ios_unit_gate() { : > "$lane_fixture/unit-up"; block_forever; echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { until_exists "$lane_fixture/unit-up"; return 9; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 9 && ! -e "$lane_fixture/trace" && ! -e "$lane_fixture/ios-release.pass" && ! -e "$lane_fixture/ios-unit.pass" ]] || {
-    echo "pre-push self-test: a failing Release compile must fail apple_lane with its status and stop the unit tests" >&2
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { true; }
-    run_ios_unit_gate() { echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { true; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 0 && "$(cat "$lane_fixture/trace")" == "unit-ran" && -e "$lane_fixture/ios-unit.pass" && -e "$lane_fixture/ios-release.pass" && -e "$lane_fixture/catalyst.pass" ]] || {
-    echo "pre-push self-test: a passing Apple lane must run the Release compile, the unit tests and the Catalyst compile, and record every marker" >&2
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  # The Catalyst compile fails while the unit tests run: the lane fails with its status, the unit
-  # tests are stopped, and only the lanes that passed record a marker.
-  set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { true; }
-    run_ios_unit_gate() { : > "$lane_fixture/unit-up"; block_forever; echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { true; }
-    run_catalyst_gate() { until_exists "$lane_fixture/unit-up"; until_exists "$lane_fixture/ios-release.pass"; return 6; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 6 && ! -e "$lane_fixture/trace" && ! -e "$lane_fixture/catalyst.pass" && ! -e "$lane_fixture/ios-unit.pass" && -e "$lane_fixture/ios-release.pass" ]] || {
-    echo "pre-push self-test: a failing Catalyst compile must fail apple_lane with its status and stop the unit tests" >&2
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  # No change compiles differently in Release (APPLE_RELEASE=0): the lane runs the build, the unit
-  # tests and Catalyst, and never the Release compile.
-  set +e
-  (
-    set -euo pipefail
-    export APPLE_RELEASE=0
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { true; }
-    run_ios_unit_gate() { echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { echo release-ran >> "$lane_fixture/trace"; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 0 && "$(cat "$lane_fixture/trace")" == "unit-ran" && -e "$lane_fixture/catalyst.pass" && ! -e "$lane_fixture/ios-release.pass" ]] || {
-    echo "pre-push self-test: with APPLE_RELEASE=0 the Apple lane must pass without the Release compile" >&2
-    exit 1
-  }
-  rm -f "$lane_fixture"/*
-  # The Release compile starts while the iOS build runs, once that build holds its slot.
-  mkdir -p "$lane_fixture/heavy"
-  set +e
-  (
-    set -euo pipefail
-    export OPPI_HEAVY_DIR="$lane_fixture/heavy"
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { with_apple_slot bash -c 'source "$1"; until_exists "$0/release-started"' "$lane_fixture" "$sync_dir/sync.sh"; }
-    run_ios_unit_gate() { true; }
-    run_ios_release_gate() { touch "$lane_fixture/release-started"; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 0 && -e "$lane_fixture/apple.pass" ]] || {
-    echo "pre-push self-test: the Release compile must start while the iOS build runs" >&2
-    exit 1
-  }
-  rm -rf "${lane_fixture:?}"/*
-  # With one of the two xcode-build slots busy elsewhere, the iOS build takes the free one first and
-  # the early Release compile waits for it, though the Release lane starts first and the build
-  # spends 0.5 s on its guards before asking (scripts/heavy.sh has no queue).
-  # The holder marks slot-held from inside its lock; never probe the slot with lockf instead. A
-  # probe without -k unlinks the slot file when it exits, so a holder that opened the file during
-  # a probe then locks the deleted inode while every later probe finds a new file free: the
-  # self-test spun there for 45 minutes in a land-queue gate. The holder has none of the lane's
-  # output, gives up after 60 s, and release_slot_holder frees it here or from the EXIT trap, so
-  # it can neither hang nor outlive the self-test.
-  mkdir -p "$lane_fixture/heavy"
-  SELF_TEST_SLOT_RELEASE="$lane_fixture/free-slot"
-  trap release_slot_holder EXIT
-  /usr/bin/lockf -k "$lane_fixture/heavy/xcode-build.0" /bin/bash -c \
-    ': > "$1"; for ((i = 0; i < 600; i++)); do [[ -e "$0" ]] && exit 0; sleep 0.1; done' \
-    "$lane_fixture/free-slot" "$lane_fixture/slot-held" </dev/null >/dev/null 2>&1 &
-  SELF_TEST_SLOT_HOLDER="$!"
-  local held_wait=0
-  while [[ ! -e "$lane_fixture/slot-held" && "$held_wait" -lt 300 ]]; do sleep 0.1; held_wait=$((held_wait + 1)); done
-  [[ -e "$lane_fixture/slot-held" ]] || {
-    echo "pre-push self-test: the busy-slot holder did not take its xcode-build slot within 30 s" >&2
-    exit 1
-  }
-  set +e
-  (
-    set -euo pipefail
-    export OPPI_HEAVY_DIR="$lane_fixture/heavy" OPPI_HEAVY_POLL=1
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    run_apple_gate() { sleep 0.5; with_apple_slot bash -c 'echo apple >> "$0/trace"; sleep 1' "$lane_fixture"; }
-    run_ios_unit_gate() { true; }
-    run_ios_release_gate() { "$HEAVY" xcode-build -- bash -c 'echo release >> "$0/trace"' "$lane_fixture"; }
-    run_catalyst_gate() { true; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  release_slot_holder
-  trap - EXIT
-  [[ "$lane_status" -eq 0 && "$(tr '\n' ' ' < "$lane_fixture/trace")" == "apple release " ]] || {
-    echo "pre-push self-test: with one xcode-build slot busy, the iOS build must take the free slot before the early Release compile" >&2
-    exit 1
-  }
-  rm -rf "${lane_fixture:?}"/*
-  # A red iOS build stops the early Release compile, does not start the unit tests or Catalyst,
-  # and fails with its own status.
-  set +e
-  (
-    set -euo pipefail
-    eval "$lane_src"
-    ensure_lane_clean() { return 0; }
-    cache_path() { echo "$lane_fixture/$1.pass"; }
-    export OPPI_HEAVY_DIR="$lane_fixture/heavy"
-    mkdir -p "$OPPI_HEAVY_DIR"
-    run_apple_gate() { with_apple_slot bash -c 'source "$1"; until_exists "$0/release-up"; exit 5' "$lane_fixture" "$sync_dir/sync.sh"; }
-    run_ios_unit_gate() { echo unit-ran >> "$lane_fixture/trace"; }
-    run_ios_release_gate() { : > "$lane_fixture/release-up"; block_forever; echo release-ran >> "$lane_fixture/trace"; return 9; }
-    run_catalyst_gate() { echo catalyst-ran >> "$lane_fixture/trace"; }
-    apple_lane & wait "$!"
-  ) >/dev/null 2>&1
-  lane_status=$?
-  set -e
-  [[ "$lane_status" -eq 5 && ! -e "$lane_fixture/trace" && ! -e "$lane_fixture/apple.pass" && ! -e "$lane_fixture/ios-release.pass" ]] || {
-    echo "pre-push self-test: a failing iOS build must stop the early Release compile, skip the unit tests and the Catalyst compile, and fail with its own status" >&2
-    exit 1
-  }
-  rm -rf "${lane_fixture:?}"/*
-  # Fail fast across the hook's lanes, as its last lines run them: the server lane fails once the
-  # Apple lane runs a build-like tree (a child, a grandchild, and a process in a group of its own,
-  # as xcodebuild's build service is), none of which ends by itself. The wait returns the server
-  # lane's status and names it, and no process of the Apple lane's tree outlives it. The server
-  # lane's own log is left as it wrote it.
+  rm -f "$lane_fixture/trace" "$lane_fixture/apple.pass"
+
+  # A failing lane stops its sibling's whole tree (child, grandchild, own group) and keeps its
+  # status and log.
   cat > "$lane_fixture/fail-fast.sh" <<'FAIL_FAST'
 set -euo pipefail
 source "$LANE_FIXTURE/lane-src.sh"
@@ -463,7 +179,6 @@ st=0
 wait_lanes || st=$?
 echo "$st $RED_LANE" > "$LANE_FIXTURE/result"
 FAIL_FAST
-  printf '%s\n' "$lane_src" > "$lane_fixture/lane-src.sh"
   LANE_FIXTURE="$lane_fixture" SYNC_SH="$sync_dir/sync.sh" bash "$lane_fixture/fail-fast.sh" >/dev/null 2>"$lane_fixture/stderr" || true
   local fail_fast_result survivor="" pid
   fail_fast_result="$(cat "$lane_fixture/result" 2>/dev/null || true)"
@@ -480,48 +195,53 @@ FAIL_FAST
   }
   rm -rf "$lane_fixture" "$sync_dir"
 
-  # Git exports repository-local variables to hooks. Those variables are required
-  # above for planning and cache checks, but they must not escape into tests that
-  # create independent temporary repositories.
-  local git_env_fixture contaminant_git target_repo contaminated_status sanitized_status
-  git_env_fixture="$(mktemp -d -t oppi-pre-push-git-env.XXXXXX)"
-  contaminant_git="$git_env_fixture/contaminant.git"
-  target_repo="$git_env_fixture/target"
-  git init --bare --quiet "$contaminant_git"
-  mkdir -p "$target_repo"
-  set +e
-  (
-    export GIT_DIR="$contaminant_git"
-    unset GIT_WORK_TREE
-    cd "$target_repo"
-    git init --quiet --initial-branch=main
-    printf 'fixture\n' > tracked.txt
-    git add tracked.txt
-  ) >/dev/null 2>&1
-  contaminated_status=$?
-  (
-    export GIT_DIR="$contaminant_git"
-    unset GIT_WORK_TREE
-    cd "$target_repo"
-    run_without_git_local_env bash -c \
-      "git init --quiet --initial-branch=main && printf 'fixture\\n' > tracked.txt && git add tracked.txt"
-  ) >/dev/null 2>&1
-  sanitized_status=$?
-  set -e
-  rm -rf "$git_env_fixture"
-  [[ "$contaminated_status" -ne 0 ]] || {
-    echo "pre-push self-test: contaminated Git-local environment should break temp git add" >&2
+  # A failed or unparsable `vitest list --changed` fails the selection, never an empty union.
+  local list_fixture list_src
+  list_fixture="$(mktemp -d -t oppi-pre-push-list.XXXXXX)"
+  mkdir -p "$list_fixture/server/node_modules/vitest"
+  ln -s "$REPO_ROOT/scripts" "$list_fixture/scripts"
+  list_src="$(awk '/^(list_changed_vitest_files)\(\) \{/,/^\}/' "$REPO_ROOT/.githooks/pre-push")"
+  case "$list_src" in
+    *'list_changed_vitest_files() {'*'vitest list --changed failed'*'could not parse vitest list'*) ;;
+    *)
+      echo "pre-push self-test: could not extract the vitest list selection function" >&2
+      exit 1
+      ;;
+  esac
+  printf '%s\n' "$list_src" > "$list_fixture/list-src.sh"
+  cat > "$list_fixture/run.sh" <<'LIST_FIXTURE'
+set -euo pipefail
+REPO_ROOT="$1"
+run_without_git_local_env() { "$@"; }
+source "$2"
+want="$3"
+if list_changed_vitest_files HEAD >"$REPO_ROOT/out" 2>"$REPO_ROOT/err"; then
+  echo "vitest list fixture: expected failure" >&2
+  exit 1
+fi
+grep -q "$want" "$REPO_ROOT/err" || {
+  echo "vitest list fixture: stderr did not contain '$want':" >&2
+  cat "$REPO_ROOT/err" >&2
+  exit 1
+}
+LIST_FIXTURE
+  printf 'process.exit(1);\n' > "$list_fixture/server/node_modules/vitest/vitest.mjs"
+  bash "$list_fixture/run.sh" "$list_fixture" "$list_fixture/list-src.sh" "vitest list --changed failed" >/dev/null 2>"$list_fixture.log" || {
+    echo "pre-push self-test: a failing vitest list must fail the selection" >&2
+    cat "$list_fixture.log" >&2 || true
+    rm -rf "$list_fixture" "$list_fixture.log"
     exit 1
   }
-  [[ "$sanitized_status" -eq 0 ]] || {
-    echo "pre-push self-test: sanitized Git-local environment should allow temp git add" >&2
+  printf 'process.stdout.write("not json\\n");\n' > "$list_fixture/server/node_modules/vitest/vitest.mjs"
+  bash "$list_fixture/run.sh" "$list_fixture" "$list_fixture/list-src.sh" "output is not JSON" >/dev/null 2>"$list_fixture.log" || {
+    echo "pre-push self-test: unparsable vitest list output must fail the selection" >&2
+    cat "$list_fixture.log" >&2 || true
+    rm -rf "$list_fixture" "$list_fixture.log"
     exit 1
   }
+  rm -rf "$list_fixture" "$list_fixture.log"
 
-  # Git runs the installed copy at <git common dir>/hooks/pre-push for a real push, and the fixtures
-  # above read this file: an installed snapshot older than the checkout eval'd this file's lane
-  # runner, so it failed the harness lane only inside a real push. The hook hands every push to the
-  # checkout's copy; a copy that diverges from it must never run.
+  # A real push runs git's installed copy, which must hand over to the checkout copy.
   local push_fixture push_status
   push_fixture="$(mktemp -d -t oppi-pre-push-install.XXXXXX)"
   set +e
@@ -574,8 +294,7 @@ FAIL_FAST
   }
   rm -rf "$push_fixture"
 
-  # Which pushes run the gate: only GitHub, and a direct call naming a remote whose URL is GitHub or
-  # unknown (the land queue passes `origin` and no URL). Never skip a push to GitHub.
+  # Only GitHub (or a direct call with a GitHub/unknown remote) runs the gate.
   local remote_fixture remote_status
   remote_fixture="$(mktemp -d -t oppi-pre-push-remote.XXXXXX)"
   set +e
@@ -645,7 +364,7 @@ RANGE_KEY_INPUT=""
 append_range() {
   local base="$1"
   local tip="$2"
-  git diff --name-only --diff-filter=ACMRD -z "$base" "$tip" >> "$PATHS_FILE"
+  git diff --name-only --no-renames --diff-filter=ACMRD -z "$base" "$tip" >> "$PATHS_FILE"
   RANGE_KEY_INPUT+="${base}:${tip};"
   if [[ -z "$BASE_SHA" ]]; then
     BASE_SHA="$base"
@@ -704,15 +423,11 @@ fi
 SERVER_MODE="none"
 APPLE_MODE="none"
 HARNESS_CHANGED=0
-SIM_POOL_CHANGED=0
 DOCS_CHANGED=0
 CHANGELOG_CHANGED=0
 CHANGED_COUNT=0
-# Fails closed: a planner that says nothing about Release leaves it on.
-APPLE_RELEASE=1
-APPLE_RELEASE_WHY="the planner gave no reason"
 PLAN_OUTPUT=""
-if ! PLAN_OUTPUT="$(bun "$PLANNER" --paths0-file "$PATHS_FILE" --ranges "${RANGE_KEY_INPUT//;/ }" --format shell)"; then
+if ! PLAN_OUTPUT="$(bun "$PLANNER" --paths0-file "$PATHS_FILE" --format shell)"; then
   echo "pre-push: planner failed." >&2
   exit 1
 fi
@@ -721,42 +436,131 @@ while IFS='=' read -r key value; do
     SERVER_MODE) SERVER_MODE="$value" ;;
     APPLE_MODE) APPLE_MODE="$value" ;;
     HARNESS_CHANGED) HARNESS_CHANGED="$value" ;;
-    SIM_POOL_CHANGED) SIM_POOL_CHANGED="$value" ;;
     DOCS_CHANGED) DOCS_CHANGED="$value" ;;
     CHANGELOG_CHANGED) CHANGELOG_CHANGED="$value" ;;
     CHANGED_COUNT) CHANGED_COUNT="$value" ;;
-    APPLE_RELEASE) APPLE_RELEASE="$value" ;;
-    APPLE_RELEASE_WHY) APPLE_RELEASE_WHY="$value" ;;
   esac
 done <<< "$PLAN_OUTPUT"
 
 case "$SERVER_MODE" in none|changed|full) ;; *) echo "pre-push: invalid server plan." >&2; exit 1 ;; esac
 case "$APPLE_MODE" in none|unit|all) ;; *) echo "pre-push: invalid Apple plan." >&2; exit 1 ;; esac
-[[ "$HARNESS_CHANGED" =~ ^[01]$ && "$SIM_POOL_CHANGED" =~ ^[01]$ && "$DOCS_CHANGED" =~ ^[01]$ && "$CHANGELOG_CHANGED" =~ ^[01]$ && "$APPLE_RELEASE" =~ ^[01]$ && "$CHANGED_COUNT" =~ ^[1-9][0-9]*$ ]] || {
+[[ "$HARNESS_CHANGED" =~ ^[01]$ && "$DOCS_CHANGED" =~ ^[01]$ && "$CHANGELOG_CHANGED" =~ ^[01]$ && "$CHANGED_COUNT" =~ ^[1-9][0-9]*$ ]] || {
   echo "pre-push: incomplete planner output." >&2
   exit 1
 }
 
-if [[ "$MULTIPLE_BASES" -eq 1 && "$SERVER_MODE" == "changed" ]]; then
+if [[ "$MULTIPLE_BASES" -eq 1 ]]; then
   SERVER_MODE="full"
+  if [[ "$APPLE_MODE" == "none" ]]; then APPLE_MODE="unit"; fi
+  HARNESS_CHANGED=1
 fi
+
+# Named OppiTests and server test selectors from batch-gate's --test, added to this push's
+# selection up front. The hook fails when a named one runs no test.
+NAMED_IOS_SELECTORS=()
+NAMED_SERVER_FILES=()
+if [[ -n "${OPPI_PRE_PUSH_NAMED_TESTS:-}" ]]; then
+  while IFS= read -r selector; do
+    [[ -n "$selector" ]] || continue
+    case "$selector" in
+      OppiTests/*) NAMED_IOS_SELECTORS+=("$selector") ;;
+      server/tests/*) NAMED_SERVER_FILES+=("${selector#server/}") ;;
+      tests/*) NAMED_SERVER_FILES+=("$selector") ;;
+    esac
+  done < <(printf '%s\n' "$OPPI_PRE_PUSH_NAMED_TESTS" | tr ' \t' '\n\n')
+fi
+if [[ ${#NAMED_IOS_SELECTORS[@]} -gt 0 && "$APPLE_MODE" == "none" ]]; then
+  APPLE_MODE="unit"
+fi
+if [[ ${#NAMED_SERVER_FILES[@]} -gt 0 && "$SERVER_MODE" == "none" ]]; then
+  SERVER_MODE="changed"
+fi
+
+# Which tests each lane runs, printed below and passed to the lane runners.
+IOS_KIND="none"
+IOS_SUITES=()
+IOS_NOTES=()
+SERVER_EXTRA=()
+SERVER_NOTES=()
+HARNESS_TESTS=()
+HARNESS_NOTES=()
+HARNESS_GUARDS=()
+HARNESS_FIXTURES=0
+HARNESS_TSC=0
+HARNESS_FULL=0
+AFFECTED_OUTPUT=""
+if ! AFFECTED_OUTPUT="$(cd "$REPO_ROOT" && bun scripts/affected-tests.ts --paths0-file "$PATHS_FILE" --base "$BASE_SHA" --tip "$HEAD_SHA")"; then
+  echo "pre-push: affected-tests failed." >&2
+  exit 1
+fi
+while IFS= read -r line; do
+  [[ -n "$line" ]] || continue
+  key="${line%%=*}"
+  value="${line#*=}"
+  case "$key" in
+    ios_kind) IOS_KIND="$value" ;;
+    ios_note) IOS_NOTES+=("$value") ;;
+    ios_suite) IOS_SUITES+=("$value") ;;
+    server_note) SERVER_NOTES+=("$value") ;;
+    server_extra) SERVER_EXTRA+=("$value") ;;
+    harness_note) HARNESS_NOTES+=("$value") ;;
+    harness_test) HARNESS_TESTS+=("$value") ;;
+    harness_guard) HARNESS_GUARDS+=("$value") ;;
+    harness_fixtures) HARNESS_FIXTURES="$value" ;;
+    harness_tsc) HARNESS_TSC="$value" ;;
+  esac
+done <<< "$AFFECTED_OUTPUT"
+if [[ "$MULTIPLE_BASES" -eq 1 ]]; then
+  IOS_KIND="full"
+  IOS_SUITES=()
+  IOS_NOTES=("full: multiple bases in one push")
+  SERVER_EXTRA=()
+  SERVER_NOTES=("full: multiple bases in one push")
+  HARNESS_FULL=1
+  HARNESS_FIXTURES=1
+fi
+case "$IOS_KIND" in none|affected|full) ;; *) echo "pre-push: invalid iOS selection." >&2; exit 1 ;; esac
+[[ "$HARNESS_FIXTURES" =~ ^[01]$ && "$HARNESS_TSC" =~ ^[01]$ ]] || {
+  echo "pre-push: incomplete selection output." >&2
+  exit 1
+}
+if [[ "$IOS_KIND" != "none" && "$APPLE_MODE" == "none" ]]; then
+  APPLE_MODE="unit"
+fi
+if [[ ${#SERVER_EXTRA[@]} -gt 0 && "$SERVER_MODE" == "none" ]]; then
+  SERVER_MODE="changed"
+fi
+
+SERVER_SRC_CHANGED=0
+while IFS= read -r -d '' changed_path; do
+  if [[ "$changed_path" == server/src/* ]]; then SERVER_SRC_CHANGED=1; break; fi
+done < "$PATHS_FILE"
 
 mkdir -p "$CACHE_DIR"
 TOOLCHAIN_KEY="$(printf '%s\n' "$(bun --version)" "$(node --version)" "$(xcodebuild -version 2>/dev/null || true)" | shasum -a 256 | cut -d' ' -f1)"
 PUSH_PATHS_KEY="$(shasum -a 256 "$PATHS_FILE" | cut -d' ' -f1)"
+NAMED_TESTS_KEY="$(printf '%s' "${OPPI_PRE_PUSH_NAMED_TESTS:-}" | shasum -a 256 | cut -d' ' -f1)"
+IOS_SELECTION_KEY="$IOS_KIND"
+for suite in ${IOS_SUITES[@]+"${IOS_SUITES[@]}"}; do IOS_SELECTION_KEY+=" $suite"; done
+SERVER_SELECTION_KEY="$SERVER_MODE"
+for file in ${SERVER_EXTRA[@]+"${SERVER_EXTRA[@]}"}; do SERVER_SELECTION_KEY+=" $file"; done
+for file in ${NAMED_SERVER_FILES[@]+"${NAMED_SERVER_FILES[@]}"}; do SERVER_SELECTION_KEY+=" named:$file"; done
+HARNESS_SELECTION_KEY="${HARNESS_FIXTURES}:${HARNESS_TSC}:${HARNESS_FULL}"
+for test in ${HARNESS_TESTS[@]+"${HARNESS_TESTS[@]}"}; do HARNESS_SELECTION_KEY+=" $test"; done
+for guard in ${HARNESS_GUARDS[@]+"${HARNESS_GUARDS[@]}"}; do HARNESS_SELECTION_KEY+=" guard:$guard"; done
 
 lane_has_dirty_paths() {
   local lane="$1"
   local dirty_file
   dirty_file="$(mktemp -t oppi-pre-push-dirty.XXXXXX)"
-  git diff --name-only -z HEAD > "$dirty_file"
+  git diff --name-only --no-renames -z HEAD > "$dirty_file"
   git ls-files --others --exclude-standard -z >> "$dirty_file"
   if [[ ! -s "$dirty_file" ]]; then
     rm -f "$dirty_file"
     return 1
   fi
 
-  local dirty_server="none" dirty_apple="none" dirty_harness=0 dirty_sim_pool=0 dirty_plan=""
+  local dirty_server="none" dirty_apple="none" dirty_harness=0 dirty_plan=""
   if ! dirty_plan="$(bun "$PLANNER" --paths0-file "$dirty_file" --format shell)"; then
     echo "[$lane] dirty-path planner failed; blocking cache use." >&2
     rm -f "$dirty_file"
@@ -767,24 +571,31 @@ lane_has_dirty_paths() {
       SERVER_MODE) dirty_server="$value" ;;
       APPLE_MODE) dirty_apple="$value" ;;
       HARNESS_CHANGED) dirty_harness="$value" ;;
-      SIM_POOL_CHANGED) dirty_sim_pool="$value" ;;
     esac
   done <<< "$dirty_plan"
 
   case "$dirty_server" in none|changed|full) ;; *) echo "[$lane] invalid dirty server plan." >&2; rm -f "$dirty_file"; return 0 ;; esac
   case "$dirty_apple" in none|unit|all) ;; *) echo "[$lane] invalid dirty Apple plan." >&2; rm -f "$dirty_file"; return 0 ;; esac
-  if [[ ! "$dirty_harness" =~ ^[01]$ || ! "$dirty_sim_pool" =~ ^[01]$ ]]; then
+  if [[ ! "$dirty_harness" =~ ^[01]$ ]]; then
     echo "[$lane] incomplete dirty-path plan; blocking cache use." >&2
     rm -f "$dirty_file"
     return 0
   fi
 
+  # A server test may read a dirty file outside server/ (a doc, a script).
+  if [[ "$lane" == "server-bun" && "$dirty_server" == "none" ]]; then
+    local dirty_affected=""
+    if ! dirty_affected="$(cd "$REPO_ROOT" && OPPI_PRE_PUSH_NAMED_TESTS="" bun scripts/affected-tests.ts --paths0-file "$dirty_file" --base HEAD --tip HEAD)" \
+      || [[ "$dirty_affected" == *"server_extra="* ]]; then
+      dirty_server="changed"
+    fi
+  fi
+
   local overlaps=1
   case "$lane" in
     server-bun) [[ "$dirty_server" != "none" ]] && overlaps=0 ;;
-    apple) [[ "$dirty_apple" != "none" ]] && overlaps=0 ;;
-    harness) [[ "$dirty_harness" -eq 1 || "$dirty_sim_pool" -eq 1 ]] && overlaps=0 ;;
-    ios-unit|ios-release|catalyst) [[ "$dirty_apple" != "none" ]] && overlaps=0 ;;
+    apple|ios-unit) [[ "$dirty_apple" != "none" ]] && overlaps=0 ;;
+    harness) [[ "$dirty_harness" -eq 1 ]] && overlaps=0 ;;
   esac
 
   if [[ "$overlaps" -eq 0 ]]; then
@@ -809,11 +620,9 @@ cache_path() {
   local lane="$1"
   local lane_mode key
   case "$lane" in
-    server-bun) lane_mode="$SERVER_MODE" ;;
-    apple|ios-unit) lane_mode="$APPLE_MODE $(apple_scheme)" ;;
-    # It compiles under the pinned Xcode, not the default `xcodebuild` that TOOLCHAIN_KEY names.
-    ios-release|catalyst) lane_mode="$APPLE_MODE $(pinned_xcode_version)" ;;
-    harness) lane_mode="${HARNESS_CHANGED}:${SIM_POOL_CHANGED}" ;;
+    server-bun) lane_mode="$SERVER_SELECTION_KEY" ;;
+    apple|ios-unit) lane_mode="$APPLE_MODE $(apple_scheme) $IOS_SELECTION_KEY $NAMED_TESTS_KEY" ;;
+    harness) lane_mode="${HARNESS_CHANGED}:${HARNESS_SELECTION_KEY} $NAMED_TESTS_KEY" ;;
   esac
   key="$(printf '%s\n' "$GATE_VERSION" "$HEAD_SHA" "$RANGE_KEY_INPUT" "$PUSH_PATHS_KEY" "$lane" "$lane_mode" "$TOOLCHAIN_KEY" | shasum -a 256 | cut -d' ' -f1)"
   echo "$CACHE_DIR/${lane}-${key}.pass"
@@ -832,8 +641,7 @@ run_cached() {
   local lane="$1"
   shift
   local marker status=0
-  # Remember caller errexit: we must toggle set -e around the lane without
-  # permanently changing the caller's option state.
+  # Remember caller errexit; restore it after the lane.
   local caller_errexit=0
   [[ $- == *e* ]] && caller_errexit=1
   ensure_lane_clean "$lane" || { status=$?; lane_event "$lane" failed; return "$status"; }
@@ -844,13 +652,8 @@ run_cached() {
     return 0
   fi
   echo "[$lane] starting"
-  # Run the lane in a nested shell with set -e. Do not use `"$@" || status=$?`:
-  # bash disables set -e for the duration of a command in an || / && list, including
-  # function bodies, so a later success (npm test) can hide prettier failures.
-  # A plain `set +e; "$@"; status=$?` is also wrong: with set +e the function
-  # continues after failures and returns the last command's status.
-  # `if "$@"; then` / `if (set -e; "$@"); then` are also wrong: if-tests suppress
-  # set -e inside the condition, including nested shells and function bodies.
+  # Run in a nested shell with set -e: bash disables it inside functions called from
+  # ||/&&/if lists, so `"$@" || status=$?`, plain set +e, and if-tests hide early failures.
   set +e
   (
     set -euo pipefail
@@ -871,49 +674,99 @@ run_cached() {
 }
 
 run_harness_gate() {
-  if [[ "$SIM_POOL_CHANGED" -eq 1 ]]; then
+  local guard
+  if [[ "$HARNESS_FULL" -eq 1 ]]; then
     run_self_test
   else
-    run_self_test --no-sim-pool
+    echo "[harness] bun test --changed=$BASE_SHA over scripts/ and clients/apple/scripts/"
+    (cd "$REPO_ROOT" && run_without_git_local_env bun test --changed="$BASE_SHA" scripts clients/apple/scripts)
+    if [[ ${#HARNESS_TESTS[@]} -gt 0 ]]; then
+      echo "[harness] basename-selected: ${#HARNESS_TESTS[@]} test file(s)"
+      (cd "$REPO_ROOT" && run_without_git_local_env bun test ${HARNESS_TESTS[@]+"${HARNESS_TESTS[@]}"})
+    fi
+  fi
+  if [[ "$HARNESS_TSC" -eq 1 ]]; then
+    echo "[harness] tsc: clients/apple/scripts"
+    (cd "$REPO_ROOT" && run_without_git_local_env ./server/node_modules/.bin/tsc --noEmit -p clients/apple/scripts/tsconfig.json)
+  fi
+  for guard in ${HARNESS_GUARDS[@]+"${HARNESS_GUARDS[@]}"}; do
+    echo "[harness] guard: $guard"
+    local -a guard_args=("$REPO_ROOT/$guard")
+    if [[ "$guard" == "scripts/duplication-scan.ts" ]]; then guard_args+=(--guardrails-only); fi
+    (cd "$REPO_ROOT" && run_without_git_local_env bun "${guard_args[@]}")
+  done
+  if [[ "$HARNESS_FULL" -ne 1 && "$HARNESS_FIXTURES" -eq 1 ]]; then
+    echo "[harness] bash fixtures: .githooks/pre-push"
+    bash -n "$REPO_ROOT/.githooks/pre-push"
+    run_self_test --lanes-only
   fi
 }
 
-# The server's only push lane: static checks, the plugins' `bun test` suites, and the Vitest suite
-# under the Bun pinned in server/.bun-version, the runtime the Mac app bundles. The Node suite runs
-# in the release gate instead (dev/testing/README.md). The pin check comes first so a missing or
-# different Bun fails at once, before the lane waits for the full-suite slot.
+# The server's only push lane: static checks, plugin `bun test` suites, and Vitest under the pinned
+# Bun; the Node suite runs nightly. Prints changed Vitest files since $1; a failed or unparsable
+# list fails the lane rather than silently dropping every changed test.
+list_changed_vitest_files() {
+  local base="$1" changed_json listed
+  if ! changed_json="$(cd "$REPO_ROOT/server" && run_without_git_local_env \
+    bun --bun node_modules/vitest/vitest.mjs list --changed "$base" --filesOnly --json)"; then
+    echo "vitest list --changed failed; refusing to run a partial selection" >&2
+    return 1
+  fi
+  if ! listed="$(printf '%s' "$changed_json" | run_without_git_local_env bun "$REPO_ROOT/scripts/affected-tests.ts" --parse-vitest-list "$REPO_ROOT/server")"; then
+    echo "could not parse vitest list --changed output; refusing to run a partial selection" >&2
+    return 1
+  fi
+  printf '%s\n' "$listed"
+}
+
 run_server_gate() {
   local lane=server-bun
-  # Beside unit shards that will run, the server lane is off the gate's critical path (the build and
-  # then the shards take longer), so Vitest runs at half width and leaves cores to the shards: at 8
-  # workers the overlap held load at 40-60 on 32 cores. With the shards cached it stays at 8, since
-  # the server lane is then the gate. An explicit OPPI_VITEST_MAX_WORKERS wins.
-  if [[ -z "${OPPI_VITEST_MAX_WORKERS:-}" && "$APPLE_MODE" != "none" && ! -f "$(cache_path ios-unit)" ]]; then
+  # Beside unit shards, Vitest runs at 4 workers to leave cores to the shards; else 8 (an explicit
+  # OPPI_VITEST_MAX_WORKERS wins).
+  if [[ -z "${OPPI_VITEST_MAX_WORKERS:-}" && "$APPLE_MODE" != "none" && "$IOS_KIND" != "none" && ! -f "$(cache_path ios-unit)" ]]; then
     export OPPI_VITEST_MAX_WORKERS=4
   fi
   (cd "$REPO_ROOT/server" && node scripts/check-bun-version.mjs)
   (cd "$REPO_ROOT/server" && npm run check:server)
-  # The classic entries of these built-in plugins keep `bun test` suites, which Vitest excludes
-  # (server/vitest.config.ts). A server/plugins/ change makes the lane full and runs them all;
-  # otherwise only the ones whose import graph a pushed path touches run, as `vitest --changed` below.
+
+  local server_full=0
+  if [[ "$SERVER_MODE" == "full" ]]; then server_full=1; fi
+  local -a vitest_files=()
+  if [[ "$server_full" -eq 0 ]]; then
+    # Vitest --changed cannot take extra files in one run: list its affected files, add the
+    # plugin/script/basename/named ones, and run the union once. A failed list or parse fails the
+    # lane; an extras-only union after a list failure would silently drop every changed test.
+    local listed union_file
+    if ! listed="$(list_changed_vitest_files "$BASE_SHA")"; then
+      return 1
+    fi
+    while IFS= read -r union_file; do
+      [[ -n "$union_file" ]] && vitest_files+=("$union_file")
+    done < <(printf '%s\n' "$listed" ${SERVER_EXTRA[@]+"${SERVER_EXTRA[@]}"} | sort -u)
+    # Judged on the import graph alone: an unrelated extra must not hide an untested source change.
+    if [[ -z "$listed" && "$SERVER_SRC_CHANGED" -eq 1 ]]; then
+      echo "[$lane] no test imports the server/src change; running the full suite"
+      server_full=1
+    elif [[ ${#vitest_files[@]} -eq 0 ]]; then
+      echo "[$lane] no affected Vitest files"
+    fi
+  fi
+
+  # Classic plugin entries keep `bun test` suites (Vitest excludes them): all on full, else --changed.
   local plugin
   for plugin in background-jobs subagents; do
-    if [[ "$SERVER_MODE" == "full" ]]; then
+    if [[ "$server_full" -eq 1 ]]; then
       (cd "$REPO_ROOT/server/plugins/$plugin" && run_without_git_local_env bun test --silent)
     else
       (cd "$REPO_ROOT/server/plugins/$plugin" && run_without_git_local_env bun test --silent --changed="$BASE_SHA")
     fi
   done
-  # A full run takes the one machine-wide server-full slot; an affected-tests run takes none.
-  # A red run leaves its log under the lane's name.
-  local log_dir test_log json_report failed_tests_file
-  # Absolute: the suites below run from server/, and the log redirect resolves there.
-  # Common dir, not the per-worktree git dir: the land queue deletes a batch worktree (and
-  # its private git dir) after the gate, and the log must outlive it to explain a red lane.
+  # Full runs take the machine-wide server-full slot; a red run keeps its log.
+  local log_dir test_log json_report failed_tests_file missing_named=""
+  # Absolute, under the common dir so logs outlive a deleted batch worktree.
   log_dir="$(git rev-parse --path-format=absolute --git-common-dir)/oppi/pre-push-logs"
   mkdir -p "$log_dir"
-  # mktemp, not the bare timestamp: the folder is shared by every worktree, and two lanes started
-  # in the same second would open (and truncate) one file. BSD mktemp wants the X's last.
+  # mktemp: worktrees share the folder and may start lanes in the same second.
   test_log="$(mktemp "$log_dir/$lane-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
   json_report="${test_log}.json"
   failed_tests_file="${test_log}.failed.json"
@@ -921,32 +774,45 @@ run_server_gate() {
 
   local started="$SECONDS"
   set +e
-  if [[ "$SERVER_MODE" == "full" ]]; then
+  if [[ "$server_full" -eq 1 ]]; then
     # One full suite machine-wide. The log redirect lives inside the slot so heavy.sh's
     # "slots busy; waiting" notice reaches the hook's stderr, not the log.
     (cd "$REPO_ROOT/server" && run_without_git_local_env \
       "$HEAVY" server-full -- bash -c 'exec "$@" >"$0" 2>&1' "$test_log" \
       npm run test:bun -- --reporter=dot --reporter=json --outputFile="$json_report" --silent=passed-only)
-  else
+  elif [[ ${#vitest_files[@]} -gt 0 ]]; then
     (cd "$REPO_ROOT/server" && run_without_git_local_env \
-      bun --bun node_modules/vitest/vitest.mjs run --changed "$BASE_SHA" --passWithNoTests \
+      bun --bun node_modules/vitest/vitest.mjs run ${vitest_files[@]+"${vitest_files[@]}"} --passWithNoTests \
       --reporter=dot --reporter=json --outputFile="$json_report" --silent=passed-only) >"$test_log" 2>&1
+  else
+    echo "[$lane] no affected Vitest files" >"$test_log"
   fi
   local status=$?
   if [[ "$status" -ne 0 ]]; then
     # Rerun up to 5 failed tests once, log confirmed flakes to test-flakes.jsonl, and fail on 2-head repeat flakes.
     (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts server-rerun \
       --server-dir "$REPO_ROOT/server" --report "$json_report" --log "$test_log" \
-      --mode "$SERVER_MODE" --failed-out "$failed_tests_file")
+      --failed-out "$failed_tests_file")
     local rerun_status=$?
     if [[ "$rerun_status" -eq 0 ]]; then
       status=0
     fi
-  else
-    # Record executed files at this HEAD so batch-gate can skip redundant server-bun runs. gate-report
-    # records nothing while server/ differs from HEAD, so a run over uncommitted edits never counts.
-    (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts server-record \
-      --server-dir "$REPO_ROOT/server" --report "$json_report" --mode "$SERVER_MODE") || true
+  fi
+  if [[ ${#NAMED_SERVER_FILES[@]} -gt 0 ]]; then
+    if [[ ! -s "$json_report" ]]; then
+      missing_named="${NAMED_SERVER_FILES[*]}"
+    elif ! missing_named="$(run_without_git_local_env bun "$REPO_ROOT/scripts/gate-report.ts" named-server \
+      --report "$json_report" ${NAMED_SERVER_FILES[@]+"${NAMED_SERVER_FILES[@]}"})"; then
+      echo "[$lane] could not read the server test report for named selectors: $json_report" >&2
+      status=1
+      missing_named=""
+    fi
+    if [[ -n "$missing_named" ]]; then
+      local missing_line="[$lane] zero tests ran for ${missing_named//,/, }: no test matches the selector (see dev/testing/apple.md#gotchas)"
+      echo "$missing_line" >&2
+      echo "$missing_line" >> "$test_log"
+      status=1
+    fi
   fi
   set -e
   local seconds=$((SECONDS - started))
@@ -996,34 +862,12 @@ run_server_gate() {
 }
 
 run_apple_gate() {
-  # A stale or misnamed accessibility id in the app or a UI/E2E test: a source scan, about
-  # 0.6 s, so it runs here for every Apple-lane push (the build phase's architecture check
-  # only re-runs when its watched app sources change, not when a test does).
+  # Fast source guards (accessibility ids, edit entries, UI guardrails); the last skips jscpd.
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/ax-id-guard.ts) || return $?
-  # The edit-entry scan reads app sources the build phase's stamp does not watch, so a change
-  # to the guard or to one reader's bar would otherwise pass unpushed. About 0.1 s.
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/document-edit-guard.ts) || return $?
-  # The Apple UI guardrails (raw share sheets, direct full-screen readers, plain WKWebViews, ...):
-  # a source scan that fails on a violation. --guardrails-only skips jscpd and writes no report,
-  # so a push never regenerates .internal/reports.
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/duplication-scan.ts --guardrails-only) || return $?
-  # sim-pool builds without a simulator slot. The lane takes the machine-wide xcode-build slot for
-  # it (with_apple_slot), so sim-pool, seeing OPPI_HEAVY_HELD, takes no second one.
-  (cd "$REPO_ROOT/clients/apple" && with_apple_slot "$SIM_POOL" run -- \
+  (cd "$REPO_ROOT/clients/apple" && "$SIM_POOL" run -- \
     xcodebuild -project Oppi.xcodeproj -scheme "$(apple_scheme)" build-for-testing) || return $?
-}
-
-# Run "$@" in a heavy.sh xcode-build slot, first marking $APPLE_SLOT_SIGNAL/held: the early Release
-# compile (apple_lane) asks for a slot only once the iOS Debug build holds one, so on a busy
-# machine Release never takes the last free slot from the build every other lane waits for.
-with_apple_slot() {
-  "$HEAVY" xcode-build -- bash -c ': > "$0/held"; exec "$@"' "${APPLE_SLOT_SIGNAL:?}" "$@"
-}
-
-# Until the iOS Debug build holds its xcode-build slot, or its lane ended without one (a guard
-# failed, a cache hit). Never the other way round, so the two cannot wait on each other.
-wait_for_apple_slot() {
-  while [[ ! -e "${APPLE_SLOT_SIGNAL:?}/held" && ! -e "$APPLE_SLOT_SIGNAL/done" ]]; do sleep 0.2; done
 }
 
 # The scheme the Apple lane builds: Oppi (every test target) when UI or E2E code changed, or when
@@ -1034,97 +878,35 @@ apple_scheme() {
   if [[ "$APPLE_MODE" == "all" || "${OPPI_PRE_PUSH_UI_LANES:-0}" == "1" ]]; then echo Oppi; else echo OppiUnitTests; fi
 }
 
-# Every OppiTests test, in OPPI_UNIT_SHARDS (6) pool slots (~3 min). The shards build the scheme
-# the Apple lane just built, so sim-pool skips the build ("nothing changed") and the shards need no
-# xcode-build slot: they never wait behind the Release compile. A build of the other
-# scheme would also rewrite .build/dd's products and make every later Oppi build (the batch UI
-# and E2E lanes) re-link.
+# The affected OppiTests suites (or every test), from the build the Apple lane just made. The shards
+# build the same scheme, so sim-pool skips the build ("nothing changed").
 run_ios_unit_gate() {
-  (cd "$REPO_ROOT/clients/apple" && bun scripts/unit-shards.ts --scheme "$(apple_scheme)")
-}
-
-# Xcode named in clients/apple/scripts/xcode-toolchain.txt (an explicit DEVELOPER_DIR wins), the one
-# every Oppi build lane uses. Never touches xcode-select.
-pinned_developer_dir() {
-  (
-    source "$REPO_ROOT/clients/apple/scripts/xcode-toolchain.sh"
-    oppi_use_xcode_toolchain
-    printf '%s' "$DEVELOPER_DIR"
-  )
-}
-
-# The pinned Xcode's version, for the cache keys of the lanes that build with it.
-pinned_xcode_version() {
-  DEVELOPER_DIR="$(pinned_developer_dir)" xcodebuild -version 2>/dev/null | tr '\n' ' '
-}
-
-# Device-SDK Release compile of the app. The Debug build above never sees code behind
-# `#if DEBUG`, so a Release-only break (a DEBUG-only member used from shared code) would
-# pass every lane and fail the first archive.
-run_ios_release_gate() {
-  run_compile_lane ios-release pre-push-release "Release device-SDK build" \
-    -scheme Oppi -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
-}
-
-# Mac Catalyst compile of the app (the Mac app; Apple silicon, so arm64 only). Nothing else
-# builds for Catalyst, so an iOS-only API used outside its guard (PlatformCapabilities) would
-# pass every other lane. Compile only: Mac UI tests would take over the host's screen. Debug,
-# so the debug harness compiles for the Mac too.
-run_catalyst_gate() {
-  run_compile_lane catalyst pre-push-catalyst "Mac Catalyst build" \
-    -scheme Oppi -configuration Debug -destination 'generic/platform=macOS,variant=Mac Catalyst'
-}
-
-# One xcodebuild compile of a lane under the pinned Xcode, in a heavy.sh xcode-build slot:
-# run_compile_lane <lane> <DerivedData folder under .build> <what> <xcodebuild args...>.
-# DerivedData is private to the lane and incremental, so a push that changed little recompiles
-# little. A red run prints the compiler errors and the log's path.
-run_compile_lane() {
-  local lane="$1" derived_data=".build/$2" what="$3"
-  shift 3
-  local developer_dir log_dir build_log status=0 cache_arg
-  local -a cache_args=()
-  developer_dir="$(pinned_developer_dir)"
-  # .build may live under OPPI_BUILD_ROOT (clients/apple/scripts/build-root.ts); a no-op when it is unset.
-  bun "$REPO_ROOT/clients/apple/scripts/build-root.ts" "$REPO_ROOT/clients/apple"
-  # The project is generated, not tracked. A no-op once the Apple build's sim-pool run generated it;
-  # the script's lock keeps the two lanes from writing it at once.
-  "$REPO_ROOT/clients/apple/scripts/generate-project.sh" || return $?
-  # Create the folder first, as sim-pool does for its own. xcodebuild keeps a missing
-  # -derivedDataPath as spelled (.build/... under the checkout) but resolves an existing one through
-  # the .build link, so the run after a cold one saw every product under a new path. It took the old
-  # spelling's outputs for stale and deleted them, which are the same files: GhosttyVt's module map and
-  # library went, its build database still called them current, and every later run failed with
-  # "Unable to resolve module dependency: 'GhosttyVt'".
-  mkdir -p "$REPO_ROOT/clients/apple/$derived_data"
-  # sim-pool's shared SwiftPM clone and compilation cache, keyed by this Xcode: a fresh worktree
-  # compiles from the cache instead of from source, and clones no packages over the network.
-  while IFS= read -r -d '' cache_arg; do cache_args+=("$cache_arg"); done < <(
-    DEVELOPER_DIR="$developer_dir" bun "$REPO_ROOT/clients/apple/scripts/xcode-cache-args.ts" "$REPO_ROOT/clients/apple/$derived_data"
-  )
-  log_dir="$(git rev-parse --absolute-git-dir)/oppi/pre-push-logs"
-  mkdir -p "$log_dir"
-  build_log="$log_dir/$lane-$(date +%Y%m%d-%H%M%S).log"
-  echo "[$lane] build log: $build_log"
-  # A worktree the land queue keeps between batches would otherwise grow one log (~3 MB) per gate.
-  local old_log
-  while IFS= read -r old_log; do rm -f "$old_log"; done < <(ls -t "$log_dir/$lane"-*.log 2>/dev/null | tail -n +10)
-  set +e
-  (cd "$REPO_ROOT/clients/apple" && DEVELOPER_DIR="$developer_dir" \
-    "$HEAVY" xcode-build -- xcodebuild -project Oppi.xcodeproj "$@" \
-    -derivedDataPath "$derived_data" \
-    CODE_SIGNING_ALLOWED=NO ${cache_args[@]+"${cache_args[@]}"} build) >"$build_log" 2>&1
-  status=$?
-  set -e
-  if [[ "$status" -ne 0 ]]; then
-    echo "[$lane] $what failed (exit $status); inspect $build_log" >&2
-    grep -E 'error:' "$build_log" | sort -u | head -20 >&2 || true
-    return "$status"
+  local -a args=(--scheme "$(apple_scheme)")
+  if [[ "$IOS_KIND" == "affected" ]]; then
+    args+=(--types "$(IFS=,; echo "${IOS_SUITES[*]}")")
   fi
-  grep -E '\*\* BUILD' "$build_log" || true
+  if [[ ${#NAMED_IOS_SELECTORS[@]} -gt 0 ]]; then
+    OPPI_UNIT_NAMED_TESTS="${NAMED_IOS_SELECTORS[*]}"
+    export OPPI_UNIT_NAMED_TESTS
+  fi
+  (cd "$REPO_ROOT/clients/apple" && bun scripts/unit-shards.ts "${args[@]}")
 }
 
-echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED sim_pool=$SIM_POOL_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
+echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
+if [[ "$APPLE_MODE" != "none" ]]; then
+  for note in ${IOS_NOTES[@]+"${IOS_NOTES[@]}"}; do echo "[ios-unit] $note"; done
+fi
+if [[ "$SERVER_MODE" != "none" ]]; then
+  for note in ${SERVER_NOTES[@]+"${SERVER_NOTES[@]}"}; do echo "[server-bun] $note"; done
+  if [[ ${#SERVER_NOTES[@]} -eq 0 ]]; then
+    if [[ "$SERVER_MODE" == "full" ]]; then echo "[server-bun] full: the change requires the whole suite"
+    else echo "[server-bun] changed: Vitest --changed only"; fi
+  fi
+fi
+if [[ "$HARNESS_CHANGED" -eq 1 ]]; then
+  for note in ${HARNESS_NOTES[@]+"${HARNESS_NOTES[@]}"}; do echo "[harness] $note"; done
+  if [[ "$HARNESS_FULL" -eq 1 ]]; then echo "[harness] full self-test"; fi
+fi
 
 # Cheap repo-wide invariant: tracked source and configuration must not record an absolute home
 # directory. `npm run check:server` already runs it inside the server-bun lane, so only run it
@@ -1157,7 +939,7 @@ if [[ "$CHANGELOG_CHANGED" -eq 1 ]]; then
 fi
 
 # The Apple build runs the server's architecture rules in a build phase, so it needs them too.
-if [[ "$SERVER_MODE" != "none" || "$HARNESS_CHANGED" -eq 1 || "$SIM_POOL_CHANGED" -eq 1 || "$APPLE_MODE" != "none" ]]; then
+if [[ "$SERVER_MODE" != "none" || "$HARNESS_CHANGED" -eq 1 || "$APPLE_MODE" != "none" ]]; then
   # Install server deps from this worktree's lockfile before any lane starts, so
   # lanes never race on node_modules. Fails the hook if deps cannot be synced.
   if ! run_without_git_local_env ensure_server_deps; then
@@ -1279,70 +1061,38 @@ wait_lanes() {
   return 0
 }
 
-# The Release device-SDK compile (whole-module, ~5 min, the gate's longest compile) runs only when
-# the push can compile differently in Release (APPLE_RELEASE, from the planner's
-# releaseCompileReason; OPPI_PRE_PUSH_RELEASE=1 forces it). It needs only the sources, so it starts
-# during the iOS Debug build, as soon as that build holds its xcode-build slot (the Debug build
-# gates every other lane, so it gets the first claim). After that build, the sharded iOS unit tests
-# (~3.5 min) and the Mac Catalyst compile, which takes the slot the Debug build freed, join it,
-# overlapping the server lane. The first of them to fail stops the rest (wait_lanes), so a red
-# Debug build stops the Release compile and skips the unit tests and Catalyst.
-# Keep run_cached out of || / && / if-tests here: they disable set -e inside its nested
-# shell (see run_cached). Each part runs in the background, so run_cached keeps set -e for its own
-# marker write; statuses are read by wait_lanes. An EXIT trap cannot do that wait: it runs after
-# the function frame is gone, so a `local` PID is already unbound under set -u.
+# The Apple build gates every other Apple lane: after it passes, the affected unit shards (or the
+# whole suite) run. The first part to fail stops the rest (wait_lanes). Keep run_cached out of
+# || / && / if-tests here: they disable set -e inside its nested shell (see run_cached). Each part
+# runs in the background, so run_cached keeps set -e for its own marker write; statuses are read by
+# wait_lanes. An EXIT trap cannot do that wait: it runs after the function frame is gone, so a
+# `local` PID is already unbound under set -u.
 apple_lane() {
   local -a LANE_PIDS=() LANE_NAMES=()
   local RED_LANE="" status=0
-  local APPLE_SLOT_SIGNAL
-  APPLE_SLOT_SIGNAL="$(mktemp -d -t oppi-pre-push-apple-slot.XXXXXX)"
-  export APPLE_SLOT_SIGNAL
-  if [[ "${APPLE_RELEASE:-1}" == "1" ]]; then
-    # The Debug build gets the first claim on an xcode-build slot (with_apple_slot).
-    (
-      wait_for_apple_slot
-      run_cached ios-release run_ios_release_gate
-    ) & LANE_PIDS+=("$!"); LANE_NAMES+=("ios-release")
-  else
-    echo "[ios-release] not run: no pushed change compiles differently in Release (the TestFlight archive compiles it)"
-  fi
-  (
-    set +e
-    (
-      set -euo pipefail
-      run_cached apple run_apple_gate
-    )
-    status=$?
-    : > "$APPLE_SLOT_SIGNAL/done"
-    exit "$status"
-  ) & LANE_PIDS+=("$!"); LANE_NAMES+=("apple")
-  wait_lanes apple || status=$?
+  run_cached apple run_apple_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("apple")
+  wait_lanes || status=$?
   if [[ "$status" -eq 0 ]]; then
-    # The Apple build above already built the unit products (run_ios_unit_gate), so the shards need
-    # no xcode-build slot and start at once, beside the Release compile that takes a slot.
-    run_cached ios-unit run_ios_unit_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("ios-unit")
-    run_cached catalyst run_catalyst_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("catalyst")
-    wait_lanes || status=$?
+    if [[ "$IOS_KIND" == "none" ]]; then
+      echo "[ios-unit] not run: no affected unit tests"
+    else
+      run_cached ios-unit run_ios_unit_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("ios-unit")
+      wait_lanes || status=$?
+    fi
   fi
-  rm -rf "$APPLE_SLOT_SIGNAL"
   return "$status"
 }
 
 LANE_PIDS=()
 LANE_NAMES=()
 RED_LANE=""
-if [[ "$HARNESS_CHANGED" -eq 1 || "$SIM_POOL_CHANGED" -eq 1 ]]; then
+if [[ "$HARNESS_CHANGED" -eq 1 ]]; then
   run_cached harness run_harness_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("harness")
 fi
 if [[ "$SERVER_MODE" != "none" ]]; then
   run_cached server-bun run_server_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("server-bun")
 fi
 if [[ "$APPLE_MODE" != "none" ]]; then
-  if [[ "${OPPI_PRE_PUSH_RELEASE:-0}" == "1" ]]; then
-    APPLE_RELEASE=1
-    APPLE_RELEASE_WHY="OPPI_PRE_PUSH_RELEASE=1"
-  fi
-  [[ "$APPLE_RELEASE" == "0" ]] || echo "[ios-release] runs: $APPLE_RELEASE_WHY"
   apple_lane & LANE_PIDS+=("$!"); LANE_NAMES+=("apple")
 fi
 

@@ -14,14 +14,14 @@
 //
 //   bun scripts/gate-report.ts budget <lane> <wall seconds>
 //   bun scripts/gate-report.ts red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>]
-//   bun scripts/gate-report.ts server-record --server-dir <dir> --report <json> --mode <full|changed>
-//   bun scripts/gate-report.ts server-rerun --server-dir <dir> --report <json> --log <file> --mode <full|changed> [--failed-out <json>]
+//   bun scripts/gate-report.ts named-server --report <json> <file>...
+//   bun scripts/gate-report.ts server-rerun --server-dir <dir> --report <json> --log <file> [--failed-out <json>]
 //   bun scripts/gate-report.ts failed-tests <log>
 //
 // The CLI is for the pre-push hook's bash lanes; `red-lane` records nothing outside a land-queue
 // batch (LAND_QUEUE_BATCH unset), so a developer's own push never writes the queue's ledger.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,10 +155,7 @@ export function logOfSummary(summary: string | undefined): string {
 /** The last `Artifact: <summary>` a sim-pool run printed in `output`. */
 export const lastArtifact = (output: string): string | undefined => [...output.matchAll(/^(?:\[sim-pool\] )?Artifact: (.+)$/gm)].at(-1)?.[1];
 
-// ── Vitest results, single-test rerun, and server-bun run record ──
-
-/** Per-worktree record of the last passing server-bun run (`<git-dir>/oppi/server-bun-last.json`). */
-export const SERVER_RUN_RECORD = "server-bun-last.json";
+// ── Vitest results and single-test rerun ──
 /** Same cap as UI/E2E: more than this many Vitest failures in one run is broken, not flaky. */
 export const VITEST_RERUN_LIMIT = 5;
 
@@ -189,13 +186,6 @@ export type VitestTestRef = {
   fullTestName: string;
   /** Rerun ledger and red-lane test id: `server/<file> > <fullTestName>`. */
   id: string;
-};
-
-export type ServerRunRecord = {
-  head: string;
-  at: string;
-  mode: "full" | "changed";
-  files: string[];
 };
 
 function realpathOrResolve(path: string): string {
@@ -246,27 +236,16 @@ export function readVitestReport(path: string): VitestJsonReport | undefined {
   }
 }
 
-/**
- * Relative server test files (`tests/...`) that executed at least one test and passed (or whose
- * failed tests were all cleared by rerun). Files where every test was skipped are excluded, matching
- * `unit-shards.ts`'s executed-test rule.
- */
-export function vitestExecutedFiles(
-  report: VitestJsonReport | undefined,
-  serverDir: string,
-  clearedFiles: Iterable<string> = [],
-): string[] {
-  if (!report || !Array.isArray(report.testResults)) return [];
-  const cleared = new Set(clearedFiles);
-  const files = new Set<string>();
-  for (const fileResult of report.testResults) {
-    if (!fileResult.name) continue;
-    const rel = relativeServerFile(fileResult.name, serverDir);
-    if (fileResult.status !== "passed" && !cleared.has(rel)) continue;
-    const executed = (fileResult.assertionResults ?? []).some((a) => a.status === "passed" || a.status === "failed");
-    if (executed) files.add(rel);
-  }
-  return [...files].sort();
+/** Named server test files whose report row has no passed or failed assertion. */
+export function missingNamedServerFiles(report: VitestJsonReport | undefined, wanted: readonly string[]): string[] {
+  const rows = Array.isArray(report?.testResults) ? report.testResults : [];
+  return wanted.filter((file) => {
+    const row = rows.find((candidate) => {
+      const name = typeof candidate.name === "string" ? candidate.name.replace(/\\/g, "/") : "";
+      return name.endsWith(`/${file}`) || name === file;
+    });
+    return !row || !(row.assertionResults ?? []).some((a) => a.status === "passed" || a.status === "failed");
+  });
 }
 
 /** Failed tests of a finished Vitest run eligible for a single rerun, or why no rerun runs. */
@@ -345,27 +324,6 @@ export function evaluateVitestFileRerun(
   }
   if (exitCode !== 0 && failed.size === 0) return allFailed();
   return { passed, failed };
-}
-
-/** Per-worktree path for `server-bun-last.json` (`<git-dir>/oppi/server-bun-last.json`). */
-export function serverRunRecordPath(cwd: string): string | undefined {
-  const gitDir = git(cwd, ["rev-parse", "--git-dir"]);
-  return gitDir ? join(resolve(cwd, gitDir), "oppi", SERVER_RUN_RECORD) : undefined;
-}
-
-/**
- * Record the server files a passing run executed at HEAD. Nothing is recorded while `server/` differs from HEAD
- * (edited, staged or untracked): that run did not test HEAD, and batch-gate would skip a rerun on its word.
- */
-export function writeServerRunRecord(cwd: string, mode: "full" | "changed", files: string[], now = new Date()): string | undefined {
-  const path = serverRunRecordPath(cwd);
-  if (!path || git(cwd, ["status", "--porcelain", "--", "server"]) !== "") return undefined;
-  mkdirSync(dirname(path), { recursive: true });
-  const record: ServerRunRecord = { head: headOf(cwd), at: now.toISOString(), mode, files: [...new Set(files)].sort() };
-  const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(record, null, 1)}\n`);
-  renameSync(tmp, path);
-  return path;
 }
 
 export type VitestFileRunner = (
@@ -761,43 +719,42 @@ function main(argv: string[]): number {
     console.log(JSON.stringify(failedTestsInOutput(log && existsSync(log) ? readFileSync(log, "utf8") : "")));
     return 0;
   }
-  if (command === "server-record") {
-    const serverDir = option(rest, "--server-dir");
+  if (command === "named-server") {
     const reportPath = option(rest, "--report");
-    const mode = option(rest, "--mode");
-    if (!serverDir || !reportPath || (mode !== "full" && mode !== "changed")) {
-      console.error("usage: gate-report.ts server-record --server-dir <dir> --report <json> --mode <full|changed>");
+    if (!reportPath) {
+      console.error("usage: gate-report.ts named-server --report <json> <file>...");
       return 2;
     }
-    const report = readVitestReport(reportPath);
-    if (!report) return 1;
-    writeServerRunRecord(process.cwd(), mode, vitestExecutedFiles(report, serverDir));
+    let report: VitestJsonReport;
+    try {
+      report = JSON.parse(readFileSync(reportPath, "utf8")) as VitestJsonReport;
+    } catch (error) {
+      console.error(`server test report is not JSON: ${(error as Error).message}`);
+      return 1;
+    }
+    process.stdout.write(missingNamedServerFiles(report, rest.slice(rest.indexOf("--report") + 2)).join(","));
     return 0;
   }
   if (command === "server-rerun") {
     const serverDir = option(rest, "--server-dir");
     const reportPath = option(rest, "--report");
     const logPath = option(rest, "--log");
-    const mode = option(rest, "--mode");
     const lane = option(rest, "--lane") ?? "server-bun";
     const failedOut = option(rest, "--failed-out");
-    if (!serverDir || !reportPath || (mode !== "full" && mode !== "changed")) {
-      console.error("usage: gate-report.ts server-rerun --server-dir <dir> --report <json> --log <file> --mode <full|changed> [--failed-out <json>]");
+    if (!serverDir || !reportPath || !logPath) {
+      console.error("usage: gate-report.ts server-rerun --server-dir <dir> --report <json> --log <file> [--failed-out <json>]");
       return 2;
     }
     const report = readVitestReport(reportPath);
-    const logText = logPath && existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+    const logText = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
     const rerun = rerunVitestFailures({ cwd: process.cwd(), serverDir, lane, report, logText });
     for (const line of rerun.lines) console.log(`[${lane}] ${line}`);
-    if (rerun.cleared) {
-      writeServerRunRecord(process.cwd(), mode, vitestExecutedFiles(report, serverDir, rerun.clearedFiles));
-      return 0;
-    }
+    if (rerun.cleared) return 0;
     if (failedOut && rerun.failing.length > 0) writeFileSync(failedOut, `${JSON.stringify(rerun.failing)}\n`);
     return 1;
   }
   console.error(
-    "usage: gate-report.ts budget <lane> <wall seconds> | red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>] | failed-tests <log> | server-record ... | server-rerun ...",
+    "usage: gate-report.ts budget <lane> <wall seconds> | red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>] | named-server --report <json> <file>... | failed-tests <log> | server-rerun ...",
   );
   return 2;
 }

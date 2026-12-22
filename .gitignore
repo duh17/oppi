@@ -38,6 +38,8 @@ scripts/*
 !scripts/file-line-budget-baseline.json
 !scripts/pre-push-plan.ts
 !scripts/pre-push-plan.test.ts
+!scripts/affected-tests.ts
+!scripts/affected-tests.test.ts
 !scripts/vega-lite/
 !scripts/vega-lite/**
 !scripts/extended-suite/

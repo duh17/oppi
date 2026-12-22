@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 
 export type ServerGateMode = "none" | "changed" | "full";
 export type AppleGateMode = "none" | "unit" | "all";
@@ -10,29 +10,12 @@ export type PrePushPlan = {
   server: ServerGateMode;
   apple: AppleGateMode;
   harness: boolean;
-  /** A script under clients/apple/scripts/ changed: the harness lane also runs sim-pool self-test. */
-  simPool: boolean;
-  /** A `dev/` doc, its budgets, or their guard changed: the hook runs scripts/dev-docs-guard.ts. */
   docs: boolean;
-  /** A fragment, CHANGELOG.md, a public doc, or the checker changed: the hook runs `changelog.ts check`. */
   changelog: boolean;
   changedPaths: string[];
+  /** Paths no rule classified: full lanes on both sides (fail closed). */
+  unknownPaths: string[];
 };
-
-const gatePolicyPaths = new Set([
-  ".gitignore",
-  ".githooks/pre-push",
-  "scripts/pre-push-plan.ts",
-  "scripts/pre-push-plan.test.ts",
-  "scripts/heavy.sh",
-  "scripts/heavy.test.ts",
-  "scripts/dev-docs-guard.ts",
-  "scripts/dev-docs-guard.test.ts",
-  "scripts/release/changelog.ts",
-  "scripts/release/changelog.test.ts",
-  "scripts/test-health-audit.ts",
-  "scripts/test-health-audit.test.ts",
-]);
 
 function affectsDevDocs(path: string): boolean {
   return (path.startsWith("dev/") && path.endsWith(".md"))
@@ -48,24 +31,11 @@ function affectsChangelog(path: string): boolean {
     || path === "scripts/release/changelog.ts";
 }
 
-// Gate code that is also executable product-adjacent tooling: its own tests run in the hook's
-// self-test (harness), and it keeps the lanes of an unclassified path (no `continue` below).
-const harnessTestedPaths = new Set([
-  "scripts/batch-gate.ts",
-  "scripts/batch-gate.test.ts",
-  "scripts/batch-gate-health.test.ts",
-  "scripts/gate-report.ts",
-  "scripts/gate-report.test.ts",
-]);
+const SERVER_RANK: ServerGateMode[] = ["none", "changed", "full"];
+const APPLE_RANK: AppleGateMode[] = ["none", "unit", "all"];
 
-function strongerServer(lhs: ServerGateMode, rhs: ServerGateMode): ServerGateMode {
-  const rank: Record<ServerGateMode, number> = { none: 0, changed: 1, full: 2 };
-  return rank[rhs] > rank[lhs] ? rhs : lhs;
-}
-
-function strongerApple(lhs: AppleGateMode, rhs: AppleGateMode): AppleGateMode {
-  const rank: Record<AppleGateMode, number> = { none: 0, unit: 1, all: 2 };
-  return rank[rhs] > rank[lhs] ? rhs : lhs;
+function stronger<T extends string>(rank: readonly T[], lhs: T, rhs: T): T {
+  return rank.indexOf(rhs) > rank.indexOf(lhs) ? rhs : lhs;
 }
 
 function isDocumentation(path: string): boolean {
@@ -74,43 +44,186 @@ function isDocumentation(path: string): boolean {
     || path === "CHANGELOG.md"
     || path === "README.md"
     || path.startsWith("docs/")
-    || path.startsWith("dev/")
+    || path.startsWith("changelog/")
     || path.endsWith(".md");
 }
 
-function serverMode(path: string): ServerGateMode {
-  if (!path.startsWith("server/")) return "none";
-  if (
-    path === "server/package.json"
-    || path === "server/package-lock.json"
-    // The Bun the server's Bun lane (pre-push `server-bun`) expects.
-    || path === "server/.bun-version"
-    || path.startsWith("server/scripts/")
-    || path.startsWith("server/e2e/")
-    // The plugin host evaluates server/plugins at runtime (jiti), outside Vitest's import graph,
-    // so `vitest --changed` would miss the suites that load a changed plugin through the host.
-    || path.startsWith("server/plugins/")
-    || /^server\/(vitest|tsconfig|eslint|prettier|knip)/.test(path)
-  ) {
-    return "full";
-  }
-  return "changed";
+const GENERIC_SERVER_BASENAMES = new Set(["README.md", "index.md", "package.json", "tsconfig.json", "LICENSE"]);
+
+/** Basename with extension for server-test name matching (outside server/, not changelog/generic). */
+export function serverBasenameCandidate(path: string): string | null {
+  if (path.startsWith("server/")) return null;
+  if (path.startsWith("changelog/") || path === "CHANGELOG.md") return null;
+  const base = basename(path);
+  return GENERIC_SERVER_BASENAMES.has(base) ? null : base;
 }
 
-function appleMode(path: string): AppleGateMode {
-  if (!path.startsWith("clients/apple/")) return "none";
-  if (
-    path.startsWith("clients/apple/OppiUITests/")
-    || path.startsWith("clients/apple/OppiE2ETests/")
-    || path.startsWith("clients/apple/OppiPerfTests/")
-    || path.startsWith("clients/apple/scripts/")
-    || path.endsWith("/project.yml")
-    || path.endsWith("Package.resolved")
-    || path.includes("Extension/")
-  ) {
-    return "all";
+export function isProtocolBoundaryPath(path: string): boolean {
+  return path.startsWith("protocol/")
+    || path === "server/src/types/protocol.ts"
+    || path === "server/src/types/session.ts"
+    || path === "server/src/types/icon.ts"
+    || path === "server/src/types/git.ts"
+    || path === "server/src/types/shared.ts"
+    || path === "server/src/thinking-levels.ts";
+}
+
+export function isIosCriticalPath(path: string): boolean {
+  if (!path.startsWith("clients/apple/")) return false;
+  const rel = path.slice("clients/apple/".length);
+  if (/^OppiCore\/(Client|Models|Runtime|Sessions|Stores)\//.test(rel)) return true;
+  if (/^Oppi\/Core\/(Networking|Runtime|Push|Models|WireGuard)\//.test(rel)) return true;
+  if (/^Oppi\/Features\/(Approvals|Onboarding|Sessions|Servers)\//.test(rel)) return true;
+  if (/^Shared\/(Auth|AIConsent|AppLock)\//.test(rel)) return true;
+  return /(Keychain|Credential|Auth|Pairing|SignIn|Approval|Permission|Session(Store|Manager)|DeviceKey|Biometric|AppLock|ScopedLock|ConnectionCoordinator|ServerStore|LocalDataProtection|Invite|Consent|MessageQueue|TimelineCache)/.test(rel);
+}
+
+const UNIT_RUNNER_FILES = new Set(["unit-shards.ts", "sim-pool.sh", "sim-pool.ts", "build-root.ts", "xcode-toolchain.ts", "xcode-cache-args.ts"]);
+
+export function isUnitRunnerPath(path: string): boolean {
+  if (!path.startsWith("clients/apple/scripts/")) return false;
+  const rel = path.slice("clients/apple/scripts/".length);
+  return UNIT_RUNNER_FILES.has(rel) || (/^sim-pool-[a-z-]+\.ts$/.test(rel) && rel !== "sim-pool-test-support.ts");
+}
+
+const GATE_CODE_PATHS = new Set([
+  ".githooks/pre-push",
+  "scripts/pre-push-plan.ts",
+  "scripts/affected-tests.ts",
+  "scripts/batch-gate.ts",
+  "scripts/gate-report.ts",
+  "scripts/heavy.sh",
+  "scripts/worker-gate.sh",
+]);
+
+export function isGateCodePath(path: string): boolean {
+  return GATE_CODE_PATHS.has(path) || isUnitRunnerPath(path);
+}
+
+export function isAppleBuildScriptPath(path: string): boolean {
+  if (isUnitRunnerPath(path)) return true;
+  return path === "clients/apple/scripts/generate-project.sh"
+    || path === "clients/apple/scripts/xcode-toolchain.txt"
+    || path === "clients/apple/scripts/xcode-toolchain.sh"
+    || path === "clients/apple/scripts/xcodegen-version.txt"
+    || path === "clients/apple/scripts/ensure-prebuilt-frameworks.sh";
+}
+
+const GUARDS = new Set([
+  "scripts/ax-id-guard.ts", "scripts/document-edit-guard.ts", "scripts/duplication-scan.ts",
+  "scripts/icon-registry-guard.ts", "scripts/theme-surface-guard.ts", "scripts/uikit-structure-guard.ts",
+  "scripts/screenshot-screen-guard.ts", "scripts/scroll-offset-guard.ts", "scripts/plugin-screen-guard.ts",
+]);
+const GUARD_BASELINES: Record<string, string> = {
+  "scripts/ax-id-baseline.json": "scripts/ax-id-guard.ts",
+  "scripts/icon-registry-baseline.json": "scripts/icon-registry-guard.ts",
+  "scripts/uikit-structure-baseline.json": "scripts/uikit-structure-guard.ts",
+};
+
+export function guardForPath(path: string): string | null {
+  return GUARD_BASELINES[path] ?? (GUARDS.has(path) ? path : null);
+}
+
+const SERVER_CRITICAL_BASENAMES = /^(?:device-pairing|pairing-code|auth-module|stream-auth-renewal|invite|security|request-principal|request-trust|sessions|stream|event-ring|project-trust|durable-conversation-stream|sdk-backend|sdk-ui-bridge)\.ts$/;
+const SERVER_CRITICAL_PREFIXES = ["session", "durable-session", "durable-store", "local-sessions", "storage", "credential-", "ws-", "provider-auth", "pair", "tailscale"];
+
+export function isServerCriticalSource(path: string): boolean {
+  if (!path.startsWith("server/src/")) return false;
+  const rel = path.slice("server/src/".length);
+  const base = rel.split("/").pop() ?? rel;
+  if (SERVER_CRITICAL_BASENAMES.test(base)) return true;
+  if (SERVER_CRITICAL_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
+  if (/approval/i.test(base) || /auth/i.test(base) || /pairing/i.test(base)) return true;
+  if (rel.startsWith("storage/") || rel.startsWith("state-store")) return true;
+  if (rel === "provider-auth" || rel.startsWith("provider-auth/")) return true;
+  if (/^routes\/(?:identity|sessions|session-[^/]+)\.ts$/.test(rel)) return true;
+  if (rel === "app-event-stream.ts" || rel === "secret-patterns.ts" || rel === "push/registration.ts") return true;
+  if (base.endsWith("-worker.ts")) return true;
+  return false;
+}
+
+const SERVER_FULL_CONFIG = new Set([
+  "server/package.json",
+  "server/package-lock.json",
+  "server/.bun-version",
+  "server/tsconfig.json",
+]);
+
+export function serverFullReason(path: string): string | null {
+  if (isProtocolBoundaryPath(path)) return `${path} is the protocol boundary`;
+  if (isServerCriticalSource(path)) return `${path} is a critical server source`;
+  if (SERVER_FULL_CONFIG.has(path) || path === "server/tsconfig.v1-types.json" || path.startsWith("server/vitest")) {
+    return `${path} is a server configuration input`;
   }
-  return "unit";
+  if (path.startsWith("server/tests/harness/")) return `${path} is the server test harness`;
+  if (path.startsWith("server/plugins/") && !/^server\/plugins\/[^/]+\//.test(path)) {
+    return `${path} is a shared plugin input`;
+  }
+  return null;
+}
+
+/** Targets whose sources no OppiTests file can import. */
+export const APPLE_NO_UNIT_TESTS = [
+  "OppiUITests/",
+  "OppiE2ETests/",
+  "OppiPerfTests/",
+  "QAVerificationSupport/",
+];
+
+export const APPLE_BUILD_ONLY = [
+  ...APPLE_NO_UNIT_TESTS,
+  "OppiActivityExtension/",
+  "OppiControlWidget/",
+  "OppiNotificationService/",
+  "OppiShareExtension/",
+];
+
+export const APPLE_APP_DIRS = ["Oppi/", "OppiCore/", "Shared/", "Packages/"];
+
+type PathClass = {
+  server: ServerGateMode;
+  apple: AppleGateMode;
+  harness: boolean;
+  unknown?: boolean;
+};
+
+function classifyPath(path: string): PathClass {
+  const none = (harness = false): PathClass => ({ server: "none", apple: "none", harness });
+
+  if (isProtocolBoundaryPath(path)) return { server: "full", apple: "unit", harness: false };
+  if (isGateCodePath(path)) return { server: "full", apple: "unit", harness: true };
+
+  if (path.startsWith("server/")) {
+    return { server: serverFullReason(path) ? "full" : "changed", apple: "none", harness: false };
+  }
+
+  if (path.startsWith("pi-extensions/")) return { server: "changed", apple: "none", harness: false };
+
+  if (path.startsWith("clients/apple/")) {
+    const rel = path.slice("clients/apple/".length);
+    if (rel.startsWith("scripts/")) {
+      return { server: "none", apple: isAppleBuildScriptPath(path) ? "unit" : "none", harness: true };
+    }
+    if (APPLE_BUILD_ONLY.some((prefix) => rel.startsWith(prefix))) {
+      return { server: "none", apple: "all", harness: false };
+    }
+    if (rel === "project.yml" || rel === "Package.resolved") {
+      return { server: "none", apple: "all", harness: false };
+    }
+    if (rel.startsWith("docs/") || rel.endsWith(".md")) return none();
+    return { server: "none", apple: "unit", harness: false };
+  }
+
+  if (path.startsWith("scripts/") || path.startsWith(".githooks/") || path.startsWith(".github/")
+    || (!path.includes("/") && path.startsWith("."))) {
+    return none(true);
+  }
+
+  if (path.startsWith("dev/")) return path.endsWith(".md") ? none() : none(true);
+
+  if (isDocumentation(path)) return none();
+
+  return { server: "full", apple: "unit", harness: false, unknown: true };
 }
 
 export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
@@ -118,220 +231,25 @@ export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
   let server: ServerGateMode = "none";
   let apple: AppleGateMode = "none";
   let harness = false;
-  let simPool = false;
   let docs = false;
   let changelog = false;
+  const unknownPaths: string[] = [];
 
   for (const path of changedPaths) {
     if (affectsDevDocs(path)) docs = true;
     if (affectsChangelog(path)) changelog = true;
-    if (harnessTestedPaths.has(path)) harness = true;
-    // unit-shards.ts and ui-shards.ts import scripts/gate-report.ts, and sim-pool self-test is
-    // the only gate lane that runs their tests and typechecks them.
-    if (path.startsWith("clients/apple/scripts/") || path === "scripts/gate-report.ts") {
-      harness = true;
-      simPool = true;
-    }
-
-    if (gatePolicyPaths.has(path) || path.startsWith(".github/workflows/")) {
-      harness = true;
-      if (!path.startsWith("server/")) continue;
-    }
-
-    const protocolBoundary = path.startsWith("protocol/")
-      || path === "server/src/types/protocol.ts"
-      || path === "server/src/types/session.ts"
-      || path === "server/src/types/icon.ts"
-      || path === "server/src/types/git.ts"
-      || path === "server/src/types/shared.ts"
-      || path === "server/src/thinking-levels.ts"
-      || path.startsWith("clients/apple/OppiCore/Models/");
-    if (protocolBoundary) {
-      server = "full";
-      apple = strongerApple(apple, "unit");
-      continue;
-    }
-
-    const crossPlatformGuard = path === "server/scripts/check-architecture-boundaries.ts"
-      || path === "server/scripts/architecture-layer-rules.mjs"
-      || path === "scripts/theme-surface-guard.ts";
-    if (crossPlatformGuard) {
-      server = strongerServer(server, "full");
-      apple = strongerApple(apple, "unit");
-      continue;
-    }
-
-    // The guard reads app and test sources and runs in the Apple lane (see run_apple_gate).
-    if (path === "scripts/ax-id-guard.ts" || path === "scripts/ax-id-baseline.json") {
-      apple = strongerApple(apple, "unit");
-      continue;
-    }
-
-    // The guard reads iOS app sources and runs with the architecture check.
-    // duplication-scan.ts holds the Apple UI guardrails the Apple lane runs (--guardrails-only).
-    if (
-      path === "scripts/document-edit-guard.ts"
-      || path === "scripts/duplication-scan.ts"
-      || path === "scripts/icon-registry-guard.ts"
-      || path === "scripts/icon-registry-baseline.json"
-    ) {
-      apple = strongerApple(apple, "unit");
-      continue;
-    }
-
-    const pathServerMode = serverMode(path);
-    if (pathServerMode !== "none") {
-      server = strongerServer(server, pathServerMode);
-      continue;
-    }
-
-    const pathAppleMode = appleMode(path);
-    if (pathAppleMode !== "none") {
-      apple = strongerApple(apple, pathAppleMode);
-      continue;
-    }
-
-    if (isDocumentation(path)) continue;
-
-    // Unknown executable/configuration surfaces fail closed.
-    server = "full";
-    apple = strongerApple(apple, "unit");
+    const classified = classifyPath(path);
+    server = stronger(SERVER_RANK, server, classified.server);
+    apple = stronger(APPLE_RANK, apple, classified.apple);
+    harness ||= classified.harness;
+    if (classified.unknown) unknownPaths.push(path);
   }
 
-  return { server, apple, harness, simPool, docs, changelog, changedPaths };
-}
-
-/**
- * Inputs the Release build reads differently from the Debug build the Apple lane runs (project.yml
- * `configs: Release`, Base.xcconfig): build settings and package pins, entitlements and plists
- * (Release sets OPPI_TELEMETRY_MODE), and the Xcode and XcodeGen pins and generator.
- */
-function releaseSettingsPath(path: string): boolean {
-  return path === "clients/apple/project.yml"
-    || path === "clients/apple/Package.resolved"
-    || path === "clients/apple/scripts/xcode-toolchain.txt"
-    || path === "clients/apple/scripts/xcodegen-version.txt"
-    || path === "clients/apple/scripts/generate-project.sh"
-    || (path.startsWith("clients/apple/") && /\.(xcconfig|entitlements|plist)$/.test(path));
-}
-
-/** Folders under clients/apple whose sources never build into the Release app: the test targets and scripts. */
-const notInReleaseApp = ["OppiTests/", "OppiUITests/", "OppiE2ETests/", "OppiPerfTests/", "QAVerificationSupport/", "scripts/"];
-
-/**
- * 1-based lines of `text` inside an `#if` ... `#endif` chain any of whose conditions names DEBUG
- * (`#if DEBUG`, `#if !DEBUG`, `#elseif DEBUG && ...`), directives included: one side of such a chain
- * compiles only in Debug, the other only in Release. A chain nested in one is inside it.
- */
-export function debugConditionLines(text: string): Set<number> {
-  const lines = text.split("\n");
-  const open: { start: number; debug: boolean }[] = [];
-  const inside = new Set<number>();
-  lines.forEach((line, index) => {
-    const directive = /^[ \t]*#(if|elseif|else|endif)\b(.*)$/.exec(line);
-    if (!directive) return;
-    const names = /\bDEBUG\b/.test(directive[2]);
-    if (directive[1] === "if") open.push({ start: index + 1, debug: names });
-    else if (directive[1] === "elseif" && open.length > 0) open[open.length - 1].debug ||= names;
-    else if (directive[1] === "endif") {
-      const chain = open.pop();
-      if (chain?.debug) for (let at = chain.start; at <= index + 1; at += 1) inside.add(at);
-    }
-  });
-  return inside;
-}
-
-/** One hunk of `git diff -U0`: the lines it removes from the old file and adds to the new one (start, count). */
-export type Hunk = { oldStart: number; oldCount: number; newStart: number; newCount: number };
-
-export function parseHunks(diff: string): Hunk[] {
-  return [...diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map((m) => ({
-    oldStart: Number(m[1]), oldCount: m[2] === undefined ? 1 : Number(m[2]),
-    newStart: Number(m[3]), newCount: m[4] === undefined ? 1 : Number(m[4]),
-  }));
-}
-
-/** Whether a hunk removes a line inside a DEBUG chain of `before` or adds one inside a DEBUG chain of `after`. */
-export function touchesDebugCondition(change: { before: string; after: string; hunks: Hunk[] }): boolean {
-  const before = debugConditionLines(change.before);
-  const after = debugConditionLines(change.after);
-  const hits = (lines: Set<number>, start: number, count: number) => {
-    for (let at = start; at < start + count; at += 1) if (lines.has(at)) return true;
-    return false;
-  };
-  return change.hunks.some((hunk) => hits(before, hunk.oldStart, hunk.oldCount) || hits(after, hunk.newStart, hunk.newCount));
-}
-
-/** A changed file in one pushed range: its text before and after (empty when absent) and its `-U0` hunks. */
-export type FileChange = { before: string; after: string; hunks: Hunk[] };
-
-/**
- * Why a push needs the Release device-SDK compile (`ios-release`), or null when Release compiles it as
- * Debug does, so the Debug build already proves it. Release differs from Debug in its build settings
- * (`releaseSettingsPath`), in the sources it excludes (OppiDebugHarness, so an added, deleted, or
- * moved harness file changes what Release sees), and in code under a DEBUG condition: app source
- * counts when a hunk in any pushed range (`changes`) adds or removes a line inside a DEBUG chain, or
- * when its change cannot be read. `addedOrDeleted` comes from `git diff --no-renames --diff-filter=AD`.
- * A break this rule does not see (shared code that names a DEBUG-only symbol without touching a DEBUG
- * chain) surfaces at the next TestFlight archive, which compiles Release.
- */
-export function releaseCompileReason(
-  changed: Iterable<string>,
-  addedOrDeleted: ReadonlySet<string>,
-  changes: (path: string) => FileChange[] | undefined,
-): string | null {
-  // A rename lists only its new path among the changed ones; addedOrDeleted has both.
-  for (const path of new Set([...changed, ...addedOrDeleted])) {
-    if (!path.startsWith("clients/apple/")) continue;
-    if (releaseSettingsPath(path)) return `${path} is a Release build input`;
-    const inApp = path.slice("clients/apple/".length);
-    if (notInReleaseApp.some((folder) => inApp.startsWith(folder))) continue;
-    if (inApp.startsWith("OppiDebugHarness/")) {
-      if (addedOrDeleted.has(path)) return `${path} moved in or out of the harness Release excludes`;
-      continue;
-    }
-    if (!/\.(swift|h|m|mm)$/.test(path)) continue;
-    const fileChanges = changes(path);
-    if (fileChanges === undefined) return `${path} could not be read`;
-    if (fileChanges.some(touchesDebugCondition)) return `${path} changes code under a DEBUG condition`;
-  }
-  return null;
-}
-
-const git = (args: string[]) => spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-
-/** The change to `path` in each pushed `<base>:<tip>` range; undefined when a diff fails. */
-function changesIn(ranges: string[][]): (path: string) => FileChange[] | undefined {
-  return (path) => {
-    const out: FileChange[] = [];
-    for (const [base, tip] of ranges) {
-      const diff = git(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", base, tip, "--", path]);
-      if (diff.status !== 0) return undefined;
-      const hunks = parseHunks(diff.stdout);
-      if (hunks.length === 0) continue;
-      // A side the file is absent from reads as empty: it has no DEBUG chain.
-      const at = (rev: string) => { const show = git(["show", `${rev}:${path}`]); return show.status === 0 ? show.stdout : ""; };
-      out.push({ before: at(base), after: at(tip), hunks });
-    }
-    return out;
-  };
-}
-
-function addedOrDeletedIn(ranges: string[][]): Set<string> {
-  const paths = new Set<string>();
-  for (const [base, tip] of ranges) {
-    const diff = git(["diff", "--no-renames", "--name-only", "-z", "--diff-filter=AD", base, tip]);
-    if (diff.status !== 0) throw new Error(`git diff ${base} ${tip} failed: ${diff.stderr}`);
-    for (const path of diff.stdout.split("\0")) if (path) paths.add(path);
-  }
-  return paths;
+  return { server, apple, harness, docs, changelog, changedPaths, unknownPaths };
 }
 
 function usage(): never {
-  console.error(
-    "Usage: scripts/pre-push-plan.ts (--paths-file <path> | --paths0-file <path>) [--ranges '<base>:<tip>...'] [--format shell|json]",
-    "\n  --ranges: the pushed ranges; with them the plan decides APPLE_RELEASE (releaseCompileReason), without them every Apple plan compiles Release.",
-  );
+  console.error("Usage: scripts/pre-push-plan.ts (--paths-file <path> | --paths0-file <path>) [--format shell|json]");
   process.exit(2);
 }
 
@@ -348,26 +266,14 @@ if (import.meta.main) {
   const separator = zeroFileIndex >= 0 ? "\0" : "\n";
   const paths = readFileSync(args[fileIndex + 1]!, "utf8").split(separator).filter(Boolean);
   const plan = planForPaths(paths);
-  const rangesIndex = args.indexOf("--ranges");
-  const ranges = rangesIndex >= 0 ? (args[rangesIndex + 1] ?? "").split(/\s+/).filter(Boolean).map((range) => range.split(":")) : undefined;
-  if (ranges?.some((range) => range.length !== 2 || !range[0] || !range[1])) usage();
-  const releaseWhy = plan.apple === "none"
-    ? null
-    : ranges === undefined
-      ? "no pushed ranges to check"
-      : releaseCompileReason(plan.changedPaths, addedOrDeletedIn(ranges), changesIn(ranges));
   if (format === "json") {
-    console.log(JSON.stringify({ ...plan, appleRelease: releaseWhy }, null, 2));
+    console.log(JSON.stringify(plan, null, 2));
   } else {
     console.log(`SERVER_MODE=${plan.server}`);
     console.log(`APPLE_MODE=${plan.apple}`);
     console.log(`HARNESS_CHANGED=${plan.harness ? 1 : 0}`);
-    console.log(`SIM_POOL_CHANGED=${plan.simPool ? 1 : 0}`);
     console.log(`DOCS_CHANGED=${plan.docs ? 1 : 0}`);
     console.log(`CHANGELOG_CHANGED=${plan.changelog ? 1 : 0}`);
     console.log(`CHANGED_COUNT=${plan.changedPaths.length}`);
-    console.log(`APPLE_RELEASE=${releaseWhy === null ? 0 : 1}`);
-    // Last: the hook reads the rest of the line as the reason.
-    if (releaseWhy !== null) console.log(`APPLE_RELEASE_WHY=${releaseWhy}`);
   }
 }

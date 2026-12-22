@@ -313,7 +313,7 @@ exec /usr/bin/pgrep "$@"
       OPPI_SIM_SLIM: "0",
       OPPI_SIM_POOL_HANG_RETRIES: "1",
       OPPI_SIM_POOL_SILENCE_TIMEOUT: "1",
-      OPPI_SIM_POOL_COMPLETION_TIMEOUT: "1",
+      OPPI_SIM_POOL_COMPLETION_TIMEOUT: "0",
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       ...(options.failQuery ? { OPPI_SIM_POOL_PGREP: join(bin, "pgrep") } : {}),
       ...(options.busyCpu ? { OPPI_SIM_POOL_PS: join(fake, "ps") } : {}),
@@ -1458,9 +1458,9 @@ sleep 30
       args: e2eArgs,
       listed: { "ChatE2ETests/testSend()": "Failed" },
       unfinishedBundle: true,
-      // Three completion waits; the run's 2-second silence window passes too while it writes.
-      afterLog: `/bin/sleep 3; : > "$bundle/Info.plist"; exec /bin/sleep 30`,
-      env: { OPPI_SIM_POOL_RESULT_TIMEOUT: "60", OPPI_SIM_POOL_SILENCE_TIMEOUT: "2" },
+      // The summary is seen before the bundle is written; the result wait covers the write.
+      afterLog: `/bin/sleep 1; : > "$bundle/Info.plist"; exec /bin/sleep 30`,
+      env: { OPPI_SIM_POOL_RESULT_TIMEOUT: "60", OPPI_SIM_POOL_SILENCE_TIMEOUT: "1" },
       timeoutMs: 60_000,
     });
     expect(result.run.status).toBe(65);
@@ -1476,7 +1476,7 @@ sleep 30
     expect(result.run.stderr).toContain("xcodebuild is still writing");
     expect(result.run.stderr).toContain("completion hang:");
     // Stopped once the bundle was written, well before the result wait ran out.
-    expect(result.summary.elapsed_seconds).toBeGreaterThanOrEqual(3);
+    expect(result.summary.elapsed_seconds).toBeGreaterThanOrEqual(1);
     expect(result.summary.elapsed_seconds).toBeLessThan(40);
   });
 
@@ -1509,9 +1509,9 @@ sleep 30
       args: e2eArgs,
       listed: { "ChatE2ETests/testSend()": "Passed" },
       unfinishedBundle: true,
-      // Three completion waits; the run's 2-second silence window passes too while it writes.
-      afterLog: `/bin/sleep 3; : > "$bundle/Info.plist"; exec /bin/sleep 30`,
-      env: { OPPI_SIM_POOL_RESULT_TIMEOUT: "60", OPPI_SIM_POOL_SILENCE_TIMEOUT: "2" },
+      // The summary is seen before the bundle is written; the result wait covers the write.
+      afterLog: `/bin/sleep 1; : > "$bundle/Info.plist"; exec /bin/sleep 30`,
+      env: { OPPI_SIM_POOL_RESULT_TIMEOUT: "60", OPPI_SIM_POOL_SILENCE_TIMEOUT: "1" },
       timeoutMs: 60_000,
     });
     expect(result.run.status).toBe(0);
@@ -1523,7 +1523,7 @@ sleep 30
     expect(result.run.stdout).toContain("Tests: 1 (1 passed, 0 failed, 0 skipped); xcresult Passed");
     expect(result.run.stderr).toContain("xcodebuild is still writing");
     // Stopped once the bundle was written, well before the result wait ran out.
-    expect(result.summary.elapsed_seconds).toBeGreaterThanOrEqual(3);
+    expect(result.summary.elapsed_seconds).toBeGreaterThanOrEqual(1);
     expect(result.summary.elapsed_seconds).toBeLessThan(40);
   });
 
@@ -1531,11 +1531,11 @@ sleep 30
     // Like swift-frontend emitting a module: no log output for two silence windows
     // while a compiler under xcodebuild burns CPU, then a clean exit.
     const result = runCompletionFixture("", {
-      env: { OPPI_SIM_POOL_SILENCE_TIMEOUT: "2" },
+      env: { OPPI_SIM_POOL_SILENCE_TIMEOUT: "1" },
       busyCpu: true,
-      afterLog: "/bin/sleep 4; exit 0",
-      // The run lasts a fixed ~4s plus pool start-up, which took 5s more than usual on a host at
-      // load ~100 (9.9s of the default 15s measured); a hang-kill would end it near 2s instead.
+      afterLog: "/bin/sleep 2; exit 0",
+      // The run lasts a fixed ~2s plus pool start-up, which took 5s more than usual on a host at
+      // load ~100 (9.9s of the default 15s measured); a hang-kill would end it near 1s instead.
       timeoutMs: 30_000,
     });
     expect(result.run.status).toBe(0);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Run the whole OppiUnitTests suite as N parallel shards from one build.
 //
-//   bun clients/apple/scripts/unit-shards.ts [--shards N] [--strict] [--scheme OppiUnitTests|Oppi]
+//   bun clients/apple/scripts/unit-shards.ts [--shards N] [--types Suite,...] [--strict] [--scheme OppiUnitTests|Oppi]
 //   bun clients/apple/scripts/unit-shards.ts --record   # refresh the checked-in unit-shard-seconds.json from the last full run
 //
 // 1. Build once without a simulator slot (`sim-pool.sh run -- ... build-for-testing`). --scheme
@@ -10,10 +10,10 @@
 //    built, so sim-pool skips this build and takes no xcode-build slot.
 // 2. sim-pool clones the products (OPPI_SIM_POOL_PRODUCTS_DIR) under the build's checkout
 //    lock, so a rebuild cannot change them.
-// 3. Split the top-level test types of OppiTests into N shards by recorded type seconds
-//    (weightsFile; unknown types count TEST_SECONDS per @Test). Shards 1..N-1
-//    run `-only-testing` lists; the last shard runs `-skip-testing` of everything the
-//    others run, so a test type the scan misses still runs.
+// 3. Split the top-level test types of OppiTests (all, or `--types` for an affected selection)
+//    into N shards by recorded type seconds (weightsFile; unknown types count TEST_SECONDS per
+//    @Test). A full run's last shard runs `-skip-testing` of everything the others run, so a
+//    type the scan misses still runs; a selected run names only its suites in every shard.
 // 4. Run every shard in its own pool slot with `test-without-building -xctestrun` at once. Quarantined
 //    tests (dev/testing/quarantine.json) run on the first slot a shard frees, and never block.
 // Fails when any shard fails or runs zero tests; a shard that ran none is reported as an
@@ -23,8 +23,9 @@
 // 90-minute limit, and the queue regates it once.
 // A failed shard reruns its failed tests once; every rerun outcome goes to the rerun ledger, a red
 // run in a land-queue batch to the red-lane ledger, and the summary prints the hidden flakes and the
-// longest shard against its budget (scripts/gate-report.ts). A green run in a land-queue batch
-// (LAND_QUEUE_BATCH) records its type timings for the next gate's split (see weightsFile).
+// longest shard against its budget (scripts/gate-report.ts). A green full run in a land-queue
+// batch (LAND_QUEUE_BATCH) records its type timings for the next gate's split (see weightsFile);
+// a selected run never rewrites them.
 // A shard whose pool slots are all busy waits for one: the gate (pre-push) sets OPPI_SIM_POOL_GATE=1,
 // which gives sim-pool its gate wait (see GATE_POOL_WAIT_SECONDS in sim-pool-ops.ts).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -38,7 +39,7 @@ import { findXctestrun, runDirectory } from "./sim-pool-build";
 /** Schemes whose build-for-testing builds OppiTests (project.yml). */
 const SCHEMES = new Set(["OppiUnitTests", "Oppi"]);
 const BUNDLE = "OppiTests";
-const TEST_SECONDS = 0.05;
+export const TEST_SECONDS = 0.05;
 /**
  * How long a shard may hold its simulator slot: three times the unit lane's budget and 1.6 times the
  * slowest healthy shard seen in a loaded gate (564 s), so only a hang reaches it. Waiting for a slot
@@ -75,7 +76,32 @@ const quarantinePath = join(appleDir, "..", "..", "dev", "testing", "quarantine.
 
 export type TestType = { name: string; display: string; tests: number };
 
-/** Top-level types declared in test files (files with `@Test`), with their `@Suite` display name. */
+/**
+ * Why the test scanner does not account for every test in `text`: an XCTestCase, a top-level @Test
+ * function, or a @Test in an extension whose type the file does not declare. Undefined when every
+ * test in the file is in a scanned type.
+ */
+export function unaccountedTestReason(text: string): string | undefined {
+  if (/\bXCTestCase\b/.test(text)) return "an XCTestCase the scanner does not count";
+  const declared = new Set<string>();
+  let current = false;
+  let unaccounted = false;
+  for (const line of text.split("\n")) {
+    const decl = /^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|final)\s+)*(?:struct|class|enum|actor)\s+(\w+)/.exec(line);
+    const ext = /^extension\s+(\w+)/.exec(line);
+    if (decl) {
+      declared.add(decl[1]!);
+      current = true;
+    } else if (ext) {
+      current = declared.has(ext[1]!);
+    } else if (/^(?:func|let|var|private|fileprivate|@Test)\b/.test(line)) {
+      current = false;
+    }
+    if (/^\s*@Test\b/.test(line) && !(current && /^\s+@Test\b/.test(line))) unaccounted = true;
+  }
+  return unaccounted ? "a test the scanner does not count (top-level @Test or extension-only suite)" : undefined;
+}
+
 export function scanTestTypes(files: { path: string; text: string }[]): TestType[] {
   const types = new Map<string, TestType>();
   for (const { text } of files) {
@@ -130,11 +156,19 @@ export function partition(types: TestType[], weights: Record<string, number>, sh
   return bins.map((bin) => bin.types);
 }
 
-/** xcodebuild filter flags for shard `index`; the last shard is the complement of the others. */
-export function shardFlags(parts: TestType[][], index: number): string[] {
-  if (index < parts.length - 1) return parts[index].map((type) => `-only-testing:${BUNDLE}/${type.name}`);
+/**
+ * xcodebuild filter flags for shard `index`. Full runs keep the complement trick (the last shard
+ * skips the others' types); a selected run names only its own types in every shard.
+ */
+export function shardFlags(parts: TestType[][], index: number, full = true): string[] {
+  if (!full || index < parts.length - 1) return parts[index].map((type) => `-only-testing:${BUNDLE}/${type.name}`);
   // Naming the bundle keeps the run single-bundle, which sim-pool's completion parser needs.
   return [`-only-testing:${BUNDLE}`, ...parts.slice(0, -1).flat().map((type) => `-skip-testing:${BUNDLE}/${type.name}`)];
+}
+
+/** Shards for an affected selection: one per 30 recorded seconds, at least 1 and at most 6 (and no more than its types). */
+export function selectedShardCount(seconds: number, types: number): number {
+  return Math.max(1, Math.min(6, Math.ceil(seconds / 30), Math.max(1, types)));
 }
 
 /**
@@ -543,13 +577,23 @@ export function shardTests(summary: string | undefined): { tests: number; unread
 
 async function main(argv: string[]): Promise<number> {
   const shardsArg = argv.indexOf("--shards");
-  const shards = Number(shardsArg >= 0 ? argv[shardsArg + 1] : process.env.OPPI_UNIT_SHARDS ?? String(DEFAULT_SHARDS));
-  if (!Number.isInteger(shards) || shards < 1) throw new Error(`invalid shard count ${shards}`);
+  const explicitShards = shardsArg >= 0 ? Number(argv[shardsArg + 1]) : undefined;
+  if (explicitShards !== undefined && (!Number.isInteger(explicitShards) || explicitShards < 1)) {
+    throw new Error(`invalid shard count ${explicitShards}`);
+  }
+  const typesArg = argv.indexOf("--types");
+  const requested = typesArg >= 0
+    ? [...new Set((argv[typesArg + 1] ?? "").split(",").map((name) => name.trim()).filter(Boolean))]
+    : undefined;
+  if (typesArg >= 0 && (!requested || requested.length === 0)) throw new Error("--types needs a comma-separated list of test suites");
+  const full = requested === undefined;
   const record = argv.indexOf("--record");
   if (record >= 0) {
     const last = join(appleDir, ".build", UNIT_RUN_RECORD);
     if (!existsSync(last)) throw new Error(`no full run to record: ${last} is missing; run unit-shards first`);
-    await recordRun(JSON.parse(readFileSync(last, "utf8")).summaries as string[], seedWeightsPath, shards);
+    const recordShards = explicitShards ?? Number(process.env.OPPI_UNIT_SHARDS ?? String(DEFAULT_SHARDS));
+    if (!Number.isInteger(recordShards) || recordShards < 1) throw new Error(`invalid shard count ${recordShards}`);
+    await recordRun(JSON.parse(readFileSync(last, "utf8")).summaries as string[], seedWeightsPath, recordShards);
     return 0;
   }
   const cap = shardTimeoutSeconds();
@@ -572,6 +616,39 @@ async function main(argv: string[]): Promise<number> {
     return red([], quarantine.problems.join("\n"));
   }
   const skipQuarantined = quarantine.active.map((entry) => `-skip-testing:${entry.id}`);
+  const named = (process.env.OPPI_UNIT_NAMED_TESTS ?? "").split(/\s+/).filter(Boolean);
+
+  const weightsPath = weightsFile(appleDir);
+  const weights: Record<string, number> = JSON.parse(readFileSync(weightsPath, "utf8"));
+  const scanned = loadTypes();
+  const quarantined = quarantine.active.map((entry) => entry.id);
+  let types = withoutQuarantined(scanned, quarantined);
+  if (!full) {
+    const known = new Set(scanned.map((type) => type.name));
+    const missing = requested!.filter((name) => !known.has(name));
+    if (missing.length > 0) {
+      const line = `[unit-shards] unknown test suite${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`;
+      console.error(line);
+      return red([], line);
+    }
+    const wanted = new Set(requested);
+    types = types.filter((type) => wanted.has(type.name));
+    if (types.length === 0) {
+      if (named.length > 0) {
+        const line = `[unit-shards] ${zeroTestLine(named, true)}`;
+        console.error(line);
+        return red([], line);
+      }
+      console.log("[unit-shards] no selected test suites remain; skipping the unit lane");
+      return 0;
+    }
+  }
+  const selectedSeconds = types.reduce((sum, type) => sum + (weights[type.name] ?? type.tests * TEST_SECONDS), 0);
+  const shards = explicitShards ?? (full
+    ? Number(process.env.OPPI_UNIT_SHARDS ?? String(DEFAULT_SHARDS))
+    : selectedShardCount(selectedSeconds, types.length));
+  if (!Number.isInteger(shards) || shards < 1) throw new Error(`invalid shard count ${shards}`);
+  const parts = partition(types, weights, shards);
 
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   ensureBuildLink(appleDir);
@@ -596,14 +673,10 @@ async function main(argv: string[]): Promise<number> {
   }
   const xctestrun = findXctestrun(join(runDir, "Build", "Products"), scheme);
 
-  const weightsPath = weightsFile(appleDir);
-  const weights: Record<string, number> = JSON.parse(readFileSync(weightsPath, "utf8"));
-  const types = withoutQuarantined(loadTypes(), quarantine.active.map((entry) => entry.id));
-  const parts = partition(types, weights, shards);
   const outDir = join(runDir, "shards");
   mkdirSync(outDir, { recursive: true });
-  console.log(`[unit-shards] ${shards} shards from ${relative(appleDir, xctestrun)} split by ${weightsPath}; outputs in ${outDir}`);
-  const runs = parts.map((_, index) => runShard(index, xctestrun, [...shardFlags(parts, index), ...skipQuarantined], outDir, undefined, process.env, false, cap));
+  console.log(`[unit-shards] ${shards} shards from ${relative(appleDir, xctestrun)} split by ${weightsPath}${full ? "" : ` (${types.length} selected suites, ~${Math.round(selectedSeconds)} s)`}; outputs in ${outDir}`);
+  const runs = parts.map((_, index) => runShard(index, xctestrun, [...shardFlags(parts, index, full), ...skipQuarantined], outDir, undefined, process.env, false, cap));
   // Quarantined tests still run, on the same products, but never block: they take the first slot a
   // shard frees and overlap the shards still running, instead of starting after the last one.
   const watching = quarantine.active.length > 0
@@ -621,7 +694,7 @@ async function main(argv: string[]): Promise<number> {
     const infra = infrastructureFailure(result, output);
     let ok = result.code === 0 && !infra;
     console.log(`[unit-shards] shard ${result.index + 1}/${shards}: ${ok ? "PASS" : infra ? "INFRASTRUCTURE FAIL" : "FAIL"} exit=${result.code} tests=${testsField(result)} ${result.seconds}s output=${result.output}${result.summary ? ` summary=${result.summary}` : ""}`);
-    if (result.tests === 0 && result.unreadable === undefined) console.log(`[unit-shards] ${result.label}: ${zeroTestLine(selectorsOf(shardFlags(parts, result.index)), result.code === 0)}`);
+    if (result.tests === 0 && result.unreadable === undefined) console.log(`[unit-shards] ${result.label}: ${zeroTestLine(selectorsOf(shardFlags(parts, result.index, full)), result.code === 0)}`);
     if (!ok) {
       // sim-pool's own summary (failures, log path) ends the shard output.
       const tail = output.trimEnd().split("\n").slice(-40).join("\n");
@@ -650,13 +723,43 @@ async function main(argv: string[]): Promise<number> {
   const hung = results.filter((result) => result.hungAfter !== undefined).map((result) => result.label);
   const unreadable = results.filter((result) => result.unreadable !== undefined && result.hungAfter === undefined).map((result) => result.label);
   const summaries = results.map((result) => result.summary).filter((summary): summary is string => summary !== undefined);
+  let watchResult: ShardResult | undefined;
   if (watching) {
     const watch = await watching;
+    watchResult = watch;
     console.log(`[unit-shards] quarantined (non-blocking): ${watch.code === 0 ? "passed" : "failed"} ${quarantine.active.map((entry) => entry.id).join(", ")} output=${watch.output}`);
     if (watch.summary) summaries.push(watch.summary);
   }
-  // What this run ran, for batch-gate's check that a named unit selector matched a test (paths only: it reads the xcresults when it needs them).
-  writeFileSync(join(appleDir, ".build", UNIT_RUN_RECORD), `${JSON.stringify({ head: headOf(appleDir), at: new Date().toISOString(), summaries }, null, 1)}\n`);
+  let namedFailure: string | undefined;
+  if (named.length > 0) {
+    // Only blocking shards prove a named selector ran; the quarantine watch run reports separately.
+    const read = results.flatMap((result) => result.summary ? [runExecutedTestIds(result.summary)] : []);
+    const unreadableResult = read.find((entry) => "reason" in entry);
+    if (unreadableResult && "reason" in unreadableResult) {
+      namedFailure = `named unit selectors unreadable: ${unreadableResult.reason}`;
+    } else {
+      const executed = read.flatMap((entry) => "ids" in entry ? entry.ids : []);
+      const unmatched = unmatchedSelectors(named, executed);
+      const missing = unmatched.filter((selector) => unmatchedSelectors([selector], quarantined).length > 0);
+      const namedQuarantined = unmatched.filter((selector) => unmatchedSelectors([selector], quarantined).length === 0);
+      if (missing.length > 0) namedFailure = zeroTestLine(missing, true);
+      if (namedQuarantined.length > 0 && watchResult !== undefined) {
+        const failed = watchResult.summary ? runFailures(watchResult.summary) : undefined;
+        const failedIds = failed && "ids" in failed ? failed.ids.map((id) => `${BUNDLE}/${id}`) : undefined;
+        const failedNamed = failedIds === undefined
+          ? (watchResult.code === 0 ? [] : namedQuarantined)
+          : namedQuarantined.filter((selector) => unmatchedSelectors([selector], failedIds).length === 0);
+        if (failedNamed.length > 0) {
+          console.log(`[unit-shards] named quarantined test failed in the non-blocking quarantine run: ${failedNamed.join(", ")}`);
+        }
+      }
+    }
+    if (namedFailure !== undefined) console.log(`[unit-shards] ${namedFailure}`);
+  }
+  // The last full run's results, for --record (a selected run does not overwrite them).
+  if (full) {
+    writeFileSync(join(appleDir, ".build", UNIT_RUN_RECORD), `${JSON.stringify({ head: headOf(appleDir), at: new Date().toISOString(), summaries }, null, 1)}\n`);
+  }
   const failingInOrder = byShard(failing);
   const flakyInOrder = byShard(flaky);
   for (const id of failingInOrder) console.log(`[unit-shards] FAILED ${id}`);
@@ -675,16 +778,17 @@ async function main(argv: string[]): Promise<number> {
     console.log(`[unit-shards] shards ended unevenly (longest ${longest}s, mean ${Math.round(mean)}s): the timings in ${weightsPath} are stale; a green land-queue gate records fresh ones`);
   }
   // A red run hides nothing: its failures are printed above.
-  if (testFailures.length + infraFailures.length === 0) {
+  if (testFailures.length + infraFailures.length === 0 && namedFailure === undefined) {
     console.log(`[unit-shards] ${hiddenFlakesLine(flakyInOrder.map((id) => ({ id, lane: LANE })))}`);
     // A recording that fails leaves the old weights in place; it never turns a green run red.
-    if (process.env.LAND_QUEUE_BATCH) {
+    // Only a full run's timings describe the suite; a selected run never rewrites them.
+    if (full && process.env.LAND_QUEUE_BATCH) {
       await recordRun(summaries, join(oppiDir(appleDir), LOCAL_WEIGHTS), shards).catch((error) =>
         console.log(`[unit-shards] shard timings not recorded: ${error instanceof Error ? error.message : String(error)}`));
     }
     return 0;
   }
-  return red(failingInOrder, [...byShard(redOutput), outcome].join("\n"));
+  return red(failingInOrder, [...byShard(redOutput), ...(namedFailure ? [namedFailure] : []), outcome].join("\n"));
 }
 
 /** The `xcresulttool get test-results tests` JSON of a finished run, read without blocking so the runs read in parallel. */

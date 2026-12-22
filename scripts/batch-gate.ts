@@ -2,41 +2,30 @@
 // Repository gate for a batch of commits: a merge queue or CI runs it after `.githooks/pre-push`
 // passes on the batch, with the named suites every commit in the batch asked for.
 //
-//   bun scripts/batch-gate.ts --worktree <path> [--target <branch>] [--test <s>[@<p>[,<p>]]]... [--profile <p>]...
+//   bun scripts/batch-gate.ts --worktree <path> --target <branch> --with-pre-push '<push row>' [--test <s>[@<p>[,<p>]]]... [--profile <p>]...
 //
 // --worktree defaults to the current directory; the gate resolves symlinks in it, so lanes run
-// at the checkout's canonical path (the one pre-push built in). --target is the branch the batch will
-// land on: the gate replays the pre-push plan for `merge-base(HEAD, target)..HEAD`, and when that plan
-// ran the Apple lane (every OppiUnitTests test, in clients/apple/scripts/unit-shards.ts) it checks the
-// named OppiTests selectors against the tests that run executed (unmatchedUnitSelectors) but does
-// not run them again. Without --target, or without a readable record of that run, the ios-unit lane runs.
+// at the checkout's canonical path (the one pre-push built in). The hook always runs alongside the
+// gate (`--with-pre-push`), with the named OppiTests and server/tests selectors passed in
+// OPPI_PRE_PUSH_NAMED_TESTS so the hook adds them to its own affected selection up front and
+// fails when a named test ran none. The gate itself runs only the lanes the hook does not: UI
+// lanes per profile and E2E lanes named by an entry. E2E runs in a merge only when an entry names
+// it (`OppiE2ETests/...`, `e2e-group:...`).
 //
-// `bun scripts/batch-gate.ts --supports-profile-scope` prints PROFILE_SCOPE_CAPABILITY and exits 0
-// without running anything: a queue probes it before passing @<profile> selectors, because a gate
-// from before that suffix exists rejects it. An older gate exits 2 on the unknown flag. The same
-// holds for `--supports-pre-push` (PRE_PUSH_CAPABILITY) and `--build-cache` (below).
+// --worktree and --with-pre-push are required for a gate run. `--supports-profile-scope`,
+// `--supports-pre-push`, `--build-cache` and `--check-tests` answer without one:
+//   --supports-profile-scope prints PROFILE_SCOPE_CAPABILITY and exits 0;
+//   --supports-pre-push prints PRE_PUSH_CAPABILITY and exits 0;
+//   --build-cache prints one BUILD_CACHE_LINE per kept ignored path, then BUILD_CACHE_KEY_LINE;
+//   --check-tests --test <s>... [--profile <p>]... validates selectors and prints TESTS_VALID or
+//   `batch-gate: test-problem: <error>` lines (exit 2).
 //
-// `--check-tests --test <s>... [--profile <p>]...` runs the selector parser and the declaration check
-// only, then prints TESTS_VALID and exits 0, or one `batch-gate: test-problem: <error>` line per
-// refused value and exits 2. A queue runs it when a branch is added, so a selector this gate would
-// reject reaches the person who typed it instead of failing a batch in 0 s.
-//
-// --with-pre-push <push row>: run `.githooks/pre-push origin` (the row on its stdin, as git would
-// give it) alongside the lanes instead of before them, so the UI lanes do not wait minutes for the
-// unit shards and the Release compile. The UI lanes start once the hook's Apple build
+// The hook's output is prefixed [pre-push]. With UI or E2E lanes the hook gets
+// OPPI_PRE_PUSH_UI_LANES=1 and builds the Oppi scheme. UI lanes start once the hook's Apple build
 // passed, or with the hook when its plan has no Apple lane; every other lane starts after the hook
-// passed. With UI or E2E lanes the hook gets OPPI_PRE_PUSH_UI_LANES=1 and builds the Oppi scheme,
-// which they test and which builds OppiTests too, so sim-pool skips every later build in .build/dd.
-// The first failed hook lane, or a failed hook, stops every running lane at once (SIGTERM to its
-// process group) and starts no other; the hook itself runs to its end, so its log still names
-// every red lane. The hook writes its lane
-// outcomes to OPPI_PRE_PUSH_EVENTS (see lane_event in .githooks/pre-push). Its output is prefixed
-// [pre-push], and the summary leads with its row.
-//
-// `--build-cache` prints, one BUILD_CACHE_LINE each, the ignored paths a reused queue worktree keeps
-// between batches (the DerivedData of the Oppi build, the generated project, and the prebuilt Vendor
-// frameworks), then one BUILD_CACHE_KEY_LINE naming the pinned Xcode: a queue that sees the key
-// change throws the worktree away instead of building incrementally over another toolchain's state.
+// passed. The first failed hook lane, or a failed hook, stops every running lane at once (SIGTERM
+// to its process group) and starts no other; the hook itself runs to its end. The hook writes its
+// lane outcomes to OPPI_PRE_PUSH_EVENTS (see lane_event in .githooks/pre-push).
 //
 // Exit codes: 0 every lane passed (or no suites were named); 1 a lane failed, or an entry of
 // dev/testing/quarantine.json expired or lacks a field; 2 a bad argument, test selector, or not an
@@ -44,12 +33,12 @@
 // failing exit code of the server-deps sync, which runs before any lane.
 //
 // The summary prints each lane's wall time against its budget (dev/testing/lane-budgets.json; over
-// budget is a warning), the flakes that a rerun hid at this HEAD (pre-push's unit shards included),
-// and, for each red lane, a guessed cause. In a land-queue batch (LAND_QUEUE_BATCH) each red lane is
-// appended to the red-lane ledger (scripts/gate-report.ts).
+// budget is a warning), the flakes that a rerun hid at this HEAD, and, for each red lane, a guessed
+// cause. In a land-queue batch (LAND_QUEUE_BATCH) each red lane is appended to the red-lane ledger
+// (scripts/gate-report.ts).
 //
 // --test values:
-//   OppiTests/<Suite>[/<test>]      iOS unit filter; one OppiUnitTests run on the iPhone pool
+//   OppiTests/<Suite>[/<test>]      iOS unit filter, added to the hook's unit selection
 //   OppiUITests/<Suite>[/<test>]    UI test filter; one lane per profile, profiles in parallel. A
 //                                   profile's lane holds only the filters scoped to it (see
 //                                   "@<profile>" below); an unscoped filter runs on every --profile
@@ -67,18 +56,16 @@
 //                                   (QAVerificationSupport is in both UI and E2E), is an error that
 //                                   lists the prefixed forms to choose from. Other bare names are unknown.
 //   e2e-group:<name>                an E2E group (clients/apple/scripts/e2e.sh --group <name>)
-//   server/tests/<file>.test.ts     a server Vitest file (the `server/` prefix is optional); the server-bun
-//                                   lane runs it under the Bun pinned in server/.bun-version
-// Any --test value may end in @<profile>[,<profile>]: the profiles its UI tests run on, so a batch of
-// commits does not run one commit's iPhone-only suite on another's iPad lane. Only UI tests are
-// profile-specific; the scope is ignored for every other kind. The same selector named twice, or
-// with a different scope, collapses to one filter per profile.
+//   server/tests/<file>.test.ts     a server Vitest file (the `server/` prefix is optional), added to
+//                                   the hook's server-bun selection under the pinned Bun
+// Any --test value may end in @<profile>[,<profile>]: the profiles its UI tests run on. Only UI
+// tests are profile-specific; the scope is ignored for every other kind. The same selector named
+// twice, or with a different scope, collapses to one filter per profile.
 // Anything else fails the gate: a typo must not pass as "nothing to run". So does a suite
-// that the test target does not declare, and an iOS run that executed zero tests (the lane names
-// the selector).
+// that the test target does not declare, and a named test that ran none (the hook fails it).
 // A failed E2E step whose run finished reruns its failed tests once (at most XCTEST_RERUN_LIMIT),
-// like the UI and unit shards: a pass on the rerun is a flake, recorded in the rerun ledger, and the
-// step passes. Quarantined E2E tests are skipped and run in non-blocking steps.
+// like the UI shards: a pass on the rerun is a flake, recorded in the rerun ledger, and the step
+// passes. Quarantined E2E tests are skipped and run in non-blocking steps.
 // Every lane runs even when an earlier one failed, so one gate reports every red suite.
 // Lane output is prefixed with the lane name; SIGTERM/SIGINT stop every lane's process group, and so
 // does the death of the process that started the gate (a land-queue run killed by a host restart).
@@ -87,13 +74,13 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { loadQuarantine, runExecutedTestIds, runFailures, unmatchedSelectors, UNIT_RUN_RECORD, type QuarantineEntry, type RecordedResults } from "../clients/apple/scripts/unit-shards";
+import { loadQuarantine, runFailures, type QuarantineEntry, type RecordedResults } from "../clients/apple/scripts/unit-shards";
 import { forgetGroupOnExit, killGroupOnExit } from "../clients/apple/scripts/sim-pool-supervise";
 import { buildVolumeMissing } from "../clients/apple/scripts/build-root";
 import { resolveDeveloperDir } from "../clients/apple/scripts/xcode-toolchain";
 import {
   budgetVerdict, failedTestsInOutput, failedXCTestCases, flakesAtHead, hiddenFlakesLine, lastArtifact, loadBudgets, logOfSummary, passedXCTestCases,
-  headOf, recordRedLane, recordRerun, redLaneLine, SERVER_RUN_RECORD, serverRunRecordPath, xctestRerun, zeroTestLine,
+  recordRedLane, recordRerun, redLaneLine, xctestRerun, zeroTestLine,
 } from "./gate-report";
 import { planForPaths } from "./pre-push-plan";
 
@@ -130,13 +117,9 @@ export const TESTS_VALID = "batch-gate: tests-valid";
 /** What a reused queue worktree keeps: everything the Apple builds can build incrementally from. */
 export const BUILD_CACHE_PATHS = [
   "clients/apple/.build/dd",
-  // Incremental Debug Mac Catalyst compile (run_catalyst_gate); unlike Release's whole-module build,
-  // keeping its DerivedData avoids rebuilding Catalyst cold on every batch.
-  "clients/apple/.build/pre-push-catalyst",
   // Generated, not tracked: kept, its xcodegen cache skips regenerating an unchanged spec, so the
   // project file keeps its mtime and the next build plans incrementally.
   "clients/apple/Oppi.xcodeproj",
-  // Not pre-push-release: its whole-module Release compile rebuilds the Oppi module whatever is kept.
   // Installed from a host cache by `cp -R`: new copies would carry new mtimes and re-link the app.
   // ensure-prebuilt-frameworks.sh replaces them when their BUILD_ID pin changes.
   "clients/apple/Vendor",
@@ -197,21 +180,8 @@ const PROFILES = new Set(["iphone", "ipad", "duo"]);
  */
 export type Plan = { lanes: Lane[]; errors: string[]; resolutions: string[]; notes: string[]; unit: string[]; server: string[] };
 
-/**
- * `unitShardsRan`: the pre-push gate of this checkout ran every OppiUnitTests test (prePushRanUnitShards),
- * so named OppiTests selectors are checked but not run again.
- * `serverFullRan`: the pre-push gate planned `server=full`, so named server test files are checked against
- * `server-bun-last.json` instead of queued ahead of time.
- * `serverCovered`: server test files (`tests/...`) already executed and passed in the pre-push `server-bun`
- * lane at this HEAD, omitted from the `server-bun` lane.
- * `quarantined`: entries in force from dev/testing/quarantine.json; the E2E lane honours its own bundle's.
- */
-export type PlanOptions = {
-  unitShardsRan?: boolean;
-  serverFullRan?: boolean;
-  serverCovered?: readonly string[];
-  quarantined?: QuarantineEntry[];
-};
+/** `quarantined`: entries in force from dev/testing/quarantine.json; the E2E lane honours its own bundle's. */
+export type PlanOptions = { quarantined?: QuarantineEntry[] };
 
 /**
  * `functionsOf`: functions declared in the files that declare or extend each type.
@@ -355,7 +325,6 @@ export function planGate(
   }
   const resolutions = resolved.filter(({ filter }) => !failed.has(filter)).map(({ line }) => line);
   const apple = join(worktree, "clients", "apple");
-  const simPool = join(apple, "scripts", "sim-pool.sh");
   const uiShards = join(apple, "scripts", "ui-shards.ts");
   const e2eScript = join(apple, "scripts", "e2e.sh");
   // sim-pool prefers an inherited OPPI_ROOT over the cwd; a caller's own checkout must not
@@ -363,53 +332,6 @@ export function planGate(
   const pinned = { OPPI_ROOT: worktree };
   const lanes: Lane[] = [];
   const serverFiles = [...server];
-  if (serverFiles.length > 0) {
-    if (options.serverFullRan) {
-      notes.push(`server-bun: not run; the pre-push gate already ran the full server-bun suite, including ${serverFiles.join(", ")}`);
-    } else {
-      const covered = new Set(options.serverCovered ?? []);
-      const remaining = serverFiles.filter((file) => !covered.has(file));
-      if (remaining.length === 0) {
-        notes.push(`server-bun: not run; the pre-push gate already ran ${serverFiles.join(", ")}`);
-      } else {
-        if (remaining.length < serverFiles.length) {
-          const skipped = serverFiles.filter((file) => covered.has(file));
-          notes.push(`server-bun: pre-push already ran ${skipped.join(", ")}; running ${remaining.join(", ")}`);
-        }
-        // Under the pinned Bun, as the pre-push server lane runs the suite; the pin check fails first on any other.
-        const cwd = join(worktree, "server");
-        lanes.push({
-          name: "server-bun",
-          profile: null,
-          steps: [
-            { cwd, command: "node", args: ["scripts/check-bun-version.mjs"] },
-            { cwd, command: "bun", args: ["--bun", "node_modules/vitest/vitest.mjs", "run", ...remaining] },
-          ],
-        });
-      }
-    }
-  }
-  const unitHeld = holdQuarantined([...unit], options.quarantined ?? [], "OppiTests");
-  // The pre-push unit shards run the whole OppiUnitTests scheme, whose only test target is OppiTests,
-  // on this same HEAD: every named unit selector already ran there (a quarantined one without
-  // blocking). The selectors above were still checked, and main() checks that each one matched a
-  // test of that run.
-  if (unit.size > 0 && options.unitShardsRan) {
-    if (unitHeld.blocking.length > 0) notes.push(`ios-unit: not run; the pre-push gate already ran every OppiUnitTests test in its unit shards, including ${unitHeld.blocking.join(", ")}`);
-    if (unitHeld.watched.length > 0) notes.push(`ios-unit: quarantined, run without blocking by the pre-push unit shards: ${unitHeld.watched.join(", ")} (${unitHeld.owners})`);
-  } else if (unit.size > 0) {
-    const unitRun = (filters: string[], skips: string[]) => ["run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "OppiUnitTests", "test", ...filters.map((f) => `-only-testing:${f}`), ...skips.map((id) => `-skip-testing:${id}`)];
-    const steps: Step[] = [];
-    if (unitHeld.blocking.length > 0) {
-      const skips = unitHeld.blocking.flatMap(unitHeld.skipsIn);
-      steps.push({ cwd: apple, command: simPool, args: unitRun(unitHeld.blocking, skips), env: pinned, requireTests: true, selectors: unitHeld.blocking });
-    }
-    if (unitHeld.watched.length > 0) {
-      notes.push(`ios-unit: quarantined, run without blocking: ${unitHeld.watched.join(", ")} (${unitHeld.owners})`);
-      steps.push({ cwd: apple, command: simPool, args: unitRun(unitHeld.watched, []), env: pinned, selectors: unitHeld.watched, blocking: false });
-    }
-    lanes.push({ name: "ios-unit", profile: "iphone", steps });
-  }
   // One lane per profile; ui-shards.ts builds once and splits the profile's filters over its pool
   // slots (see its header). It fails a shard that ran no tests and a run that executed none, so the
   // lane does not need the zero-test check, which reads one sim-pool log.
@@ -485,95 +407,17 @@ function holdQuarantined(filters: string[], entries: QuarantineEntry[], bundle: 
 }
 
 /**
- * Which named unit selectors matched no test of the pre-push unit run, read from the xcresults of its
- * shards (clients/apple/.build/unit-shards-last.json, written by unit-shards.ts). A selector matches a
- * executed test it names or one inside the type it names (unit-shards' unmatchedSelectors). Unlike
- * sim-pool's per-run check, a skipped or disabled test is not a match: a gate's named tests are
- * evidence that they ran. Without a readable record of a unit run at this HEAD the answer is a reason,
- * and the gate runs the lane.
+ * The pre-push plan for the batch's paths: the same classifier the hook runs, for the hook's
+ * Apple-mode early-start decision. Undefined without a readable target.
  */
-export function unmatchedUnitSelectors(worktree: string, head: string, selectors: string[]): { unmatched: string[] } | { reason: string } {
-  const path = join(worktree, "clients", "apple", ".build", UNIT_RUN_RECORD);
-  if (!existsSync(path)) return { reason: `no ${UNIT_RUN_RECORD} from the pre-push unit shards` };
-  let record: { head?: string; summaries?: string[] };
-  try {
-    record = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return { reason: `${UNIT_RUN_RECORD} is not JSON` };
-  }
-  if (record.head !== head) return { reason: `the last unit shards ran at ${String(record.head).slice(0, 9)}, not at HEAD ${head.slice(0, 9)}` };
-  const executed: string[] = [];
-  for (const summary of record.summaries ?? []) {
-    const tests = runExecutedTestIds(summary);
-    if ("reason" in tests) return { reason: `unit shard results unreadable: ${tests.reason}` };
-    executed.push(...tests.ids);
-  }
-  if (executed.length === 0) return { reason: "the unit shards' results list no executed tests" };
-  return { unmatched: unmatchedSelectors(selectors, executed) };
-}
-
-/**
- * Which named server test files (`tests/...`) did not execute in the pre-push `server-bun` run at
- * `head`, read from `<git-dir>/oppi/server-bun-last.json`. Without a readable record at this HEAD,
- * returns a reason so the gate runs the `server-bun` lane.
- */
-export function unmatchedServerFiles(
-  worktree: string,
-  head: string,
-  files: string[],
-): { unmatched: string[]; mode?: "full" | "changed" } | { reason: string } {
-  const path = serverRunRecordPath(worktree);
-  if (!path || !existsSync(path)) return { reason: `no ${SERVER_RUN_RECORD} from the pre-push server-bun lane` };
-  let record: { head?: string; mode?: unknown; files?: unknown };
-  try {
-    record = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return { reason: `${SERVER_RUN_RECORD} is not JSON` };
-  }
-  if (record.head !== head) return { reason: `the last server-bun lane ran at ${String(record.head).slice(0, 9)}, not at HEAD ${head.slice(0, 9)}` };
-  if (!Array.isArray(record.files) || !record.files.every((file) => typeof file === "string")) {
-    return { reason: `${SERVER_RUN_RECORD} has no readable files list` };
-  }
-  const executed = new Set(record.files);
-  const mode = record.mode === "full" || record.mode === "changed" ? record.mode : undefined;
-  return { unmatched: files.filter((file) => !executed.has(file)), mode };
-}
-
-/**
- * Whether the pre-push gate on this checkout ran the full unit shards (and what server mode it
- * planned): its plan (scripts/pre-push-plan.ts, the same classifier the hook runs) for the paths
- * between `merge-base(HEAD, target)` and HEAD. A gate runs after pre-push passed on the same HEAD.
- * If the target moved since, its merge base is still the batch's base; if anything is unknown, the
- * answer is no and the gate runs its lanes.
- */
-export function prePushRanUnitShards(
-  worktree: string,
-  target: string | undefined,
-): { ran: boolean; why: string; apple?: "none" | "unit" | "all"; server?: "none" | "changed" | "full"; serverWhy: string } {
-  if (!target) {
-    const why = "no --target, so the pre-push plan is unknown";
-    return { ran: false, why, serverWhy: why };
-  }
+export function prePushPlanForTarget(worktree: string, target: string | undefined) {
+  if (!target) return undefined;
   const git = (args: string[]) => spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
   const base = git(["merge-base", "HEAD", target]);
-  if (base.status !== 0) {
-    const why = `no merge base of HEAD and ${target}`;
-    return { ran: false, why, serverWhy: why };
-  }
-  const sha = base.stdout.trim();
-  const diff = git(["diff", "--name-only", "--diff-filter=ACMRD", "-z", sha, "HEAD"]);
-  if (diff.status !== 0) {
-    const why = `git diff ${sha.slice(0, 9)}..HEAD failed`;
-    return { ran: false, why, serverWhy: why };
-  }
-  const plan = planForPaths(diff.stdout.split("\0"));
-  return {
-    ran: plan.apple !== "none",
-    why: `the pre-push plan for ${sha.slice(0, 9)}..HEAD has apple=${plan.apple}`,
-    apple: plan.apple,
-    server: plan.server,
-    serverWhy: `the pre-push plan for ${sha.slice(0, 9)}..HEAD has server=${plan.server}`,
-  };
+  if (base.status !== 0) return undefined;
+  const diff = git(["diff", "--name-only", "--no-renames", "--diff-filter=ACMRD", "-z", base.stdout.trim(), "HEAD"]);
+  if (diff.status !== 0) return undefined;
+  return planForPaths(diff.stdout.split("\0"));
 }
 
 /**
@@ -944,6 +788,10 @@ async function main(argv: string[]): Promise<number> {
     console.log(TESTS_VALID);
     return 0;
   }
+  if (prePushRow === undefined) {
+    console.error("[batch-gate] --with-pre-push '<push row>' is required");
+    return 2;
+  }
   // A checkout whose `.build` links into a build volume that is gone would fail part way through
   // every lane; say so once, as the machine's failure, before any lane starts.
   const missingVolume = buildVolumeMissing(join(worktree, "clients", "apple"));
@@ -961,77 +809,17 @@ async function main(argv: string[]): Promise<number> {
     reportRed(worktree, { lane: "quarantine", profile: null, exit: 1, seconds: null, tests: [], output: quarantine.problems.join("\n") });
     return 1;
   }
-  const prePushPlan = prePushRanUnitShards(worktree, target);
-  // The gate's own lanes are unit (ios-unit), server (server-bun), and E2E; UI lanes read the file themselves (ui-shards.ts).
-  const quarantined = [...loadQuarantine(quarantinePath, "OppiTests").active, ...quarantine.active];
-  let unitShardsRan = prePushPlan.ran;
-  let serverFullRan = prePushPlan.server === "full";
-  let serverCovered: string[] | undefined;
-  const makePlan = () => planGate(worktree, tests, profiles, undefined, { unitShardsRan, serverFullRan, serverCovered, quarantined });
-  let plan = makePlan();
+  const prePushPlan = prePushPlanForTarget(worktree, target);
+  // Named OppiTests and server test selectors run in the hook, added to its affected selection up
+  // front. The gate's own lanes are UI (per profile) and E2E (only when an entry names it).
+  const quarantined = quarantine.active;
+  const plan = planGate(worktree, tests, profiles, undefined, { quarantined });
   for (const line of plan.resolutions) console.log(`[batch-gate] ${line}`);
   if (plan.errors.length > 0) {
     for (const error of plan.errors) console.error(`[batch-gate] ${error}`);
     reportRed(worktree, { lane: "plan", profile: null, exit: 2, seconds: null, tests: [], output: plan.errors.join("\n") });
     return 2;
   }
-  if (plan.unit.length > 0) console.log(`[batch-gate] ios-unit: ${prePushPlan.why}`);
-  if (plan.server.length > 0) console.log(`[batch-gate] server-bun: ${prePushPlan.serverWhy}`);
-  // A dropped ios-unit lane no longer proves that a named selector names a test: the pre-push unit
-  // run's results must show one. Without them, the lane runs after all. With --with-pre-push that
-  // run is still going, so this waits for the hook to pass.
-  const checkUnitSelectors = (): LaneResult[] => {
-    if (!unitShardsRan || plan.unit.length === 0) return [];
-    const check = unmatchedUnitSelectors(worktree, headOf(worktree), plan.unit);
-    if ("reason" in check) {
-      console.log(`[batch-gate] ios-unit: cannot check the named unit selectors against the pre-push unit run (${check.reason}); running the ios-unit lane`);
-      unitShardsRan = false;
-      plan = makePlan();
-      return [];
-    }
-    if (check.unmatched.length > 0) {
-      const line = `${zeroTestLine(check.unmatched, true)}; checked against the tests the pre-push unit shards ran at this HEAD`;
-      console.log(`[batch-gate] ios-unit: ${line}`);
-      return [{ lane: { name: "ios-unit", profile: "iphone", steps: [] }, code: 1, seconds: 0, failed: [], output: `${line}\n` }];
-    }
-    console.log(`[batch-gate] ios-unit: every named unit selector matched a test the pre-push unit shards ran at this HEAD`);
-    return [];
-  };
-  // Mirror ios-unit for server-bun: check named server test files against server-bun-last.json
-  // written by the pre-push server-bun lane at this HEAD. Skip when pre-push already covered them,
-  // fail if server=full executed none of them, or run only uncovered files after server=changed.
-  const checkServerFiles = (): LaneResult[] => {
-    if (plan.server.length === 0 || (prePushPlan.server !== "full" && prePushPlan.server !== "changed")) return [];
-    const check = unmatchedServerFiles(worktree, headOf(worktree), plan.server);
-    if ("reason" in check) {
-      console.log(`[batch-gate] server-bun: cannot check the named server tests against the pre-push server-bun run (${check.reason}); running the server-bun lane`);
-      serverFullRan = false;
-      serverCovered = undefined;
-      plan = makePlan();
-      return [];
-    }
-    if (check.unmatched.length === 0) {
-      console.log(`[batch-gate] server-bun: every named server test file already ran in the pre-push server-bun lane at this HEAD`);
-      serverCovered = plan.server;
-      plan = makePlan();
-      return [];
-    }
-    if (prePushPlan.server === "full" && check.mode === "full") {
-      const line = `${zeroTestLine(check.unmatched, true)}; checked against the tests the pre-push server-bun lane ran at this HEAD`;
-      console.log(`[batch-gate] server-bun: ${line}`);
-      return [{ lane: { name: "server-bun", profile: null, steps: [] }, code: 1, seconds: 0, failed: [], output: `${line}\n` }];
-    }
-    const covered = plan.server.filter((file) => !check.unmatched.includes(file));
-    serverFullRan = false;
-    serverCovered = covered.length > 0 ? covered : undefined;
-    if (covered.length > 0) {
-      console.log(`[batch-gate] server-bun: pre-push already ran ${covered.join(", ")}; running uncovered ${check.unmatched.join(", ")}`);
-    } else {
-      console.log(`[batch-gate] server-bun: none of the named server tests ran in the pre-push server-bun lane; running the server-bun lane`);
-    }
-    plan = makePlan();
-    return [];
-  };
   const results: LaneResult[] = [];
   let prePush: PrePushRun | undefined;
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => stopAll(signal));
@@ -1048,58 +836,55 @@ async function main(argv: string[]): Promise<number> {
   // The pre-push gate only syncs server deps for server changes; named lanes may need them. Before
   // the hook starts, so the two never install into one node_modules at once.
   const syncDeps = async () => (await runStep("server-deps", { cwd: join(worktree, "server"), command: "node", args: ["scripts/ensure-installed-deps.mjs"] })).code;
-  if (prePushRow === undefined) {
-    results.push(...checkUnitSelectors(), ...checkServerFiles());
-    for (const note of plan.notes) console.log(`[batch-gate] ${note}`);
-    if (plan.lanes.length === 0 && results.length === 0) {
-      console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");
-      console.log(`[batch-gate] ${hiddenFlakesLine(flakesAtHead(worktree))}`);
-      return 0;
-    }
-    if (plan.lanes.length > 0) {
-      const deps = await syncDeps();
-      if (deps !== 0) return deps;
-      results.push(...await Promise.all(plan.lanes.map(runLane)));
-    }
-  } else {
-    if (plan.lanes.length > 0 || plan.unit.length > 0 || plan.server.length > 0) {
-      const deps = await syncDeps();
-      if (deps !== 0) return deps;
-    }
-    for (const stamp of forgetPhaseStamps(worktree)) console.log(`[batch-gate] removed ${stamp}: the build phase runs in this gate`);
-    const events = mkdtempSync(join(tmpdir(), "batch-gate-pre-push-"));
-    try {
-      const eventsPath = join(events, "events");
-      const ran = await gateAlongsidePrePush({
-        hook: {
-          cwd: worktree,
-          command: join(worktree, ".githooks", "pre-push"),
-          args: ["origin"],
-          input: `${prePushRow}\n`,
-          // UI and E2E lanes test the Oppi scheme: the hook builds that one (it builds OppiTests too), so
-          // .build/dd holds a single scheme's build and every lane's build after it is a skip.
-          env: { OPPI_PRE_PUSH_EVENTS: eventsPath, ...(plan.lanes.some((lane) => startsEarly(lane) || lane.name === "e2e") ? { OPPI_PRE_PUSH_UI_LANES: "1" } : {}) },
+  if (plan.lanes.length > 0 || plan.unit.length > 0 || plan.server.length > 0) {
+    const deps = await syncDeps();
+    if (deps !== 0) return deps;
+  }
+  for (const stamp of forgetPhaseStamps(worktree)) console.log(`[batch-gate] removed ${stamp}: the build phase runs in this gate`);
+  const events = mkdtempSync(join(tmpdir(), "batch-gate-pre-push-"));
+  const namedTests = [
+    ...plan.unit,
+    ...plan.server.map((file) => `server/${file}`),
+  ].join("\n");
+  try {
+    const eventsPath = join(events, "events");
+    const ran = await gateAlongsidePrePush({
+      hook: {
+        cwd: worktree,
+        command: join(worktree, ".githooks", "pre-push"),
+        args: ["origin"],
+        input: `${prePushRow}\n`,
+        // UI and E2E lanes test the Oppi scheme: the hook builds that one (it builds OppiTests too), so
+        // .build/dd holds a single scheme's build and every lane's build after it is a skip.
+        env: {
+          OPPI_PRE_PUSH_EVENTS: eventsPath,
+          ...(namedTests ? { OPPI_PRE_PUSH_NAMED_TESTS: namedTests } : {}),
+          ...(plan.lanes.some((lane) => startsEarly(lane) || lane.name === "e2e") ? { OPPI_PRE_PUSH_UI_LANES: "1" } : {}),
         },
-        eventsPath,
-        early: plan.lanes.filter(startsEarly),
-        // The UI lanes build the Oppi scheme into the hook's .build/dd: after its Apple build that is a skip.
-        earlyStart: prePushPlan.apple === undefined ? "end" : prePushPlan.apple === "none" ? "now" : { after: "apple" },
-        afterPrePush: () => {
-          const decided = [...checkUnitSelectors(), ...checkServerFiles()];
-          for (const note of plan.notes) console.log(`[batch-gate] ${note}`);
-          return { lanes: plan.lanes.filter((lane) => !startsEarly(lane)), results: decided };
-        },
-      });
-      prePush = ran.prePush;
-      results.push(...ran.results);
-    } finally {
-      rmSync(events, { recursive: true, force: true });
-    }
-    if (prePushPassed(prePush) && plan.lanes.length === 0 && results.length === 0) {
-      console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");
-      console.log(`[batch-gate] ${hiddenFlakesLine(flakesAtHead(worktree))}`);
-      return 0;
-    }
+      },
+      eventsPath,
+      early: plan.lanes.filter(startsEarly),
+      // The UI lanes build the Oppi scheme into the hook's .build/dd: after its Apple build that is a
+      // skip. Named unit selectors make the hook run its Apple lane even when the path plan has none.
+      earlyStart: prePushPlan?.apple === undefined
+        ? "end"
+        : prePushPlan.apple === "none" && plan.unit.length === 0
+          ? "now"
+          : { after: "apple" },
+      afterPrePush: () => {
+        for (const note of plan.notes) console.log(`[batch-gate] ${note}`);
+        return { lanes: plan.lanes.filter((lane) => !startsEarly(lane)), results: [] };
+      },
+    });
+    prePush = ran.prePush;
+    results.push(...ran.results);
+  } finally {
+    rmSync(events, { recursive: true, force: true });
+  }
+  if (prePushPassed(prePush) && plan.lanes.length === 0 && results.length === 0) {
+    console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");
+    console.log(`[batch-gate] ${hiddenFlakesLine(flakesAtHead(worktree))}`);
+    return 0;
   }
   if (stopping) return 143;
   // The batch's own budget file; one that cannot be read is a warning, never a failure.
@@ -1109,8 +894,6 @@ async function main(argv: string[]): Promise<number> {
     const verdict = prePushPassed(prePush) ? "PASS" : prePush.code === 0 ? `FAIL (its ${prePush.failedLane} lane failed; the hook exited 0)` : `FAIL (exit ${prePush.code})`;
     console.log(`[batch-gate] pre-push: ${verdict} ${prePush.seconds}s`);
   }
-  if (plan.notes.some((note) => note.startsWith("ios-unit: not run"))) console.log("[batch-gate] ios-unit: not run (covered by the pre-push unit shards)");
-  if (plan.notes.some((note) => note.startsWith("server-bun: not run"))) console.log("[batch-gate] server-bun: not run (covered by the pre-push server-bun lane)");
   for (const result of results) {
     if (result.cancelled) {
       console.log(`[batch-gate] ${result.lane.name}: CANCELLED ${result.seconds}s; stopped because the pre-push gate failed`);

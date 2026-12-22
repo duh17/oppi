@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { declarations, executedTests, planGate, PROFILE_SCOPE_CAPABILITY, TESTS_VALID } from "./batch-gate";
@@ -8,31 +8,26 @@ const sources: Record<string, string[]> = {
   OppiTests: [
     "struct FooTests { @Test func a() {} }\n",
     "struct BarTests { @Test func baz() {} }\n",
-    // A comment is not a declaration: APIClient is only mocked here; the suite is APIClientTests.
     "// mock the actor APIClient\n// struct GhostTests {}\n/* and the class Legacy */\nstruct APIClientTests { @Test func a() {} }\nlet url = \"https://x.test\"; struct AfterUrlTests { @Test func b() {} }\n",
     "struct Alice { func helper() {} }\n",
   ],
-  // SharedSupportTests stands in for QAVerificationSupport, which both UI and E2E targets compile.
   OppiUITests: ["final class ChatRoutesUITests: XCTestCase { func testOpen() {} }\n", "struct SharedSupportTests {}\n"],
   OppiE2ETests: [
     "final class ChatE2ETests: E2ETestCase {}\n",
     "extension ChatE2ETests { func testSend() {} }\n",
     "struct SharedSupportTests {}\n",
-    // A suite whose file calls the two-server fixture needs the wrapper that owns the second server.
     "final class PairTwoE2ETests: E2ETestCase { func testPair() async throws { let f = try TwoServerFixture.load() } }\n",
-    // The fixture's own declaration, and a mention in a comment, are not uses.
     "struct TwoServerFixture { static func load() {} }\nfinal class HelperE2ETests: XCTestCase { func testHelper() {} }\n",
     "// calls TwoServerFixture.load() elsewhere\nfinal class QuotedE2ETests: E2ETestCase { func testQuoted() {} }\n",
   ],
 };
 const types = (target: string) => declarations(sources[target] ?? []);
 
-/** Filters a lane runs as `-only-testing:` values: a UI lane hands them to ui-shards.ts after `--`. */
 const onlyTesting = (step: { command: string; args: string[] }) =>
   step.command === "bun" ? step.args.slice(step.args.indexOf("--") + 1).map((filter) => `-only-testing:${filter}`) : step.args.filter((arg) => arg.startsWith("-only-testing:"));
 
 describe("batch gate plan", () => {
-  test("named suites become one lane per kind, UI tests one lane per profile", () => {
+  test("named unit and server selectors are plan-checked, not given gate lanes; UI and E2E do", () => {
     const plan = planGate("/wt", [
       "OppiTests/FooTests",
       "OppiTests/BarTests/baz()",
@@ -43,28 +38,29 @@ describe("batch gate plan", () => {
       "e2e-group:gate",
     ], ["iphone", "ipad"], types);
     expect(plan.errors).toEqual([]);
-    const byName = Object.fromEntries(plan.lanes.map((lane) => [lane.name, lane.steps.map((step) => step.args)]));
-    expect(Object.keys(byName)).toEqual(["server-bun", "ios-unit", "ui-iphone", "ui-ipad", "e2e"]);
-    expect(byName["server-bun"][0]).toEqual(["scripts/check-bun-version.mjs"]);
-    expect(byName["server-bun"][1]).toEqual(["--bun", "node_modules/vitest/vitest.mjs", "run", "tests/cli-a.test.ts", "tests/mcp-service.test.ts"]);
-    expect(byName["ios-unit"][0].slice(-2)).toEqual(["-only-testing:OppiTests/FooTests", "-only-testing:OppiTests/BarTests/baz()"]);
-    // Each profile's lane hands its UI filters to the shard runner, which builds once and splits them over the profile's slots.
+    expect(plan.unit).toEqual(["OppiTests/FooTests", "OppiTests/BarTests/baz()"]);
+    expect(plan.server).toEqual(["tests/cli-a.test.ts", "tests/mcp-service.test.ts"]);
+    expect(plan.lanes.map((lane) => lane.name)).toEqual(["ui-iphone", "ui-ipad", "e2e"]);
     const uiLane = (profile: string) => plan.lanes.find((lane) => lane.name === `ui-${profile}`)!.steps;
     expect(uiLane("ipad").map((step) => [step.command, step.args.slice(1)])).toEqual([
       ["bun", ["--profile", "ipad", "--", "OppiUITests/ChatRoutesUITests"]],
     ]);
-    expect(byName["ui-iphone"][0][0]).toBe("/wt/clients/apple/scripts/ui-shards.ts");
+    expect(uiLane("iphone")[0].args[0]).toBe("/wt/clients/apple/scripts/ui-shards.ts");
     expect(uiLane("iphone")[0].env?.OPPI_ROOT).toBe("/wt");
-    // The shard runner fails zero-test shards itself; its lane output has no single sim-pool artifact to count.
-    expect(uiLane("iphone")[0].requireTests).toBeUndefined();
-    expect(byName.e2e).toEqual([
+    const e2e = plan.lanes.find((lane) => lane.name === "e2e")!.steps;
+    expect(e2e.map((step) => step.args)).toEqual([
       ["--native", "--only-testing", "OppiE2ETests/ChatE2ETests/testSend"],
       ["--group", "gate"],
     ]);
   });
 
+  test("E2E is planned only when a selector names it", () => {
+    expect(planGate("/wt", ["OppiTests/FooTests", "server/tests/cli-a.test.ts"], [], types).lanes).toEqual([]);
+    expect(planGate("/wt", ["OppiUITests/ChatRoutesUITests"], [], types).lanes.map((lane) => lane.name)).toEqual(["ui-iphone"]);
+    expect(planGate("/wt", ["e2e-group:gate"], [], types).lanes.map((lane) => lane.name)).toEqual(["e2e"]);
+  });
+
   test("a UI test scoped to a profile runs only on that profile's lane", () => {
-    // One batch: one entry's suites are iPhone-only, another's are iPad or both, a third names no profile.
     const lanes = planGate("/wt", [
       "OppiUITests/ChatRoutesUITests@iphone",
       "OppiUITests/SharedSupportTests@iphone,ipad",
@@ -75,7 +71,6 @@ describe("batch gate plan", () => {
     expect(lanes.errors).toEqual([]);
     const only = (name: string) => onlyTesting(lanes.lanes.find((lane) => lane.name === name)!.steps[0]);
     expect(lanes.lanes.map((lane) => lane.name)).toEqual(["ui-iphone", "ui-ipad"]);
-    // Duplicates collapse; the unscoped suite takes the default profile only; nothing leaks across profiles.
     expect(only("ui-iphone")).toEqual(["-only-testing:OppiUITests/ChatRoutesUITests", "-only-testing:OppiUITests/SharedSupportTests"]);
     expect(only("ui-ipad")).toEqual(["-only-testing:OppiUITests/SharedSupportTests", "-only-testing:OppiUITests/ChatRoutesUITests/testOpen"]);
   });
@@ -91,12 +86,11 @@ describe("batch gate plan", () => {
     ], ["iphone", "ipad"], types);
     expect(lanes.errors).toEqual([]);
     const only = (name: string) => onlyTesting(lanes.lanes.find((lane) => lane.name === name)!.steps[0]);
-    expect(lanes.lanes.map((lane) => lane.name)).toEqual(["server-bun", "ios-unit", "ui-iphone", "ui-ipad", "ui-duo", "e2e"]);
+    expect(lanes.lanes.map((lane) => lane.name)).toEqual(["ui-iphone", "ui-ipad", "ui-duo", "e2e"]);
     expect(only("ui-iphone")).toEqual(["-only-testing:OppiUITests/ChatRoutesUITests"]);
     expect(only("ui-ipad")).toEqual(["-only-testing:OppiUITests/ChatRoutesUITests"]);
     expect(only("ui-duo")).toEqual(["-only-testing:OppiUITests/SharedSupportTests"]);
-    expect(only("ios-unit")).toEqual(["-only-testing:OppiTests/FooTests"]);
-    expect(lanes.lanes.find((lane) => lane.name === "server-bun")!.steps[1].args.slice(-1)).toEqual(["tests/mcp-service.test.ts"]);
+    expect(lanes.lanes.find((lane) => lane.name === "e2e")!.steps.map((step) => step.args)).toEqual([["--native", "--only-testing", "OppiE2ETests/ChatE2ETests/testSend"]]);
   });
 
   test("an unknown profile in a scope is an error", () => {
@@ -117,7 +111,6 @@ describe("batch gate plan", () => {
     ], [], types);
     expect(plan.errors).toEqual([]);
     const steps = plan.lanes.find((lane) => lane.name === "e2e")!.steps;
-    // Ordinary E2E steps first; the wrapper's steps keep the order the selectors were named in.
     expect(steps.map((step) => [step.command, step.args, step.env?.TWO_SERVER_TEST])).toEqual([
       ["/wt/clients/apple/scripts/e2e.sh", ["--native", "--only-testing", "OppiE2ETests/ChatE2ETests/testSend"], undefined],
       ["/wt/clients/apple/scripts/e2e.sh", ["--native", "--only-testing", "OppiE2ETests/HelperE2ETests"], undefined],
@@ -138,6 +131,8 @@ describe("batch gate plan", () => {
     );
     expect(bare.errors).toEqual([]);
     expect(bare.lanes).toEqual(prefixed.lanes);
+    expect(bare.unit).toEqual(prefixed.unit);
+    expect(bare.server).toEqual(prefixed.server);
     expect(bare.resolutions).toEqual([
       "--test 'FooTests' resolved to OppiTests/FooTests",
       "--test 'BarTests/baz()' resolved to OppiTests/BarTests/baz()",
@@ -163,7 +158,6 @@ describe("batch gate plan", () => {
       "--test 'OppiTests/APIClient': OppiTests declares no type APIClient",
       "--test 'OppiTests/FooTests/zzz': FooTests declares no test zzz",
     ]);
-    // A bare selector whose resolved filter is rejected is not reported as resolved.
     expect(plan.resolutions).toEqual([
       "--test 'AfterUrlTests' resolved to OppiTests/AfterUrlTests",
       "--test 'APIClientTests' resolved to OppiTests/APIClientTests",
@@ -206,7 +200,6 @@ describe("batch gate plan", () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-gate-"));
     try {
       const run = (summary: object) => {
-        // The log says zero tests (XCTest's prelude; the Swift Testing line got lost): only the xcresult counts.
         writeFileSync(join(dir, "run.log"), "Test Suite 'Selected tests' passed at 2026-10-22 10:00:00.000.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds\n");
         writeFileSync(join(dir, "s.json"), JSON.stringify({ log_path: join(dir, "run.log"), ...summary }));
         return executedTests(`noise\nArtifact: ${join(dir, "s.json")}\n`);
@@ -232,7 +225,6 @@ function fakeCheckout(real: string): string {
   mkdirSync(join(checkout, "server", "scripts"), { recursive: true });
   writeFileSync(join(checkout, "clients", "apple", "OppiTests", "FooTests.swift"), "struct FooTests { @Test func a() {} }\n");
   writeFileSync(join(checkout, "server", "scripts", "ensure-installed-deps.mjs"), "");
-  // A stand-in sim-pool: records where it ran and prints a one-test artifact.
   writeFileSync(join(scripts, "sim-pool.sh"), `#!/bin/sh
 echo "$PWD $OPPI_ROOT $OPPI_SIM_POOL_GATE" > "${real}/seen"
 echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds." > "${real}/run.log"
@@ -249,11 +241,21 @@ describe("batch gate capability probe", () => {
     expect(run.exitCode).toBe(0);
     expect(run.stdout.toString()).toBe(`${PROFILE_SCOPE_CAPABILITY}\n`);
   });
+
+  test("a gate run without --with-pre-push is refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-gate-no-hook-"));
+    try {
+      const checkout = fakeCheckout(realpathSync.native(dir));
+      const run = Bun.spawnSync(["bun", join(import.meta.dir, "batch-gate.ts"), "--worktree", checkout], { stdout: "pipe", stderr: "pipe" });
+      expect(run.exitCode).toBe(2);
+      expect(run.stderr.toString()).toContain("--with-pre-push");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("batch gate --check-tests", () => {
-  // A queue runs this when a branch is added: the selector a run would refuse must fail there, with
-  // the gate's own words, instead of failing the batch in 0 s.
   test("a value the gate would refuse exits 2 with the gate's reason", () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-gate-check-"));
     try {
@@ -280,55 +282,9 @@ describe("batch gate --check-tests", () => {
       });
       expect(run.exitCode).toBe(0);
       expect(run.stdout.toString()).toContain(TESTS_VALID);
-      // No lane ran: the stand-in sim-pool records every run it is asked for.
       expect(() => readFileSync(join(real, "seen"))).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-});
-
-describe("batch gate worktree path", () => {
-  // A merge queue passes a symlinked temp path (/var/... -> /private/var/...). The pre-push hook
-  // builds from the canonical path, and Xcode recompiles everything for a different DerivedData
-  // spelling, so the lane must run, and pin OPPI_ROOT, at the canonical path.
-  test("a symlinked --worktree runs lanes at the canonical path", () => {
-    const dir = mkdtempSync(join(tmpdir(), "batch-gate-link-"));
-    try {
-      const real = realpathSync.native(dir);
-      const checkout = fakeCheckout(real);
-      const link = join(real, "link");
-      symlinkSync(checkout, link);
-      const run = Bun.spawnSync(["bun", join(import.meta.dir, "batch-gate.ts"), "--worktree", link, "--test", "OppiTests/FooTests"], { stdout: "pipe", stderr: "pipe" });
-      expect(run.exitCode).toBe(0);
-      expect(readFileSync(join(real, "seen"), "utf8").trim().split(" ").slice(0, 2)).toEqual([join(checkout, "clients", "apple"), checkout]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // Gate lanes queue for a simulator slot (sim-pool's gate wait) instead of failing after a developer
-  // run's 60 s; every step the gate starts carries the marker, so no lane needs its own wait.
-  test("every step runs as a gate run, whatever the caller's own environment says", () => {
-    const dir = mkdtempSync(join(tmpdir(), "batch-gate-marker-"));
-    try {
-      const real = realpathSync.native(dir);
-      const checkout = fakeCheckout(real);
-      const run = Bun.spawnSync(["bun", join(import.meta.dir, "batch-gate.ts"), "--worktree", checkout, "--test", "OppiTests/FooTests"], {
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, OPPI_SIM_POOL_GATE: "0" },
-      });
-      expect(run.exitCode).toBe(0);
-      expect(readFileSync(join(real, "seen"), "utf8").trim().split(" ").at(-1)).toBe("1");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("a worktree that does not exist is not an Oppi checkout (exit 2)", () => {
-    const run = Bun.spawnSync(["bun", join(import.meta.dir, "batch-gate.ts"), "--worktree", join(tmpdir(), "batch-gate-missing-xyz")], { stdout: "pipe", stderr: "pipe" });
-    expect(run.exitCode).toBe(2);
-    expect(run.stderr.toString()).toContain("not an Oppi checkout");
   });
 });

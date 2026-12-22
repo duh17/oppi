@@ -17,8 +17,7 @@
 # (default "harness server-bun server-coverage ios-release catalyst ios-unit e2e"), where one
 # applies through scripts/heavy.sh's slot class (sim-pool takes its own slots for the Apple lanes),
 # so a run never competes with itself: the full server suites boot VMs that time out under load.
-#   harness         every root script test, then .githooks/pre-push --self-test (its fixtures and
-#                   sim-pool self-test) as it is; this runner never copies the hook's logic.
+#   harness         .githooks/pre-push --self-test: every script test and the hook's own fixtures.
 #   server-bun      full `npm run test:bun` from server/ in the server-full slot, then the two
 #                   built-in plugins' bun test suites (background-jobs, subagents).
 #   server-coverage the full Node suite (npm run test:gate:ci-coverage) in the server-full slot.
@@ -243,14 +242,7 @@ run_lane() { # name need_gb command...
   lane_row "$name" "$status" "$started" "$(now)" $((SECONDS - t0)) "$DIR/$name.log" "$note" "$extra"
 }
 
-harness() {
-  local rc=0 file
-  local -a files=()
-  while IFS= read -r file; do files+=("$file"); done < <(find scripts -name '*.test.ts' | sort)
-  bun test "${files[@]}" || rc=1
-  bash .githooks/pre-push --self-test || rc=1
-  return $rc
-}
+harness() { bash .githooks/pre-push --self-test; }
 
 server_bun() {
   local rc=0 plugin

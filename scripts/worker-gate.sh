@@ -76,11 +76,11 @@ gate_args+=(--with-pre-push "refs/heads/${branch#refs/heads/} $head refs/heads/m
 # The hook's own planner, for the server-full decision and the printed plan.
 paths="$(mktemp -t oppi-worker-gate.XXXXXX)"
 trap 'rm -f "$paths"' EXIT
-git diff --name-only --diff-filter=ACMRD -z "$base" "$head" > "$paths"
-plan="$(bun scripts/pre-push-plan.ts --paths0-file "$paths" --ranges "$base:$head" --format shell)"
+git diff --name-only --no-renames --diff-filter=ACMRD -z "$base" "$head" > "$paths"
+plan="$(bun scripts/pre-push-plan.ts --paths0-file "$paths" --format shell)"
 server_mode="$(sed -n 's/^SERVER_MODE=//p' <<< "$plan")"
 apple_mode="$(sed -n 's/^APPLE_MODE=//p' <<< "$plan")"
-echo "worker-gate: plan for ${base:0:9}..${head:0:9}: $(grep -v '^APPLE_RELEASE_WHY=' <<< "$plan" | tr '\n' ' ')"
+echo "worker-gate: plan for ${base:0:9}..${head:0:9}: $(tr '\n' ' ' <<< "$plan")"
 [[ ${#tests[@]} -eq 0 ]] || echo "worker-gate: named tests: ${tests[*]}${scope:+ (profiles ${scope#@})}"
 
 gate=(bun scripts/batch-gate.ts "${gate_args[@]}")

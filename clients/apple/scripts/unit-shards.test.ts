@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, weightsFile, withoutQuarantined, type TestType } from "./unit-shards";
+import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, selectedShardCount, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, weightsFile, withoutQuarantined, type TestType } from "./unit-shards";
 import { SUBPROCESS_TEST_TIMEOUT_MS } from "./sim-pool-test-support";
 
 // Some tests spawn a Bun or shell child; see sim-pool-test-support.ts for the sizing.
@@ -53,6 +53,16 @@ describe("unit shards", () => {
       "-skip-testing:OppiTests/B",
       "-skip-testing:OppiTests/E",
     ]);
+  });
+
+  test("a selected run names only its suites in every shard and splits by 30 recorded seconds", () => {
+    expect(selectedShardCount(0, 0)).toBe(1);
+    expect(selectedShardCount(119, 54)).toBe(4);
+    expect(selectedShardCount(700, 500)).toBe(6);
+    expect(selectedShardCount(119, 1)).toBe(1);
+    const types: TestType[] = ["A", "B", "C", "D", "E"].map((name) => ({ name, display: name, tests: 1 }));
+    const parts = partition(types, { A: 100, B: 60, C: 50, D: 40 }, 3);
+    expect(shardFlags(parts, 2, false)).toEqual(["-only-testing:OppiTests/C", "-only-testing:OppiTests/D"]);
   });
 
   test("quarantine entries block once their decision date has passed", () => {

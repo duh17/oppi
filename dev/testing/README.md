@@ -23,27 +23,26 @@
 - Hooks: `scripts/install-git-hooks.sh`. Pre-commit and commit-msg are maintainer-only; contributors skip them. `.githooks/pre-commit`: fast checks only (private paths and patterns, gitleaks, `tsc` per touched package, changelog). Pre-push gate: `.githooks/pre-push` (`--self-test`; fixtures only `--self-test --lanes-only`).
 - Before landing: `scripts/worker-gate.sh [--tests <filter>]... [--profiles <list>]` runs the land queue's gate on HEAD.
 - Full non-coverage server gate: `cd server && npm run check && npm run test:bun`. Coverage thresholds (no CI runs them): `cd server && npm run test:gate:ci-coverage` (`check` plus `test:coverage`; thresholds in `server/vitest.config.ts`) and `clients/apple/scripts/check-coverage.sh`. Release cuts: [`scripts/release/README.md`](../../scripts/release/README.md).
-- Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, Release compile, full E2E) on a spare machine; usage in its header.
+- Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, Release and Catalyst compiles, full E2E) on a spare machine; usage in its header.
 - Weekly dependency check: `bun scripts/deps-check.ts [--out report.md]` prints one Markdown report (npm audit and OSV for every lockfile and Swift pin, outdated npm/Swift/Actions/toolchain pins, a ranked "Do this week" list, and a Gaps section). Read-only, needs network and signed-in `gh`, exits 0 on findings. Pin reasons live in comments next to `project.yml` packages; keep them.
 - Test-health scoreboard: `bun scripts/test-health-audit.ts [--days N]` (header). Read-only, offline, exits 0.
 - `.github/workflows/hygiene.yml` runs secret, file-size, and tracked-private-path checks on every push.
 
 ## The pre-push gate
 
-- Only a push to GitHub, or a direct call such as the land queue's `.githooks/pre-push origin`, runs the gate; a push to another remote prints `pre-push: gate skipped: …` and exits 0 (`gate_skip_reason`).
-- The hook classifies changed paths (`scripts/pre-push-plan.ts`) and runs lanes concurrently: `server-bun` (below), `apple` (build-for-testing with [warnings as errors](apple.md#warnings-are-errors), the whole OppiUnitTests suite in 6 slots via `unit-shards.ts`, `ios-release` when needed, `catalyst`), `harness` (the hook's self-test), and a docs check for `dev/**/*.md`. Each lane requires its relevant worktree paths to match the pushed commit; passes are cached by commit, range, lane mode, path set, and toolchain.
-- The first failing lane or `apple` part stops the others' process trees (SIGTERM, SIGKILL after `OPPI_PRE_PUSH_STOP_GRACE`, 30 s).
-- A planned server or harness lane first runs `server/scripts/ensure-installed-deps.mjs` (`npm ci` when `server/node_modules` is missing or differs from the lockfile). Never symlink or copy main's `node_modules` (a symlink counts as not installed).
-- That install refuses while `dist/current`, or a build a live PID pins, lacks its own `node_modules` (its server imports `server/node_modules`); restart the server onto a new build (which gets its own copy) and rerun.
-- `ios-release` (device SDK, pinned Xcode, `.build/pre-push-release`) runs only when `releaseCompileReason` in `scripts/pre-push-plan.ts` says the push compiles differently in Release, or with `OPPI_PRE_PUSH_RELEASE=1`; otherwise only a TestFlight archive compiles Release. It starts once the Debug build holds a slot. A red run prints compiler errors and its log.
-- `catalyst` compiles the Mac app (Mac Catalyst, Debug, arm64) once the iOS Debug build passed, into `.build/pre-push-catalyst`. Compile only: a Mac UI test would take the host's screen. A red run prints compiler errors and `.git/oppi/pre-push-logs/catalyst-*.log`.
-- Beside an Apple lane, `server-bun` runs 4 Vitest workers, not 8 (`OPPI_VITEST_MAX_WORKERS` wins).
-- Unit shards split by `<git common dir>/oppi/unit-shard-seconds.json`, which green land-queue unit runs rewrite; else the checked-in seed (`--record`).
-- `server-bun` is the only server lane on push: static checks, the `bun test` suites of `server/plugins/{background-jobs,subagents}` (on `server=full` all of them, else those whose imports a pushed path touches, `bun test --changed`), then Vitest under the Bun in `server/.bun-version`, the one the Mac app bundles. It runs affected tests, or the whole suite in the `server-full` slot when configuration, protocol, `server/scripts/`, the Bun pin, or `server/plugins/` changed (the plugin host loads plugins outside Vitest's import graph). `server/scripts/check-bun-version.mjs` fails it first when Bun is missing or differs; the cache key carries `bun --version`. A red run keeps `.git/oppi/pre-push-logs/server-bun-*`.
-- The Node suite (`npm test`) is not a push lane; the release gate `server-coverage` (`scripts/extended-suite/run.sh`, [`scripts/release/README.md`](../../scripts/release/README.md)) runs it in full.
-- The Apple lane builds `-scheme Oppi` when UI or E2E code changed (or `OPPI_PRE_PUSH_UI_LANES=1`), else `OppiUnitTests`; the unit shards reuse that build.
-- Gates export `OPPI_SIM_POOL_GATE=1`: a sim-pool call that finds every slot busy queues up to 30 minutes instead of failing after 60 s (an explicit `OPPI_SIM_POOL_WAIT` wins).
-- A run whose Swift Testing summary failed, or whose test runner crashed or restarted, never passes even on xcodebuild exit 0 (sim-pool exits 65; see `«unknown»` below).
+- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server, full iOS units and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release`/`catalyst` are nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
+
+| Changed | Runs |
+| --- | --- |
+| Server leaf / config, protocol, critical, plugin, script | leaf: checks + Vitest `--changed` (full if `server/src` selects none); config/protocol/critical/plugin/shared: full Vitest (protocol also full iOS units); plugin/script also names tests and host-boot. Server lane starts for a server path, gate/protocol, named selector, or a server test naming a changed basename |
+| Gate code (hook, planner, affected tests, batch gate, gate report, heavy/worker gate, unit runner) | full server, iOS units, harness |
+| iOS app/unit test; UI/E2E/perf/QA/widget/extension/debug | build + affected units (critical full; E2E named only); UI/E2E/perf/QA select no units |
+| `clients/apple/scripts`; other scripts, hooks, dotfiles, dev data | harness + `tsc` where applicable, guards; Apple build for pins/sim-pool/runner; hook fixtures only for hook/`heavy.sh` |
+| Changelog, docs (`docs/`, `dev/`, `*.md`), unknown | changelog check / dev-docs-guard; server tests naming basename run in server lane (`docs/oppi` also oppi-docs); unknown runs full server + iOS units |
+
+- `scripts/affected-tests.ts`: a changed test runs; a test runs when it names a changed app file's old/new Swift declaration, the changed basename (server tests only non-server files; generic names ignored), or its `OppiTests/<folder>`; extensions contribute app-declared types else member names. iOS runs full for critical paths, an app source selecting none, non-Swift app input, `OppiTests/Support|Fixtures`, gate code, unit runner, >60% of suite seconds, or a test with top-level `@Test`, `XCTestCase` or extension-only suite. A helper selects naming tests (full if none); assets run Icons plus naming tests; UI/E2E/perf/QA select none; missing weights count `TEST_SECONDS` per `@Test`; empty selection skips units.
+- `server-bun` runs full for config, protocol, critical sources, shared plugin files and test harness; else changed, unioning checked Vitest `--changed` with plugin, script, basename, `docs/oppi` and named tests; a `server/src` change selecting none runs full. Static checks first; 4 Vitest workers beside iOS units.
+- Harness runs `bun test --changed=<base>` over `scripts/` and `clients/apple/scripts/`, tests naming changed basenames there or `.githooks/`, `tsc`, changed guards, and hook fixtures only for the hook or `heavy.sh`. `unit-shards.ts --types A,B` uses `min(6, ceil(seconds/30))` shards; only full runs record timings; named selectors fail when they ran no test in blocking shards (quarantined failure reported non-blocking).
 
 ## Heavy-job slots
 
@@ -56,14 +55,10 @@
 
 ## Batch gate (land queue)
 
-A queue gates a batch with two repo-owned commands from a checkout of the batch:
-
-1. `.githooks/pre-push` (refs on stdin), or under `bun scripts/batch-gate.ts --with-pre-push '<push row>'` when `--supports-pre-push` prints `batch-gate: runs-pre-push`. UI lanes start once the hook's `apple` lane passed; the first failed hook lane stops the rest (`CANCELLED`, `NOT RUN`) and the gate exits 3 even if the hook then exits 0. The gate deletes every `swiftlint.stamp` and `architecture-boundaries.stamp` first, so both build phases run. `--build-cache` lists the paths a queue may keep between batches and their Xcode key.
-2. `bun scripts/batch-gate.ts --worktree <path> [--target <branch>] [--test <selector>[@<p>[,<p>]]]... [--profile <p>]...`. With `--target` and a matching pre-push lane, unit selectors are checked against `clients/apple/.build/unit-shards-last.json` and server test files against `<git-dir>/oppi/server-bun-last.json` instead of rerun. UI selectors run per profile (`iphone`, `ipad`, `duo`), sharded; `@<profile>` scopes one (probe `--supports-profile-scope` first).
-
-Selectors: `OppiTests/<Suite>[/<test>]`; `OppiUITests/<Suite>[/<test>]`; `OppiE2ETests/<Suite>[/<test>]` (suites that call `TwoServerFixture.<member>` run through `bun server/scripts/e2e-two-server.ts`; `e2e.sh` groups skip them, so name them); bare `<Suite>Tests[/<test>]` resolves to its one declaring target (ambiguity is an error); `e2e-group:<name>`; `server/tests/<file>.test.ts`.
-
-Exit codes: `0` pass or nothing named; `1` a lane failed (every lane runs) or a quarantine entry expired or lacks a field; `2` unknown or ambiguous selector, unknown profile, undeclared suite, bad argument, not an Oppi checkout; `143` signal; the deps-sync exit code. A named selector that executes zero tests fails as `zero tests ran for ...`. `--check-tests` checks selectors only, for a queue's `add`.
+- A queue runs `bun scripts/batch-gate.ts --worktree <path> --target <branch> --with-pre-push '<push row>' [--test <selector>[@<p>[,<p>]]]... [--profile <p>]...`; `--with-pre-push` is required for a gate run. UI lanes per profile start after the hook's `apple` lane passed (or with the hook when it has none), E2E lanes wait for the hook, and the first failed hook lane stops the rest (`CANCELLED`, `NOT RUN`); the gate exits 3 even if the hook then exits 0. It deletes every `swiftlint.stamp` and `architecture-boundaries.stamp` first so both build phases run.
+- `--build-cache` lists the paths a queue keeps between batches and their Xcode key. `--supports-profile-scope`, `--supports-pre-push`, and `--check-tests` answer without a checkout; exit codes: `0` pass, `1` red lane or quarantine, `2` bad selector or argument, `3` hook failed, `143` signal, or the deps-sync exit.
+- Named `OppiTests/...` and `server/tests/...` selectors go to the hook in `OPPI_PRE_PUSH_NAMED_TESTS`; the gate plans only UI lanes (`ui-iphone`, `ui-ipad`, `ui-duo`; `@<profile>` scopes one) and E2E lanes only when an entry names `OppiE2ETests/...` or `e2e-group:<name>` (no plan path adds E2E).
+- Selectors: `OppiTests/<Suite>[/<test>]`; `OppiUITests/<Suite>[/<test>]`; `OppiE2ETests/<Suite>[/<test>]` (suites calling `TwoServerFixture.<member>` use `bun server/scripts/e2e-two-server.ts`); bare `<Suite>Tests[/<test>]` resolves to its one declaring target (ambiguity is an error); `e2e-group:<name>`; `server/tests/<file>.test.ts`. Unknown, undeclared, or ambiguous values fail as selectors.
 
 ## Gate reports
 
@@ -71,7 +66,7 @@ Exit codes: `0` pass or nothing named; `1` a lane failed (every lane runs) or a 
 
 - **Rerun once.** Unit shards (≤20 failed tests), UI shards and E2E (≤5, only when the run reached its XCTest summary), and the pre-push `server-bun` lane (≤5, only when every failure is inside a test case) rerun failures once in the same lane. A pass on rerun is `FLAKY` and the lane passes. Failed UI runs hold their slot 15–35 s longer collecting diagnostics (E2E: none).
 - **Rerun ledger:** `$(git rev-parse --git-common-dir)/oppi/test-flakes.jsonl`, one line per rerun; a test that flaked in 2 distinct heads gets quarantined. Unit shards and `server-bun` fail on that second flake (`FLAKY AGAIN`). Unit shards, UI shards and `batch-gate.ts` print `N flakes hidden by rerun: ...` or `no flakes hidden by rerun` on every pass; `server-bun` prints it only after a rerun.
-- **Red-lane ledger:** in a land-queue batch (`LAND_QUEUE_BATCH`), each failed lane appends to `$(git rev-parse --git-common-dir)/oppi/land-queue/red-lanes.jsonl` with a `cause_guess`, its evidence, `cause_confirmed: null` for a person to correct, and kept `logs`. The pre-push Apple build, Release, and harness lanes do not write it yet.
+- **Red-lane ledger:** in a land-queue batch (`LAND_QUEUE_BATCH`), each failed lane appends to `$(git rev-parse --git-common-dir)/oppi/land-queue/red-lanes.jsonl` with a `cause_guess`, its evidence, `cause_confirmed: null` for a person to correct, and kept `logs`. The pre-push Apple build and harness lanes do not write it yet.
 - **Quarantine:** `dev/testing/quarantine.json`, entries `{id, owner, reason, addedAt, expires, backlog}` with ids under `OppiTests/`, `OppiUITests/`, or `OppiE2ETests/`, expiring at most 30 days out. The blocking run skips entries and a non-blocking run reports them; an expired or incomplete entry fails the gate before anything runs. Two-server suites cannot skip, so their entries still block. Server tests (`server/tests/`) have no quarantine: one that flakes in a second head fails `server-bun` until fixed.
 - **Lane budgets:** `dev/testing/lane-budgets.json`; over budget prints `WARNING <lane> over budget` and never fails. Set one with `bun scripts/gate-report.ts budget <lane> <seconds>`.
 
@@ -81,7 +76,7 @@ Reading the summary lines (each sim-pool run also writes a log and `*.summary.js
 - `«unknown»` in a Swift Testing summary: an issue recorded with no test to blame (often a request that outlived its test); it fails the run with nothing to rerun.
 - `red lane <lane>: cause guess <cause> (<evidence>); recorded in <path>` in a land-queue batch, or `not recorded (no LAND_QUEUE_BATCH)` outside one.
 - `quarantined (non-blocking): passed|failed <ids>`: the separate run of quarantined tests; it never fails the lane.
-- `ios-unit: not run; the pre-push gate already ran every OppiUnitTests test in its unit shards, including …`: the unit selectors are covered by this HEAD's shards, not skipped.
+- `ios-unit: not run: no affected unit tests`: the selection was empty, so the unit lane was skipped.
 - `pre-push: FAIL (its <lane> lane failed; the hook exited 0)`: a hook lane failed under `--with-pre-push`.
 
 ### UI and E2E launch state

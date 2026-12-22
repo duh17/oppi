@@ -53,14 +53,6 @@ beforeEach(() => {
   }
   file("scripts/heavy.sh", '#!/usr/bin/env bash\nshift 2\nexec "$@"\n', 0o755);
   file(
-    "scripts/harness-fixture.test.ts",
-    'import { appendFileSync } from "node:fs";\n' +
-      'import { expect, test } from "bun:test";\n' +
-      'test("fixture harness", () => {\n' +
-      '  appendFileSync(process.env.FAKE_DIR + "/harness-ran", "bun\\n");\n' +
-      '  if (process.env.FAKE_HARNESS_FAIL) expect(1).toBe(2);\n' +
-      "});\n");
-  file(
     "scripts/gate-report.ts",
     readFileSync(GATE_REPORT, "utf8"),
   );
@@ -173,7 +165,6 @@ describe("extended-suite run.sh", () => {
     const run = runOnce({ OPPI_EXTENDED_SUITE_LANES: "", FAKE_E2E_FAIL_TESTS: "" });
     expect(Object.keys(run.lanes)).toEqual(["harness", "server-bun", "server-coverage", "ios-release", "catalyst", "ios-unit", "e2e"]);
     expect(run.status).toBe("pass");
-    expect(lines("harness-ran")).toEqual(["bun"]);
     expect(lines("pre-push-calls")).toEqual(["--self-test"]);
     expect(lines("plugins-ran").sort()).toEqual(["background-jobs", "subagents"]);
     expect(lines("unit-shards-calls")).toEqual(["--scheme Oppi"]);
@@ -206,7 +197,6 @@ describe("extended-suite run.sh", () => {
 
     const harness = runOnce({ OPPI_EXTENDED_SUITE_LANES: "harness", FAKE_PREPUSH_FAIL: "1" });
     expect(harness.lanes.harness).toMatchObject({ status: "fail", failed: ["pre-push fixture > self test"] });
-    expect(lines("harness-ran")).toEqual(["bun"]);
 
     const unit = runOnce({ OPPI_EXTENDED_SUITE_STATE: join(dir, "state-unit"), OPPI_EXTENDED_SUITE_LANES: "ios-unit", FAKE_UNIT_FAIL: "1" });
     expect(unit.lanes["ios-unit"]).toMatchObject({ status: "fail", failed: ["OppiTests/FooTests/testBar()"] });

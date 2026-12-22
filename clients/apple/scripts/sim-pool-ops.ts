@@ -547,7 +547,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     completionTimeout: parsePositiveInt(
       env.OPPI_SIM_POOL_COMPLETION_TIMEOUT ?? "30",
       "OPPI_SIM_POOL_COMPLETION_TIMEOUT",
-      1,
+      0,
     ),
     resultTimeout: parsePositiveInt(
       env.OPPI_SIM_POOL_RESULT_TIMEOUT ?? String(RESULT_TIMEOUT_SECONDS),
