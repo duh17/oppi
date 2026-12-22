@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -310,6 +310,27 @@ describe("push registration storage", () => {
     const reloaded = new Storage(dataDir).getPushRegistrations()[0];
     expect(reloaded).not.toHaveProperty("pqKeyId");
     expect(reloaded).not.toHaveProperty("pqPublicKey");
+  });
+
+  it("drops a stored event this server does not send, keeping the rest", () => {
+    const configPath = join(dataDir, "config.json");
+    const raw = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+    raw.pushRegistrations = [
+      {
+        deviceId: "dev_old",
+        keyId: "kid-old",
+        publicKey: "pk-old",
+        sendToken: "osp1.r.p.old",
+        registeredAt: 1,
+        events: ["blocked", "vault_changed"],
+        suites: ["aes-256-gcm"],
+      },
+    ];
+    writeFileSync(configPath, JSON.stringify(raw));
+
+    expect(new Storage(dataDir).getPushRegistrations()).toEqual([
+      expect.objectContaining({ deviceId: "dev_old", events: ["blocked"] }),
+    ]);
   });
 
   it("a 410 for an old send token does not remove a newer registration", () => {

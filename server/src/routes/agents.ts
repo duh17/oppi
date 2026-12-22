@@ -32,8 +32,6 @@ import { durableOnlyCreateRefusal } from "../server-profile.js";
 import { normalizeSessionWorktreeId } from "../worktrees.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
-import { modelCandidatesFromModelInfo, resolveModelRequest } from "../model-resolution.js";
-import { VaultUnavailableError } from "../vault/errors.js";
 
 const log = createLogger({ base: { component: "agent_routes" } });
 
@@ -267,20 +265,6 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
         helpers.error(res, 400, safeErrorMessage(error));
         return true;
       }
-      const requestedModel = launchAgent.sessionDefaults?.model;
-      const vaultCheck = await ctx.ensureVaultModelsFresh?.({
-        ...(requestedModel ? { requestedModel } : {}),
-      });
-      if (vaultCheck?.vaultUnavailable) {
-        const models = ctx.getModelCatalog();
-        const resolved = requestedModel
-          ? resolveModelRequest(requestedModel, modelCandidatesFromModelInfo(models))
-          : undefined;
-        if (models.length === 0 || (requestedModel && !resolved)) {
-          helpers.error(res, 409, vaultCheck.error ?? "Credential vault unavailable");
-          return true;
-        }
-      }
       const result = await launchService.launch({
         agent: launchAgent,
         agentId: agent.id,
@@ -448,7 +432,7 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
         result.kind === "existing" ? 200 : 201,
       );
     } catch (error) {
-      if (error instanceof DelegationPolicyError || error instanceof VaultUnavailableError) {
+      if (error instanceof DelegationPolicyError) {
         helpers.error(res, 409, error.message);
       } else {
         helpers.error(res, 500, safeErrorMessage(error));

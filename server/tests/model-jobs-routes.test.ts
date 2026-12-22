@@ -96,7 +96,6 @@ function put(id: string, value: unknown) {
 
 function makeRoutes(
   overrides: {
-    ensureVaultModelsFresh?: RouteContext["ensureVaultModelsFresh"];
     getAvailableOfType?: (type: string) => Promise<unknown[]>;
   } = {},
 ): RouteHandler {
@@ -118,7 +117,6 @@ function makeRoutes(
     storage,
     voiceBackendHealth,
     refreshModelCatalog,
-    ensureVaultModelsFresh: overrides.ensureVaultModelsFresh,
     getModelCatalog: () => [SONNET, HAIKU, GEMINI, QWEN],
     modelCatalog: {
       // Pi's runtime names oMLX itself; the others fall back to the readable id.
@@ -273,23 +271,6 @@ describe("GET /model-jobs", () => {
       options: [],
     });
     expect(jobs.find((job) => job.id === "pickerModels")).toBeDefined();
-  });
-
-  it("answers 503 while the credential vault is unavailable", async () => {
-    routes = makeRoutes({
-      ensureVaultModelsFresh: async () => ({
-        vaultUnavailable: true,
-        refreshed: false,
-        error: "Vault locked",
-      }),
-    });
-
-    expect(await call("GET", "/model-jobs")).toEqual({
-      status: 503,
-      body: { error: "Vault locked" },
-    });
-    expect((await put("defaultThinking", "high")).status).toBe(503);
-    expect(existsSync(join(agentDir, "settings.json"))).toBe(false);
   });
 
   it("maps unreadable Pi settings to the Pi configuration error", async () => {

@@ -1258,27 +1258,6 @@ describe("AgentLaunchService", () => {
     expect(sendPrompt).not.toHaveBeenCalled();
   });
 
-  it("propagates Credential vault unavailable from a new launch instead of a required-model failure", async () => {
-    const { VaultUnavailableError } = await import("../src/vault/errors.js");
-    const { service, startSession, listSessions } = makeService();
-    startSession.mockRejectedValueOnce(new VaultUnavailableError());
-
-    await expect(
-      service.launch({
-        agent: { name: "test", sessionDefaults: { model: "anthropic/fake-claude-1" } },
-        target: { workspace: makeWorkspace() },
-        prompt: "hi",
-      }),
-    ).rejects.toBeInstanceOf(VaultUnavailableError);
-
-    expect(startSession).toHaveBeenCalledOnce();
-    expect(listSessions()[0]?.launch).toMatchObject({
-      status: "failed",
-      promptDispatch: "not_sent",
-      promptError: "Credential vault unavailable",
-    });
-  });
-
   it("retries an explicit-model launch after a non-model failure", async () => {
     const failed = makeSession({
       id: "failed-1",

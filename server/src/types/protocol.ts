@@ -1304,19 +1304,6 @@ export interface SessionCommandsCapability {
 export type CustomEndpointApi = "openai-completions" | "anthropic-messages";
 
 /**
- * Experimental credential vault capability (`capabilities.credentialVault` in `GET /server/info`).
- * Present while the experimental credential vault is on: the `experimental.credentialVault` flag
- * turns it on, and once the root-owned vault is installed it stays on and visible regardless of
- * the flag. Absent means off (the default): clients hide the Model Providers vault section,
- * enrollment/approval UI and `vault_changed` push alerts. With the marker present the server
- * enforces vault mode and fails closed, and `GET /vault/status` still reports it.
- * @public
- */
-export interface CredentialVaultCapability {
-  version: 1;
-}
-
-/**
  * Custom model endpoints capability (`capabilities.customEndpoints` in `GET /server/info`).
  * Hosts that advertise this capability answer `/model-endpoints*` routes; clients show
  * "Add endpoint" only when advertised. The server does not serve these routes yet; This iPhone does.

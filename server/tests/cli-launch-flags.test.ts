@@ -84,30 +84,6 @@ describe("resolveModelFlagForCli thinking suffix", () => {
       thinkingLevel: "high",
     });
   });
-
-  it("surfaces Credential vault unavailable instead of No enabled models when vault is down", async () => {
-    request.mockResolvedValueOnce({
-      models: [{ id: "groq/llama-3.3-70b-versatile", name: "Llama 3.3", provider: "groq" }],
-      vaultUnavailable: true,
-      vaultError: "Credential vault unavailable",
-    });
-
-    await expect(resolveModelFlagForCli(storage, "anthropic/fake-claude-1")).rejects.toMatchObject({
-      name: "VaultUnavailableError",
-      message: "Credential vault unavailable",
-    });
-
-    // A managed_elsewhere model present in the catalog still resolves even while the vault is down.
-    request.mockResolvedValueOnce({
-      models: [{ id: "groq/llama-3.3-70b-versatile", name: "Llama 3.3", provider: "groq" }],
-      vaultUnavailable: true,
-      vaultError: "Credential vault unavailable",
-    });
-
-    await expect(resolveModelFlagForCli(storage, "groq/llama-3.3-70b-versatile")).resolves.toEqual({
-      canonicalId: "groq/llama-3.3-70b-versatile",
-    });
-  });
 });
 
 describe("an Agent's plugin, Skill, and server flags", () => {

@@ -146,7 +146,7 @@ struct ProvidersPageLayoutTests {
         let root = try await makeTestAppRoot(
             readyServerId: serverId,
             apiClient: makeTestURLProtocolClient(host: "ready-server.test"),
-            serverInfo: makeTestServerInfo(credentialVault: false)
+            serverInfo: makeTestServerInfo()
         )
         let connection = try #require(root.coordinator.connection(for: serverId))
         connection.setSplitStreamCapabilitiesForTesting(features: [ServerFeature.providerAuth.rawValue: false])
@@ -209,7 +209,7 @@ struct ProvidersPageLayoutTests {
         let root = try await makeTestAppRoot(
             readyServerId: serverId,
             apiClient: makeTestURLProtocolClient(host: "ready-server.test"),
-            serverInfo: makeTestServerInfo(credentialVault: false)
+            serverInfo: makeTestServerInfo()
         )
         let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -253,7 +253,7 @@ struct ProvidersPageLayoutTests {
         let root = try await makeTestAppRoot(
             readyServerId: serverId,
             apiClient: makeTestURLProtocolClient(host: "ready-server.test"),
-            serverInfo: makeTestServerInfo(credentialVault: false)
+            serverInfo: makeTestServerInfo()
         )
 
         func open() throws -> (ModelProvidersViewController, UIWindow) {

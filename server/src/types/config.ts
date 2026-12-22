@@ -274,14 +274,6 @@ export interface ServerConfig {
      */
     durableExtensions?: DurableExtensionSwitches;
     /**
-     * Experimental login vault (the credential broker), off unless `true` (unset included). Needs
-     * a server restart. The flag turns the experimental feature on; once the root-owned installed
-     * vault marker exists, the vault stays on and visible regardless of the flag, keeps vault
-     * mode enforced and fails closed even when this is `false` or removed, and `GET /vault/status`
-     * still reports it.
-     */
-    credentialVault?: boolean;
-    /**
      * Mirror hosts, on only when `true`: a mirror bridge hello may describe the host it mirrors
      * (`host: { id, name, sessionUrl? }`, such as Pi Roam); the server saves it as
      * `session.mirror.host` and the app shows the host's name. Off (the default, unset included),

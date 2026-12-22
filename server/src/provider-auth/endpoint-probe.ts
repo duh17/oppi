@@ -52,19 +52,6 @@ interface ProbeResult {
   at: number;
 }
 
-/**
- * The `ProviderAuthManager` option that probes endpoints, or none in vault mode: there keys live
- * with the broker, and a status read must not ask it for one.
- */
-export function endpointProbeOption(
-  runtime: ProbeRuntime,
-  vaultMode: boolean,
-  modelsPath: string,
-): { endpointProbe?: ProviderEndpointProbing } {
-  if (vaultMode) return {};
-  return { endpointProbe: new ProviderEndpointProbe(runtime, { modelsPath }) };
-}
-
 /** A value Pi resolves by running it as a shell command (`resolve-config-value`). */
 function isCommandValue(value: unknown): boolean {
   return typeof value === "string" && value.startsWith("!");

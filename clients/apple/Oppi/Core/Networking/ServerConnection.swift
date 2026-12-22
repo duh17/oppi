@@ -1660,7 +1660,6 @@ final class ServerConnection {
         pushRelay: URL? = nil,
         pins: Bool = false,
         promptContext: Bool = false,
-        credentialVault: Bool = false,
         uploads: Bool = true,
         features: [String: Bool]? = nil,
         pluginSidebar: [PluginScreenSidebarEntry]? = nil,
@@ -1695,7 +1694,6 @@ final class ServerConnection {
         serverCapabilities?.pluginChat = pluginChat
         serverCapabilities?.pluginPlaces = pluginPlaces
         serverCapabilities?.promptContext = version(promptContext)
-        serverCapabilities?.credentialVault = version(credentialVault)
         serverCapabilities?.uploadProtocol = uploads
             ? ServerInfo.UploadProtocolInfo(version: 1, maxFileBytes: nil, maxTurnBytes: nil)
             : nil

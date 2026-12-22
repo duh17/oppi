@@ -81,8 +81,6 @@ import type { NoticeSource } from "./notices.js";
 import type { MessageMediaStore } from "./durable-conversation-view.js";
 import { DurableModels } from "./durable-models.js";
 import { createLogger } from "./logger.js";
-import { installVaultGateway } from "./vault/gateway.js";
-import { resolveModelRuntimeOptions } from "./vault/runtime.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { DurableThreads } from "./durable-threads.js";
@@ -1435,8 +1433,6 @@ export class DurableHarness {
     (name, extension) => this.bindings.rememberPluginExtension?.(name, extension),
   );
 
-  private vaultGateway: { uninstall(): void } | undefined;
-
   /**
    * @param builtInDir Oppi's built-in plugin root; a test points it at a copy to reload.
    * @param stateStore Where stores keep their data (`OPPI_STATE_STORE_URL`); without it, in
@@ -1667,18 +1663,12 @@ export class DurableHarness {
         "Server durable Harness opened before the discovered model runtime was bound",
       );
     }
-    let models = this.boundModels;
-    if (!models) {
-      const resolved = resolveModelRuntimeOptions({
+    const models =
+      this.boundModels ??
+      (await ModelRuntime.create({
         authPath: join(agentDir, "auth.json"),
         modelsPath: join(agentDir, "models.json"),
-      });
-      if (resolved.vault) {
-        this.vaultGateway?.uninstall();
-        this.vaultGateway = installVaultGateway(resolved.vault);
-      }
-      models = await ModelRuntime.create(resolved.options);
-    }
+      }));
     const settings = SettingsManager.create(homedir(), agentDir, { projectTrusted: false });
     this.runPolicy = settings;
     bindDurableHost();
@@ -1827,8 +1817,6 @@ export class DurableHarness {
     const results = await Promise.allSettled(hosts.map((host) => host.close()));
     await this.codemodeSandbox.close();
     await this.plugins.close();
-    this.vaultGateway?.uninstall();
-    this.vaultGateway = undefined;
     const failed = results.find(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );

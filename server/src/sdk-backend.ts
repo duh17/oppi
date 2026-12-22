@@ -7,8 +7,6 @@
 
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { safeErrorMessage } from "./log-utils.js";
-import { resolveModelRuntimeOptions } from "./vault/runtime.js";
-import { isCredentialVaultUnavailableMessage, VaultUnavailableError } from "./vault/errors.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
 import { createLogger } from "./logger.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -433,7 +431,6 @@ type ExtensionContextWithAttachments = ExtensionToolContext & {
 export function enforceLaunchModelPolicy(
   session: Session,
   resolvedModel: { provider: string; id: string } | undefined,
-  modelRuntimeError?: string,
 ): void {
   if (session.launch?.modelPolicy !== "required" || !session.model) return;
   const requested = stripModelThinkingLevel(session.model).model.trim();
@@ -441,9 +438,6 @@ export function enforceLaunchModelPolicy(
     ? `${resolvedModel.provider}/${resolvedModel.id}`
     : undefined;
   if (resolvedModel && (requested === resolvedCanonical || requested === resolvedModel.id)) return;
-  if (!resolvedModel && isCredentialVaultUnavailableMessage(modelRuntimeError)) {
-    throw new VaultUnavailableError();
-  }
   throw new RequiredModelUnavailableError(session.model);
 }
 
@@ -1218,12 +1212,10 @@ export class SdkBackend implements AgentBackend {
       const hostCwd = sandboxMode ? initialHostCwd : cwd;
       const guestCwd = sandboxMode && workspace ? resolveSandboxGuestCwd(workspace) : cwd;
       const sessionCwd = sandboxMode ? guestCwd : cwd;
-      const modelRuntime = await ModelRuntime.create(
-        resolveModelRuntimeOptions({
-          authPath: join(runtimeAgentDir, "auth.json"),
-          modelsPath: join(runtimeAgentDir, "models.json"),
-        }).options,
-      );
+      const modelRuntime = await ModelRuntime.create({
+        authPath: join(runtimeAgentDir, "auth.json"),
+        modelsPath: join(runtimeAgentDir, "models.json"),
+      });
       const trustManagedProject = managedSession && !sandboxMode;
       const settingsManager = keepPreviousPiDefaults(
         SettingsManager.create(hostCwd, runtimeAgentDir, { projectTrusted: !trustManagedProject }),
@@ -1628,7 +1620,7 @@ export class SdkBackend implements AgentBackend {
       if (shouldSeedFromSessionState && session.model) {
         if (session.launch?.modelPolicy === "required") {
           try {
-            enforceLaunchModelPolicy(session, model, modelRegistry.getError());
+            enforceLaunchModelPolicy(session, model);
           } catch (error) {
             log.error("sdk.model_resolve_required_failed", {
               sessionId: session.id,

@@ -178,25 +178,11 @@ import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtim
 import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 import { openBrowser } from "./provider-auth/browser-launcher.js";
-import { endpointProbeOption } from "./provider-auth/endpoint-probe.js";
+import { ProviderEndpointProbe } from "./provider-auth/endpoint-probe.js";
 import {
   knownApiKeyProviderIds,
   ProviderAuthManager,
 } from "./provider-auth/provider-auth-manager.js";
-import { resolveModelRuntimeOptions, type VaultRuntimeHandle } from "./vault/runtime.js";
-import { credentialVaultServerEnabled } from "./vault/feature.js";
-import { installVaultGateway } from "./vault/gateway.js";
-import { migrateAuthJsonToVault } from "./vault/migration.js";
-import { readVaultStatus } from "./vault/status.js";
-import { VaultPushNotifier } from "./vault/push-notifier.js";
-import {
-  ensureVaultModelsFresh as checkVaultModelsFresh,
-  VaultBrokerHealthWatcher,
-  type VaultModelsFreshnessResult,
-} from "./vault/broker-health.js";
-import { isCredentialVaultUnavailableMessage, VaultUnavailableError } from "./vault/errors.js";
-import type { VaultRouteRelay } from "./routes/types.js";
-import type { VaultStatus } from "./types/vault.js";
 import { McpService } from "./mcp-service.js";
 import { buildAgentMigrationCatalogs } from "./agent-migration-catalogs.js";
 import { createBuiltinPluginFactsReader } from "./agent-capabilities.js";
@@ -351,13 +337,6 @@ export class Server {
   private readonly identityPublicKey: string;
   private readonly bonjourAdvertisement = new BonjourAdvertisement();
   private modelRuntime!: ModelRuntime;
-  private vaultRuntime?: VaultRuntimeHandle;
-  private vaultGateway?: { uninstall(): void };
-  private vaultPushNotifier?: VaultPushNotifier;
-  private vaultHealthWatcher?: VaultBrokerHealthWatcher;
-  private vaultStartupHealthy = true;
-  /** Experimental vault feature or root-owned marker: off with the flag off and no marker. */
-  private credentialVaultEnabled = false;
   private modelRegistry!: ModelRegistry;
   private models!: ModelCatalog;
   private extensionProviderCatalog!: ExtensionProviderCatalog;
@@ -366,10 +345,6 @@ export class Server {
     catalog: () => this.extensionProviderCatalog,
     modelRuntime: () => this.modelRuntime,
     openaiUseCodexPlan: () => this.storage.getConfig().providerQuotas?.openaiUseCodexPlan === true,
-    readCredential: () => {
-      const vault = this.vaultRuntime;
-      return vault ? (providerId) => vault.credentials.read(providerId) : undefined;
-    },
   });
   /**
    * How voice features reach a Pi model provider: its credential and base URL. Voice health,
@@ -829,106 +804,6 @@ export class Server {
     };
   }
 
-  /**
-   * First healthy start with vault mode on moves literal known-provider credentials from
-   * auth.json into the broker under pi's lock. Broker down leaves auth.json untouched and the
-   * combined store fails closed; the next start retries.
-   */
-  private vaultStatus(): Promise<VaultStatus> {
-    return readVaultStatus({
-      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
-      providerIds: () => this.modelRuntime?.getProviders().map((provider) => provider.id) ?? [],
-    });
-  }
-
-  private createVaultRelay(): VaultRouteRelay | undefined {
-    const runtime = this.vaultRuntime;
-    if (!runtime) return undefined;
-    const client = (): typeof runtime.client => {
-      if (runtime.configError) throw new VaultUnavailableError(runtime.configError);
-      return runtime.client;
-    };
-    return {
-      brokerKey: () => client().brokerKey(),
-      enrollCandidate: (input) => client().enrollCandidate(input.publicKeyX963, input.label),
-      approvals: () => client().approvals(),
-      requestRouteApproval: async (input) => {
-        const result = await client().requestRouteApproval(input.waitingKey);
-        this.vaultPushNotifier?.nudge();
-        return result;
-      },
-      sealedPut: async (input) => {
-        const result = await client().sealedPut(input);
-        this.vaultPushNotifier?.nudge();
-        return result;
-      },
-      approve: async (input) => {
-        const result = await client().approve(input);
-        this.vaultPushNotifier?.nudge();
-        if (result.action !== "route_add") {
-          try {
-            await this.modelRuntime?.refresh?.({
-              providers: [result.providerId],
-              allowNetwork: false,
-            });
-          } catch {
-            /* best-effort local state sync after approval */
-          }
-          try {
-            await this.refreshModelCatalog();
-          } catch {
-            /* best-effort model catalog refresh */
-          }
-        }
-        return result;
-      },
-      removeRoute: (input) => client().removeRoute(input),
-    };
-  }
-
-  private async migrateVaultCredentials(agentDir: string): Promise<boolean> {
-    const vault = this.vaultRuntime;
-    if (!vault) return true;
-    try {
-      const result = await migrateAuthJsonToVault({
-        authPath: join(agentDir, "auth.json"),
-        broker: vault.client,
-      });
-      log.info("vault.migrated", {
-        moved: result.moved,
-        managedElsewhere: result.managedElsewhere,
-        unknown: result.unknown,
-        kept: result.kept,
-        notProtected: result.notProtected,
-        failed: result.failed.length,
-      });
-      return true;
-    } catch (error) {
-      log.warn("vault.migration_failed", { error: safeErrorMessage(error) });
-      return false;
-    }
-  }
-
-  /**
-   * The broker usually starts after the server on boot. Retry migration and refresh the model
-   * catalog once it becomes healthy so new sessions work without a server restart.
-   */
-  private async recoverVaultBroker(): Promise<void> {
-    log.info("vault.broker_recovered");
-    await this.migrateVaultCredentials(getAgentDir());
-    try {
-      // Let any pre-recovery refresh (started while the broker was down) settle so
-      // refreshModelCatalog() starts a fresh pass against the healthy broker.
-      await this.models.settled();
-      await this.refreshModelCatalog();
-      await this.models.settled();
-      this.providerQuotas.invalidate();
-      this.vaultPushNotifier?.nudge();
-    } catch (error) {
-      log.warn("vault.broker_recovered_refresh_failed", { error: safeErrorMessage(error) });
-    }
-  }
-
   // ─── Start / Stop ───
 
   private async refreshModelCatalog(options?: { force?: boolean }): Promise<void> {
@@ -939,51 +814,12 @@ export class Server {
     await this.models.refresh();
   }
 
-  private async ensureVaultModelsFresh(options?: {
-    requestedModel?: string;
-  }): Promise<VaultModelsFreshnessResult> {
-    const vault = this.vaultRuntime;
-    if (!vault) return { vaultUnavailable: false, refreshed: false };
-    return checkVaultModelsFresh(
-      {
-        ...(vault.configError ? { configError: vault.configError } : {}),
-        checkHealth: () =>
-          this.vaultHealthWatcher
-            ? this.vaultHealthWatcher.poll()
-            : vault.client.health().catch(() => false),
-        lastHealthy: () => this.vaultHealthWatcher?.lastHealthyState ?? this.vaultStartupHealthy,
-        getCatalog: () => this.models.getAll(),
-        getRuntimeError: () => this.modelRuntime?.getError(),
-        settled: () => this.models.settled(),
-        refreshCatalog: () => this.refreshModelCatalog(),
-      },
-      options,
-    );
-  }
-
   private async initializeModelServices(): Promise<void> {
     const agentDir = getAgentDir();
-    const vaultConfig = this.storage.getConfig();
-    const runtimeOptions = resolveModelRuntimeOptions({
+    this.modelRuntime = await ModelRuntime.create({
       authPath: join(agentDir, "auth.json"),
       modelsPath: join(agentDir, "models.json"),
     });
-    const vaultRuntime = runtimeOptions.vault;
-    this.vaultRuntime = vaultRuntime;
-    // One rule for routes and capabilities, computed once at startup: the experimental flag
-    // turns the feature on, and the root-owned installed marker keeps it on and visible even if
-    // config.json clears the flag.
-    this.credentialVaultEnabled = credentialVaultServerEnabled(vaultConfig);
-    this.vaultGateway = vaultRuntime ? installVaultGateway(vaultRuntime) : undefined;
-    if (vaultRuntime && !vaultRuntime.configError) {
-      this.vaultPushNotifier = new VaultPushNotifier(vaultRuntime.client, this.push, this.storage);
-      await this.vaultPushNotifier.start();
-    }
-    const vaultMigratedOk = this.vaultRuntime ? await this.migrateVaultCredentials(agentDir) : true;
-    this.vaultPushNotifier?.nudge();
-    this.modelRuntime = await ModelRuntime.create(runtimeOptions.options);
-    this.vaultStartupHealthy =
-      vaultMigratedOk && !isCredentialVaultUnavailableMessage(this.modelRuntime.getError());
     await registerE2EFauxProvider(this.modelRuntime);
     this.modelRegistry = new ModelRegistry(this.modelRuntime);
     this.models = new ModelCatalog(
@@ -1012,11 +848,7 @@ export class Server {
     // Same object the catalog just registered. Later enable/disable resyncs stay visible
     // to durable streams; a second ModelRuntime would keep Pi's built-in Anthropic provider.
     await this.sessions.bindDurableModels(this.modelRuntime);
-    this.mcp = new McpService({
-      agentDir,
-      listWorkspaces: () => this.storage.listWorkspaces(),
-      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
-    });
+    this.mcp = new McpService({ agentDir, listWorkspaces: () => this.storage.listWorkspaces() });
     // Saved Agents written before capabilities were introduced are rewritten once, from what is
     // stored now: the extension catalog, the plugins' tools, and each scope's MCP servers. It
     // needs those three, which is why it runs here and not when the store opened.
@@ -1103,13 +935,10 @@ export class Server {
     }
     this.providerAuth = new ProviderAuthManager({
       modelRuntime: this.modelRuntime,
-      ...(this.vaultRuntime ? { vault: this.vaultRuntime } : {}),
       openBrowser,
-      ...endpointProbeOption(
-        this.modelRuntime,
-        this.vaultRuntime !== undefined,
-        join(agentDir, "models.json"),
-      ),
+      endpointProbe: new ProviderEndpointProbe(this.modelRuntime, {
+        modelsPath: join(agentDir, "models.json"),
+      }),
       // Same global-settings id the Pi CLI uses, so both share one ChatGPT agent host.
       getDeviceId: () => SettingsManager.create(process.cwd(), agentDir).getOrCreateDeviceId(),
       getKnownApiKeyProviderIds: () => knownApiKeyProviderIds(this.modelRegistry.getAll()),
@@ -1188,16 +1017,12 @@ export class Server {
       skillRegistry: this.skillRegistry,
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
-      credentialVaultEnabled: this.credentialVaultEnabled,
-      vaultStatus: () => this.vaultStatus(),
-      ...(this.vaultRuntime ? { vaultRelay: this.createVaultRelay() } : {}),
       mcp: this.mcp,
       // Routes show a session startup has not restored yet as `starting`.
       ensureSessionContextWindow: (session) =>
         this.sessions.presentRestoring(this.models.ensureSessionContextWindow(session)),
       resolveWorkspaceForSession: (session) => this.resolveWorkspaceForSession(session),
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
-      ensureVaultModelsFresh: (options) => this.ensureVaultModelsFresh(options),
       getModelCatalog: () => this.models.getAll(),
       modelCatalog: this.models,
       getProviderQuotasStatus: () => this.providerQuotas.status(),
@@ -1275,16 +1100,6 @@ export class Server {
 
     // Prime model catalog so first picker open is fast.
     await this.models.refresh();
-    if (this.vaultRuntime && !this.vaultRuntime.configError) {
-      this.vaultHealthWatcher = new VaultBrokerHealthWatcher(
-        this.vaultRuntime.client,
-        () => this.recoverVaultBroker(),
-        { initialHealthy: this.vaultStartupHealthy },
-      );
-      void this.vaultHealthWatcher.start().catch((error: unknown) => {
-        log.warn("vault.health_watch_failed", { error: safeErrorMessage(error) });
-      });
-    }
 
     // The old npm/Pi self-updater left this cache behind after Sparkle took over.
     // Delete it so a stale version cannot be mistaken for live status.
@@ -1443,9 +1258,6 @@ export class Server {
   }
 
   async stop(): Promise<void> {
-    this.vaultHealthWatcher?.stop();
-    this.vaultPushNotifier?.stop();
-    this.vaultGateway?.uninstall();
     this.drain.dispose();
     this.uploadGc.stop();
     this.voiceCallController.dispose();

@@ -167,13 +167,6 @@ struct ServerInfoDecodingTests {
         ))
     }
 
-    @Test func decodesCredentialVaultCapabilityAndDefaultsOff() throws {
-        let withVault = try decode(#"{"sessionStream":{"version":1},"credentialVault":{"version":1}}"#, as: ServerInfo.Capabilities.self)
-        #expect(withVault.offersCredentialVault)
-        let withoutVault = try decode(#"{"sessionStream":{"version":1}}"#, as: ServerInfo.Capabilities.self)
-        #expect(!withoutVault.offersCredentialVault)
-    }
-
     // MARK: - Helpers
 
     private func makeServerInfo(

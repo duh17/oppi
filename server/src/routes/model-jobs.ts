@@ -30,25 +30,10 @@ export function createModelJobRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     },
   };
 
-  /**
-   * The catalog as `GET /models` would serve it, refreshed unless the vault check just did; the
-   * vault's error when it is unavailable, since the connected models would then be partial.
-   */
-  async function freshCatalog(): Promise<string | undefined> {
-    const vaultCheck = await ctx.ensureVaultModelsFresh?.();
-    if (vaultCheck?.vaultUnavailable) return vaultCheck.error ?? "Credential vault unavailable";
-    if (!vaultCheck?.refreshed) await ctx.refreshModelCatalog();
-    return undefined;
-  }
-
   return async ({ method, path, req, res }) => {
     if (path === "/model-jobs" && method === "GET") {
       try {
-        const vaultError = await freshCatalog();
-        if (vaultError !== undefined) {
-          helpers.error(res, 503, vaultError);
-          return true;
-        }
+        await ctx.refreshModelCatalog();
         helpers.json(res, await listModelJobs(host));
       } catch (error) {
         if (answerStatusError(helpers, res, error)) return true;
@@ -81,11 +66,7 @@ export function createModelJobRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         helpers.error(res, 400, "Request body must be exactly { value }");
         return true;
       }
-      const vaultError = await freshCatalog();
-      if (vaultError !== undefined) {
-        helpers.error(res, 503, vaultError);
-        return true;
-      }
+      await ctx.refreshModelCatalog();
       const job = await saveModelJob(host, id, (body as PutModelJobRequest).value, () =>
         ctx.refreshModelCatalog(),
       );

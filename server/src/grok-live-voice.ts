@@ -20,7 +20,6 @@ import type { VoiceMediaAdapter, VoiceMediaEventHandler } from "./continuous-voi
 import { createLogger } from "./logger.js";
 import { resolveTtsProvider } from "./speech-synthesis.js";
 import type { ServerConfig } from "./types.js";
-import { vaultHttpsAgentForHeaders } from "./vault/gateway.js";
 
 const log = createLogger({ base: { component: "grok_live_voice" } });
 
@@ -898,6 +897,5 @@ function parseDelegateRequest(args: string | undefined): string | undefined {
 }
 
 function defaultCreateSocket(url: string, headers: Record<string, string>): GrokVoiceSocket {
-  const agent = vaultHttpsAgentForHeaders(headers);
-  return new WebSocket(url, { headers, ...(agent ? { agent } : {}) }) as unknown as GrokVoiceSocket;
+  return new WebSocket(url, { headers }) as unknown as GrokVoiceSocket;
 }

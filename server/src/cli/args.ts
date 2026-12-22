@@ -21,7 +21,6 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "render",
   "wait",
   "config",
-  "vault",
 ]);
 
 export type ParsedCliArgs = {

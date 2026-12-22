@@ -627,7 +627,6 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
 
     let provider: ProviderAuthProviderStatus
     private let root: AppRootEnvironment
-    private let footerText: String
     private let onSave: (String) -> Void
     private let saveItem = UIBarButtonItem()
     private let savingItem: UIBarButtonItem = {
@@ -650,15 +649,9 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
         didSet { setNeedsUpdateProperties() }
     }
 
-    init(
-        provider: ProviderAuthProviderStatus,
-        root: AppRootEnvironment,
-        footerText: String = "The key is sent directly to your server over the existing Oppi connection and saved there.",
-        onSave: @escaping (String) -> Void
-    ) {
+    init(provider: ProviderAuthProviderStatus, root: AppRootEnvironment, onSave: @escaping (String) -> Void) {
         self.provider = provider
         self.root = root
-        self.footerText = footerText
         self.onSave = onSave
         super.init(
             title: provider.apiKeyActionTitle,
@@ -673,6 +666,12 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
 
     private var palette: ThemePalette { root.themeStore.activeThemeID.palette }
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var footerText: String {
+        let delivery = "The key is sent directly to your server over the existing Oppi connection and saved there."
+        return provider.configuredAuth != nil && provider.credentialType == nil
+            ? delivery + " A saved key takes precedence over the one the server is configured with."
+            : delivery
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

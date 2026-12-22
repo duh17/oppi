@@ -26,18 +26,6 @@ export const DEFAULT_MOBILE_OUTPUT_GUIDE_SETTINGS: Readonly<RevisionedEnabled> =
 export type RevisionedConfigKey =
   "serverMetrics" | "durableSessions" | "mobileOutputGuide" | "oppiDocsPrompt" | "oppiCliPrompt";
 
-/**
- * `experimental.credentialVault`: the experimental login vault feature, off unless `true` (unset
- * included). The flag turns the experimental feature on; once the root-owned installed marker is
- * present, the vault stays on and visible regardless of the flag, keeps vault mode enforced and
- * fails closed even if the flag is off or removed, and `GET /vault/status` still reports it.
- */
-export function credentialVaultFlagOn(
-  config: Pick<ServerConfig, "experimental"> | undefined,
-): boolean {
-  return config?.experimental?.credentialVault === true;
-}
-
 /** The settings saved as their own `{ enabled, revision }` block of config.json. */
 type EnabledBlockKey = Exclude<RevisionedConfigKey, "durableSessions">;
 

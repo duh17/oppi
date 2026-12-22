@@ -28,7 +28,6 @@ import { parseClientCommand } from "../session-command-parse.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
 import { durableOnlyCreateRefusal } from "../server-profile.js";
 import { isThinkingLevel } from "../thinking-levels.js";
-import { modelCandidatesFromModelInfo, resolveModelRequest } from "../model-resolution.js";
 import { piToolListError } from "../pi-global-config.js";
 
 const log = createLogger({ base: { component: "route_sessions" } });
@@ -289,20 +288,6 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         helpers.error(res, 500, safeErrorMessage(error));
       }
       return;
-    }
-
-    const vaultCheck = await ctx.ensureVaultModelsFresh?.({
-      ...(requestedModel ? { requestedModel } : {}),
-    });
-    if (vaultCheck?.vaultUnavailable) {
-      const models = ctx.getModelCatalog();
-      const resolved = requestedModel
-        ? resolveModelRequest(requestedModel, modelCandidatesFromModelInfo(models))
-        : undefined;
-      if (models.length === 0 || (requestedModel && !resolved)) {
-        helpers.error(res, 409, vaultCheck.error ?? "Credential vault unavailable");
-        return;
-      }
     }
 
     try {

@@ -38,10 +38,6 @@ import {
 } from "../tests/session-commands-fixtures.js";
 import { PINS_HTTP_SNAPSHOT_FILE, serializePinsHttpFixture } from "../tests/pins-fixtures.js";
 import {
-  serializeVaultStatusFixture,
-  VAULT_STATUS_SNAPSHOT_FILE,
-} from "../tests/vault-status-fixtures.js";
-import {
   LIVE_STREAMS_SNAPSHOT_FILE,
   serializeLiveStreamsFixture,
 } from "../tests/live-streams-fixtures.js";
@@ -108,8 +104,6 @@ const fixtures = [
   { path: SCREENS_SNAPSHOT_FILE, content: serializeScreensFixture() },
   // Every /pins body.
   { path: PINS_HTTP_SNAPSHOT_FILE, content: serializePinsHttpFixture() },
-  // Every GET /vault/status body shape, for the Apple decoder.
-  { path: VAULT_STATUS_SNAPSHOT_FILE, content: serializeVaultStatusFixture() },
   // The live stream bodies, control frames, and real media frames the app decodes.
   { path: LIVE_STREAMS_SNAPSHOT_FILE, content: serializeLiveStreamsFixture() },
   // The source: path grammar, limits, error reasons, and sample source answers.

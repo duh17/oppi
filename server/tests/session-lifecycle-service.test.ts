@@ -501,44 +501,6 @@ describe("SessionLifecycleService", () => {
       });
     });
 
-    it("reports Credential vault unavailable when a required-model session cannot start with the broker down", async () => {
-      const { VaultUnavailableError } = await import("../src/vault/errors.js");
-      const createdSession = makeSession({
-        id: "created-1",
-        model: "anthropic/fake-claude-1",
-      });
-      const { service, saveSession, startSession, sendPrompt } = makeService({
-        forkSession: createdSession,
-        startSessionError: new VaultUnavailableError(),
-      });
-
-      await expect(
-        service.createWorkspaceSession({
-          workspace: makeWorkspace(),
-          model: "anthropic/fake-claude-1",
-          prompt: "hi",
-        }),
-      ).rejects.toMatchObject({
-        name: "SessionLifecycleError",
-        status: 409,
-        message: "Credential vault unavailable",
-      });
-
-      expect(startSession).toHaveBeenCalledOnce();
-      expect(sendPrompt).not.toHaveBeenCalled();
-      expect(saveSession.mock.calls.at(-1)?.[0]).toMatchObject({
-        id: "created-1",
-        status: "error",
-        launch: {
-          model: "anthropic/fake-claude-1",
-          modelPolicy: "required",
-          status: "failed",
-          promptDispatch: "not_sent",
-          promptError: "Credential vault unavailable",
-        },
-      });
-    });
-
     it("keeps non-model startup failures recoverable when an explicit model was requested", async () => {
       const createdSession = makeSession({
         id: "created-1",

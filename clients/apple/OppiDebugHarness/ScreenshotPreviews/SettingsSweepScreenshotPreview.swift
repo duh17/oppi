@@ -14,9 +14,7 @@ import UIKit
 /// `model-providers` (Providers: Connected and On this Mac over fixture usage, then Add Provider),
 /// `model-providers-add` (the Add Provider sheet over it), `model-providers-add-search` (Add Provider
 /// with a search that matches nothing),
-/// `model-providers-failed` (the status request answers 404),
-/// `model-providers-vault-standard`, `model-providers-vault`, and
-/// `model-providers-vault-unavailable` (Credential Vault states), `models` (the Models page over
+/// `model-providers-failed` (the status request answers 404), `models` (the Models page over
 /// `ModelJobsPreviewFixture`; its saves answer as the server does) and `models-refused` (every
 /// save refused with the server's reason); `schedules-failed`
 /// does the same for the schedules list. Terminal: `ssh-hosts` (the tab over two
@@ -468,7 +466,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         if ["model-providers", "model-providers-failed", "model-providers-add", "model-providers-add-search",
             "server-settings", "server-settings-warnings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
-            .contains(page) || VaultStatusPreviewFixture.covers(page) || ModelJobsPreviewFixture.covers(page)
+            .contains(page) || ModelJobsPreviewFixture.covers(page)
             || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
@@ -478,11 +476,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 apiClient: client,
                 // Providers offers its custom endpoint editor in Add Provider.
                 customEndpoints: page.hasPrefix("model-providers"),
-                credentialVault: VaultStatusPreviewFixture.covers(page),
                 modelJobs: ModelJobsPreviewFixture.covers(page)
             )
-            if (VaultStatusPreviewFixture.covers(page) && page != VaultStatusPreviewFixture.unavailablePage)
-                || ["model-providers", "model-providers-add", "model-providers-add-search", "server-settings"].contains(page)
+            if ["model-providers", "model-providers-add", "model-providers-add-search", "server-settings"].contains(page)
                 || ModelJobsPreviewFixture.covers(page) {
                 // No event stream runs in the preview; a fresh catalog sync reads as online.
                 activated.workspaceStore.markSyncSucceeded()
@@ -644,13 +640,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
             }
         case let modelsPage where ModelJobsPreviewFixture.covers(modelsPage):
             return stack { ModelsViewController(target: .init(serverId: server.id), root: root) }
-        case let vaultPage where VaultStatusPreviewFixture.covers(vaultPage):
-            return VaultStatusPreviewFixture.makeController(
-                page: vaultPage,
-                root: root,
-                server: server,
-                client: client
-            )
         case "server-settings", "server-settings-warnings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
             return stack { ServerSettingsViewController(server: server, root: root) }
         case "wireguard-root":
@@ -1334,20 +1323,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 routes: &SettingsSweepFixtureURLProtocol.routes,
                 statusCodes: &SettingsSweepFixtureURLProtocol.routeStatusCodes
             )
-        }
-        if let vaultStatus = VaultStatusPreviewFixture.status(for: page) {
-            SettingsSweepFixtureURLProtocol.routes["/vault/status"] = json(vaultStatus)
-        }
-        if let vaultApprovals = VaultStatusPreviewFixture.approvalsResponse(for: page) {
-            SettingsSweepFixtureURLProtocol.routes["/vault/approvals"] = json(vaultApprovals)
-        }
-        if VaultStatusPreviewFixture.returnsNoApproverOnSealedPut(page: page) {
-            SettingsSweepFixtureURLProtocol.routes["POST /vault/sealed-put"] = Data(#"{"error":"No vault approver is enrolled"}"#.utf8)
-            SettingsSweepFixtureURLProtocol.routeStatusCodes["POST /vault/sealed-put"] = 409
-        }
-        if VaultStatusPreviewFixture.failsProviderAuthStatus(page: page) {
-            SettingsSweepFixtureURLProtocol.routes["/provider-auth/status"] = Data(#"{"error":"Credential vault unavailable"}"#.utf8)
-            SettingsSweepFixtureURLProtocol.routeStatusCodes["/provider-auth/status"] = 500
         }
         if page == "agent-detail-failed" {
             SettingsSweepFixtureURLProtocol.routes["/agents/\(agent.id)"] = nil

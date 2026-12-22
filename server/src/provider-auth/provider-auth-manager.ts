@@ -6,8 +6,6 @@ import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
 import { isLoopbackHostname } from "../loopback-host.js";
 import { destinationForProvider, prettifyProviderName } from "../provider-destination.js";
-import type { VaultBrokerClient } from "../vault/client.js";
-import { VaultError, VaultUnavailableError } from "../vault/errors.js";
 import { ProviderAuthFlowStore, createDeferred, type Deferred } from "./flow-store.js";
 import { SIGN_IN_AGENT_NAME, signInPresentationForProvider } from "./sign-in-presentation.js";
 import {
@@ -30,7 +28,6 @@ type ProviderAuthRuntime = Pick<
   ModelRuntime,
   "getProviders" | "getProvider" | "login" | "logout" | "listCredentials"
 > & {
-  refresh?: ModelRuntime["refresh"];
   /** Pi's view of a provider's key beyond stored credentials; servers only. */
   getProviderAuthStatus?: ModelRuntime["getProviderAuthStatus"];
 };
@@ -43,15 +40,8 @@ const CONFIGURED_AUTH_SOURCES: Partial<Record<string, ProviderConfiguredAuthSour
   fallback: "extension",
 };
 
-export interface ProviderAuthVault {
-  readonly client: Pick<VaultBrokerClient, "put" | "signIn" | "status">;
-  readonly configError?: string;
-}
-
 export interface ProviderAuthManagerOptions {
   modelRuntime: ProviderAuthRuntime;
-  /** Present only in vault mode; standard mode leaves this unset. */
-  vault?: ProviderAuthVault;
   onCredentialsChanged?: () => Promise<void> | void;
   getKnownApiKeyProviderIds?: () => string[];
   /** Opens a `server_browser` flow's sign-in page; without it such a launch reports a failure. */
@@ -142,7 +132,6 @@ function isLoginSynchronizationError(error: unknown): boolean {
 
 export class ProviderAuthManager {
   private readonly modelRuntime: ProviderAuthRuntime;
-  private readonly vault: ProviderAuthVault | undefined;
   private readonly onCredentialsChanged: () => Promise<void> | void;
   private readonly getKnownApiKeyProviderIds: () => string[];
   private readonly openBrowser: ((url: string) => Promise<void> | void) | undefined;
@@ -150,12 +139,9 @@ export class ProviderAuthManager {
   private readonly endpointProbe: ProviderEndpointProbing | undefined;
   private readonly oauthLaunch: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   private readonly flowStore: ProviderAuthFlowStore;
-  /** Tracks in-flight vault logins per provider so supersede waits for clean broker teardown. */
-  private readonly activeVaultLogins = new Map<string, Promise<void>>();
 
   constructor(options: ProviderAuthManagerOptions) {
     this.modelRuntime = options.modelRuntime;
-    this.vault = options.vault;
     this.onCredentialsChanged = options.onCredentialsChanged ?? (() => {});
     this.getKnownApiKeyProviderIds = options.getKnownApiKeyProviderIds ?? (() => []);
     this.openBrowser = options.openBrowser;
@@ -293,8 +279,6 @@ export class ProviderAuthManager {
     }
 
     const active = this.flowStore.findActiveByProvider(normalizedProviderId);
-    const previousVaultLogin =
-      this.vault && active ? this.activeVaultLogins.get(normalizedProviderId) : undefined;
     if (active) {
       this.flowStore.markCancelled(active.flowId, "Superseded by a new login attempt");
     }
@@ -305,17 +289,7 @@ export class ProviderAuthManager {
       launchMode,
     );
 
-    const loginTask = this.runLogin(record.flowId, normalizedProviderId, previousVaultLogin);
-    if (this.vault) {
-      this.activeVaultLogins.set(normalizedProviderId, loginTask);
-      void loginTask.finally(() => {
-        if (this.activeVaultLogins.get(normalizedProviderId) === loginTask) {
-          this.activeVaultLogins.delete(normalizedProviderId);
-        }
-      });
-    } else {
-      void loginTask;
-    }
+    void this.runLogin(record.flowId, normalizedProviderId);
 
     return this.mustGetFlow(record.flowId);
   }
@@ -405,31 +379,6 @@ export class ProviderAuthManager {
       throw new ProviderAuthError(404, `Unknown API-key provider: ${normalizedProviderId}`);
     }
 
-    if (this.vault) {
-      try {
-        const brokerState = await this.brokerProviderState(normalizedProviderId);
-        if (brokerState.known) {
-          if (brokerState.approvalsGated) {
-            throw new ProviderAuthError(
-              409,
-              "Vault phone approval is active; submit API keys sealed to the broker key",
-            );
-          }
-          await this.vault.client.put(normalizedProviderId, {
-            type: "api_key",
-            key: normalizedKey,
-          });
-          await this.synchronizeLocalCredentialState(normalizedProviderId);
-          await this.refreshAfterCredentialChange();
-          return;
-        }
-      } catch (error) {
-        if (error instanceof ProviderAuthError) throw error;
-        if (error instanceof VaultError) throw this.mapVaultError(error);
-        throw error;
-      }
-    }
-
     await this.modelRuntime.login(normalizedProviderId, "api_key", {
       prompt: async () => normalizedKey,
       notify: () => {},
@@ -447,11 +396,7 @@ export class ProviderAuthManager {
     await this.refreshAfterCredentialChange();
   }
 
-  private async runLogin(
-    flowId: string,
-    providerId: string,
-    waitForPreviousVaultLogin?: Promise<void>,
-  ): Promise<void> {
+  private async runLogin(flowId: string, providerId: string): Promise<void> {
     const existing = this.flowStore.get(flowId);
     if (!existing) {
       return;
@@ -464,46 +409,6 @@ export class ProviderAuthManager {
     };
 
     try {
-      if (this.vault) {
-        if (waitForPreviousVaultLogin) {
-          await waitForPreviousVaultLogin.catch(() => undefined);
-          if (existing.abortController.signal.aborted) {
-            this.flowStore.markCancelled(flowId, "Login cancelled");
-            return;
-          }
-        }
-        const brokerKnown = (await this.brokerProviderState(providerId)).known;
-        if (existing.abortController.signal.aborted) {
-          this.flowStore.markCancelled(flowId, "Login cancelled");
-          return;
-        }
-        if (brokerKnown) {
-          const deviceId = this.getDeviceId?.();
-          const signInResult = await this.vault.client.signIn({
-            providerId,
-            method: "oauth",
-            interaction,
-            ...(deviceId ? { deviceId } : {}),
-            agentName: SIGN_IN_AGENT_NAME,
-            // Leave a small margin past flowStore's expiryTimer so local expiry settles as "expired"
-            // and cancels the broker cleanly while the broker still enforces a hard upper bound.
-            timeoutMs: Math.max(1, existing.snapshot.expiresAt - Date.now() + 2_000),
-          });
-          if (signInResult.pendingApproval) {
-            this.flowStore.setProgress(
-              flowId,
-              `Waiting for phone approval (${signInResult.pendingApproval})`,
-            );
-            this.completeCommittedLogin(flowId);
-            return;
-          }
-          await this.synchronizeLocalCredentialState(providerId, flowId);
-          this.completeCommittedLogin(flowId);
-          await this.refreshAfterCredentialChange();
-          return;
-        }
-      }
-
       await this.modelRuntime.login(providerId, "oauth", interaction, {
         getDeviceId: this.getDeviceId,
         agentName: SIGN_IN_AGENT_NAME,
@@ -697,52 +602,6 @@ export class ProviderAuthManager {
       throw new ProviderAuthError(404, "Flow not found");
     }
     return snapshot;
-  }
-
-  private async brokerProviderState(
-    providerId: string,
-  ): Promise<{ known: boolean; approvalsGated: boolean }> {
-    if (!this.vault) return { known: false, approvalsGated: false };
-    if (this.vault.configError) {
-      throw new VaultUnavailableError(this.vault.configError);
-    }
-    const status = await this.vault.client.status();
-    return {
-      known: status.knownProviders.includes(providerId),
-      approvalsGated: status.approvalsGated === true,
-    };
-  }
-
-  private mapVaultError(error: VaultError): ProviderAuthError {
-    switch (error.code) {
-      case "unavailable":
-        return new ProviderAuthError(503, error.message);
-      case "forbidden":
-        return new ProviderAuthError(403, error.message);
-      case "bad_request":
-      case "refused":
-        return new ProviderAuthError(400, error.message);
-      case "not_found":
-        return new ProviderAuthError(404, error.message);
-      default:
-        return new ProviderAuthError(502, error.message);
-    }
-  }
-
-  private async synchronizeLocalCredentialState(
-    providerId: string,
-    flowId?: string,
-  ): Promise<void> {
-    if (!this.modelRuntime.refresh) return;
-    try {
-      await this.modelRuntime.refresh({ providers: [providerId], allowNetwork: false });
-    } catch (error) {
-      log.warn("provider_auth.login.sync_failed", {
-        ...(flowId ? { flowId } : {}),
-        providerId,
-        error: redactSensitiveError(safeErrorMessage(error)),
-      });
-    }
   }
 
   private async refreshAfterCredentialChange(): Promise<void> {

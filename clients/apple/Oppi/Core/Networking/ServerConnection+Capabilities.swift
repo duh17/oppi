@@ -107,11 +107,6 @@ extension ServerConnection {
     }
     /// Whether this host manages user-configured custom model endpoints (`capabilities.customEndpoints`).
     var offersCustomEndpoints: Bool { customEndpointsCapability != nil }
-    /// Whether this server offers the experimental credential vault
-    /// (`capabilities.credentialVault`). Off until `/server/info` says so, so a server without the
-    /// capability (flag off and no installed vault) hides the vault section, enrollment/approval UI
-    /// and vault push alerts.
-    var offersCredentialVault: Bool { serverCapabilities?.offersCredentialVault ?? false }
     /// Whether this host serves the Models page's jobs (`capabilities.modelJobs`). Off until
     /// `/server/info` says so: Server Settings and the host switcher offer no Models page before.
     var offersModelJobs: Bool { serverCapabilities?.offersModelJobs ?? false }

@@ -15,7 +15,6 @@ interface Fixture {
     destination?: { kind: string; name: string; forwardsTo?: string };
   }>;
   customEndpointsCapability: { version: number; apis: string[] };
-  credentialVaultCapability: { version: number };
   endpoints: Array<{
     id: string;
     api: string;
@@ -54,7 +53,6 @@ describe("model-providers protocol fixture", () => {
       version: 1,
       apis: ["openai-completions", "anthropic-messages"],
     });
-    expect(fixture.credentialVaultCapability).toEqual({ version: 1 });
     expect(new Set(fixture.endpoints.map((ep) => ep.api))).toEqual(
       new Set(["openai-completions", "anthropic-messages"]),
     );

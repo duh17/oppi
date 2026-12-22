@@ -55,22 +55,13 @@ paths = [
 description = "Made-up tokens, ids and API keys in tests and fixtures"
 targetRules = ["generic-api-key"]
 paths = [
-  '''^clients/apple/OppiTests/Protocol/VaultStatusTests\.swift$''',
   '''^pi-extensions/live-blender/controller\.test\.ts$''',
-  '''^protocol/vault-status\.json$''',
   '''^server/tests/cli-config-command\.test\.ts$''',
   '''^server/tests/live-streams-fixtures\.ts$''',
   '''^server/tests/logger-redaction\.test\.ts$''',
   '''^server/tests/program-status\.test\.ts$''',
   '''^server/tests/push-sender\.test\.ts$''',
   '''^server/tests/server-integration\.test\.ts$''',
-  '''^server/tests/vault-mcp-cli\.test\.ts$''',
-  '''^server/tests/vault-placeholders\.test\.ts$''',
-  '''^server/tests/vault-runtime\.test\.ts$''',
-  '''^server/tests/vault-sign-in\.test\.ts$''',
-  '''^server/tests/vault-status-admin\.test\.ts$''',
-  '''^server/tests/vault-status-fixtures\.ts$''',
-  '''^server/tests/vault-store\.test\.ts$''',
 ]
 
 [[allowlists]]
@@ -85,8 +76,3 @@ paths = [
 description = "A made-up Stripe key in a redaction test"
 targetRules = ["stripe-access-token"]
 paths = ['''^server/tests/logger-redaction\.test\.ts$''']
-
-[[allowlists]]
-description = "A made-up bearer JWT in a sign-in error test"
-targetRules = ["jwt"]
-paths = ['''^server/tests/vault-sign-in\.test\.ts$''']

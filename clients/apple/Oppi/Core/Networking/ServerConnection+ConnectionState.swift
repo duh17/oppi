@@ -566,8 +566,7 @@ extension ServerConnection {
                 api: apiClient,
                 serverId: currentServerId,
                 deviceId: credentials?.deviceCredential?.deviceId,
-                relay: pushRelay,
-                credentialVaultEnabled: capabilities?.offersCredentialVault ?? false
+                relay: pushRelay
             )
         }
         missingRequiredSplitStreamCapabilities = ServerInfo.Capabilities

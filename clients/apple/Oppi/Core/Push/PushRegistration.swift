@@ -72,13 +72,7 @@ final class PushRegistration {
 
     /// The connection loaded a server that pushes through `relay`. Registers only when the user
     /// opted in for this server.
-    func serverAdvertisesPush(
-        api: APIClient,
-        serverId: String?,
-        deviceId: String?,
-        relay: URL,
-        credentialVaultEnabled: Bool
-    ) {
+    func serverAdvertisesPush(api: APIClient, serverId: String?, deviceId: String?, relay: URL) {
         guard let serverId, Self.isEnabled(serverId: serverId) else { return }
         #if DEBUG
         if let onRegister = _onRegisterForTesting {
@@ -89,15 +83,7 @@ final class PushRegistration {
         if ProcessInfo.processInfo.arguments.contains("--screenshot-preview") { return }
         #endif
         guard let deviceId else { return }
-        Task {
-            await register(
-                api: api,
-                serverId: serverId,
-                deviceId: deviceId,
-                relay: relay,
-                credentialVaultEnabled: credentialVaultEnabled
-            )
-        }
+        Task { await register(api: api, serverId: serverId, deviceId: deviceId, relay: relay) }
     }
 
     /// Why a registration failed, in the terms the person can act on.
@@ -125,21 +111,9 @@ final class PushRegistration {
     /// permission when it has not been asked.
     ///
     /// The discovery card's Turn On and Server Settings' push switch run this, through `PushEnableFlow`.
-    func enable(
-        api: APIClient,
-        serverId: String,
-        deviceId: String,
-        relay: URL,
-        credentialVaultEnabled: Bool
-    ) async -> Failure? {
+    func enable(api: APIClient, serverId: String, deviceId: String, relay: URL) async -> Failure? {
         Self.setEnabled(true, serverId: serverId)
-        let failure = await register(
-            api: api,
-            serverId: serverId,
-            deviceId: deviceId,
-            relay: relay,
-            credentialVaultEnabled: credentialVaultEnabled
-        )
+        let failure = await register(api: api, serverId: serverId, deviceId: deviceId, relay: relay)
         if failure != nil {
             await disable(serverId: serverId, api: api, relay: relay)
         }
@@ -148,13 +122,7 @@ final class PushRegistration {
 
     /// Nil once the server has this device's push key and send token.
     @discardableResult
-    func register(
-        api: APIClient,
-        serverId: String,
-        deviceId: String,
-        relay: URL,
-        credentialVaultEnabled: Bool
-    ) async -> Failure? {
+    func register(api: APIClient, serverId: String, deviceId: String, relay: URL) async -> Failure? {
         let server = serverId.prefix(16)
         guard let environment = APNsEnvironment.current else {
             logger.error("Push registration skipped for server \(server, privacy: .public): no aps-environment")
@@ -173,8 +141,7 @@ final class PushRegistration {
                 relay: relay,
                 environment: environment,
                 apnsToken: token,
-                client: PushRelayClient(relay: relay),
-                credentialVaultEnabled: credentialVaultEnabled
+                client: PushRelayClient(relay: relay)
             )
             logger.info("Push registered with server \(server, privacy: .public) (\(environment.rawValue, privacy: .public))")
             // Push works for this server, however it was turned on: the discovery card is done.
@@ -203,15 +170,13 @@ final class PushRegistration {
         relay: URL,
         environment: APNsEnvironment,
         apnsToken: String,
-        client: PushRelayClient,
-        credentialVaultEnabled: Bool
+        client: PushRelayClient
     ) async throws {
         do {
             try await register(
                 api: api, serverId: serverId, deviceId: deviceId, relay: relay,
                 environment: environment, apnsToken: apnsToken, client: client,
-                replacing: nil, mayReplaceRelayRegistration: true, mayRecoverGoneSendToken: true,
-                credentialVaultEnabled: credentialVaultEnabled
+                replacing: nil, mayReplaceRelayRegistration: true, mayRecoverGoneSendToken: true
             )
         } catch PushRegistrationError.turnedOff {
             // The `disable` that turned push off counted this registration as running and
@@ -234,8 +199,7 @@ final class PushRegistration {
         client: PushRelayClient,
         replacing refused: PushRelayClient.Registration?,
         mayReplaceRelayRegistration: Bool,
-        mayRecoverGoneSendToken: Bool,
-        credentialVaultEnabled: Bool
+        mayRecoverGoneSendToken: Bool
     ) async throws {
         let account = PushRelayRegistrationStore.account(relay: relay, environment: environment)
         registrationsInFlight[account, default: 0] += 1
@@ -276,8 +240,7 @@ final class PushRegistration {
                     api: api, serverId: serverId, deviceId: deviceId, relay: relay,
                     environment: environment, apnsToken: apnsToken, client: client,
                     replacing: registration, mayReplaceRelayRegistration: false,
-                    mayRecoverGoneSendToken: mayRecoverGoneSendToken,
-                    credentialVaultEnabled: credentialVaultEnabled
+                    mayRecoverGoneSendToken: mayRecoverGoneSendToken
                 )
                 return
             }
@@ -298,14 +261,7 @@ final class PushRegistration {
         }
         guard Self.isEnabled(serverId: serverId) else { throw PushRegistrationError.turnedOff }
         do {
-            try await sendToServer(
-                api: api,
-                serverId: serverId,
-                deviceId: deviceId,
-                relay: relay,
-                sendToken: sendToken,
-                credentialVaultEnabled: credentialVaultEnabled
-            )
+            try await sendToServer(api: api, serverId: serverId, deviceId: deviceId, relay: relay, sendToken: sendToken)
         } catch let error as APIError where mayRecoverGoneSendToken && Self.isSendTokenGone(error) {
             // The relay refused this token when the server last pushed with it (410): its
             // permission is gone, or the whole registration. Mint again, once: the mint
@@ -318,8 +274,7 @@ final class PushRegistration {
                 api: api, serverId: serverId, deviceId: deviceId, relay: relay,
                 environment: environment, apnsToken: apnsToken, client: client,
                 replacing: nil, mayReplaceRelayRegistration: mayReplaceRelayRegistration,
-                mayRecoverGoneSendToken: false,
-                credentialVaultEnabled: credentialVaultEnabled
+                mayRecoverGoneSendToken: false
             )
         }
     }
@@ -389,8 +344,7 @@ final class PushRegistration {
         serverId: String,
         deviceId: String,
         relay: URL,
-        sendToken: String,
-        credentialVaultEnabled: Bool
+        sendToken: String
     ) async throws {
         let liveActivity = LiveActivitySettings.isEnabled(serverId: serverId)
         let key = try currentOrNewKey(.x25519, serverId: serverId)
@@ -430,7 +384,7 @@ final class PushRegistration {
             pqPublicKey: pqKey.publicKey.base64URLEncodedString,
             pqSignature: try deviceKey.sign(pqMessage).base64URLEncodedString,
             liveActivity: liveActivity,
-            events: PushPlaintext.registeredEvents(credentialVaultEnabled: credentialVaultEnabled).map(\.rawValue),
+            events: PushPlaintext.Event.allCases.map(\.rawValue),
             suites: PushEnvelope.suites
         ))
         guard Self.isEnabled(serverId: serverId) else {

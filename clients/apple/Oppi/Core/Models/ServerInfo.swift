@@ -241,12 +241,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// User-configured custom model endpoints (`CustomEndpointsCapability` in `server/src/types/protocol.ts`).
         /// Hosts that advertise this capability serve `/model-endpoints*`; nil means not supported.
         var customEndpoints: CustomEndpointsCapability? = nil
-        /// Experimental credential vault (`CredentialVaultCapability` in `server/src/types/protocol.ts`).
-        /// Present while the server's credential vault is on: the experimental flag turns it on when
-        /// no vault is installed, and once the root-owned vault is installed it stays on and visible
-        /// regardless of the flag. Nil means off, so the app hides the vault section, enrollment and
-        /// approval UI and vault push alerts.
-        var credentialVault: CapabilityVersion? = nil
         /// The Models page (`ModelJobsCapability` in `server/src/types/protocol.ts`): the host serves
         /// `GET /model-jobs` and `PUT /model-jobs/{id}`. Nil means the app shows no Models page.
         var modelJobs: CapabilityVersion? = nil
@@ -269,9 +263,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         func offers(_ feature: ServerFeature) -> Bool {
             features?[feature.rawValue] ?? feature.isOnByDefault
         }
-
-        /// Whether the server offers the experimental credential vault: absent means off.
-        var offersCredentialVault: Bool { credentialVault?.version ?? 0 >= 1 }
 
         /// Whether the server serves the Models page's jobs: absent means off.
         var offersModelJobs: Bool { modelJobs?.version ?? 0 >= 1 }

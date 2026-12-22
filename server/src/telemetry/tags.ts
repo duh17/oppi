@@ -363,7 +363,6 @@ const TAGS = {
       "pairing_approval",
       "device_enrolled",
       "plugin_disabled",
-      "vault_changed",
       "live_activity_start",
       "live_activity_update",
       "live_activity_end",

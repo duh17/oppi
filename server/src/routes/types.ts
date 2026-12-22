@@ -28,34 +28,6 @@ import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
-import type { VaultModelsFreshnessResult } from "../vault/broker-health.js";
-import type {
-  VaultApproveRequest,
-  VaultApproveResponse,
-  VaultBrokerKeyResponse,
-  VaultEnrollCandidateRequest,
-  VaultEnrollCandidateResponse,
-  VaultPendingApproval,
-  VaultPendingCreationResponse,
-  VaultRemoveRouteRequest,
-  VaultRemoveRouteResponse,
-  VaultRequestRouteApprovalRequest,
-  VaultSealedPutRequest,
-  VaultStatus,
-} from "../types/vault.js";
-
-/** Owner-only relay from HTTP routes to the vault broker control socket. */
-export interface VaultRouteRelay {
-  brokerKey(): Promise<VaultBrokerKeyResponse>;
-  enrollCandidate(input: VaultEnrollCandidateRequest): Promise<VaultEnrollCandidateResponse>;
-  approvals(): Promise<VaultPendingApproval[]>;
-  requestRouteApproval(
-    input: VaultRequestRouteApprovalRequest,
-  ): Promise<VaultPendingCreationResponse>;
-  sealedPut(input: VaultSealedPutRequest): Promise<VaultPendingCreationResponse>;
-  approve(input: VaultApproveRequest): Promise<VaultApproveResponse>;
-  removeRoute(input: VaultRemoveRouteRequest): Promise<VaultRemoveRouteResponse>;
-}
 
 /** The resource sampler behind the Server Metrics page. */
 export interface ServerMetricsControl {
@@ -90,9 +62,6 @@ export interface RouteContext {
   ensureSessionContextWindow: (session: Session) => Session;
   resolveWorkspaceForSession: (session: Session) => Workspace | undefined;
   refreshModelCatalog: (options?: { force?: boolean }) => Promise<void>;
-  ensureVaultModelsFresh?: (options?: {
-    requestedModel?: string;
-  }) => Promise<VaultModelsFreshnessResult>;
   getModelCatalog: () => ModelInfo[];
   /** Connected models beyond the picker's: every chat model, and image and classifier models. */
   modelCatalog: Pick<ModelCatalog, "getConnected" | "getAvailableOfType" | "getProviderName">;
@@ -172,16 +141,6 @@ export interface RouteContext {
   renderPreview?: RenderPreviewBroker;
   /** Server-level warnings for `/server/info` (auto-disabled crashed plugins, safe mode). */
   serverWarnings?: () => readonly ServerStatusWarning[] | Promise<readonly ServerStatusWarning[]>;
-  /**
-   * Whether the credential vault runs on this server: `experimental.credentialVault` or a
-   * root-owned installed marker. False with the flag off and no marker, every `/vault/*` route
-   * refuses without touching vault state. Optional and defaults false so route tests opt in.
-   */
-  credentialVaultEnabled?: boolean;
-  /** GET /vault/status: mode, provider coverage and approved/waiting routes. Optional in route tests. */
-  vaultStatus?: () => Promise<VaultStatus>;
-  /** Owner-only vault broker relay for enrollment, approvals, sealed puts, and phone route removal. */
-  vaultRelay?: VaultRouteRelay;
 }
 
 export interface RouteHelpers {

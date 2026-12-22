@@ -272,7 +272,6 @@ struct ModelInfoCodableTests {
             let providers: [ProviderAuthProviderStatus]
             let local: ProviderLocalSection
             let customEndpointsCapability: ServerInfo.CustomEndpointsCapability
-            let credentialVaultCapability: ServerInfo.CapabilityVersion
             let endpoints: [ModelEndpoint]
             let probeResponse: ProbeModelEndpointResponse
         }
@@ -284,7 +283,6 @@ struct ModelInfoCodableTests {
             version: 1,
             apis: ["openai-completions", "anthropic-messages"]
         ))
-        #expect(fixture.credentialVaultCapability == ServerInfo.CapabilityVersion(version: 1))
         #expect(fixture.endpoints.count == 2)
         let omlx = try #require(fixture.endpoints.first { $0.id == "mac-studio-omlx" })
         #expect(omlx.api == .openAICompletions)

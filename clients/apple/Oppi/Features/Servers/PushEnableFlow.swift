@@ -65,8 +65,7 @@ enum PushEnableFlow {
                 api: api,
                 serverId: serverId,
                 deviceId: deviceId,
-                relay: relay,
-                credentialVaultEnabled: connection.offersCredentialVault
+                relay: relay
             )
             progress(failure.map { .failed(failureMessage($0)) } ?? .enabled)
         }

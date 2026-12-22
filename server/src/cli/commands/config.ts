@@ -46,10 +46,6 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
-  "experimental.credentialVault": {
-    type: "boolean",
-    desc: "Experimental credential vault (login vault): off by default; the flag turns the experimental feature on. Once the root-owned vault marker is installed, the vault stays on and visible regardless of this flag, keeps vault mode enforced and fails closed even if this is off or removed (restart)",
-  },
   "experimental.mirrorHosts": {
     type: "boolean",
     desc: "Mirror hosts: true lets a mirror bridge name the host it mirrors (such as Pi Roam), shown in place of the terminal mark; off (default false) refuses such a bridge. Terminal Pi mirrors work either way (restart)",

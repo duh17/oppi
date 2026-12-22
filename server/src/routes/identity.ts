@@ -648,10 +648,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
                 shell: hostShell,
               } satisfies HostCapabilities)
             : undefined,
-        // Experimental login vault: present while the flag is on or the root-owned installed
-        // marker keeps it on. Absent means off, so clients hide the vault section,
-        // enrollment/approval UI and vault push alerts.
-        credentialVault: ctx.credentialVaultEnabled === true ? { version: 1 } : undefined,
         // `GET /model-jobs` and `PUT /model-jobs/{id}`: the Models page.
         modelJobs: { version: 1 } satisfies ModelJobsCapability,
         // Structural host surfaces: every real Oppi server serves all of them; an in-process
@@ -693,23 +689,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
   }
 
   async function handleListModels(res: ServerResponse): Promise<void> {
-    const vaultCheck = await ctx.ensureVaultModelsFresh?.();
-    if (vaultCheck?.vaultUnavailable) {
-      const models = ctx.getModelCatalog();
-      if (models.length === 0) {
-        helpers.error(res, 503, vaultCheck.error ?? "Credential vault unavailable");
-        return;
-      }
-      helpers.json(res, {
-        models,
-        vaultUnavailable: true,
-        vaultError: vaultCheck.error ?? "Credential vault unavailable",
-      });
-      return;
-    }
-    if (!vaultCheck?.refreshed) {
-      await ctx.refreshModelCatalog();
-    }
+    await ctx.refreshModelCatalog();
     helpers.json(res, { models: ctx.getModelCatalog() });
   }
 

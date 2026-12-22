@@ -9,5 +9,4 @@ enum SessionNotificationCategory {
     static let pairingApproval = "PAIRING_APPROVAL"
     static let deviceEnrolled = "DEVICE_ENROLLED"
     static let pluginDisabled = "PLUGIN_DISABLED"
-    static let vaultChanged = "VAULT_CHANGED"
 }

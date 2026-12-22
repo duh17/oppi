@@ -69,13 +69,9 @@ export interface ProviderQuotasStatus {
 export type QuotaModelRuntime = Pick<ModelRuntime, "getAuth">;
 export type FetchLike = typeof fetch;
 
-export type QuotaCredentialReader = (
-  providerId: string,
-) => Credential | undefined | Promise<Credential | undefined>;
-
 export interface FetchProviderQuotasOptions {
   modelRuntime: QuotaModelRuntime;
-  readCredential?: QuotaCredentialReader;
+  readCredential?: (providerId: string) => Credential | undefined;
   fetchImpl?: FetchLike;
   now?: () => number;
   /** Override the built-in adapter list (tests / future extension). */

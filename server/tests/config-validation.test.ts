@@ -59,6 +59,26 @@ describe("Storage config validation", () => {
     expect(result.errors).toContain("config.experimental.serverDurable: expected boolean");
   });
 
+  it.each([true, false, "true"])(
+    "loads a config.json whose experimental block names credentialVault (%j) as an unknown key",
+    (credentialVault) => {
+      const configPath = join(dir, "config.json");
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          token: "sk_legacy",
+          tls: { mode: "disabled" },
+          experimental: { serverDurable: true, credentialVault },
+        }),
+      );
+
+      const store = new ConfigStore(dir);
+
+      expect(store.getConfig().experimental?.serverDurable).toBe(true);
+      expect(store.getConfig().experimental).not.toHaveProperty("credentialVault");
+    },
+  );
+
   it("reads the durable-only profile, and rejects a profile it does not know", () => {
     const valid = Storage.validateConfig(
       { ...Storage.getDefaultConfig(dir), profile: "durable-only" },

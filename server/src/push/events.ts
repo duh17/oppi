@@ -9,7 +9,6 @@ const PUSH_EVENTS: ReadonlySet<string> = new Set<PushEvent>([
   "pairing_approval",
   "device_enrolled",
   "plugin_disabled",
-  "vault_changed",
 ]);
 
 /**

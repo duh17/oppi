@@ -8,7 +8,6 @@ import type {
   ProviderQuotaPacing,
   ProviderQuotaWindow,
   ProviderQuotaWindowKey,
-  QuotaCredentialReader,
   QuotaModelRuntime,
 } from "./types.js";
 
@@ -258,11 +257,11 @@ export async function readResponseText(response: Response): Promise<string> {
 export async function resolveProviderAccessToken(
   providerId: string,
   modelRuntime: QuotaModelRuntime,
-  readCredential: QuotaCredentialReader,
+  readCredential: (providerId: string) => Credential | undefined,
   now: number,
   displayName: string,
 ): Promise<{ token: string; credential: Credential } | { quota: ProviderQuota }> {
-  const initialCredential = await readCredential(providerId);
+  const initialCredential = readCredential(providerId);
   if (!initialCredential) {
     return { quota: emptyProviderQuota(providerId, displayName, now, false) };
   }
@@ -297,13 +296,13 @@ export async function resolveProviderAccessToken(
 
   return {
     token: apiKey,
-    credential: (await readCredential(providerId)) ?? initialCredential,
+    credential: readCredential(providerId) ?? initialCredential,
   };
 }
 
 export function resolveQuotaFetchDeps(options: FetchProviderQuotasOptions): {
   now: () => number;
-  readCredential: QuotaCredentialReader;
+  readCredential: (providerId: string) => Credential | undefined;
   fetchImpl: typeof fetch;
   fetchedAt: number;
 } {
