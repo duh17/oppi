@@ -61,7 +61,7 @@ import {
 } from "./session-broadcast.js";
 import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import { SessionEventProcessor } from "./session-events.js";
-import { syncProgramStatus } from "./program-status.js";
+import { syncProgramStatus, trackProgramRunEvent } from "./program-status.js";
 import { SessionInputCoordinator } from "./session-input.js";
 import { readSessionJsonlMeta } from "./session-jsonl-meta.js";
 import {
@@ -96,6 +96,7 @@ import type {
   MessageQueueItem,
   MessageQueueKind,
   MessageQueueState,
+  PiTuiMirrorTerminalInfo,
   ServerMessage,
   Session,
   Workspace,
@@ -109,6 +110,9 @@ const OPPI_RUNTIME_CONFLICT_RETRY_MS = 10_000;
 const OPPI_RUNTIME_TAKEOVER_STOP_TIMEOUT_MS = 15_000;
 const OPPI_RUNTIME_TAKEOVER_STOP_POLL_MS = 50;
 const PI_TUI_STOP_TIMEOUT_MS = 15_000;
+/** The slowest bridge heartbeat: terminal Pi beats every 10 s, Pi Roam every 15 s. */
+const BRIDGE_SILENCE_CHECK_MS = 15_000;
+const BRIDGE_SILENT_CHECKS_MAX = 3;
 const MIRROR_RUNTIME_LOG_TAG = "pi-tui";
 const TASK_RECORD_REJECTION_LOG_INTERVAL_MS = 60_000;
 
@@ -232,6 +236,9 @@ interface BridgeConnection extends MirrorBridgeCommandConnection {
   protocolVersion: number;
   connectedAt: number;
   lastSeenAt: number;
+  /** Checks in a row that found no message since the one before. */
+  silentChecks: number;
+  silenceTimer?: NodeJS.Timeout;
   fireAndForgetCommandIds: Set<string>;
 }
 
@@ -1213,12 +1220,14 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       protocolVersion,
       connectedAt: now,
       lastSeenAt: now,
+      silentChecks: 0,
       pendingCommands: new Map(),
       fireAndForgetCommandIds: new Set(),
     };
 
     this.bridges.set(bridgeId, connection);
     this.bridgeBySession.set(session.id, bridgeId);
+    this.watchBridgeSilence(connection);
     this.markMirrorConnected(active, connection, state);
 
     ws.send(
@@ -1248,8 +1257,28 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     return connection;
   }
 
+  /**
+   * Closes a bridge whose socket stays open but which sent nothing for 45 to 60 s. It counts
+   * checks, not time: a sleeping Mac or a blocked server runs no checks, so on wake a living
+   * bridge still has time to beat. A bridge that was only slow sees the close and reconnects.
+   */
+  private watchBridgeSilence(connection: BridgeConnection): void {
+    connection.silenceTimer = setInterval(() => {
+      if (connection.silentChecks < BRIDGE_SILENT_CHECKS_MAX) {
+        connection.silentChecks += 1;
+        return;
+      }
+      connection.ws.close(4000, "Mirror bridge went silent");
+      this.detachBridge(connection, "silent");
+    }, BRIDGE_SILENCE_CHECK_MS);
+    connection.silenceTimer.unref();
+  }
+
   private handleBridgeMessage(connection: BridgeConnection, message: PiBridgeInboundMessage): void {
+    // A detached bridge's socket still delivers what it had buffered; its next hello counts.
+    if (this.bridges.get(connection.bridgeId) !== connection) return;
     connection.lastSeenAt = Date.now();
+    connection.silentChecks = 0;
     const active = this.requireActive(connection.sessionId);
     if (message.type === "event" && message.state) {
       this.applyBridgeState(active, message.state, connection);
@@ -1489,7 +1518,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     }
 
     const disconnectedAt = Date.now();
-    const terminal = {
+    const terminal: PiTuiMirrorTerminalInfo = {
       ...(active.session.mirror?.terminal ?? {}),
       bridgeId: options.bridgeId,
       cwd: options.cwd ?? active.session.mirror?.terminal?.cwd,
@@ -1514,10 +1543,19 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       terminal,
     };
 
+    const compacting = active.programRun?.compacting === true;
     if (ended) {
       applyLifecycle(active.session, "runtime_ended");
       active.session.currentTurnStartedAt = undefined;
       active.session.lastActivity = disconnectedAt;
+    } else if (compacting || lifecyclePhase(active.session).name === "running") {
+      // Nothing here can see the run end any more; the bridge's next hello says whether it goes on.
+      applyLifecycle(active.session, "run_settled");
+      active.session.currentTurnStartedAt = undefined;
+      terminal.runInterrupted = true;
+    }
+    if (active.programRun && compacting) {
+      trackProgramRunEvent(active.programRun, { type: "compaction_end", aborted: true });
     }
     this.syncProgramStatus(active);
     this.storage.saveSession(active.session);
@@ -1550,6 +1588,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     const pendingCommandCount = connection.pendingCommands.size;
     this.bridges.delete(connection.bridgeId);
     this.bridgeBySession.delete(connection.sessionId);
+    clearInterval(connection.silenceTimer);
     connection.fireAndForgetCommandIds.clear();
 
     this.bridgeCommandDriver.rejectPending(connection, new Error("pi-tui disconnected"));

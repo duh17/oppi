@@ -280,6 +280,11 @@ function deriveBody(input: {
     return { ...withMessage("blocked", message), kind };
   }
 
+  // A mirror's bridge left mid-run: how that run goes, or went, is unknown until it returns.
+  if (session.status === "ready" && session.mirror?.terminal?.runInterrupted) {
+    return { state: "idle" };
+  }
+
   if (tracker.compacting) return { state: "working", message: COMPACTING_MESSAGE };
 
   // `agent_end` clears the turn marker before `agent_settled`, so a stop in that gap has no

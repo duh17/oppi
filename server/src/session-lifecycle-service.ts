@@ -17,6 +17,7 @@ import { isPathWithinRoot } from "./path-utils.js";
 import {
   canResumeStoppedMirrorAsOppi,
   promoteStoppedMirrorToOppi,
+  terminalMayReturn,
 } from "./mirror-session-resume.js";
 import {
   deleteCatalogedLocalSessionPaths,
@@ -362,7 +363,7 @@ export class SessionLifecycleService {
     // Before a start: a durable conversation takes the note while its session is stopped, so
     // work that the start continues reads it too.
     await this.deliverWorktreeRestoreNote(params.session.id);
-    const session = this.prepareMirrorSessionForOpen(binding.session);
+    const session = this.prepareMirrorSessionForOpen(binding.session, { resume: true });
     if (session.owner === "pi-tui") {
       const active =
         this.deps.sessionRuntimes.getSessionSnapshot(params.session.id) ?? binding.session;
@@ -399,7 +400,7 @@ export class SessionLifecycleService {
     workspace?: Workspace;
   }): Promise<OpenSessionResult> {
     const binding = await this.ensureManagedWorktreeBinding(params.session, params.workspace);
-    const session = this.prepareMirrorSessionForOpen(binding.session);
+    const session = this.prepareMirrorSessionForOpen(binding.session, { resume: false });
     if (session.owner === "pi-tui") {
       const snapshot =
         this.deps.sessionRuntimes.getSessionSnapshot(params.session.id) ?? binding.session;
@@ -1157,13 +1158,23 @@ export class SessionLifecycleService {
     return { session, rebound: false };
   }
 
-  private prepareMirrorSessionForOpen(session: Session): { owner: OpenSessionOwner } {
+  /**
+   * Only a person's Resume takes a stopped mirror whose terminal may still run it: a server
+   * restart stores `stopped` too, and merely viewing the session must not start a second Pi.
+   */
+  private prepareMirrorSessionForOpen(
+    session: Session,
+    { resume }: { resume: boolean },
+  ): { owner: OpenSessionOwner } {
     if (session.runtime !== "pi-tui") {
       return { owner: "oppi" };
     }
 
     const mirrorConnected = this.deps.sessionRuntimes.isSessionConnected(session.id);
-    if (!canResumeStoppedMirrorAsOppi(session, mirrorConnected)) {
+    if (
+      (!resume && terminalMayReturn(session)) ||
+      !canResumeStoppedMirrorAsOppi(session, mirrorConnected)
+    ) {
       return { owner: "pi-tui" };
     }
 

@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
+import { canResumeStoppedMirrorAsOppi } from "../src/mirror-session-resume.js";
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
 import type { Storage } from "../src/storage.js";
 import type { ServerMessage, Session, Workspace } from "../src/types.js";
@@ -166,6 +167,7 @@ async function connectBridge(
     piSessionId?: string;
     sessionFile?: string | null;
     sessionName?: string;
+    isIdle?: boolean;
     protocolVersion?: number;
     capabilities?: string[];
   } = {},
@@ -192,6 +194,7 @@ async function connectBridge(
         ? {}
         : { sessionFile: options.sessionFile ?? "/tmp/oppi-mirror-test/session.jsonl" }),
       sessionName: options.sessionName,
+      ...(options.isIdle === undefined ? {} : { isIdle: options.isIdle }),
     },
   });
   await vi.waitFor(
@@ -1008,7 +1011,7 @@ describe("PiTuiMirrorRuntime queue bridge", () => {
     ws.emit("close");
 
     expect(received.filter((m) => m.type === "stop_failed")).toHaveLength(2);
-    expect(runtime.getActiveSession(sessionId)?.status).toBe("busy");
+    expect(runtime.getActiveSession(sessionId)?.status).toBe("ready");
   });
 
   it("promotes an abort to a terminate that the bridge's goodbye confirms", async () => {
@@ -2292,6 +2295,128 @@ describe("PiTuiMirrorRuntime queue bridge", () => {
       data: { queue: { version: 0, steering: [], followUp: [] } },
     });
     await expect(steerPromise).resolves.toBeUndefined();
+  });
+});
+
+describe("PiTuiMirrorRuntime bridge loss during a run", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A bridge mid-run with a phone watching, so the session's live state outlives the bridge. */
+  async function runningBridge() {
+    const { runtime, sessions } = makeRuntime();
+    const { ws, sessionId } = await connectBridge(runtime, { isIdle: false });
+    const session = () => {
+      const current = runtime.getActiveSession(sessionId);
+      if (!current) throw new Error("expected mirrored session");
+      return current;
+    };
+    runtime.subscribe(sessionId, () => {});
+    ws.receive({ type: "event", event: { type: "agent_start" } });
+    expect(session()).toMatchObject({ status: "busy", programStatus: { state: "working" } });
+    return { runtime, sessions, ws, sessionId, session };
+  }
+
+  function expectInterrupted(session: Session, reason: string): void {
+    expect(session).toMatchObject({
+      status: "ready",
+      programStatus: { state: "idle" },
+      mirror: { status: "disconnected", terminal: { disconnectReason: reason } },
+    });
+    expect(session.currentTurnStartedAt).toBeUndefined();
+  }
+
+  it("closes a bridge that goes silent with its socket open, and settles its run", async () => {
+    const { runtime, ws, sessionId, session } = await runningBridge();
+
+    vi.advanceTimersByTime(45_000);
+    expect(runtime.isSessionConnected(sessionId)).toBe(true);
+    vi.advanceTimersByTime(15_000);
+
+    expect(ws.closeCode).toBe(4000);
+    expectInterrupted(session(), "silent");
+
+    // What the old socket had buffered cannot bring the run back without a bridge behind it.
+    ws.receive({ type: "heartbeat", state: { isIdle: false } });
+    expectInterrupted(session(), "silent");
+  });
+
+  it("keeps a slow bridge that still sends something within 45 s", async () => {
+    const { ws, session } = await runningBridge();
+    const startedAt = session().currentTurnStartedAt;
+    for (let beat = 0; beat < 5; beat += 1) {
+      vi.advanceTimersByTime(44_000);
+      ws.receive({ type: "heartbeat" });
+    }
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    expect(session()).toMatchObject({ status: "busy", currentTurnStartedAt: startedAt });
+  });
+
+  it("keeps a living bridge after the Mac slept through its heartbeats", async () => {
+    const { ws, session } = await runningBridge();
+    vi.setSystemTime(Date.now() + 8 * 60 * 60_000);
+    // On wake the server's overdue check runs before the bridge's next heartbeat arrives.
+    vi.advanceTimersByTime(15_000);
+    ws.receive({ type: "heartbeat", state: { isIdle: false } });
+    vi.advanceTimersByTime(15_000);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    expect(session().status).toBe("busy");
+  });
+
+  it.each([
+    ["still running", false, "busy", "working"],
+    ["finished meanwhile", true, "ready", "done"],
+  ])(
+    "settles a run whose bridge disconnects, until it returns %s",
+    async (_label, isIdle, status, programState) => {
+      const { runtime, ws, sessionId, session } = await runningBridge();
+      ws.emit("close", 1006, Buffer.from("network lost"));
+      expectInterrupted(session(), "closed");
+
+      await connectBridge(runtime, { isIdle });
+      expect(runtime.isSessionConnected(sessionId)).toBe(true);
+      expect(session()).toMatchObject({ status, programStatus: { state: programState } });
+      expect(session().mirror?.terminal).not.toHaveProperty("runInterrupted");
+    },
+  );
+
+  it("does not leave a compaction working after its bridge disconnects", async () => {
+    const { runtime, ws, session } = await runningBridge();
+    ws.receive({ type: "event", event: { type: "agent_settled" }, state: { isIdle: true } });
+    ws.receive({ type: "event", event: { type: "compaction_start", reason: "manual" } });
+    expect(session().programStatus?.state).toBe("working");
+    ws.emit("close");
+    expectInterrupted(session(), "closed");
+
+    await connectBridge(runtime, { isIdle: true });
+    expect(session().programStatus?.state).toBe("idle");
+  });
+
+  it("keeps the run through a reload", async () => {
+    const { ws, session } = await runningBridge();
+    const startedAt = session().currentTurnStartedAt;
+    ws.receive({ type: "goodbye", reason: "reload", state: { isIdle: false } });
+    expect(session()).toMatchObject({ status: "busy", currentTurnStartedAt: startedAt });
+  });
+
+  it("never lets Oppi take over a session whose terminal may still run it", async () => {
+    const cut = await runningBridge();
+    cut.ws.emit("close");
+    expect(canResumeStoppedMirrorAsOppi(cut.session(), false)).toBe(false);
+
+    // A suspended terminal goes silent while idle, and still owns its session file.
+    const idle = await runningBridge();
+    idle.ws.receive({ type: "state", state: { isIdle: true } });
+    vi.advanceTimersByTime(60_000);
+    expect(idle.session().mirror?.status).toBe("disconnected");
+    expect(canResumeStoppedMirrorAsOppi(idle.session(), false)).toBe(false);
+
+    // A person's Stop hands either one over.
+    expect(canResumeStoppedMirrorAsOppi({ ...cut.session(), status: "stopped" }, false)).toBe(true);
   });
 });
 

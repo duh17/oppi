@@ -26,6 +26,7 @@ vi.mock("../src/sdk-backend.js", async (importOriginal) => {
   };
 });
 
+import { queueOrphanedSessionsForRestart } from "../src/session-restart-resume.js";
 import { requiredModelLaunchFailureMessage } from "../src/agent-launch-service.js";
 import { RuntimeDisconnectedError } from "../src/agent-runtime-transport.js";
 import {
@@ -1395,6 +1396,41 @@ describe("SessionLifecycleService", () => {
   });
 
   describe("openFocusedSession", () => {
+    it.each([
+      ["left mid-run", { disconnectReason: "closed", runInterrupted: true }],
+      ["went silent", { disconnectReason: "silent" }],
+    ])(
+      "leaves a mirror whose bridge %s to its terminal across a restart, until a person resumes it",
+      async (_label, terminal) => {
+        const session = makeSession({
+          runtime: "pi-tui",
+          messageCount: 1,
+          mirror: { status: "disconnected", terminal },
+          piSessionFile: "/tmp/interrupted-mirror.jsonl",
+        });
+        // Startup stores every session it finds live as stopped, which nobody asked for.
+        queueOrphanedSessionsForRestart({
+          listSessions: () => [session],
+          queueRestartResume: () => {},
+          runMigrationOnceSync: () => false,
+          saveSession: () => {},
+        } as unknown as Parameters<typeof queueOrphanedSessionsForRestart>[0]);
+        expect(session.status).toBe("stopped");
+        const { service, startSession } = makeService();
+
+        const opened = await service.openFocusedSession({ session });
+        expect(opened).toMatchObject({ owner: "pi-tui", startedSession: false });
+        expect(session.runtime).toBe("pi-tui");
+        expect(startSession).not.toHaveBeenCalled();
+
+        const resumed = await service.resumeWorkspaceSession({
+          session,
+          workspace: makeWorkspace(),
+        });
+        expect(resumed).toMatchObject({ owner: "oppi", startedSession: true });
+      },
+    );
+
     it("keeps reloading mirror sessions bound to the mirror runtime", async () => {
       const mirrorSession = makeSession({
         runtime: "pi-tui",

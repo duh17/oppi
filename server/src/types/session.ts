@@ -58,6 +58,8 @@ export interface PiTuiMirrorTerminalInfo {
   lastSeenAt?: number;
   disconnectedAt?: number;
   disconnectReason?: string;
+  /** The bridge left mid-run. The run may still go on, so Oppi does not take the session over. */
+  runInterrupted?: boolean;
 }
 
 export interface PiTuiMirrorSessionMetadata {

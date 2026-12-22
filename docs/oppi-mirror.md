@@ -38,7 +38,7 @@ Set `OPPI_MIRROR_SOCKET=/path/to/oppi.sock` for another socket and `OPPI_MIRROR_
 
 ## What works from Oppi
 
-A mirror session is in the normal session list, with a terminal icon: green while connected, grey when not. A stopped mirror session can be resumed as an Oppi-owned session.
+A mirror session is in the normal session list, with a terminal icon: green while connected, grey when not. A stopped mirror session can be resumed as an Oppi-owned session. If the terminal disconnects or goes silent during a run, the session shows as idle within a minute, and shows the real state again when the terminal returns. If it will not return, stop the session in Oppi, then resume it.
 
 | From Oppi | Terminal only |
 |---|---|
