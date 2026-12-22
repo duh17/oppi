@@ -12,8 +12,9 @@ import UIKit
 /// summary, and the VoiceOver child count all cover the thread's other sessions,
 /// so they add up. The root row above already shows its own status. Both the dots
 /// and the counts read the list's own classification of a member, without this
-/// device's seen state, so the stopped count is every stopped member the list
-/// shows and opening a member never changes the strip.
+/// device's seen state, except that a failure that is over counts as stopped
+/// (`Content.expiredFailures`). So opening a member changes the strip only by
+/// ending that member's failure.
 ///
 /// The strip starts a line only for what the thread needs. It names a blocked
 /// child, so the person knows where to answer, and never lists the working ones,
@@ -31,9 +32,10 @@ final class SessionThreadStripView: UIControl {
     struct Content: Equatable {
         let rollup: SessionThreadRollup
         /// Pending asks per member. With the rollup they give the list's own classification of each
-        /// member, without this device's seen state, so the strip says the same thing whether or not the
-        /// person has opened a member.
+        /// member, without this device's seen state, which only `expiredFailures` carries.
         var askCounts: [String: Int] = [:]
+        /// Members whose failure is over: they count as stopped, or idle while not stopped.
+        var expiredFailures: Set<String> = []
         /// Locked root: names and counts only, no dots, Agents, or cost.
         var hidesDetails = false
         /// A locked member: its cost stays out of the total.
@@ -45,9 +47,15 @@ final class SessionThreadStripView: UIControl {
         var isBranch = false
 
         func classification(_ session: Session) -> SessionListClassification {
-            SessionListPresentation.classify(
+            let classification = SessionListPresentation.classify(
                 session,
                 attention: SessionListAttentionCounts(askCount: askCounts[session.id] ?? 0)
+            )
+            guard classification.status == .error, expiredFailures.contains(session.id) else { return classification }
+            return SessionListClassification(
+                section: classification.section,
+                status: classification.section == nil ? .stopped : .idle,
+                stoppedOnError: false
             )
         }
 

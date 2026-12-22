@@ -13,9 +13,10 @@ struct SessionThreadRollup: Sendable, Equatable {
     /// What an open thread lists after its root, in two groups (`Member`: depth 1 is a first-level row).
     ///
     /// - `live`: members that are not stopped, in the order the list's own sections use: the
-    ///   Your Turn ones (blocked, error, done, idle) first, sorted by
+    ///   Your Turn ones (blocked, done, idle) first, sorted by
     ///   `SessionListPresentation.yourTurnOrder` (the most recent wait on the person first, then the id),
-    ///   then the Working ones, sorted by `compareWorking`. The section is the one the list
+    ///   then the Working ones, sorted by `compareWorking`, then the failed ones, newest first: a failure
+    ///   never lists ahead of running work. The section is the one the list
     ///   classifies by (`activeSectionKind`), without this device's seen state, so a glance
     ///   never reorders the rows, and neither a working member's activity ticking nor a waiting
     ///   member's does.
@@ -85,6 +86,8 @@ struct SessionThreadRollup: Sendable, Equatable {
         var erroredIds: Set<String> = []
         // Section of each live member, as the list classifies a row.
         var sectionById: [String: SessionListActiveSectionKind] = [:]
+        // Live members that failed.
+        var failedIds: Set<String> = []
         for member in descendants {
             let classification = SessionListPresentation.classify(member, attention: attention(member))
             guard let section = classification.section else {
@@ -94,6 +97,7 @@ struct SessionThreadRollup: Sendable, Equatable {
             }
             live.append(member)
             sectionById[member.id] = section
+            if classification.status == .error { failedIds.insert(member.id) }
         }
         // A stopped member whose ancestors below the root include a live one lists in that branch.
         let byId = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -121,6 +125,8 @@ struct SessionThreadRollup: Sendable, Equatable {
                 case (nil, _?): return false
                 case (_?, nil): return true
                 case let (lhsSection?, rhsSection?):
+                    let lhsFailed = failedIds.contains(lhs.id)
+                    if lhsFailed != failedIds.contains(rhs.id) { return !lhsFailed }
                     if lhsSection != rhsSection { return lhsSection == .yourTurn }
                     if lhsSection == .working { return SessionListPresentation.compareWorking(lhs, rhs) }
                     return SessionListPresentation.yourTurnOrder(lhs) < SessionListPresentation.yourTurnOrder(rhs)
@@ -185,6 +191,38 @@ struct SessionThreadRollup: Sendable, Equatable {
         }
         return rows
     }
+
+    /// Subagents whose failure is over, so the strip counts them as stopped (idle while not stopped). A failure
+    /// is an ended subagent, not one that waits on the person: it reads as an error only until this device opens
+    /// it (`seenAt`), a day passes, or `recentEndCount` others end after it. Running again clears it on its own.
+    /// Its row and the stopped fold keep saying Error.
+    ///
+    /// "After it" is read from the members as they are now, idle ones included, so a dot can come back while one
+    /// of the later ones runs again. A lead's card asks about its own branch only.
+    func expiredFailures(now: Date = Date(), seenAt: (Session) -> Date) -> Set<String> {
+        func endedAt(_ member: Session) -> Date { member.programStatus?.since ?? member.lastActivity }
+        var failed: [Session] = []
+        var ended: [Date] = []
+        for member in descendants {
+            switch SessionListPresentation.classify(member).settledKind {
+            case .error:
+                failed.append(member)
+                ended.append(endedAt(member))
+            case .idle, .done, .stopped: ended.append(endedAt(member))
+            case .working, .needsApproval, .question, .signIn: break
+            }
+        }
+        guard !failed.isEmpty else { return [] }
+        return Set(failed.filter { member in
+            let end = endedAt(member)
+            return end <= seenAt(member) || now.timeIntervalSince(end) >= Self.failureLifetime
+                || ended.count { $0 > end } >= Self.recentEndCount
+        }.map(\.id))
+    }
+
+    /// A failure keeps its dot while it is one of this many subagents that ended last.
+    static let recentEndCount = 3
+    static let failureLifetime: TimeInterval = 24 * 60 * 60
 
     var latestActivity: Date { members.lazy.map(\.lastActivity).max() ?? root.lastActivity }
     var totalCost: Double { members.reduce(0) { $0 + $1.cost } }

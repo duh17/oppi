@@ -19,6 +19,8 @@ struct SessionListRowContent: Equatable {
     /// Pending asks of every drawn session. A thread strip reads them with each member's record to say what
     /// the thread holds, without this device's seen state.
     var askCounts: [String: Int] = [:]
+    /// Members of the entry's thread whose failure is over (`SessionThreadRollup.expiredFailures`).
+    var expiredFailures: Set<String> = []
     /// Workspace names to show for sessions outside the list's workspace.
     var foreignWorkspaceNames: [String: String] = [:]
     /// Lock badge of every drawn session that has one (`lockBadges(of:target:)`).
@@ -113,6 +115,7 @@ struct SessionListRowContent: Equatable {
             ),
             statuses: statuses,
             askCounts: askCounts,
+            expiredFailures: entry.thread?.expiredFailures { connection.sessionStore.seenAt(for: $0.id) } ?? [],
             foreignWorkspaceNames: foreignNames,
             lockBadges: Self.lockBadges(of: entry, target: lockTarget),
             isDurable: session.showsDurableMark,

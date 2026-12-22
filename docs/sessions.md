@@ -9,7 +9,7 @@ A session is one conversation with an agent inside a workspace (a folder on your
 **All Sessions** shows every session on the active server, each with its workspace's name:
 
 - **Pinned:** Sessions you [pinned](#pins), in your chosen order (more than six fold behind **N More**; **Edit** reorders or unpins).
-- **Your Turn:** Sessions waiting on you for an answer, approval, sign-in, or unread result (blocked first), and top-level sessions that stopped on an error, with the error's first line under the name until you dismiss it. A subagent that stopped on an error counts as an error on its thread's strip instead.
+- **Your Turn:** Sessions waiting on you for an answer, approval, sign-in, or unread result (blocked first), and top-level sessions that stopped on an error, with the error's first line under the name until you dismiss it. A subagent that stopped on an error counts as an error on its thread's strip instead, after the working ones, until you open it, it runs again, three others end after it, or a day passes; its own row keeps saying Error.
 - **Working:** Busy sessions, plus idle ones waiting on a background job or subagent.
 - **Stopped:** Grouped by day.
 

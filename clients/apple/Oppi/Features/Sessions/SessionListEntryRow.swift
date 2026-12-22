@@ -306,6 +306,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 SessionThreadStripView.Content(
                     rollup: thread,
                     askCounts: row.askCounts,
+                    expiredFailures: row.expiredFailures,
                     hidesDetails: row.lockBadge(of: thread.root) == .locked,
                     hidesCost: thread.members.contains { row.lockBadge(of: $0) == .locked },
                     isExpanded: entry.isExpanded,

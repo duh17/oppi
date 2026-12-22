@@ -299,6 +299,40 @@ struct SessionThreadStripViewTests {
         #expect(summary.counts.map(\.bucket) == [.stopped])
     }
 
+    /// A subagent's failure is an ended run, not something that waits on the person: its red dot goes once this
+    /// device opened it, it runs again, three others ended after it, or a day passed.
+    @Test func aSubagentsFailureLeavesTheStripOnceItIsOver() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func child(_ id: String, _ state: ProgramStatusState, minutesAgo: Double) -> Session {
+            var child = session(id, parent: "root", state == .working ? .working : .stopped)
+            child.programStatus = ProgramStatus(
+                state: state, message: state == .error ? "429 quota" : nil, since: now.addingTimeInterval(-minutesAgo * 60)
+            )
+            return child
+        }
+        func dots(_ children: [Session], opened: Date = .distantPast) -> [SessionThreadStripSummary.Bucket] {
+            let rollup = SessionThreadGrouping.rollups(from: [session("root", parent: nil, .idle)] + children)[0]
+            let content = SessionThreadStripView.Content(
+                rollup: rollup, expiredFailures: rollup.expiredFailures(now: now) { _ in opened }
+            )
+            let summary = SessionThreadStripSummary(rollup: rollup, classify: content.classification)
+            #expect(summary.counts.reduce(0) { $0 + $1.count } == children.count, "Every member still counts once")
+            return summary.dots
+        }
+        let failed = child("failed", .error, minutesAgo: 50)
+        let busy = child("busy", .working, minutesAgo: 5)
+        let ended = (1...3).map { child("done-\($0)", .done, minutesAgo: Double($0)) }
+
+        #expect(dots([failed, busy]) == [.working, .error], "Running work comes first")
+        #expect(dots([failed, busy], opened: now) == [.working])
+        #expect(dots([failed], opened: now.addingTimeInterval(-3_600)) == [.error], "It failed after that visit")
+        #expect(dots([child("failed", .working, minutesAgo: 1)]) == [.working])
+        #expect(dots([failed] + ended.prefix(2)) == [.error])
+        #expect(dots([failed] + ended).isEmpty)
+        #expect(dots([child("failed", .error, minutesAgo: 24 * 60)]).isEmpty)
+        #expect(SessionListPresentation.classify(failed).status == .error, "Its own row still says Error")
+    }
+
     /// A state with nothing to say draws no line at all: never a laid-out line with nothing in it.
     @Test func noStateDrawsAnEmptyLine() {
         let states: [[SessionStatusKind]] = [

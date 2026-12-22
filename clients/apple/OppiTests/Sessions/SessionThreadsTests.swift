@@ -322,9 +322,9 @@ struct SessionThreadsTests {
         let rows = expand(sessions)
 
         // The list's own order: Your Turn (the wait that began most recently first), then Working
-        // (newest launched first).
+        // (newest launched first), then what failed.
         #expect(rows.map(label) == [
-            "root", "blocked", "error", "done-new", "done-old", "idle", "working-new", "working-old", "fold(2)",
+            "root", "blocked", "done-new", "done-old", "idle", "working-new", "working-old", "error", "fold(2)",
         ])
         #expect(rows.map(\.isExpanded) == [true] + Array(repeating: false, count: 8))
         #expect(rows.dropFirst().allSatisfy { $0.thread == nil && $0.outsideRoot == nil }, "Children are ordinary rows")
@@ -543,7 +543,7 @@ struct SessionThreadsTests {
         let opened = expand(sessions, roots: ["root", "lead"], folds: ["lead": true])
         #expect(opened.map(\.id) == [
             "root", "lead", "blocked", "idle", "working", "stopped-members:lead",
-            "error-open", "done-open", "failed", "stopped",
+            "done-open", "error-open", "failed", "stopped",
         ])
         #expect(opened.map(\.depth) == [0, 1, 2, 2, 2, 2, 2, 2, 2, 2])
         #expect(opened.filter(\.isLastSibling).map(\.id) == ["stopped"])

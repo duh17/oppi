@@ -190,7 +190,7 @@ struct SessionThreadStripSummaryTests {
     @Test func onlyActiveMembersGetDotsMostUrgentFirst() {
         let result = summary([.working, .stopped, .done, .error, .idle, .question, .working, .signIn])
 
-        #expect(result.dots == [.needsYou, .needsYou, .error, .working, .working])
+        #expect(result.dots == [.needsYou, .needsYou, .working, .working, .error])
         #expect(result.hiddenDotCount == 0)
     }
 
@@ -222,6 +222,6 @@ struct SessionThreadStripSummaryTests {
         let result = summary(repeated(.working, 3) + [.error])
 
         #expect(result.text == "3 working · 1 error")
-        #expect(result.dots == [.error, .working, .working, .working])
+        #expect(result.dots == [.working, .working, .working, .error])
     }
 }

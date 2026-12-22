@@ -22,7 +22,8 @@ struct SessionListClassification: Equatable, Sendable {
     var isBlocked: Bool { section != nil && status.isBlocked }
 
     /// What a thread strip calls the row: a row with no section reads stopped, unless it is a subagent that
-    /// stopped on an error, which reads error until it is dismissed; a settled outcome reads idle, since the
+    /// stopped on an error, which reads error until it is dismissed (the strip
+    /// itself ends it sooner, `SessionThreadRollup.expiredFailures`); a settled outcome reads idle, since the
     /// strip has no Done. The strip's counts (`SessionThreadStripSummary.Bucket`) and its headline both read
     /// this, so they agree on what a member is.
     var settledKind: SessionStatusKind {

@@ -8,8 +8,9 @@ import Foundation
 /// Both read the list's own classification of a member, without this device's seen state
 /// (`SessionListPresentation.classify`). A member counts as stopped exactly when the list classifies it as
 /// stopped (in the thread's stopped fold, or under its lead's card) and it did not stop on an error, which counts as
-/// an error until it is dismissed; every other member is live and reads as needs you (any blocked kind), error, working, or idle. Opening
-/// or seeing a member therefore never changes the strip, and a settled outcome is idle here whether or not
+/// an error until it is dismissed or its failure is over (`SessionThreadRollup.expiredFailures`, which the
+/// session list's `classify` applies); every other member is live and reads as needs you (any blocked kind), error, working, or idle. Opening
+/// a member therefore changes the strip only by ending its failure, and a settled outcome is idle here whether or not
 /// the person has seen it: the strip has no "done".
 ///
 /// The words are the session list's status words, shared with the SSH terminal's record-tree summary
@@ -71,13 +72,14 @@ struct SessionThreadStripSummary: Equatable, Sendable {
 
     /// One entry per non-empty state: working, needs you, error, idle, stopped.
     let counts: [Count]
-    /// One entry per active member, most urgent first (needs you, error, working), at most `maxDots`.
+    /// One entry per active member, at most `maxDots`: needs you, working, then error, so a failure never sits
+    /// ahead of running work and is the first to fold into the "+N".
     let dots: [Bucket]
     /// Active members past `maxDots`.
     let hiddenDotCount: Int
 
     /// `classify` is the list's classification of a member, so the stopped count is every stopped member
-    /// the list shows and nothing here depends on this device's seen state.
+    /// the list shows. A caller that lets failures expire passes them as stopped or idle.
     init(rollup: SessionThreadRollup, classify: (Session) -> SessionListClassification) {
         self.init(descendants: rollup.descendants, classify: classify)
     }
@@ -93,7 +95,7 @@ struct SessionThreadStripSummary: Equatable, Sendable {
         counts = Bucket.allCases.compactMap { bucket in
             countByBucket[bucket].map { Count(bucket: bucket, count: $0) }
         }
-        let active = [Bucket.needsYou, .error, .working].flatMap { bucket in
+        let active = [Bucket.needsYou, .working, .error].flatMap { bucket in
             Array(repeating: bucket, count: countByBucket[bucket] ?? 0)
         }
         dots = Array(active.prefix(Self.maxDots))
