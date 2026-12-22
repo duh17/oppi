@@ -588,14 +588,16 @@ struct BookPagedReaderTests {
         let table = try #require(fixture.tableView(in: sheet))
         let row = try #require(fixture.tableRows(in: sheet).firstIndex { ($0.accessibilityLabel ?? "").hasPrefix("Two") })
         table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: row, section: 0))
-        try await fixture.settle()
+        // The sheet hands the choice over once it is gone, and the page is laid out a turn later:
+        // the chapter's own words are the last thing to arrive.
+        let opened = await waitForMainActorCondition(timeout: .seconds(2)) {
+            fixture.window.layoutIfNeeded()
+            return fixture.pagedView?.pages.text.string.contains("Chapter 2 paragraph") == true
+        }
 
+        #expect(opened, "the page shows another chapter's words")
         #expect(fixture.body.chapterIndex == 1, "the sheet's second chapter did not open")
         #expect(fixture.pagedView?.pageIndex == 0, "the chosen chapter did not open on its first page")
-        #expect(
-            fixture.pagedView?.pages.text.string.contains("Chapter 2 paragraph") == true,
-            "the page shows another chapter's words"
-        )
     }
 
     /// Leave and come back: the page, not only the chapter, is remembered.
