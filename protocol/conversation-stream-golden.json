@@ -919,7 +919,7 @@
               "faux/faux-1",
               "cacheWrite"
             ],
-            842
+            844
           ],
           [
             "s",
@@ -928,7 +928,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            4689
+            4691
           ]
         ]
       }
@@ -1070,7 +1070,7 @@
               "faux/faux-1",
               "cacheRead"
             ],
-            4620
+            4622
           ],
           [
             "s",
@@ -1079,7 +1079,7 @@
               "faux/faux-1",
               "cacheWrite"
             ],
-            858
+            861
           ],
           [
             "s",
@@ -1088,7 +1088,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            5554
+            5559
           ]
         ]
       }
@@ -1199,7 +1199,7 @@
               "faux/faux-1",
               "cacheRead"
             ],
-            5478
+            5483
           ],
           [
             "s",
@@ -1208,7 +1208,7 @@
               "faux/faux-1",
               "cacheWrite"
             ],
-            885
+            887
           ],
           [
             "s",
@@ -1217,7 +1217,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            6446
+            6453
           ]
         ]
       }
@@ -1265,9 +1265,9 @@
             "faux/faux-1": {
               "input": 0,
               "output": 83,
-              "cacheRead": 5478,
-              "cacheWrite": 885,
-              "totalTokens": 6446,
+              "cacheRead": 5483,
+              "cacheWrite": 887,
+              "totalTokens": 6453,
               "cost": {
                 "input": 0,
                 "output": 0,
@@ -1407,7 +1407,7 @@
               "faux/faux-1",
               "cacheRead"
             ],
-            6167
+            6172
           ],
           [
             "s",
@@ -1416,7 +1416,7 @@
               "faux/faux-1",
               "cacheWrite"
             ],
-            1009
+            1011
           ],
           [
             "s",
@@ -1425,7 +1425,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            7268
+            7275
           ]
         ]
       }
@@ -1516,9 +1516,9 @@
             "faux/faux-1": {
               "input": 464,
               "output": 108,
-              "cacheRead": 6167,
-              "cacheWrite": 1009,
-              "totalTokens": 7748,
+              "cacheRead": 6172,
+              "cacheWrite": 1011,
+              "totalTokens": 7755,
               "cost": {
                 "input": 0,
                 "output": 0,
@@ -1681,9 +1681,9 @@
                 "faux/faux-1": {
                   "input": 464,
                   "output": 108,
-                  "cacheRead": 6167,
-                  "cacheWrite": 1009,
-                  "totalTokens": 7748,
+                  "cacheRead": 6172,
+                  "cacheWrite": 1011,
+                  "totalTokens": 7755,
                   "cost": {
                     "input": 0,
                     "output": 0,
@@ -1730,7 +1730,7 @@
               "faux/faux-1",
               "cacheRead"
             ],
-            6856
+            6861
           ],
           [
             "s",
@@ -1739,7 +1739,7 @@
               "faux/faux-1",
               "cacheWrite"
             ],
-            1071
+            1073
           ],
           [
             "s",
@@ -1748,7 +1748,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            8647
+            8654
           ]
         ]
       }
@@ -1807,7 +1807,7 @@
               "faux/faux-1",
               "cacheRead"
             ],
-            7607
+            7612
           ],
           [
             "s",
@@ -1816,7 +1816,7 @@
               "faux/faux-1",
               "totalTokens"
             ],
-            9407
+            9414
           ]
         ]
       }

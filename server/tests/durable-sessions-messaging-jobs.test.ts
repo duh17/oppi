@@ -386,6 +386,49 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
     expect(script!.text).not.toContain("ANSWER FIRST_TASK");
   });
 
+  it("holds no script VM while two waits of one script follow a working child", async () => {
+    let finish!: () => void;
+    const working = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Delegate"))
+          return toolCall("codemode", {
+            code:
+              'await tools.subagent__spawn({ name: "Slow", task: "SLOW_TASK" });\n' +
+              'const wait = () => tools.subagent__wait({ names: ["Slow"] });\n' +
+              'return (await Promise.all([wait(), wait()])).join(" + ");',
+          });
+        await working;
+        return fauxAssistantMessage(`ANSWER ${text}`);
+      }),
+      { settings: { defaultTools: ["read", "bash", "edit", "write", "codemode"] } },
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    await f.manager.sendPrompt(f.parent.id, "Delegate");
+    try {
+      // `waiting`: the script parked, which it does only once every call it waits on has.
+      await until(
+        async () =>
+          (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.some(
+            (slot) => slot.name === "codemode" && slot.status === "waiting",
+          ) === true,
+        "the script parking",
+      );
+    } finally {
+      finish();
+    }
+    await until(async () => (await toolResults(harness, parentConversation)).length === 1, "wait");
+    const [script] = await toolResults(harness, parentConversation);
+    expect(script).toMatchObject({ toolName: "codemode", isError: false });
+    expect(script!.text).toContain("Slow: ANSWER SLOW_TASK + Slow: ANSWER SLOW_TASK");
+  });
+
   it("does not send again what a foreground spawn of a server before returned", async () => {
     const f = await fixture(
       model(async ({ last, text }) => {

@@ -31,6 +31,7 @@ import {
   CHAT_INDEX,
   openViewObject,
   serveViewObjects,
+  loadedViews,
   serveViews,
   Views,
   viewsReloaded,
@@ -375,6 +376,8 @@ export class PluginHost {
   };
   private sync: Promise<unknown> = Promise.resolve();
   private reader?: RegistryReader;
+  /** What this host serves to the stream (`serveViews`), withdrawn when it closes. */
+  private servedViews?: ViewHost;
   /** The composed views: the chat index, then the plugins', in install order. */
   private composedViews?: { readonly value: readonly HostedView[] };
   /** The composed sources, each with its plugin's extension name. */
@@ -536,6 +539,8 @@ export class PluginHost {
   }
 
   async close(): Promise<void> {
+    // A closed Chord host's registries throw when read, and a listing recheck may still be due.
+    if (this.servedViews && loadedViews() === this.servedViews) serveViews(undefined);
     await this.host?.close(BACKGROUND_CONTEXT);
   }
 
@@ -1066,7 +1071,8 @@ export class PluginHost {
         this.composedImages = await host.registry(Images, BACKGROUND_CONTEXT);
         this.composedServerDocs = await host.registry(ServerDocs, BACKGROUND_CONTEXT);
         serveSources(() => this.sources());
-        serveViews(this.views());
+        this.servedViews = this.views();
+        serveViews(this.servedViews);
       } else {
         const failed = accepted
           .filter((entry) => !entry.fresh)

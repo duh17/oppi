@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { createReadTool } from "@earendil-works/pi-coding-agent";
 import {
   toGuestPath,
   toHostPath,
@@ -358,14 +359,51 @@ describe("createGondolinReadOps", () => {
     expect(access).toHaveBeenCalledWith("/workspace/file.txt");
   });
 
-  it("throws on access failure", async () => {
-    const vm = createMockVm(undefined, {
-      access: vi.fn(async () => {
-        throw new Error("missing");
+  // Gondolin's own wording: it wraps the VFS error and drops its code.
+  const refusing = (detail: string) =>
+    createMockVm(undefined, {
+      access: vi.fn(async (path: string) => {
+        throw new Error(`failed to access guest file '${path}': ${detail}`);
       }),
     });
-    const ops = createGondolinReadOps(vm, localCwd);
-    await expect(ops.access(`${localCwd}/nope`)).rejects.toThrow(/ENOENT/);
+
+  it.each([createGondolinReadOps, createGondolinEditOps])(
+    "reports a missing file with code ENOENT (%o)",
+    async (create) => {
+      const vm = refusing("ENOENT: no such file or directory, access '/nope'");
+      await expect(create(vm, localCwd).access(`${localCwd}/nope`)).rejects.toMatchObject({
+        code: "ENOENT",
+        message: "ENOENT: no such file or directory, access '/workspace/nope'",
+      });
+    },
+  );
+
+  it("keeps the reason of another access failure, without the code of a missing file", async () => {
+    const vm = refusing("EACCES: permission denied, access '/ENOENT'");
+    const error = await createGondolinReadOps(vm, localCwd)
+      .access(`${localCwd}/ENOENT`)
+      .then(
+        () => undefined,
+        (reason: unknown) => reason as NodeJS.ErrnoException,
+      );
+    expect(error?.message).toContain("EACCES: permission denied");
+    expect(error?.code).toBeUndefined();
+  });
+
+  it("lets Pi's read find a file by another spelling of its name", async () => {
+    const name = "Screenshot 9.41\u202FAM.txt";
+    const vm = createMockVm(undefined, {
+      access: vi.fn(async (path: string) => {
+        if (path !== `/workspace/${name}`)
+          throw new Error(
+            `failed to access guest file '${path}': ENOENT: no such file or directory, access '${path}'`,
+          );
+      }),
+      readFile: vi.fn(async () => Buffer.from("found it")),
+    });
+    const read = createReadTool(localCwd, { operations: createGondolinReadOps(vm, localCwd) });
+    const result = await read.execute("r1", { path: "Screenshot 9.41 AM.txt" });
+    expect(result.content).toEqual([{ type: "text", text: "found it" }]);
   });
 
   it("detects image mime types from extension", async () => {

@@ -299,8 +299,16 @@ export function createGondolinReadOps(
       const guestPath = toGuestPath(localCwd, absolutePath, guestWorkspace);
       try {
         await vm.fs.access(guestPath);
-      } catch {
-        throw new Error(`ENOENT: no such file or directory, access '${guestPath}'`);
+      } catch (err) {
+        // Gondolin wraps the VFS error in a message and drops its code. Pi tries another spelling
+        // of the path only on `ENOENT`, so any other failure keeps its own reason.
+        const message = err instanceof Error ? err.message : "access failed";
+        if (/(^|': )ENOENT\b/.test(message))
+          throw Object.assign(
+            new Error(`ENOENT: no such file or directory, access '${guestPath}'`, { cause: err }),
+            { code: "ENOENT" },
+          );
+        throw new Error(`Failed to access ${guestPath}: ${message}`, { cause: err });
       }
     },
 

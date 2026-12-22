@@ -77,6 +77,36 @@ const Anchor = defineTask<null, { phase: "done" }, null>({
     runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
 });
 
+/**
+ * Ends once the calls `on` have. A `wait` parks on it, as a call can park only on tasks it owns:
+ * waiting in its own run would keep the VM of the script that made it for as long as a child
+ * works, and the child's own scripts may be in line for one (`codemodeScriptSandbox`).
+ */
+const EarlierCalls = defineTask<{ on: TaskId[] }, { phase: "wait" | "done" }, null>({
+  name: "oppi.subagent-earlier-calls",
+  version: 1,
+  initial: () => ({ phase: "wait" }),
+  phases: {
+    wait: (task, runtime, context) =>
+      runtime.commit(
+        () => ({
+          status: "waiting",
+          checkpoint: { phase: "done" },
+          on: task.input.on,
+          policy: "allSettled",
+        }),
+        context,
+      ),
+    done: (_task, runtime, context) =>
+      runtime.commit(
+        () => ({ status: "terminal", outcome: { status: "completed", result: null } }),
+        context,
+      ),
+  },
+  abort: (_task, runtime, context) =>
+    runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+});
+
 /** What `wait` and `spawn` with `wait: true` add to the answer of a child whose jobs still run. */
 function stillRunning(name: string, jobs: readonly RunningJob[], followed: boolean): string {
   const named = jobs
@@ -527,21 +557,34 @@ export function createDurableSessions(
       const sessions = bound(api.env);
       // Earlier subagent calls of this round (a `send` in the same answer) take effect first, and
       // those of the same script, when a script made this call.
-      const live = await api.snapshot(LiveDoc, api.conversationId, context);
-      const nested = live?.nestedTools ?? [];
-      const caller = nested.find((slot) => slot.taskId === api.taskId)?.parentTaskId;
-      const slots = [
-        ...(live?.tools ?? []),
-        ...(caller === undefined ? [] : nested.filter((slot) => slot.parentTaskId === caller)),
-      ];
-      for (const slot of slots)
-        if (
+      if (api.wake === undefined) {
+        const live = await api.snapshot(LiveDoc, api.conversationId, context);
+        const nested = live?.nestedTools ?? [];
+        const caller = nested.find((slot) => slot.taskId === api.taskId)?.parentTaskId;
+        const slots = [
+          ...(live?.tools ?? []),
+          ...(caller === undefined ? [] : nested.filter((slot) => slot.parentTaskId === caller)),
+        ];
+        const earlier = slots.flatMap((slot) =>
           SUBAGENT_TOOLS.has(slot.name) &&
           slot.taskId !== undefined &&
           slot.taskId < api.taskId &&
           slot.status !== "done"
-        )
-          await api.waitForTask(slot.taskId, context);
+            ? [slot.taskId]
+            : [],
+        );
+        if (earlier.length > 0) {
+          // A rerun after a crash finds the same task, which needs the same input.
+          const on = await api.memo("earlier-calls", earlier, context);
+          const ended = await api.createTask(
+            EarlierCalls,
+            { on },
+            { ownership: { kind: "task", taskId: api.taskId }, key: "earlier-calls" },
+            context,
+          );
+          return { kind: "wait", on: [ended], policy: "allSettled" };
+        }
+      }
       // Parked until a child it follows changes; each run follows those not done yet.
       const parked = api.checkpoint as FollowCheckpoint | undefined;
       const round = (parked?.round ?? 0) + 1;
@@ -860,7 +903,7 @@ export function createDurableSessions(
     name: "oppi.sessions",
     runtimes: ["host", "sandbox"],
     tools: [spawnTool, sendTool, waitTool, stopTool, listTool],
-    tasks: [Anchor, Reporter, SubagentWidget],
+    tasks: [Anchor, EarlierCalls, Reporter, SubagentWidget],
     sections: [
       // Where this request reaches the tools: offered, or from scripts only.
       section("sessions", ({ agent }) => {

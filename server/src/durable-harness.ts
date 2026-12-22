@@ -27,7 +27,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { codemodeScriptSandbox } from "./codemode-sandbox.js";
 import { durableCodemode } from "./durable-prompt-sections.js";
 import { withNestedCallDetails } from "./durable-nested-call-details.js";
 import { existsSync, mkdirSync } from "node:fs";
@@ -136,32 +136,6 @@ const log = createLogger({ base: { component: "durable_harness" } });
  * A store that cannot reopen after these is given up, so a broken disk does not loop forever.
  */
 const RECOVERY_DELAYS_MS = [0, 1_000, 5_000];
-/** VM memory of one codemode script; the VM runs in a worker of the server process. */
-const CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
-/**
- * Codemode script VMs alive at once on this server, waiting ones included: a script waiting on a
- * nested call keeps its VM (pi-durable 1.10.0 does not park scripts). An idle waiting VM measured
- * about 11-13 MB of RSS on Node 26; at worst 32 × 256 MiB. Nothing bounds their CPU beyond this.
- */
-const MAX_CODEMODE_SCRIPTS = 32;
-
-/** The server's codemode sandbox: one VM worker per script, at most `MAX_CODEMODE_SCRIPTS`. */
-export function codemodeScriptSandbox(): CodemodeSandbox {
-  let alive = 0;
-  return new CodemodeSandbox({
-    memoryLimitBytes: CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES,
-    acquireWorker: () => {
-      if (alive >= MAX_CODEMODE_SCRIPTS)
-        throw new Error(
-          `${MAX_CODEMODE_SCRIPTS} codemode scripts are already running or waiting on this server; try again when one finishes`,
-        );
-      alive++;
-      return () => {
-        alive--;
-      };
-    },
-  });
-}
 
 /**
  * One socket's transcript stream; re-attached from its cursor when the store recovers or its

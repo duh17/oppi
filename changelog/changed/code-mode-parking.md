@@ -1,0 +1,1 @@
+- **Server:** In durable sessions, a code mode script that waits for your answer or a subagent no longer holds one of the server's 32 script slots. When all slots are busy, a script now waits for a free one instead of failing.

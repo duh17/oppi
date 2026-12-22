@@ -55,7 +55,7 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 
 ### Durable extensions
 
-- `PluginHost` (`plugin-host.ts`, discovery in `plugin-discovery.ts`) loads built-ins, `<agentDir>/plugins/`, and enabled user-scope Pi packages (project trust off) via jiti `virtualModules` (`oppi/v1`, pi-durable, chord, pi-ai, pi-schema) onto a store-less Chord host. `codemodeScriptSandbox` (`durable-harness.ts`) caps scripts at 256 MiB each and 32 alive server-wide, waiting ones included; nothing caps their CPU beyond that.
+- `PluginHost` (`plugin-host.ts`, discovery in `plugin-discovery.ts`) loads built-ins, `<agentDir>/plugins/`, and enabled user-scope Pi packages (project trust off) via jiti `virtualModules` (`oppi/v1`, pi-durable, chord, pi-ai, pi-schema) onto a store-less Chord host. `codemodeScriptSandbox` (`codemode-sandbox.ts`) caps scripts at 256 MiB each and 32 live VMs server-wide; more queue. Tools awaiting sessions must park or time out.
 - **Direct tools:** beside `codemode`, a durable request offers only `DURABLE_DIRECT_TOOL_NAMES`; `syncDirectTools` keeps `modelTools`. Read `enabledTools`, never `agent.tools`, for what a conversation has.
 - Name collisions resolve before Chord: owner plugins may replace non-core built-ins (never core `REQUIRED_PLUGINS`), loaded beats new, and failed reloads keep previous working code.
 - `oppiHost()` (`durable-oppi-host.ts`) binds once in a non-writable `globalThis` slot and scopes answers to the caller's server-created `env`.

@@ -655,9 +655,7 @@ describe("Sandbox empty-folder hostMount persistence", () => {
       expect(migrated.getWorkspace(blocked.id)?.hostMount).toBe("~/sandbox/blocked-default");
       expect(readFileSync(blockedFolder, "utf-8")).toBe("not a folder");
       expect(statSync(join(isolatedHome, "sandbox", "healthy-default")).isDirectory()).toBe(true);
-      expect(statSync(join(isolatedHome, "sandbox", "healthy-default")).mode & 0o777).toBe(
-        0o700,
-      );
+      expect(statSync(join(isolatedHome, "sandbox", "healthy-default")).mode & 0o777).toBe(0o700);
 
       const failedLogs = writes
         .join("")
@@ -861,7 +859,9 @@ describe("Sandbox tool operations with mock VM", () => {
     const vm: GondolinVm = {
       fs: {
         access: vi.fn(async () => {
-          throw new Error("missing");
+          throw new Error(
+            "failed to access guest file '/workspace/missing.txt': ENOENT: no such file or directory",
+          );
         }),
         mkdir: vi.fn(async () => undefined),
         readFile: vi.fn(async () => Buffer.from("")),
