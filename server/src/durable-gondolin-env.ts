@@ -637,6 +637,7 @@ export class GondolinExecutionEnv implements ExecutionEnv {
         this.vm.exec(["/bin/sh", "-c", KILL_GROUP, "oppi-kill", target.pgid, target.starttime], {
           stdout: "buffer",
           stderr: "buffer",
+          skipHostWriteWait: true,
         }),
       );
       void kill.catch(() => undefined);
@@ -670,6 +671,7 @@ export class GondolinExecutionEnv implements ExecutionEnv {
           stdin: true,
           stdout: "pipe",
           stderr: "pipe",
+          startSignal: signal,
           // Never forward process.env, even when inheritEnv is true.
         },
       );
@@ -732,6 +734,7 @@ export class GondolinExecutionEnv implements ExecutionEnv {
           } else prefix.push(chunk.data);
         }
       }
+      if (!identity && signal.aborted) throw new ExecutionError("aborted", "aborted");
       const result = await resultPromise;
       if (!identity) {
         if (result.exitCode === 127)

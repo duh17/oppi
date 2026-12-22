@@ -40,6 +40,8 @@ export interface GondolinVm {
       cwd?: string;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      startSignal?: AbortSignal;
+      skipHostWriteWait?: boolean;
       /** `true` enables `write`/`end` on the process (a long-lived stdio peer). */
       stdin?: boolean;
       stdout?: "pipe" | "buffer";

@@ -17,6 +17,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createBashTool, createEditTool } from "@earendil-works/pi-coding-agent";
 import {
   GondolinManager,
   type VmFactoryOptions,
@@ -25,6 +26,7 @@ import { realVmSkipReason } from "./helpers/real-vm.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
 import {
   createGondolinBashOps,
+  createGondolinEditOps,
   createGondolinReadOps,
   createGondolinWriteOps,
   toGuestPath,
@@ -38,6 +40,8 @@ const vmSkipReason = await realVmSkipReason();
 if (vmSkipReason) console.log(`[gondolin-live] Skipping: ${vmSkipReason}`);
 /** Skips, rather than passes, every test below on such a host. */
 const describeVm = describe.skipIf(vmSkipReason !== undefined);
+
+const GROWN = "alpha line\ncharlie line\nLAST\n";
 
 describeVm("Gondolin live VM", { timeout: 120_000 }, () => {
   let hostDir: string;
@@ -145,6 +149,28 @@ describeVm("Gondolin live VM", { timeout: 120_000 }, () => {
 
     const result = await vm.exec(`test -d ${GUEST_WORKSPACE}/new/deep/dir && echo exists`);
     expect(result.stdout.trim()).toBe("exists");
+  });
+
+  // ─── Commands right after an edit ───
+
+  it.each([
+    ["cat", "cat FILE > FILE.out", "FILE.out", GROWN],
+    ["cp", "cp FILE FILE.out", "FILE.out", GROWN],
+    ["sed -i", "sed -i s/alpha/ALPHA/ FILE", "FILE", GROWN.replace("alpha", "ALPHA")],
+  ])("%s right after an edit that grew the file sees all of it", async (name, script, saved, want) => {
+    const file = `grown-${name.replace(/\W+/g, "")}.txt`;
+    const bash = createBashTool(hostDir, { operations: createGondolinBashOps(vm, hostDir) });
+    const edit = createEditTool(hostDir, { operations: createGondolinEditOps(vm, hostDir) });
+    writeFileSync(join(hostDir, file), "alpha line\nbravo line\n");
+    await bash.execute("look", { command: `cat ${file} && stat -c %s ${file}` });
+
+    await edit.execute("edit", {
+      path: file,
+      edits: [{ oldText: "bravo line\n", newText: "charlie line\nLAST\n" }],
+    });
+    await bash.execute("use", { command: script.replaceAll("FILE", file) });
+
+    expect(readFileSync(join(hostDir, saved.replace("FILE", file)), "utf8")).toBe(want);
   });
 
   // ─── Bash operations via ops interface ───

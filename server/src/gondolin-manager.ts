@@ -9,12 +9,17 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, posix, relative, resolve, sep } from "node:path";
-import type { CreateHttpHooksOptions, CreateHttpHooksResult } from "@earendil-works/gondolin";
+import type {
+  CreateHttpHooksOptions,
+  CreateHttpHooksResult,
+  VM as SdkVm,
+} from "@earendil-works/gondolin";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isCredentialPath, type ProtectedRoots } from "./credential-paths.js";
 import type { Workspace } from "./types.js";
 import {
   GUEST_WORKSPACE,
+  type GondolinProcess,
   type GondolinVm,
   type ReadonlyMount,
   type SkillMount,
@@ -595,6 +600,88 @@ function serializedProvider<P extends object>(provider: P, queue: OperationQueue
 }
 
 /**
+ * `vm.fs` and `vm.exec`, where a command starts only once the guest sees the host's last write.
+ *
+ * Gondolin 0.14.0's `vm.fs` changes a mount on the host without telling the guest, whose kernel
+ * keeps a file's old size and name for 1 s: a command right after an edit reads the file cut off
+ * at its old size, and `sed -i` saves it that way. So a command waits for the writes in flight
+ * when it is asked for, then until 1.1 s after the last one ended. `signal`, or `startSignal` for
+ * a caller that kills its own guest process, ends the wait and the command never starts.
+ * `skipHostWriteWait` is for the kill of a stopped command, which reads no mounted file.
+ * Delete this and both options once Gondolin invalidates the guest's cache on a host write.
+ */
+function execAfterHostWrites(vm: SdkVm): Pick<GondolinVm, "fs" | "exec"> {
+  const settleMs = 1_100;
+  const inFlight = new Set<Promise<void>>();
+  let lastWriteEnd = -Infinity;
+  const settleLeft = (): number => lastWriteEnd + settleMs - performance.now();
+
+  const { writeFile, rename, deleteFile } = vm.fs;
+  const hostWrite =
+    <A extends unknown[]>(write: (...args: A) => Promise<void>) =>
+    (...args: A): Promise<void> => {
+      const result = write.apply(vm.fs, args);
+      const ended = (): void => {
+        lastWriteEnd = performance.now();
+        inFlight.delete(result);
+      };
+      inFlight.add(result);
+      void result.then(ended, ended);
+      return result;
+    };
+
+  return {
+    fs: Object.assign(vm.fs, {
+      writeFile: hostWrite(writeFile),
+      rename: hostWrite(rename),
+      deleteFile: hostWrite(deleteFile),
+    }),
+    exec: (args, options) => {
+      if (options?.skipHostWriteWait || (inFlight.size === 0 && settleLeft() <= 0))
+        return vm.exec(args, options);
+
+      const signal = options?.signal ?? options?.startSignal;
+      let proc: GondolinProcess | undefined;
+      const queuedStdin: ((peer: GondolinProcess) => void)[] = [];
+      const start = async (): Promise<void> => {
+        await new Promise<void>((endWait) => {
+          if (signal?.aborted) return endWait();
+          const stop = (): void => endWait();
+          signal?.addEventListener("abort", stop, { once: true });
+          void Promise.allSettled(inFlight).then(() =>
+            setTimeout(() => {
+              signal?.removeEventListener("abort", stop);
+              endWait();
+            }, settleLeft()),
+          );
+        });
+        if (signal?.aborted) throw new Error("exec aborted");
+        proc = vm.exec(args, options);
+        for (const send of queuedStdin) send(proc);
+      };
+      const started = start();
+      const result = started.then(() => proc as GondolinProcess);
+      void result.catch(() => undefined);
+      return {
+        then: (onfulfilled, onrejected) => result.then(onfulfilled, onrejected),
+        async *output() {
+          await started.catch(() => undefined);
+          if (proc) yield* proc.output();
+        },
+        write(data) {
+          if (proc) proc.write(data);
+          else queuedStdin.push((peer) => peer.write(data));
+        },
+        end() {
+          if (proc) proc.end();
+          else queuedStdin.push((peer) => peer.end());
+        },
+      };
+    },
+  };
+}
+
+/**
  * Default factory using the real Gondolin SDK.
  *
  * Dynamically imports `@earendil-works/gondolin` so the module is
@@ -680,13 +767,18 @@ export async function defaultVmFactory(
     ...(options.sessionLabel ? { sessionLabel: options.sessionLabel } : {}),
   });
 
-  const shellProbe = await vm.exec(["/bin/sh", "-lc", "command -v bash || true"]);
+  const { fs, exec } = execAfterHostWrites(vm);
+  const shellProbe = await exec(["/bin/sh", "-lc", "command -v bash || true"]);
   const shellPath = shellProbe.stdout.trim() || "/bin/sh";
 
-  return Object.assign(vm, {
+  return {
+    id: vm.id,
+    fs,
+    exec,
+    close: () => vm.close(),
     shellPath,
     hidesWorkspacePath: (path: string) => workspaceShadow({ path }),
-  });
+  };
 }
 
 const log = createLogger({ base: { component: "gondolin_manager" } });

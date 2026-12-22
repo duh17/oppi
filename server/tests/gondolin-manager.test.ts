@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createHttpHooks, VM } from "@earendil-works/gondolin";
 import {
   buildVmHttpHooks,
@@ -27,7 +28,8 @@ import {
   type VmFactory,
   type VmFactoryOptions,
 } from "../src/gondolin-manager.js";
-import type { GondolinVm } from "../src/gondolin-ops.js";
+import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
+import { createGondolinBashOps, type GondolinVm } from "../src/gondolin-ops.js";
 import { isCredentialPath } from "../src/credential-paths.js";
 import type { Workspace } from "../src/types.js";
 
@@ -140,8 +142,179 @@ describe("withSandboxPiOverlayMounts", () => {
 // ─── defaultVmFactory ───
 
 describe("defaultVmFactory", () => {
+  describe("a command after a host-side write", () => {
+    /** Past gondolin's 1,000 ms guest cache, with room for the margin. */
+    const SETTLED_MS = 1_200;
+
+    async function bootVm(writeFile = async (): Promise<void> => undefined) {
+      const guest = {
+        fs: {
+          mkdir: vi.fn(async () => undefined),
+          writeFile,
+          rename: vi.fn(async () => undefined),
+          deleteFile: vi.fn(async () => undefined),
+        },
+        close: vi.fn(async () => undefined),
+        stdin: [] as string[],
+        exec: vi.fn(() =>
+          Object.assign(Promise.resolve({ exitCode: 0, ok: true, stdout: "ran" }), {
+            async *output() {
+              yield { stream: "stdout" as const, data: Buffer.from("ran") };
+            },
+            write: (data: string) => void guest.stdin.push(data),
+            end: () => void guest.stdin.push("<end>"),
+          }),
+        ),
+      };
+      vi.mocked(VM.create).mockResolvedValue(guest as never);
+      const vm = await defaultVmFactory({
+        hostCwd: "/nonexistent/oppi-sandbox-write",
+        resolvedHostCwd: "/nonexistent/oppi-sandbox-write",
+      });
+      guest.exec.mockClear();
+      return { vm, guest };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("starts at once when nothing was written in the last second", async () => {
+      const { vm, guest } = await bootVm();
+      const first = vm.exec("true");
+      expect(guest.exec).toHaveBeenCalledTimes(1);
+      expect(first).toBe(guest.exec.mock.results[0]?.value);
+
+      await vm.fs.writeFile("/workspace/a", "a");
+      await vi.advanceTimersByTimeAsync(SETTLED_MS);
+      vm.exec("true");
+      expect(guest.exec).toHaveBeenCalledTimes(2);
+    });
+
+    it.each<[string, (vm: GondolinVm) => Promise<void> | undefined]>([
+      ["writeFile", (vm) => vm.fs.writeFile("/workspace/a", "a")],
+      ["rename", (vm) => vm.fs.rename?.("/workspace/a", "/workspace/b")],
+      ["deleteFile", (vm) => vm.fs.deleteFile?.("/workspace/a")],
+    ])("waits out the guest cache after %s, keeping its streams", async (_name, write) => {
+      const { vm, guest } = await bootVm();
+      await write(vm);
+      await vi.advanceTimersByTimeAsync(400);
+
+      const proc = vm.exec(["/bin/cat"], { stdin: true, stdout: "pipe", stderr: "pipe" });
+      proc.write("one");
+      proc.end();
+      const output = (async () => {
+        let text = "";
+        for await (const chunk of proc.output()) text += chunk.data.toString();
+        return text;
+      })();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(guest.exec).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SETTLED_MS - 1_000);
+      expect(guest.exec).toHaveBeenCalledTimes(1);
+      expect(guest.stdin).toEqual(["one", "<end>"]);
+      expect(await output).toBe("ran");
+      expect((await proc).exitCode).toBe(0);
+    });
+
+    it("counts from the end of a write in flight, also one that fails", async () => {
+      let failWrite!: (error: Error) => void;
+      const { vm, guest } = await bootVm(
+        () => new Promise((_resolve, reject) => (failWrite = reject)),
+      );
+      const write = vm.fs.writeFile("/workspace/a", "a");
+      vm.exec("true");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(guest.exec).not.toHaveBeenCalled();
+
+      failWrite(new Error("short write"));
+      await expect(write).rejects.toThrow("short write");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(guest.exec).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SETTLED_MS - 1_000);
+      expect(guest.exec).toHaveBeenCalledTimes(1);
+    });
+
+    it("Stop during the wait ends a classic command at once, and nothing runs", async () => {
+      const { vm, guest } = await bootVm();
+      await vm.fs.writeFile("/workspace/a", "a");
+      const stop = new AbortController();
+      const run = createGondolinBashOps(vm, "/host").exec("true", "/host", {
+        onData: () => undefined,
+        signal: stop.signal,
+      });
+      stop.abort();
+      await expect(run).rejects.toThrow("exec aborted");
+      await vi.advanceTimersByTimeAsync(SETTLED_MS);
+      expect(guest.exec).not.toHaveBeenCalled();
+    });
+
+    it("Stop, a timeout and cleanup during the wait end a durable command, and nothing runs", async () => {
+      const { vm, guest } = await bootVm();
+      await vm.fs.writeFile("/workspace/a", "a");
+      const env = new GondolinExecutionEnv(vm, "w1", "/workspace");
+      const stop = new AbortController();
+      const stopped = env.exec("true", undefined, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+      stop.abort();
+      expect(await stopped).toMatchObject({ ok: false, error: { code: "aborted" } });
+
+      const timedOut = env.exec("true", { timeout: 0.1 }, BACKGROUND_CONTEXT);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await timedOut).toMatchObject({ ok: false, error: { code: "timeout" } });
+
+      const cleaned = env.exec("true", undefined, BACKGROUND_CONTEXT);
+      await env.cleanup(BACKGROUND_CONTEXT);
+      expect(await cleaned).toMatchObject({ ok: false, error: { code: "aborted" } });
+
+      await vi.advanceTimersByTimeAsync(SETTLED_MS);
+      expect(guest.exec).not.toHaveBeenCalled();
+    });
+
+    it("Stop kills a running durable command at once, also right after a write", async () => {
+      const { vm, guest } = await bootVm();
+      let exit!: () => void;
+      const exited = new Promise<void>((resolve) => (exit = resolve));
+      guest.exec.mockImplementationOnce(
+        () =>
+          Object.assign(
+            exited.then(() => ({ exitCode: 137, ok: false, stdout: "" })),
+            {
+              async *output() {
+                yield { stream: "stdout" as const, data: Buffer.from("42 7\n") };
+                await exited;
+              },
+              write: () => undefined,
+              end: () => undefined,
+            },
+          ) as never,
+      );
+      const stop = new AbortController();
+      const run = new GondolinExecutionEnv(vm, "w1", "/workspace").exec(
+        "yes",
+        undefined,
+        withAbortSignal(stop.signal, BACKGROUND_CONTEXT),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(guest.exec).toHaveBeenCalledTimes(1);
+
+      await vm.fs.writeFile("/workspace/a", "a");
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(guest.exec).toHaveBeenLastCalledWith(
+        expect.arrayContaining(["oppi-kill", "42", "7"]),
+        expect.anything(),
+      );
+      exit();
+      expect(await run).toMatchObject({ ok: false, error: { code: "aborted" } });
+    });
+  });
+
   it("passes allowWebSockets: false into VM.create", async () => {
     const vm = {
+      fs: {},
       exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
     };
     vi.mocked(VM.create).mockResolvedValue(vm as never);
@@ -162,6 +335,7 @@ describe("defaultVmFactory", () => {
 
   it("overlays guest .pi so shadowed workspace .pi still exposes skill mounts", async () => {
     const vm = {
+      fs: {},
       exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
     };
     vi.mocked(VM.create).mockResolvedValue(vm as never);
@@ -193,6 +367,7 @@ describe("defaultVmFactory", () => {
 
   it("does not invent a .pi overlay when there are no skill mounts", async () => {
     const vm = {
+      fs: {},
       exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
     };
     vi.mocked(VM.create).mockResolvedValue(vm as never);
@@ -211,6 +386,7 @@ describe("defaultVmFactory", () => {
 
   it("mounts a Skill where its links led, and not one retargeted before the VM is built", async () => {
     vi.mocked(VM.create).mockResolvedValue({
+      fs: {},
       exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
       close: vi.fn(async () => undefined),
     } as never);
@@ -266,6 +442,7 @@ describe("defaultVmFactory", () => {
     beforeEach(() => {
       root = mkdtempSync(join(tmpdir(), "oppi-sandbox-hidden-"));
       vi.mocked(VM.create).mockResolvedValue({
+        fs: {},
         exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
       } as never);
     });

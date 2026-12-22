@@ -348,8 +348,10 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
       mkdirSync(join(hostDir, "racer"));
       symlinkSync("../.pi", join(hostDir, "racer", "s"));
       const flipping = vm.exec(
-        "cd /workspace && n=0; while [ ! -e stop-race ]; do mv racer cur; mv cur racer; n=$((n+1)); done; echo $n",
+        "cd /workspace && touch race-on; n=0; while [ ! -e stop-race ]; do mv racer cur; mv cur racer; n=$((n+1)); done; echo $n",
       );
+      // A command after a host write starts late: race it only once it runs.
+      await expect.poll(() => existsSync(join(hostDir, "race-on")), { timeout: 5_000 }).toBe(true);
       for (let n = 0; n < 400; n += 1) {
         await vm.fs.writeFile(`/workspace/cur/s/race-${n}.txt`, "x").catch(() => undefined);
         // A refused write settles without yielding; let the guest's renames be served.
