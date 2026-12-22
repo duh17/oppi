@@ -412,6 +412,11 @@ func makeRecordingAppRoot() -> (root: AppRootEnvironment, recorder: TestOpenRequ
 /// area (62 pt at the top), which shifts every offset, inset and visible-height the layout tests
 /// assert on (18 timeline, reader and panel tests failed on it). A test that needs a scene's
 /// services builds `makeSceneWindow()` instead.
+///
+/// So does a test that lets a sheet appear and hides its window. In the unit run, two suites that did so
+/// in a window with no scene, followed by the test that closes the system find bar, left the keyboard
+/// with the closed bar's search field: a screen that held the first responder could no longer hand it
+/// to a text field (`becomeFirstResponder()` was false), in every later suite.
 @MainActor
 func makeTestWindow(frame: CGRect) -> UIWindow {
     UIWindow(frame: frame)

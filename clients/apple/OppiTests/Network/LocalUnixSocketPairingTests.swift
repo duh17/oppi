@@ -1112,7 +1112,7 @@ struct LocalUnixSocketPairingTests {
     @Test func pairAgainFlowOnUnixServerPresentsSheetWithoutTrapping() throws {
         let root = makeTestAppRoot()
         let host = UIViewController()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let window = makeSceneWindow()
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

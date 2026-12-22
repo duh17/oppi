@@ -1780,7 +1780,7 @@ struct FullScreenReviewCommentSelectionTests {
         let fixture = try makeStashFixture(stagedCount: 1)
         // The viewer sits under the app root; the router finds it through the trait bridge.
         fixture.controller.traitOverrides.appRootEnvironment = makeTestAppRoot()
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let window = makeSceneWindow()
         window.rootViewController = fixture.controller
         window.makeKeyAndVisible()
         defer { closeInlineComposer(in: window); hideTestWindow(window) }
@@ -1806,7 +1806,7 @@ struct FullScreenReviewCommentSelectionTests {
         let fixture = try makeStashFixture(stagedCount: 1)
         let container = UIViewController()
         container.traitOverrides.appRootEnvironment = makeTestAppRoot()
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let window = makeSceneWindow()
         window.rootViewController = container
         window.makeKeyAndVisible()
         defer {
