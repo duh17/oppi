@@ -1302,7 +1302,7 @@ struct ToolTimelineRowFullScreenActivationTests {
             requestedPaths.append(path)
             let (_, fileName) = SandboxWebPathConfinement.splitDirectoryAndFileName(for: path)
             return SandboxWebPageContext(
-                pageSource: LocalFolderPageSource(rootURL: folder),
+                pageSource: FixtureFolderPageSource(rootURL: folder),
                 entryRelativePath: fileName
             )
         }

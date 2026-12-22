@@ -319,7 +319,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 ),
                 capabilities: tags("Chat")
             ),
-            // `providersEndpoint`'s own status: the page lists it once, as its endpoint.
+            // A provider whose destination is the network.
             ProviderAuthProviderStatus(
                 id: "studio-lan", name: "Studio LAN", supportsApiKey: true, oauth: nil,
                 authenticated: true, credentialType: .apiKey, expiresAt: nil, maskedKey: nil,
@@ -336,15 +336,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
             notConnected("zai", "Z.ai"),
         ]
     }()
-
-    /// A custom endpoint on the owner's network.
-    static let providersEndpoint = ModelEndpoint(
-        id: "studio-lan", name: "Studio LAN", api: .openAICompletions,
-        baseUrl: "https://studio.example.ts.net:8444/v1",
-        models: [ModelEndpointModel(id: "qwen4-35b-a3b"), ModelEndpointModel(id: "gemma-4-27b")],
-        hasApiKey: true,
-        destination: ModelDestination(kind: .network, name: "studio.example.ts.net")
-    )
 
     /// The Mac's own voice service, as the server names it.
     static let providersLocal = ProviderLocalSection(
@@ -474,8 +465,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
             let activated = coordinator.activatePreviewServer(
                 server,
                 apiClient: client,
-                // Providers offers its custom endpoint editor in Add Provider.
-                customEndpoints: page.hasPrefix("model-providers"),
                 modelJobs: ModelJobsPreviewFixture.covers(page)
             )
             if ["model-providers", "model-providers-add", "model-providers-add-search", "server-settings"].contains(page)
@@ -1146,7 +1135,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // Model Providers: the statuses and the usage the page loads.
             "/provider-auth/status": json(ProviderAuthStatusResponse(providers: providers, local: providersLocal)),
             "/server/provider-quotas": json(providerQuotas),
-            "/model-endpoints": json(ModelEndpointsListResponse(endpoints: [providersEndpoint])),
             "/server/resources/pi/system-prompt": json(systemPrompt),
             "/server/resources/pi/default-tools": json(PiDefaultToolsSnapshot(defaultTools: ["+codemode"])),
             "/server/resources/extensions": json(ServerExtensionCatalog(

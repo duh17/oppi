@@ -299,77 +299,33 @@ enum SandboxWebMIME {
     }
 }
 
-/// Read-only `PageSource` confined to a local `file://` folder (e.g., This iPhone's
-/// `Documents/<workspace>/<page-dir>`).
-///
-/// The root's real path is pinned when the source is made. Every read opens that
-/// root and walks the normalized path one component at a time with
-/// `openat(..., O_NOFOLLOW)`, so no symlink is followed anywhere below the root
+/// Read-only confined reads of local files: every read pins the folder's real path
+/// and walks the normalized relative path one component at a time with
+/// `openat(..., O_NOFOLLOW)`, so no symlink is followed anywhere below the folder
 /// (one is refused with `.forbidden`) and nothing swapped in after a check is read.
-struct LocalFolderPageSource: PageSource {
+enum ConfinedLocalFile {
     static let defaultMaxReadBytes = 20 * 1024 * 1024
-
-    let rootURL: URL
-    let maxBytes: Int
-    /// The root's real path when the source was made; nil when it did not exist.
-    private let rootRealPath: String?
-
-    init(rootURL: URL, maxBytes: Int = defaultMaxReadBytes) {
-        let rootURL = rootURL.standardizedFileURL
-        self.rootURL = rootURL
-        self.maxBytes = maxBytes
-        let didAccess = rootURL.startAccessingSecurityScopedResource()
-        defer {
-            if didAccess { rootURL.stopAccessingSecurityScopedResource() }
-        }
-        self.rootRealPath = Self.realpathString(rootURL.path)
-    }
-
-    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
-        let normalized = try SandboxWebPathConfinement.normalizeRelativePath(relativePath)
-        return try await Task.detached(priority: .userInitiated) { [self] in
-            try readSync(normalizedRelativePath: normalized)
-        }.value
-    }
-
-    /// Resolves a confined subdirectory inside `workspaceRoot` (e.g. a page's parent folder)
-    /// without escaping `workspaceRoot` or following a symlink below it.
-    static func confinedDirectoryURL(relativeDirectory: String, within workspaceRoot: URL) throws -> URL {
-        let trimmed = relativeDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let rootReal = realpathString(workspaceRoot.standardizedFileURL.path) else {
-            throw PageSourceError.notFound
-        }
-        if trimmed.isEmpty || trimmed == "." {
-            return URL(fileURLWithPath: rootReal, isDirectory: true)
-        }
-        let normalized = try SandboxWebPathConfinement.normalizeRelativePath(trimmed)
-        let fd = try openConfined(normalizedRelativePath: normalized, rootRealPath: rootReal)
-        defer { Darwin.close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else {
-            throw PageSourceError.readFailed("fstat error \(errno)")
-        }
-        guard (info.st_mode & S_IFMT) == S_IFDIR else {
-            throw PageSourceError.forbidden
-        }
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(fd, F_GETPATH, &buffer) == 0 else {
-            throw PageSourceError.readFailed("F_GETPATH error \(errno)")
-        }
-        let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        return URL(fileURLWithPath: path, isDirectory: true)
-    }
 
     static func readSync(
         normalizedRelativePath: String,
         within rootURL: URL,
         maxBytes: Int = defaultMaxReadBytes
     ) throws -> (data: Data, mimeType: String) {
-        try Self(rootURL: rootURL, maxBytes: maxBytes)
-            .readSync(normalizedRelativePath: normalizedRelativePath)
+        let standardized = rootURL.standardizedFileURL
+        return try readSync(
+            normalizedRelativePath: normalizedRelativePath,
+            rootURL: standardized,
+            rootRealPath: realpathString(standardized.path),
+            maxBytes: maxBytes
+        )
     }
 
-    private func readSync(normalizedRelativePath: String) throws -> (data: Data, mimeType: String) {
+    static func readSync(
+        normalizedRelativePath: String,
+        rootURL: URL,
+        rootRealPath: String?,
+        maxBytes: Int
+    ) throws -> (data: Data, mimeType: String) {
         let didAccess = rootURL.startAccessingSecurityScopedResource()
         defer {
             if didAccess { rootURL.stopAccessingSecurityScopedResource() }
@@ -377,7 +333,7 @@ struct LocalFolderPageSource: PageSource {
         guard let rootRealPath else {
             throw PageSourceError.notFound
         }
-        let fd = try Self.openConfined(normalizedRelativePath: normalizedRelativePath, rootRealPath: rootRealPath)
+        let fd = try openConfined(normalizedRelativePath: normalizedRelativePath, rootRealPath: rootRealPath)
         defer { Darwin.close(fd) }
 
         var info = stat()
@@ -423,7 +379,7 @@ struct LocalFolderPageSource: PageSource {
     /// from the root's directory descriptor. Every open (the root's included)
     /// refuses a symlink, and every component but the last must be a directory.
     /// The caller closes the returned descriptor.
-    private static func openConfined(normalizedRelativePath: String, rootRealPath: String) throws -> Int32 {
+    static func openConfined(normalizedRelativePath: String, rootRealPath: String) throws -> Int32 {
         // No O_DIRECTORY: with it Darwin reports a symlink as ENOTDIR, not ELOOP.
         var fd = Darwin.open(rootRealPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw openError(errno) }
@@ -443,7 +399,7 @@ struct LocalFolderPageSource: PageSource {
         return fd
     }
 
-    private static func openError(_ code: Int32) -> PageSourceError {
+    static func openError(_ code: Int32) -> PageSourceError {
         switch code {
         case ENOENT, ENOTDIR, EISDIR: .notFound
         case ELOOP, EACCES, EPERM: .forbidden
@@ -451,7 +407,7 @@ struct LocalFolderPageSource: PageSource {
         }
     }
 
-    private static func realpathString(_ path: String) -> String? {
+    static func realpathString(_ path: String) -> String? {
         guard let resolved = Darwin.realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
@@ -649,7 +605,7 @@ struct SandboxWebLibraryManifest: Decodable, Sendable, Equatable {
             throw PageSourceError.notFound
         }
         // Only the manifest's own path: never another bundle file of the same name.
-        let (data, _) = try LocalFolderPageSource.readSync(
+        let (data, _) = try ConfinedLocalFile.readSync(
             normalizedRelativePath: try SandboxWebPathConfinement.normalizeRelativePath(entry.path),
             within: rootURL
         )

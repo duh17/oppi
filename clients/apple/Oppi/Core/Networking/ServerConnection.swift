@@ -44,10 +44,6 @@ final class ServerConnection {
     var iconAssetCache: IconAssetCache?
     var iconAssetCacheServerId: String?
     var wsClient: WebSocketClient?
-    /// In-process WebSocket factory used for the on-device host (`DeviceHostTransport`).
-    @ObservationIgnored var deviceHostWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)?
-    /// Local filesystem root resolver for workspaces hosted in-process (`DeviceHostTransport`).
-    @ObservationIgnored var localWorkspaceRootResolver: (@MainActor (String) async -> URL?)?
     var httpAuthSession: DeviceAuthSession?
     /// Where this connection's device key comes from; a test hands in its own.
     let loadDeviceKey: () throws -> any DeviceKey
@@ -102,10 +98,6 @@ final class ServerConnection {
     /// claim, recovery presentation owner, deferred playback disconnects.
     let focusedStreamBinder = FocusedSessionStreamBinder()
     var transportPath: ConnectionTransportPath = .paired
-    /// Transport kind for the active route; presentations use it instead of
-    /// inferring a network lane for an in-process host.
-    var transportKind: ConnectionTransportKind = .network
-
     var endpointSelection: EndpointSelection?
 
     /// Last capabilities snapshot from `/server/info`; nil until loaded and after a transport reset.
@@ -149,9 +141,6 @@ final class ServerConnection {
             Task { await self?.refreshStreamCapabilities() }
         },
         offersServerPageFolders: { [weak self] in self?.offersServerPageFolders ?? true },
-        localWorkspaceRoot: { [weak self] workspaceId in
-            await self?.localWorkspaceRootResolver?(workspaceId)
-        },
         sessionStore: sessionStore,
         workspaceStore: workspaceStore
     )

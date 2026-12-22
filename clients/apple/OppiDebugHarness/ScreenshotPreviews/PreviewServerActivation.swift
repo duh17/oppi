@@ -18,13 +18,11 @@ extension ConnectionCoordinator {
         apiClient: APIClient? = nil,
         durableSessions: Bool = false,
         serverMenu: [PluginScreenSidebarEntry]? = nil,
-        customEndpoints: Bool = false,
         modelJobs: Bool = false
     ) -> ServerConnection {
         let info = Self.previewServerInfo(
             durableSessions: durableSessions,
             serverMenu: serverMenu,
-            customEndpoints: customEndpoints,
             modelJobs: modelJobs
         )
         _serverInfoBootstrapForTesting = { _, _ in info }
@@ -51,7 +49,6 @@ extension ConnectionCoordinator {
     private static func previewServerInfo(
         durableSessions: Bool,
         serverMenu: [PluginScreenSidebarEntry]?,
-        customEndpoints: Bool,
         modelJobs: Bool
     ) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
@@ -60,12 +57,6 @@ extension ConnectionCoordinator {
             appEventStream: nil,
             sessionEngines: durableSessions ? .durable : nil
         )
-        if customEndpoints {
-            capabilities.customEndpoints = .init(
-                version: 1,
-                apis: ["openai-completions", "anthropic-messages"]
-            )
-        }
         if modelJobs {
             capabilities.modelJobs = .init(version: 1)
         }

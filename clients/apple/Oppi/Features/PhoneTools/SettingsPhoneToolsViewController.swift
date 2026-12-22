@@ -1,10 +1,10 @@
 import UIKit
 
-/// The Phone page, opened from the Phone row at the top of every host's MCP Servers page (`PhoneToolsEntry`): the
-/// switch that offers phone tools (`SettingsCatalog.phoneTools(deviceName:)`); the tools the device's built-in `phone` server
+/// The Phone page, opened from the Phone row at the top of every paired server's MCP Servers page (`PhoneToolsEntry`):
+/// the switch that offers phone tools (`SettingsCatalog.phoneTools`); the tools the device's built-in `phone` server
 /// offers; iOS calendar access with the way to Oppi's page in the system Settings, where it is changed; and the
-/// tools the owner chose Always Allow for, per kind of caller (This iPhone, servers, or local clients), each removable with a swipe or its
-/// context menu.
+/// tools the owner chose Always Allow for, per kind of caller (servers or local clients), each removable with a swipe
+/// or its context menu.
 final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhoneToolsViewController.Section, SettingsPhoneToolsViewController.Item> {
     enum Section: Hashable, Sendable { case enabled, tools, access, approvals }
     enum Item: Hashable, Sendable {
@@ -146,10 +146,7 @@ final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhone
         }]
     }
 
-    /// The switch, its footer naming this device: This iPhone, or This iPad.
-    private static var enabled: SettingDeclaration<Bool> {
-        SettingsCatalog.phoneTools(deviceName: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel()))
-    }
+    private static var enabled: SettingDeclaration<Bool> { SettingsCatalog.phoneTools }
 
     static func accessText(_ authorization: PhoneCalendarAuthorization) -> String {
         switch authorization {
@@ -162,14 +159,13 @@ final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhone
 
     static func callerText(_ caller: PhoneToolCallerKind) -> String {
         switch caller {
-        case .thisIPhone: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
         case .server: String(localized: "Servers")
         case .localClient: String(localized: "Local Clients")
         }
     }
 }
 
-/// The Phone row that leads every host's MCP Servers page (`McpServersRouteViewController`) on iPhone and iPad:
+/// The Phone row that leads every paired server's MCP Servers page (`McpServersRouteViewController`) on iPhone and iPad:
 /// phone tools On or Off, opening the Phone page. The Mac offers no phone tools, so its pages have no row.
 @MainActor
 enum PhoneToolsEntry {
@@ -188,8 +184,7 @@ enum PhoneToolsEntry {
 
     /// Draws `cell` as the row, opening the Phone page over `screen`. Its icon is this device: an iPhone or an iPad.
     static func configure(_ cell: SettingsIndexRowCell, from screen: UIViewController) {
-        let icon: IconRole = DeviceHostIdentity.badgeIcon(deviceModel: DeviceHostIdentity.currentDeviceModel()) == .ipad
-            ? .entityPad : .entityPhone
+        let icon: IconRole = PlatformCapabilities.deviceBadgeIcon == .ipad ? .entityPad : .entityPhone
         cell.configure(
             title: String(localized: "Phone"),
             image: .symbol(icon.appleName),

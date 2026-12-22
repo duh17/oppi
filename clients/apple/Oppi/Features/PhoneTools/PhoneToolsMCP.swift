@@ -4,12 +4,9 @@ import MCP
 
 /// The phone's `phone` MCP server for one caller: the MCP SDK's `Server` with the phone tools, over one connection
 /// (`PhoneToolsMCPTransport`). Its peer opens the session (`initialize`), lists the tools and calls them; each call
-/// runs through `PhoneToolsService`, so it asks the owner like any other caller. Two peers reach it the same way:
-///
-/// - **A paired server**, over its app-event socket (`PhoneToolsRelay`). The machine the sheet names is the app's
-///   own record of that server, never a name from the payload.
-/// - **This iPhone's sessions**, in process (`PhoneToolsService.inProcessMCPServers`): PiDeviceKit's MCP client, one
-///   connection per session. The sheet names this device.
+/// runs through `PhoneToolsService`, so it asks the owner like any other caller. A paired server reaches it over its
+/// app-event socket (`PhoneToolsRelay`); the machine the sheet names is the app's own record of that server, never a
+/// name from the payload.
 nonisolated final class PhoneToolsMCPSession: Sendable {
     /// Sends one JSON-RPC message to the peer; false once the connection is down.
     typealias Send = @Sendable (_ message: Data) async -> Bool
@@ -18,8 +15,6 @@ nonisolated final class PhoneToolsMCPSession: Sendable {
     enum Peer: Sendable {
         /// A paired server: its id, and its name as this app records it.
         case server(id: String, name: String)
-        /// This iPhone's own sessions; `machine` is this device's name.
-        case thisIPhone(machine: String)
     }
 
     static let serverName = "phone"
@@ -111,15 +106,14 @@ enum PhoneToolsMCPCaller {
             guard let provider = label(model["provider"]?.stringValue), let id = label(model["id"]?.stringValue) else { return nil }
             return PhoneToolCaller.Model(provider: provider, id: id)
         }
-        let kind: PhoneToolCallerKind
+        let serverId: String
         let machine: String
-        let serverId: String?
         switch peer {
         case let .server(id, name):
-            let local = caller["kind"]?.stringValue == "local_client"
-            (kind, machine, serverId) = (local ? .localClient : .server, name, id)
-        case let .thisIPhone(name): (kind, machine, serverId) = (.thisIPhone, name, nil)
+            serverId = id
+            machine = name
         }
+        let kind: PhoneToolCallerKind = caller["kind"]?.stringValue == "local_client" ? .localClient : .server
         if kind == .localClient {
             return PhoneToolCaller(kind: kind, machine: machine, serverId: serverId, client: label(caller["client"]?.stringValue))
         }
@@ -152,8 +146,7 @@ enum PhoneToolsMCPCaller {
 }
 
 /// The MCP SDK's transport over one connection: the peer's messages arrive through `deliver`, the phone's leave
-/// through `send` (an app-event frame to a paired server, or a message to This iPhone's session in process). One
-/// connection; a closed one stays closed.
+/// through `send` (an app-event frame to a paired server). One connection; a closed one stays closed.
 actor PhoneToolsMCPTransport: Transport {
     nonisolated let logger = Logger(label: "Oppi.PhoneTools.MCP")
     private let sendMessage: PhoneToolsMCPSession.Send

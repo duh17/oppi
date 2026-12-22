@@ -849,7 +849,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     // MARK: - Remove Server
 
     private var removingLastServer: Bool {
-        let remoteServers = coordinator.serverStore.pairedRemoteServers
+        let remoteServers = coordinator.serverStore.servers
         return remoteServers.count == 1 && remoteServers.first?.id == server.id
     }
 
@@ -868,7 +868,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             ) else { return }
             route?.willFinish()
             await coordinator.removeServer(id: server.id)
-            if coordinator.serverStore.pairedRemoteServerCount == 0 {
+            if coordinator.serverStore.servers.isEmpty {
                 root.navigation.app.showOnboarding = true
                 return
             }

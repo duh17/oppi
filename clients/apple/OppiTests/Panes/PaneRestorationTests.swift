@@ -321,6 +321,25 @@ struct PaneRestorationTests: PaneFixtureBuilding {
         #expect(PaneEntries.state(of: gone, coordinator: root.coordinator, lookedUp: .absent) == .missing(.session))
     }
 
+    @Test func leftoverPanesForTheOldLocalHostRestoreAsTheirLeafStates() async throws {
+        let store = try makeStore()
+        let staleHost = "device-host-local"
+        let entry = PaneStackEntry(serverId: staleHost, route: .session("s-leftover"))
+        let leaf = PaneLeaf(
+            id: id("main"), name: nil,
+            stack: [PaneStackEntry(serverId: serverId, route: .sessions(workspace: nil)), entry],
+            attachedTo: nil, origin: .split
+        )
+        store.save(PaneLayoutArchive(restorable: PaneLayout(single: leaf)), scene: "scene-leftover")
+
+        let root = try await makeRoot(sessions: [])
+        root.navigation.panes.connect(scene: "scene-leftover", store: store)
+        root.navigation.panes.restore(navigation: root.navigation, coordinator: root.coordinator)
+
+        #expect(root.navigation.workspaceStackRouteElements == [.entry(entry)])
+        #expect(PaneEntries.state(of: entry, coordinator: root.coordinator) == .missing(.server))
+    }
+
     /// The leaf state screen of an entry on a removed server shows it as
     /// missing; Close Pane takes the entry and what was above it off the stack.
     @Test func aRemovedServersLeafOffersCloseAndLeavesTheStack() async throws {

@@ -100,13 +100,6 @@ extension ServerConnection {
     func runsSessionCommand(_ type: String) -> Bool {
         serverCapabilities?.runsSessionCommand(type) ?? true
     }
-    /// Custom model endpoints capability advertised by the host (`capabilities.customEndpoints`).
-    var customEndpointsCapability: ServerInfo.CustomEndpointsCapability? {
-        guard let capability = serverCapabilities?.customEndpoints, capability.version >= 1 else { return nil }
-        return capability
-    }
-    /// Whether this host manages user-configured custom model endpoints (`capabilities.customEndpoints`).
-    var offersCustomEndpoints: Bool { customEndpointsCapability != nil }
     /// Whether this host serves the Models page's jobs (`capabilities.modelJobs`). Off until
     /// `/server/info` says so: Server Settings and the host switcher offer no Models page before.
     var offersModelJobs: Bool { serverCapabilities?.offersModelJobs ?? false }

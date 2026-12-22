@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Who asks for a phone tool call, as the approval sheet names them. `machine` is this device's own name or the
-/// paired server's name from the app's own server record, never a name the server sent.
+/// Who asks for a phone tool call, as the approval sheet names them. `machine` is the paired server's name from the
+/// app's own server record, never a name the server sent.
 struct PhoneToolCaller: Equatable, Sendable {
     struct Model: Equatable, Sendable {
         let provider: String
@@ -22,13 +22,10 @@ struct PhoneToolCaller: Equatable, Sendable {
     /// The label a local MCP client gave itself: its own claim, which the server does not check.
     var client: String?
 
-    /// Whose idempotency keys a create's key is among: This iPhone's, one paired server's sessions', or the local
+    /// Whose idempotency keys a create's key is among: one paired server's sessions', or the local
     /// clients' on one paired server.
     var idempotencyScope: String {
-        switch kind {
-        case .thisIPhone: kind.rawValue
-        case .server, .localClient: "\(kind.rawValue):\(serverId ?? "")"
-        }
+        "\(kind.rawValue):\(serverId ?? "")"
     }
 }
 

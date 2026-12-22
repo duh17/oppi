@@ -1246,7 +1246,7 @@ export interface ModelInfo {
 
 /**
  * Structural surfaces a host serves (`capabilities.surfaces` in `GET /server/info`).
- * Real Oppi servers report `true` for every surface; an in-process device host reports
+ * Real Oppi servers report `true` for every surface; a host that is not a full Oppi server reports
  * `false` for server-only surfaces so clients hide them from capability metadata alone.
  * A client reads an absent `surfaces` (older servers) as all `true`, and an absent optional
  * field as `true`; Oppi servers leave the optional fields out.
@@ -1277,17 +1277,23 @@ export interface ServerSurfacesCapability {
    * without the search index: the app's session lists match by name only.
    */
   sessionSearch?: boolean;
-  /** Serves plugin screens (`WS /screens/stream`). `false`: the app opens no plugin page. */
+  /**
+   * Serves plugin screens (`WS /screens/stream`). `false` on a host that is not a full Oppi
+   * server: the app opens no plugin page.
+   */
   pluginScreens?: boolean;
-  /** Serves an HTML page's folder reads. `false`: the app reads the workspace folder on disk. */
+  /**
+   * Serves an HTML page's folder reads. `false`: the app opens an HTML page alone, without its
+   * sibling files.
+   */
   serverPageFolders?: boolean;
 }
 
 /**
  * The session commands a host runs (`capabilities.sessionCommands` in `GET /server/info`), by
  * client command `type`. A client hides what a command it does not list would do, instead of
- * failing when tapped. Oppi servers leave it out: they run every command. This iPhone lists the
- * commands its in-process host and device runtime answer (`protocol/session-commands.json`).
+ * failing when tapped. Oppi servers leave it out: they run every command. A host that is not a
+ * full Oppi server lists the commands it runs.
  * @public
  */
 export interface SessionCommandsCapability {
@@ -1298,20 +1304,6 @@ export interface SessionCommandsCapability {
     | ConversationStreamDetach["type"]
     | ConversationStreamOlder["type"]
   )[];
-}
-
-/** Supported model wire APIs for user-configured custom endpoints. */
-export type CustomEndpointApi = "openai-completions" | "anthropic-messages";
-
-/**
- * Custom model endpoints capability (`capabilities.customEndpoints` in `GET /server/info`).
- * Hosts that advertise this capability answer `/model-endpoints*` routes; clients show
- * "Add endpoint" only when advertised. The server does not serve these routes yet; This iPhone does.
- * @public
- */
-export interface CustomEndpointsCapability {
-  version: 1;
-  apis: CustomEndpointApi[];
 }
 
 /**
@@ -1382,72 +1374,6 @@ export interface ModelJobsResponse {
 /** `PUT /model-jobs/{id}` body; answered with the updated `ModelJob`. */
 export interface PutModelJobRequest {
   value: string | string[];
-}
-
-/** One model entry declared on a user-configured custom endpoint. */
-export interface ModelEndpointModel {
-  id: string;
-  name?: string;
-  contextWindow?: number;
-  maxTokens?: number;
-  reasoning?: boolean;
-}
-
-/**
- * Non-secret configuration and host-derived metadata for a user-configured custom endpoint.
- * @public
- */
-export interface ModelEndpoint {
-  id: string;
-  name: string;
-  api: CustomEndpointApi;
-  baseUrl: string;
-  models: ModelEndpointModel[];
-  /** Optional pi-ai compat overrides (JSON object matching pi's compat schema). */
-  compat?: Record<string, unknown>;
-  /** True when the host holds an API key for this endpoint (`PUT /provider-auth/api-key`). */
-  hasApiKey?: boolean;
-  /** Where text sent to this endpoint goes, derived by the host from `baseUrl`. */
-  destination?: ModelDestination;
-}
-
-/**
- * Request body for `PUT /model-endpoints/{id}`. Secrets never appear here.
- * @public
- */
-export interface PutModelEndpointRequest {
-  name: string;
-  api: CustomEndpointApi;
-  baseUrl: string;
-  models: ModelEndpointModel[];
-  compat?: Record<string, unknown>;
-}
-
-/**
- * Request body for `POST /model-endpoints/probe`.
- * @public
- */
-export interface ProbeModelEndpointRequest {
-  api: CustomEndpointApi;
-  baseUrl: string;
-  /** Optional key to probe with before saving; never persisted by probe. */
-  apiKey?: string;
-  /**
-   * Optional existing custom endpoint id whose stored Keychain key is used when `apiKey` is
-   * omitted. The host uses the stored key only when `endpointId` is a saved custom endpoint
-   * (never a built-in provider id) whose saved `baseUrl` has the same scheme, host, and port as
-   * `baseUrl`; otherwise no key is sent.
-   */
-  endpointId?: string;
-}
-
-/**
- * Response body for `POST /model-endpoints/probe`.
- * @public
- */
-export interface ProbeModelEndpointResponse {
-  modelIds: string[];
-  destination: ModelDestination;
 }
 
 // ── HTTP internal-URL view (GET /…/sessions/{id}/internal-url) ──

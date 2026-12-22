@@ -45,7 +45,7 @@ interface CacheWriteUnsupportedRule {
   matches: (modelId: string) => boolean;
 }
 
-/** Built on the first cost lookup: the on-device bundle imports this module without pricing. */
+/** Built lazily on the first cost lookup. */
 let costModels: ReturnType<typeof builtinModels> | undefined;
 
 const COST_PROVIDER_FALLBACKS: Partial<Record<KnownProvider, KnownProvider[]>> = {

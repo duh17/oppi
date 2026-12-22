@@ -80,107 +80,6 @@ struct SandboxWebHostSchemeUnitTests {
         }
     }
 
-    @Test("local folder page source refuses every symlink below its root, returns 404 for missing files")
-    func localFolderPageSourceConfinement() async throws {
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("oppi-page-source-\(UUID().uuidString)", isDirectory: true)
-        let pageRoot = base.appendingPathComponent("page", isDirectory: true)
-        let outsideDir = base.appendingPathComponent("outside", isDirectory: true)
-        try fm.createDirectory(at: pageRoot, withIntermediateDirectories: true)
-        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: base) }
-
-        let styleFile = pageRoot.appendingPathComponent("style.css")
-        try Data("body { color: red; }".utf8).write(to: styleFile)
-        let outsideSecret = outsideDir.appendingPathComponent("secret.txt")
-        try Data("top-secret".utf8).write(to: outsideSecret)
-
-        // Symlink to outside file
-        let escapingFileLink = pageRoot.appendingPathComponent("escape.txt")
-        try fm.createSymbolicLink(at: escapingFileLink, withDestinationURL: outsideSecret)
-
-        // Symlink to outside directory
-        let escapingDirLink = pageRoot.appendingPathComponent("escape-dir")
-        try fm.createSymbolicLink(at: escapingDirLink, withDestinationURL: outsideDir)
-
-        // Dangling symlink
-        let danglingLink = pageRoot.appendingPathComponent("dangling.txt")
-        try fm.createSymbolicLink(atPath: danglingLink.path, withDestinationPath: "/nonexistent/outside/path")
-
-        // Valid internal symlink pointing inside pageRoot
-        let internalLink = pageRoot.appendingPathComponent("alias.css")
-        try fm.createSymbolicLink(at: internalLink, withDestinationURL: styleFile)
-
-        let source = LocalFolderPageSource(rootURL: pageRoot)
-
-        let (cssData, cssMime) = try await source.read(relativePath: "style.css")
-        #expect(String(decoding: cssData, as: UTF8.self) == "body { color: red; }")
-        #expect(cssMime == "text/css")
-
-        // Even a symlink that stays inside the root is refused: no link is followed below it.
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "alias.css")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "escape.txt")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "escape-dir/secret.txt")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "escape-dir/missing.txt")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "dangling.txt")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "../outside/secret.txt")
-        }
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "%2e%2e/outside/secret.txt")
-        }
-        await #expect(throws: PageSourceError.notFound) {
-            _ = try await source.read(relativePath: "missing.css")
-        }
-        await #expect(throws: PageSourceError.notFound) {
-            _ = try await source.read(relativePath: "style.css/inner.css")
-        }
-
-        // The root is pinned when the source is made: swapping its folder for a
-        // symlink to elsewhere afterwards never serves the other folder.
-        try Data("top-secret".utf8).write(to: outsideDir.appendingPathComponent("style.css"))
-        try fm.moveItem(at: pageRoot, to: base.appendingPathComponent("page-moved", isDirectory: true))
-        try fm.createSymbolicLink(at: pageRoot, withDestinationURL: outsideDir)
-        await #expect(throws: PageSourceError.forbidden) {
-            _ = try await source.read(relativePath: "style.css")
-        }
-    }
-
-    @Test("local folder confined directory resolves a real subfolder and refuses a linked one")
-    func localFolderConfinedDirectory() throws {
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("oppi-confined-dir-\(UUID().uuidString)", isDirectory: true)
-        let workspace = base.appendingPathComponent("workspace", isDirectory: true)
-        let outside = base.appendingPathComponent("outside", isDirectory: true)
-        try fm.createDirectory(at: workspace.appendingPathComponent("demo/sub"), withIntermediateDirectories: true)
-        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: base) }
-        try fm.createSymbolicLink(at: workspace.appendingPathComponent("linked"), withDestinationURL: outside)
-
-        let resolved = try LocalFolderPageSource.confinedDirectoryURL(relativeDirectory: "demo/sub", within: workspace)
-        let expected = URL(fileURLWithPath: try #require(realpath(workspace.path, nil).map { pointer in
-            defer { free(pointer) }
-            return String(cString: pointer)
-        })).appendingPathComponent("demo/sub")
-        #expect(resolved.standardizedFileURL.path == expected.standardizedFileURL.path)
-        #expect(throws: PageSourceError.forbidden) {
-            _ = try LocalFolderPageSource.confinedDirectoryURL(relativeDirectory: "linked", within: workspace)
-        }
-        #expect(throws: PageSourceError.forbidden) {
-            _ = try LocalFolderPageSource.confinedDirectoryURL(relativeDirectory: "../outside", within: workspace)
-        }
-    }
-
     @Test("server workspace page source scopes to base directory and propagates 403/404")
     func serverWorkspacePageSourceConfinementAndErrors() async throws {
         let recorded = LockedArray<String>()
@@ -635,38 +534,6 @@ struct SandboxWebHostSchemeUnitTests {
     @MainActor
     @Test("FileViewerFileAccess hosts every page with a source scoped to its own folder")
     func fileViewerFileAccessWiresPageSources() async throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("oppi-fva-\(UUID().uuidString)", isDirectory: true)
-        let sub = root.appendingPathComponent("demo", isDirectory: true)
-        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: root) }
-        try Data("/* ok */".utf8).write(to: sub.appendingPathComponent("style.css"))
-
-        let localAccess = FileViewerFileAccess(
-            source: .workspaceFile,
-            serverId: DeviceHostIdentity.serverId,
-            workspaceId: DeviceHostIdentity.defaultWorkspaceId,
-            worktreeId: nil,
-            sessionId: nil,
-            workspaceRuntime: nil
-        )
-        let localContent = localAccess.fullScreenContent(
-            text: "<html><head><link rel='stylesheet' href='./style.css'></head></html>",
-            sourcePath: "demo/index.html",
-            api: nil,
-            audioPlayer: nil,
-            localWorkspaceRootURL: root
-        )
-        guard case .html(_, let localPath, let localCtx?) = localContent else {
-            Issue.record("Expected hosted .html content for local workspace")
-            return
-        }
-        #expect(localPath == "demo/index.html")
-        #expect(localCtx.entryRelativePath == "index.html")
-        let (cssBytes, cssMime) = try await localCtx.pageSource.read(relativePath: "style.css")
-        #expect(String(decoding: cssBytes, as: UTF8.self) == "/* ok */")
-        #expect(cssMime == "text/css")
-
         let serverEnv = OppiClientEnvironment(
             baseURL: testUnwrap(URL(string: "https://server.example.com:7749")),
             bearerToken: "test-token"
@@ -684,8 +551,7 @@ struct SandboxWebHostSchemeUnitTests {
             text: "<html></html>",
             sourcePath: "reports/index.html",
             api: api,
-            audioPlayer: nil,
-            localWorkspaceRootURL: nil
+            audioPlayer: nil
         )
         guard case .html(_, let remotePath, let remoteCtx?) = remoteContent else {
             Issue.record("Expected hosted .html content for paired server")
@@ -709,8 +575,8 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(resolvedPath == "/Users/me/site/reports/index.html")
         #expect(try (resolvedCtx.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "reports/app.js")
 
-        func pageContext(_ access: FileViewerFileAccess, path: String, localRoot: URL? = nil) -> SandboxWebPageContext? {
-            access.makeHTMLPageContext(sourcePath: path, api: api, localWorkspaceRootURL: localRoot)
+        func pageContext(_ access: FileViewerFileAccess, path: String) -> SandboxWebPageContext? {
+            access.makeHTMLPageContext(sourcePath: path, api: api)
         }
         func access(_ source: FileBrowserContentSource, revision: String? = nil) -> FileViewerFileAccess {
             var access = FileViewerFileAccess(
@@ -722,11 +588,11 @@ struct SandboxWebHostSchemeUnitTests {
         }
         #expect(pageContext(access(.workspaceFile, revision: "HEAD"), path: "reports/index.html") != nil)
         #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "out/index.html") != nil)
-        // A host file's page reads its own folder, on a paired server and on This iPhone alike.
+        // A host file's page reads its own folder.
         let hostPage = try #require(pageContext(access(.hostFile), path: "/Users/me/site/index.html"))
         #expect(hostPage.entryRelativePath == "index.html")
         #expect(try (hostPage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "/Users/me/site/app.js")
-        let homePage = try #require(pageContext(access(.hostFile), path: "~/.config/fun/stage-demo/index.html", localRoot: root))
+        let homePage = try #require(pageContext(access(.hostFile), path: "~/.config/fun/stage-demo/index.html"))
         #expect(try (homePage.pageSource as? ServerFolderPageSource)?.resolveServerPath(for: "app.js") == "~/.config/fun/stage-demo/app.js")
         // A host path that names no folder gets none; the page loads alone.
         #expect(pageContext(access(.hostFile), path: "site/index.html") == nil)
@@ -753,7 +619,7 @@ struct SandboxWebHostSchemeUnitTests {
         #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "/index.html") == nil)
         #expect(pageContext(access(.sessionFile(sessionId: "session-1")), path: "~/Desktop/index.html") == nil)
         // Without a server there is nothing to read the folder from.
-        #expect(access(.hostFile).makeHTMLPageContext(sourcePath: "/Users/me/site/index.html", api: nil, localWorkspaceRootURL: nil) == nil)
+        #expect(access(.hostFile).makeHTMLPageContext(sourcePath: "/Users/me/site/index.html", api: nil) == nil)
     }
 }
 
@@ -1650,7 +1516,7 @@ struct SandboxWebHostIntegrationTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
     }
 
-    @Test("HTMLRenderView loads local folder sibling assets over oppi-view and keeps Pick Element working")
+    @Test("HTMLRenderView loads sibling assets over oppi-view and keeps Pick Element working")
     func htmlRenderViewLoadsLocalFolderAndSupportsPickElement() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("oppi-html-view-\(UUID().uuidString)", isDirectory: true)
@@ -1676,7 +1542,7 @@ struct SandboxWebHostIntegrationTests {
             .write(to: dir.appendingPathComponent("boot.js"))
 
         let context = try #require(SandboxWebPageContext(
-            pageSource: LocalFolderPageSource(rootURL: dir),
+            pageSource: FixtureFolderPageSource(rootURL: dir),
             entryRelativePath: "index.html"
         ))
         let router = ReviewCommentSelectionRouter(dispatch: { _ in })

@@ -1,4 +1,4 @@
-// Display names and destinations of model providers. Node-free: the on-device bundle imports it too.
+// Display names and destinations of model providers.
 import { isLoopbackHostname } from "./loopback-host.js";
 import type { ModelDestination, ModelDestinationForwarding } from "./types/protocol.js";
 

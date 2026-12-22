@@ -45,12 +45,7 @@ extension IconRole {
         case .statusOffline: "wifi.slash"
         case .statusUnpaired: "key.slash"
 
-        case .providerEndpoint: "externaldrive.connected.to.line.below"
         case .providerAdd: "plus.circle.fill"
-        case .providerEdit: "slider.horizontal.3"
-        case .providerSetKey: "key"
-        case .providerRemoveKey: "key.slash"
-        case .providerDelete: "trash"
 
         case .actionNewSession: "plus.message"
         case .actionNewAgentSession: "person.crop.circle.badge.plus"

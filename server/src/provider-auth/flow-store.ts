@@ -1,4 +1,3 @@
-// Node-free: the on-device bundle runs this store too.
 import {
   type ProviderAuthFlowSnapshot,
   type ProviderAuthFlowStatus,

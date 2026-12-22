@@ -12,19 +12,16 @@ protocol ProviderAuthFlowClient: Sendable {
 extension APIClient: ProviderAuthFlowClient {}
 
 enum ProviderAuthFlowPresentation {
-    /// How a sign-in link opens on this device.
+    /// How a sign-in link opens.
     enum SignInBrowserMode: Equatable, Sendable {
         /// Non-ephemeral `ASWebAuthenticationSession` (shares Safari cookies, Passwords, and passkeys)
         /// for OAuth flows with a validated custom-scheme callback (`redirect_uri=myapp://...`).
         case webAuthenticationSession(callbackScheme: String)
         /// Loopback HTTP callbacks (`http://localhost` / `127.0.0.1` / `[::1]`), copy-code
         /// (`https://...` redirect page), and device-code (no callback URL) flows:
-        /// keep opening Safari so remote phones can copy a failed localhost redirect URL.
+        /// keep opening the external browser.
         case externalBrowser
     }
-
-    /// Scheme of the authentication session for a phone-loopback sign-in; nothing redirects to it.
-    static let loopbackSessionScheme = "oppi-sign-in"
 
     static func statusText(_ status: ProviderAuthFlowSnapshot.Status) -> String {
         switch status {
@@ -49,15 +46,8 @@ enum ProviderAuthFlowPresentation {
 
     /// OAuth flows with a validated custom-scheme callback use a non-ephemeral
     /// `ASWebAuthenticationSession`; loopback HTTP callbacks, copy-code (`https://...` callback
-    /// pages), and device-code flows keep Safari.
-    static func signInBrowserMode(for url: URL, phoneLoopbackCallback: Bool = false) -> SignInBrowserMode {
-        // The host on this phone answers a loopback redirect itself: an authentication session (Apple's
-        // sign-in browser, which providers accept where they refuse web views) lands there and closes when
-        // the flow ends. Its callback scheme never fires.
-        if phoneLoopbackCallback, let callbackURL = callbackURL(in: url), callbackURL.scheme?.lowercased() == "http",
-           let host = callbackURL.host?.lowercased(), isLoopbackHost(host) {
-            return .webAuthenticationSession(callbackScheme: loopbackSessionScheme)
-        }
+    /// pages), and device-code flows keep the external browser.
+    static func signInBrowserMode(for url: URL) -> SignInBrowserMode {
         guard let callbackURL = callbackURL(in: url),
               let rawScheme = callbackURL.scheme,
               let scheme = asciiLowercasedScheme(rawScheme),
@@ -190,7 +180,7 @@ final class ProviderAuthFlowAttempt {
     func logStep(_ step: String, metadata extra: [String: String] = [:], warning: Bool = false, flush: Bool = false) {
         var metadata = extra
         metadata["provider"] = flow.providerId
-        metadata["host"] = serverId == DeviceHostIdentity.serverId ? "device" : "server"
+        metadata["host"] = "server"
         metadata["launchMode"] = flow.launchMode.rawValue
         metadata["status"] = flow.status.rawValue
         metadata["elapsedMs"] = String(Int(Date().timeIntervalSince(startedAt) * 1000))

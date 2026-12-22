@@ -55,9 +55,6 @@ struct AISharingConsent {
             case dictation
             /// The server's Live Voice backend: microphone audio during a call.
             case liveVoice
-            /// A network MCP server This iPhone's sessions call: tool arguments, which can hold workspace
-            /// content and the conversation. Kept under This iPhone's id (`DeviceHostIdentity.serverId`).
-            case mcpServer
         }
 
         let kind: Kind
@@ -70,9 +67,6 @@ struct AISharingConsent {
         /// A voice backend or model provider on the host's own machine (`authKind == "local"`),
         /// not a third party. Never derived from `destination.kind`.
         var isOnServerComputer: Bool = false
-        /// Whether the host reports a stored credential (`authKind != nil`) for this provider.
-        /// `false` for keyless custom endpoints; `nil` when not known (legacy grants / direct id).
-        var hasCredential: Bool? = nil
         /// Host-supplied destination parts from `ModelInfo.destination` or
         /// `ProviderAuthProviderStatus.destination`, when the host provides them.
         var destination: Destination? = nil
@@ -83,7 +77,6 @@ struct AISharingConsent {
         static func modelProvider(
             _ providerKey: String?,
             isOnServerComputer: Bool = false,
-            hasCredential: Bool? = nil,
             destination: Destination? = nil
         ) -> Self? {
             guard let key = normalizedProviderKey(providerKey) else { return nil }
@@ -92,7 +85,6 @@ struct AISharingConsent {
                 id: key,
                 name: providerDisplayLabel(key),
                 isOnServerComputer: isOnServerComputer,
-                hasCredential: hasCredential,
                 destination: destination?.normalized
             )
         }
@@ -133,17 +125,9 @@ struct AISharingConsent {
             } else {
                 nil
             }
-            let hasCredential: Bool? = if matches.allSatisfy({ $0.hasCredential == true }) {
-                true
-            } else if matches.allSatisfy({ $0.hasCredential == false }) {
-                false
-            } else {
-                nil
-            }
             return .some(modelProvider(
                 first.provider,
                 isOnServerComputer: matches.allSatisfy(\.isLocal),
-                hasCredential: hasCredential,
                 destination: uniformDestination
             ))
         }
@@ -169,15 +153,6 @@ struct AISharingConsent {
                 )
             }
             return Self(kind: kind, id: trimmed, name: host)
-        }
-
-        /// The MCP server at `url`, identified by its origin (scheme, host and port): a grant covers every server
-        /// the owner adds on that origin, and is named by its host.
-        static func mcpServer(_ url: URL) -> Self? {
-            guard let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased(),
-                  !host.isEmpty else { return nil }
-            let origin = url.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
-            return Self(kind: .mcpServer, id: origin, name: host)
         }
 
         /// An IPv4 literal in 127.0.0.0/8; a DNS name such as `127.example.com` is not one.
@@ -219,8 +194,6 @@ struct AISharingConsent {
         /// The host reports the model runs on its own machine (`authKind: "local"`), not at a
         /// third party. Never inferred from `destination.kind`.
         var isLocal: Bool = false
-        /// Whether the host reports a stored credential (`authKind != nil`).
-        var hasCredential: Bool? = nil
         /// Host-supplied destination metadata from `GET /models`, when present.
         var destination: Destination? = nil
 
@@ -229,14 +202,12 @@ struct AISharingConsent {
             provider: String,
             isDefault: Bool = false,
             isLocal: Bool = false,
-            hasCredential: Bool? = nil,
             destination: Destination? = nil
         ) {
             self.id = id
             self.provider = provider
             self.isDefault = isDefault
             self.isLocal = isLocal
-            self.hasCredential = hasCredential
             self.destination = destination
         }
 
@@ -250,7 +221,6 @@ struct AISharingConsent {
             destination = try c.decodeIfPresent(Destination.self, forKey: .destination)
             let authKind = try c.decodeIfPresent(String.self, forKey: .authKind)
             isLocal = authKind == "local"
-            hasCredential = authKind != nil
         }
 
         /// `provider/id`. Current servers list ids that way already; older ones list the short id.
@@ -273,10 +243,20 @@ struct AISharingConsent {
 
     // MARK: - Grants
 
+    /// One stored grant, or nil for a recipient kind this build does not know:
+    /// decoding drops that entry alone, so the owner's other grants survive.
+    private struct StoredGrant: Decodable {
+        let grant: Grant?
+
+        init(from decoder: Decoder) throws {
+            grant = try? Grant(from: decoder)
+        }
+    }
+
     var grants: [Grant] {
         guard let data = defaults.data(forKey: Self.storageKey),
-              let grants = try? JSONDecoder().decode([Grant].self, from: data) else { return [] }
-        return grants
+              let stored = try? JSONDecoder().decode([StoredGrant].self, from: data) else { return [] }
+        return stored.compactMap(\.grant)
     }
 
     func isGranted(_ recipient: Recipient, serverId: String) -> Bool {

@@ -3319,9 +3319,6 @@
         }
       }
     },
-    "Streamable HTTP" : {
-
-    },
     "Submit" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3634,17 +3631,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "TLS"
-          }
-        }
-      }
-    },
-    "Token" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "令牌"
           }
         }
       }

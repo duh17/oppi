@@ -1,16 +1,14 @@
 import Foundation
 import OSLog
-import PiDeviceKit
 import UIKit
 
 private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "PhoneTools")
 
-/// Runs phone tool calls for both callers (This iPhone's sessions and a paired server's, each through the `phone` MCP
-/// server, `PhoneToolsMCPSession`), in one order:
+/// Runs phone tool calls for paired servers (`PhoneToolsMCPSession`), in one order:
 ///
 /// 1. Phone tools are on (the Phone page's switch), the arguments are valid (`invalid_args`), and a repeated create with the
 ///    same idempotency key returns its first event at once; one whose key is still being created waits for that call
-///    and then does the same. Keys are This iPhone's own, or one paired server's.
+///    and then does the same. Keys are one paired server's.
 /// 2. Oppi is open on screen (`phone_offline`): only someone looking at the phone can approve.
 /// 3. The owner approves on the sheet (`ApprovalQueues.phoneTools`) unless they chose Always Allow for this tool and
 ///    this kind of caller (`not_approved` on deny, expiry, or background).
@@ -284,36 +282,14 @@ final class PhoneToolsService {
     }
 }
 
-// MARK: - This iPhone
-
-extension PhoneToolsService {
-    /// The MCP servers This iPhone's sessions reach in process: the `phone` server, one MCP session per connection,
-    /// with this device as the caller. None while the experiment is off, so a session opened then offers none.
-    func inProcessMCPServers() -> [PiMCPServer] {
-        guard environment.isEnabled() else { return [] }
-        let machine = DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel())
-        // Past the sheet's own expiry, so a call waiting for approval ends with the sheet's answer.
-        let timeout = approvals.timeout + .seconds(30)
-        // Only a read-only tool reruns after a restart, as on a paired server: a write never repeats.
-        return [PiMCPServer(name: PhoneToolsMCPSession.serverName, requestTimeout: timeout, replayReadOnly: true) { [self] receive in
-            let session = PhoneToolsMCPSession(peer: .thisIPhone(machine: machine), service: self) { data in
-                receive(String(decoding: data, as: UTF8.self))
-                return true
-            }
-            return PiMCPServer.Connection(
-                send: { message in session.receive(Data(message.utf8)) },
-                close: { session.close() }
-            )
-        }]
-    }
-}
+// MARK: - Environment
 
 extension PhoneToolsService.Environment {
     @MainActor static var live: Self {
         Self(
             isEnabled: { PlatformCapabilities.phoneTools },
             isActive: { UIApplication.shared.applicationState == .active },
-            deviceKind: DeviceHostIdentity.deviceKind(deviceModel: DeviceHostIdentity.currentDeviceModel())
+            deviceKind: PlatformCapabilities.deviceKind
         )
     }
 }

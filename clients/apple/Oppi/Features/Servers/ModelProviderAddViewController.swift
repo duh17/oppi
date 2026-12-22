@@ -1,18 +1,17 @@
 import UIKit
 
 /// Add Provider (opened from Providers): every provider the host has that is not connected yet, with a
-/// search field, the few the host suggests first, the custom endpoint editor where the host offers it,
-/// then every other provider. Its rows are Providers' own rows with their Connect, Sign In, or Set Key;
-/// the page that opened the sheet supplies their actions, which close the sheet and run the page's flow.
+/// search field, the few the host suggests first, then every other provider. Its rows are Providers' own
+/// rows with their Connect, Sign In, or Set Key; the page that opened the sheet supplies their actions,
+/// which close the sheet and run the page's flow.
 @MainActor
 final class ModelProviderAddViewController: ListScreenController<
     ModelProviderAddViewController.Section, ModelProviderAddViewController.Item
 > {
-    enum Section: Hashable, Sendable { case suggested, custom, all }
+    enum Section: Hashable, Sendable { case suggested, all }
 
     enum Item: Hashable, Sendable {
         case provider(String)
-        case customEndpoint
         /// Nothing left to connect.
         case allConnected
     }
@@ -21,37 +20,27 @@ final class ModelProviderAddViewController: ListScreenController<
     struct Model {
         /// The providers not connected yet.
         var providers: [ProviderAuthProviderStatus]
-        /// The host's custom endpoint APIs, worded; nil when it offers no custom endpoints.
-        var customEndpointAPIs: [String]?
         var hostLabel: String
     }
 
-    /// The rows of each section for `query`: the suggested providers (as the host flags them), whether
-    /// the custom endpoint row shows, and every other provider, each sorted by name. A query keeps the
-    /// providers whose name or id contains it, and the custom endpoint row while its title does.
+    /// The rows of each section for `query`: the suggested providers (as the host flags them) and
+    /// every other provider, each sorted by name. A query keeps the providers whose name or id contains it.
     static func groups(
         providers: [ProviderAuthProviderStatus],
-        offersCustomEndpoint: Bool,
         query: String
-    ) -> (suggested: [String], customEndpoint: Bool, all: [String]) {
+    ) -> (suggested: [String], all: [String]) {
         let matching = providers
             .filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let customEndpoint = offersCustomEndpoint
-            && (query.isEmpty || customEndpointTitle.localizedCaseInsensitiveContains(query))
         return (
             matching.filter { $0.suggested == true }.map(\.id),
-            customEndpoint,
             matching.filter { $0.suggested != true }.map(\.id)
         )
     }
 
-    private static let customEndpointTitle = String(localized: "Custom Endpoint")
-
     private let root: AppRootEnvironment
     private let model: () -> Model
     private let action: (ProviderAuthProviderStatus, ModelProviderAddViewController) -> ProviderRowAction
-    private let onAddEndpoint: (ModelProviderAddViewController) -> Void
     private let search = ScreenSearchController(prompt: String(localized: "Search providers"))
     private var query = "" {
         didSet { setNeedsUpdateProperties() }
@@ -60,13 +49,11 @@ final class ModelProviderAddViewController: ListScreenController<
     init(
         root: AppRootEnvironment,
         model: @escaping () -> Model,
-        action: @escaping (ProviderAuthProviderStatus, ModelProviderAddViewController) -> ProviderRowAction,
-        onAddEndpoint: @escaping (ModelProviderAddViewController) -> Void
+        action: @escaping (ProviderAuthProviderStatus, ModelProviderAddViewController) -> ProviderRowAction
     ) {
         self.root = root
         self.model = model
         self.action = action
-        self.onAddEndpoint = onAddEndpoint
         super.init(
             title: String(localized: "Add Provider"),
             listIdentifier: "server.modelProviders.add.list",
@@ -107,17 +94,10 @@ final class ModelProviderAddViewController: ListScreenController<
 
     override func sections() -> [ListSection<Section, Item>] {
         let model = model()
-        let groups = Self.groups(
-            providers: model.providers,
-            offersCustomEndpoint: model.customEndpointAPIs != nil,
-            query: query
-        )
+        let groups = Self.groups(providers: model.providers, query: query)
         var sections: [ListSection<Section, Item>] = []
         if !groups.suggested.isEmpty {
             sections.append(ListSection(.suggested, header: String(localized: "Suggested"), items: groups.suggested.map(Item.provider)))
-        }
-        if groups.customEndpoint {
-            sections.append(ListSection(.custom, header: String(localized: "Your Own"), items: [.customEndpoint]))
         }
         if !groups.all.isEmpty {
             let header = groups.suggested.isEmpty && query.isEmpty ? nil : String(localized: "All Providers")
@@ -142,8 +122,6 @@ final class ModelProviderAddViewController: ListScreenController<
             let enabled: Bool? = if case .connect(_, let enabled, _, _) = action(provider, self) { enabled } else { nil }
             return AnyHashable([AnyHashable(provider.name), AnyHashable(provider.oauth != nil),
                                 AnyHashable(provider.supportsApiKey), AnyHashable(enabled), AnyHashable(model.hostLabel)])
-        case .customEndpoint:
-            return AnyHashable(model.customEndpointAPIs)
         case .allConnected:
             return AnyHashable(0)
         }
@@ -186,14 +164,6 @@ final class ModelProviderAddViewController: ListScreenController<
                 now: Date(),
                 hostLabel: model.hostLabel
             )
-        case .customEndpoint:
-            let title = Self.customEndpointTitle
-            let detail = (model.customEndpointAPIs ?? []).formatted(.list(type: .or))
-            ListScreen.buttonRow(cell, identifier: "server.modelProviders.addEndpoint", label: title, value: detail) { [weak self] in
-                guard let self else { return }
-                onAddEndpoint(self)
-            }
-            cell.contentConfiguration = Self.addRow(title: title, detail: detail, palette: palette)
         case .allConnected:
             ListScreen.staticRow(cell)
             var content = UIListContentConfiguration.cell()

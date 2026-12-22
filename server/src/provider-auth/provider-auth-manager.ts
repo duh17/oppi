@@ -1,4 +1,3 @@
-// Node-free: the on-device bundle runs this manager with pi-ai's model runtime and the host's browser.
 import type { AuthEvent, AuthInteraction, AuthPrompt, Provider } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
@@ -50,11 +49,6 @@ export interface ProviderAuthManagerOptions {
   getDeviceId?: () => string;
   /** Reachability of configured providers' own endpoints, for status reads that ask for it. */
   endpointProbe?: ProviderEndpointProbing;
-  /**
-   * Where OAuth sign-in pages can open. A server opens them on its own desktop or on the phone;
-   * a host running on the phone has no desktop and answers loopback redirects itself.
-   */
-  oauthLaunch?: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   flowTtlMs?: number;
   terminalFlowRetentionMs?: number;
 }
@@ -137,7 +131,6 @@ export class ProviderAuthManager {
   private readonly openBrowser: ((url: string) => Promise<void> | void) | undefined;
   private readonly getDeviceId: (() => string) | undefined;
   private readonly endpointProbe: ProviderEndpointProbing | undefined;
-  private readonly oauthLaunch: { serverBrowser: boolean; phoneLoopbackCallback: boolean };
   private readonly flowStore: ProviderAuthFlowStore;
 
   constructor(options: ProviderAuthManagerOptions) {
@@ -147,7 +140,6 @@ export class ProviderAuthManager {
     this.openBrowser = options.openBrowser;
     this.getDeviceId = options.getDeviceId;
     this.endpointProbe = options.endpointProbe;
-    this.oauthLaunch = options.oauthLaunch ?? { serverBrowser: true, phoneLoopbackCallback: false };
     this.flowStore = new ProviderAuthFlowStore({
       ttlMs: options.flowTtlMs,
       terminalRetentionMs: options.terminalFlowRetentionMs,
@@ -168,11 +160,10 @@ export class ProviderAuthManager {
         oauth: provider.auth.oauth
           ? {
               flowType: flowTypeForProvider(provider),
-              supportsServerBrowserLaunch: this.oauthLaunch.serverBrowser,
+              supportsServerBrowserLaunch: true,
               supportsPhoneBrowserLaunch: true,
               supportsManualCodeInput: true,
               mayPromptForInput: true,
-              ...(this.oauthLaunch.phoneLoopbackCallback ? { phoneLoopbackCallback: true } : {}),
               ...(presentation ? { presentation } : {}),
             }
           : undefined,
@@ -271,13 +262,6 @@ export class ProviderAuthManager {
     if (!provider?.auth.oauth) {
       throw new ProviderAuthError(404, `Unknown OAuth provider: ${normalizedProviderId}`);
     }
-    if (launchMode === "server_browser" && !this.oauthLaunch.serverBrowser) {
-      throw new ProviderAuthError(
-        400,
-        "This host has no browser of its own; open the sign-in page on the phone",
-      );
-    }
-
     const active = this.flowStore.findActiveByProvider(normalizedProviderId);
     if (active) {
       this.flowStore.markCancelled(active.flowId, "Superseded by a new login attempt");

@@ -157,13 +157,6 @@ final class LiveActivityManager {
         }
     }
 
-    /// The server stopped (This iPhone turned off): nothing keeps its card current, not even
-    /// push, so the card ends. Its card setting stays.
-    func serverStopped(_ serverId: String) {
-        forget(serverId)
-        endCard(serverId: serverId)
-    }
-
     /// The server's card or push setting changed.
     func settingsChanged(serverId: String) {
         if !isEnabled(serverId) {
@@ -432,7 +425,6 @@ final class LiveActivityManager {
 
     func sync(connectionId serverId: String, sessions: [Session]) {}
     func removeConnection(_ serverId: String) {}
-    func serverStopped(_ serverId: String) {}
     func settingsChanged(serverId: String) {}
     func allSettingsChanged() {}
     func startObservingSystem() {}

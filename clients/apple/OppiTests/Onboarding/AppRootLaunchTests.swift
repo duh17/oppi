@@ -119,6 +119,17 @@ struct AppRootLaunchTests {
         #expect(state.showOnboarding, "a saved server left onboarding before its Connected beat")
     }
 
+    @Test("leftover local-host state launches with a paired server or onboarding, or the local home once chosen")
+    func leftoverLocalHostStateDoesNotChooseARemovedHost() throws {
+        let staleLastActive = "device-host-local"
+        let server = try Self.server()
+        #expect(AppLaunchPairingPolicy.launchServer(lastActiveId: staleLastActive, servers: [server])?.id == server.id)
+        #expect(AppLaunchPairingPolicy.launchServer(lastActiveId: staleLastActive, servers: []) == nil)
+        #expect(AppLaunchPairingPolicy.route(loadState: .loaded, pairedServerCount: 1, localModeChosen: true) == .pairedShell)
+        #expect(AppLaunchPairingPolicy.route(loadState: .loaded, pairedServerCount: 0, localModeChosen: false) == .onboarding)
+        #expect(AppLaunchPairingPolicy.route(loadState: .loaded, pairedServerCount: 0, localModeChosen: true) == .localHome)
+    }
+
     // MARK: Fixtures
 
     /// Which layout the window's size and traits ask for, so the profile in use

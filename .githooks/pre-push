@@ -1166,16 +1166,6 @@ if [[ "$SERVER_MODE" != "none" || "$HARNESS_CHANGED" -eq 1 || "$SIM_POOL_CHANGED
   fi
 fi
 
-# The device bundle (clients/apple/PiDeviceKit) compiles server/src modules and the pinned server
-# packages, so a server or device-JS change can leave the checked-in pi-device.js stale. The check
-# rebuilds in memory (well under a second) against the deps synced just above.
-if [[ "$SERVER_MODE" != "none" || "$APPLE_MODE" != "none" ]]; then
-  if ! run_without_git_local_env bun "$REPO_ROOT/clients/apple/PiDeviceKit/scripts/build-bundle.ts" --check; then
-    echo "pre-push: pi-device.js is stale; run bun clients/apple/PiDeviceKit/scripts/build-bundle.ts and commit the result." >&2
-    exit 1
-  fi
-fi
-
 # The processes of the trees rooted at the PIDs given (a root counts while it runs): each
 # descendant, and each process in a group a member leads, since xcodebuild and sim-pool put their
 # build service, compilers and test runs in groups of their own, which outlive a parent that ends

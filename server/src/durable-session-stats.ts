@@ -1,5 +1,4 @@
-// The Context panel's stats for a durable conversation. Free of Node and server-only imports: the
-// device runtime bundle (clients/apple/PiDeviceKit) runs this module too.
+// The Context panel's stats for a durable conversation.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getSystemMessageText, type Message } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";

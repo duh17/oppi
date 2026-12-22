@@ -49,8 +49,8 @@ struct WorkspaceSidebarLayoutTests {
     @Test func entriesForOneFeatureShareTheirSpotAndSwitchAcrossHosts() {
         var server = Self.mcp
         server.feature = ServerFeature.mcp.rawValue
-        let device = PluginScreenSidebarEntry(
-            id: "device.mcpServers", title: "MCP Servers", icon: "network", order: 50, scopes: ["server"],
+        let otherHost = PluginScreenSidebarEntry(
+            id: "other.mcpServers", title: "MCP Servers", icon: "network", order: 50, scopes: ["server"],
             feature: ServerFeature.mcp.rawValue, at: "sidebar"
         )
         let ids = WorkspaceSidebarPlaces.layoutIDs(WorkspaceSidebarPlaces.offered(plugins: [server], places: Self.pinned) { _ in true })
@@ -59,9 +59,9 @@ struct WorkspaceSidebarLayoutTests {
         #expect(stored.storedOrder.contains("feature.mcp"))
 
         #expect(!places(stored, plugins: [server]).contains(.utility(.pluginScreen("oppi-mcp-screen"))))
-        #expect(!places(stored, plugins: [device]).contains(.utility(.pluginScreen("device.mcpServers"))))
+        #expect(!places(stored, plugins: [otherHost]).contains(.utility(.pluginScreen("other.mcpServers"))))
         let shown = stored.setting(.feature("mcp"), shown: true)
-        #expect(places(shown, plugins: [device]).contains(.utility(.pluginScreen("device.mcpServers"))))
+        #expect(places(shown, plugins: [otherHost]).contains(.utility(.pluginScreen("other.mcpServers"))))
     }
 
     /// A plugin page the server lists in Settings has no sidebar place, and none in Edit Sidebar.

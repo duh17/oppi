@@ -19,4 +19,3 @@ Oppi runs Pi coding sessions on your own computer and brings them to iPhone, iPa
 - **Build, test and release:** `dev/testing/README.md` (which check covers which change, the pre-push gate) and `scripts/release/README.md` (release cuts).
 - **Layout:** `.internal/` holds lasting private work; `.pi/` holds session state, worktrees and temporary caches.
 - **Docs:** `docs/` is for users. `dev/` records owners, boundaries, invariants, and commands (`dev/README.md`); run `bun scripts/dev-docs-guard.ts` after editing it. Charts in Markdown are ` ```vega-lite ` blocks (`dev/vega-lite-views.md`).
-- **This iPhone is frozen:** the on-device runtime (`clients/apple/Oppi/Core/DeviceHost`, `PiDeviceKit`) keeps its current features behind the Run Agents on This iPhone experiment. Fix bugs there; port no new server features or routes. `OppiTests/DeviceHost/DeviceHostRouteSurfaceTests` pins its routes. Phone tools that servers call through the phone's MCP server are not frozen.

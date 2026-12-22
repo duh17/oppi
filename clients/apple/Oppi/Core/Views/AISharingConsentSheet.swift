@@ -1,4 +1,3 @@
-import PiDeviceKit
 import UIKit
 
 extension AISharingConsent.Recipient {
@@ -13,7 +12,6 @@ extension AISharingConsent.Recipient {
                     provider: $0.provider,
                     isDefault: $0.isDefault,
                     isLocal: $0.authKind == "local",
-                    hasCredential: $0.authKind != nil,
                     destination: $0.destination.map {
                         AISharingConsent.Destination(kind: $0.kind.rawValue, name: $0.name, forwardsTo: $0.forwardsTo?.rawValue)
                     }
@@ -56,8 +54,7 @@ enum AISharingConsentPrompt {
                 return false
             case .ask(let recipient):
                 guard let presenter = (screen ?? frontController()).map(Router.topPresenter(from:)) else { return false }
-                let host = AISharingConsentSheetViewController.Copy.Host.forServerId(serverId)
-                guard await AISharingConsentSheetViewController.ask(about: recipient, host: host, from: presenter) else {
+                guard await AISharingConsentSheetViewController.ask(about: recipient, from: presenter) else {
                     return false
                 }
                 consent.grant(recipient, serverId: serverId)
@@ -77,36 +74,12 @@ enum AISharingConsentPrompt {
     }
 }
 
-/// The disclosure and the choice: who gets the content, what is sent, and how the active host
-/// (This iPhone/iPad or a paired server) sends it under that service's terms. Allow, Not Now,
-/// or Privacy Policy (which, like the push disclosure's, closes without allowing and opens the
-/// policy).
+/// The disclosure and the choice: who gets the content, what is sent, and how the paired server
+/// sends it under that service's terms. Allow, Not Now, or Privacy Policy (which, like the push
+/// disclosure's, closes without allowing and opens the policy).
 @MainActor
 final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
     enum Copy {
-        /// Which host sends the content to the AI service.
-        enum Host: Equatable, Sendable {
-            /// On-device Pi host (for example, "This iPhone" or "This iPad").
-            case device(name: String)
-            /// A remote paired Oppi server.
-            case pairedServer
-
-            @MainActor
-            static func forServerId(_ serverId: String) -> Self {
-                if DeviceHostIdentity.isDeviceHost(serverId) {
-                    return .device(name: DeviceHostIdentity.displayName(deviceModel: DeviceHostIdentity.currentDeviceModel()))
-                }
-                return .pairedServer
-            }
-
-            /// Lowercases only the leading character ("This iPhone" -> "this iPhone") so
-            /// Apple device names keep their capitalization mid-sentence.
-            fileprivate static func midSentenceName(_ name: String) -> String {
-                guard let first = name.first else { return name }
-                return first.lowercased() + name.dropFirst()
-            }
-        }
-
         static func title(for recipient: AISharingConsent.Recipient) -> String {
             switch recipient.kind {
             case .modelProvider:
@@ -115,19 +88,14 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 String(localized: "Dictate Through Your Server?")
             case .liveVoice:
                 String(localized: "Start Live Voice?")
-            case .mcpServer:
-                String(localized: "Send Tool Calls to \(recipient.name)?")
             }
         }
 
-        static func message(
-            for recipient: AISharingConsent.Recipient,
-            host: Host = .pairedServer
-        ) -> String {
+        static func message(for recipient: AISharingConsent.Recipient) -> String {
             let name = recipient.name
             switch recipient.kind {
             case .modelProvider:
-                return modelProviderMessage(recipient, name: name, host: host)
+                return modelProviderMessage(recipient, name: name)
             case .dictation:
                 let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
                 return voiceMessage(
@@ -140,17 +108,6 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                     recipient,
                     what: String(localized: "During a Live Voice call, Oppi streams your voice to your server, which sends it to \(name). What you say becomes messages to your agent, and the agent's spoken replies go back through it.")
                 ) + "\n\n" + settings
-            case .mcpServer:
-                let deviceName = switch host {
-                case .device(let name): name
-                case .pairedServer: String(localized: "This device")
-                }
-                let deviceRef = Host.midSentenceName(deviceName)
-                return String(localized: """
-                When a session on \(deviceRef) calls one of this server's tools, \(deviceName) sends the tool's arguments to \(recipient.id). Arguments can include your files, your conversation, and what the model writes. Sign-in tokens stay on \(deviceRef).
-
-                \(name) handles what it receives under its operator's terms and privacy policy.
-                """) + "\n\n" + String(localized: "Oppi asks once for each server origin. You can withdraw this in Settings > Privacy & Security.")
             }
         }
 
@@ -170,65 +127,38 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
 
         private static func modelProviderMessage(
             _ recipient: AISharingConsent.Recipient,
-            name: String,
-            host: Host
+            name: String
         ) -> String {
             let dest = recipient.destination?.normalized
-            let allowHostName = (host == .pairedServer) && recipient.isOnServerComputer
             let target = destinationTarget(
                 for: recipient,
                 fallbackName: name,
-                allowHostName: allowHostName
+                allowHostName: recipient.isOnServerComputer
             )
             let forwardSentence = target.forwardsToModelHost
                 ? " " + String(localized: "\(target.name) passes it to the company that runs the model you pick.")
                 : ""
 
-            switch host {
-            case .device(let deviceName):
-                let deviceRef = Host.midSentenceName(deviceName)
-                let settings = String(localized: "Oppi asks once for each service on \(deviceRef). You can withdraw this in Settings > Privacy & Security.")
-                if dest?.kind == "network" {
-                    let networkHop = PiEndpointURLPolicy.isTailscaleHost(target.name)
-                        ? String(localized: "on your network (over Tailscale)")
-                        : String(localized: "on your network")
-                    return String(localized: """
-                    \(deviceName) sends what you give this session to \(target.name) \(networkHop) using the endpoint settings stored on \(deviceRef).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-                    The service running at \(target.name) handles this content under its operator's terms and privacy policy.
-                    """) + "\n\n" + settings
-                }
-                let credentialPhrase = recipient.hasCredential == false
-                    ? String(localized: "using the endpoint settings stored on \(deviceRef)")
-                    : String(localized: "using your \(target.name) key stored on \(deviceRef)")
-                return String(localized: """
-                \(deviceName) sends what you give this session to \(target.name), a third-party AI service, \(credentialPhrase).\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-                \(target.name) handles this content under its terms and privacy policy.
-                """) + "\n\n" + settings
-
-            case .pairedServer:
-                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
-                if recipient.isOnServerComputer {
-                    let localTarget: String = if let dest,
-                                                 dest.kind != "host",
-                                                 dest.name.caseInsensitiveCompare(name) != .orderedSame {
-                        "\(name) (\(target.name))"
-                    } else {
-                        name
-                    }
-                    return String(localized: """
-                    Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-                    \(name) runs on the same computer as your server, not at a third party.
-                    """) + "\n\n" + settings
+            let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+            if recipient.isOnServerComputer {
+                let localTarget: String = if let dest,
+                                             dest.kind != "host",
+                                             dest.name.caseInsensitiveCompare(name) != .orderedSame {
+                    "\(name) (\(target.name))"
+                } else {
+                    name
                 }
                 return String(localized: """
-                Your server sends what you give this session to \(target.name), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+                Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
 
-                Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.
+                \(name) runs on the same computer as your server, not at a third party.
                 """) + "\n\n" + settings
             }
+            return String(localized: """
+            Your server sends what you give this session to \(target.name), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+
+            Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.
+            """) + "\n\n" + settings
         }
 
         private static func voiceMessage(_ recipient: AISharingConsent.Recipient, what: String) -> String {
@@ -249,7 +179,6 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
     private static let buttonsBottomPadding: CGFloat = 12
 
     private let recipient: AISharingConsent.Recipient
-    private let host: Copy.Host
     private var answer: CheckedContinuation<Bool, Never>?
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -259,11 +188,10 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
     /// Presents the sheet and returns the answer: true only for Allow.
     static func ask(
         about recipient: AISharingConsent.Recipient,
-        host: Copy.Host = .pairedServer,
         from presenter: UIViewController
     ) async -> Bool {
         await withCheckedContinuation { continuation in
-            let sheet = AISharingConsentSheetViewController(recipient: recipient, host: host, answer: continuation)
+            let sheet = AISharingConsentSheetViewController(recipient: recipient, answer: continuation)
             sheet.modalPresentationStyle = .pageSheet
             if let controller = sheet.sheetPresentationController {
                 let contentDetent = UISheetPresentationController.Detent.custom(
@@ -290,11 +218,9 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
 
     private init(
         recipient: AISharingConsent.Recipient,
-        host: Copy.Host,
         answer: CheckedContinuation<Bool, Never>
     ) {
         self.recipient = recipient
-        self.host = host
         self.answer = answer
         super.init(nibName: nil, bundle: nil)
     }
@@ -339,7 +265,6 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         let image: UIImage? = switch recipient.kind {
         case .modelProvider: UIImage(systemName: "hand.raised")
         case .dictation, .liveVoice: UIImage(systemName: "waveform")
-        case .mcpServer: UIImage.icon(.entityMcpServer)
         }
         let icon = UIImageView(image: image)
         icon.tintColor = palette.ui.blue
@@ -357,7 +282,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
         titleLabel.accessibilityIdentifier = "aiConsent.title"
 
         let messageLabel = UILabel()
-        messageLabel.text = Copy.message(for: recipient, host: host)
+        messageLabel.text = Copy.message(for: recipient)
         messageLabel.font = .preferredFont(forTextStyle: .body)
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = palette.ui.fg

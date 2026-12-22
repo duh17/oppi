@@ -1,1 +1,0 @@
-- **Client:** This iPhone can sign in to OpenAI with **Continue with ChatGPT** in Model Providers, so your ChatGPT plan pays for on-device turns; an OpenAI API key works too. The model picker shows **Using ChatGPT plan** with **Manage usage**, and a chat that hits the plan's usage limit offers it too.

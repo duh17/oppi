@@ -116,7 +116,7 @@ final class PhoneToolsApprovalViewController: ApprovalSheetController<PhoneTools
     static func callerTitle(_ caller: PhoneToolCaller) -> String {
         switch caller.kind {
         case .localClient: caller.client ?? String(localized: "Local MCP Client")
-        case .server, .thisIPhone: caller.sessionName ?? caller.machine
+        case .server: caller.sessionName ?? caller.machine
         }
     }
 
@@ -135,13 +135,11 @@ extension ApprovalActionBar {
         let leaving = String(localized: "Leaving Oppi denies this request.")
         let alwaysTitle = switch request.caller.kind {
         case .server: String(localized: "Always Allow from Servers")
-        case .thisIPhone: String(localized: "Always Allow on \(request.caller.machine)")
         case .localClient: String(localized: "Always Allow from Local Clients")
         }
         let note = switch (request.tool.isWrite, request.caller.kind) {
         case (true, .server): String(localized: "Always Allow adds without asking from any server session.") + "\n" + leaving
         case (true, .localClient): String(localized: "Always Allow adds without asking from any local MCP client on a paired server.") + "\n" + leaving
-        case (true, .thisIPhone): String(localized: "Always Allow adds without asking from any \(request.caller.machine) chat.") + "\n" + leaving
         case (false, _): leaving
         }
         self.init(primaryIsAlways: !request.tool.isWrite, alwaysTitle: alwaysTitle, note: note, identifiers: "phoneTools.approval")

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Oppi
 
-/// Phone tools as both callers reach them (`PhoneToolsService`): who must approve and what Always Allow covers,
+/// Phone tools as paired servers reach them (`PhoneToolsService`): who must approve and what Always Allow covers,
 /// the sheet's expiry and the background, iOS calendar access asked only after an approval, argument validation,
 /// pages, and idempotent creates.
 @MainActor
@@ -98,13 +98,13 @@ struct PhoneToolsServiceTests {
         deinit { try? FileManager.default.removeItem(at: directory) }
 
         /// Starts a call; the sheet's answer is the test's.
-        func start(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .thisIPhone, serverId: String = "studio-id") -> Task<PhoneToolResult, Never> {
+        func start(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .server, serverId: String = "studio-id") -> Task<PhoneToolResult, Never> {
             let service = service
             return Task { await service.call(tool.name, arguments: arguments, caller: Self.caller(caller, serverId: serverId)) }
         }
 
         /// A call that must not ask anyone.
-        func call(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .thisIPhone) async -> PhoneToolResult {
+        func call(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .server) async -> PhoneToolResult {
             await service.call(tool.name, arguments: arguments, caller: Self.caller(caller))
         }
 
@@ -124,7 +124,7 @@ struct PhoneToolsServiceTests {
         }
 
         /// Calls and allows once.
-        func allowed(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .thisIPhone, answer: ApprovalAnswer = .allowOnce) async throws -> PhoneToolResult {
+        func allowed(_ tool: PhoneTool, _ arguments: JSONValue = [:], caller: PhoneToolCallerKind = .server, answer: ApprovalAnswer = .allowOnce) async throws -> PhoneToolResult {
             let call = start(tool, arguments, caller: caller)
             _ = try await self.answer(answer)
             return await call.value
@@ -134,13 +134,13 @@ struct PhoneToolsServiceTests {
             switch kind {
             case .localClient:
                 PhoneToolCaller(kind: kind, machine: "studio", serverId: serverId, client: "Pi Roam")
-            case .server, .thisIPhone:
+            case .server:
                 PhoneToolCaller(
                     kind: kind,
-                    machine: kind == .server ? "studio" : "This iPhone",
+                    machine: "studio",
                     sessionName: "Plan the week",
                     model: .init(provider: "anthropic", id: "claude-sonnet-5-5"),
-                    serverId: kind == .server ? serverId : nil
+                    serverId: serverId
                 )
             }
         }
@@ -158,7 +158,7 @@ struct PhoneToolsServiceTests {
     func switchDefaultsOffAndKeepsTheExperimentsChoice() throws {
         let defaults = try #require(UserDefaults(suiteName: "PhoneToolsSwitch.\(UUID().uuidString)"))
         let fresh = SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil })
-        let setting = SettingsCatalog.phoneTools(deviceName: "This iPhone")
+        let setting = SettingsCatalog.phoneTools
         #expect(fresh.read(setting).current == false)
         #expect(!AppPreferenceStore.PhoneTools.isEnabled(in: defaults))
 
@@ -181,10 +181,10 @@ struct PhoneToolsServiceTests {
         // The server's grant: no sheet for the server's next read.
         #expect(await harness.call(.calendarEvents, Self.week, caller: .server).isError == false)
 
-        // Not for This iPhone's read, and not for the server's create.
-        let local = harness.start(.calendarEvents, Self.week, caller: .thisIPhone)
+        // Not for a local client's read, and not for the server's create.
+        let local = harness.start(.calendarEvents, Self.week, caller: .localClient)
         let localSheet = try await harness.answer(.deny)
-        #expect(localSheet.caller.kind == .thisIPhone && localSheet.tool == .calendarEvents)
+        #expect(localSheet.caller.kind == .localClient && localSheet.tool == .calendarEvents)
         #expect(await local.value.errorCode == .notApproved)
         let create = harness.start(.calendarCreateEvent, Self.lunch, caller: .server)
         let createSheet = try await harness.answer(.deny)
@@ -387,8 +387,8 @@ struct PhoneToolsServiceTests {
     @Test("events come in pages with an opaque cursor, and a created event's id is the id reads return")
     func pagesAndIds() async throws {
         let harness = Harness()
-        harness.grants.allowAlways(.calendarEvents, for: .thisIPhone)
-        harness.grants.allowAlways(.calendarCreateEvent, for: .thisIPhone)
+        harness.grants.allowAlways(.calendarEvents, for: .server)
+        harness.grants.allowAlways(.calendarCreateEvent, for: .server)
         for day in 14...18 {
             let created = await harness.call(.calendarCreateEvent, [
                 "title": .string("Standup \(day)"),
@@ -445,11 +445,11 @@ struct PhoneToolsServiceTests {
         let conflict = await harness.call(.calendarCreateEvent, .object(changed))
         #expect(conflict.errorCode == .invalidArgs && conflict.text.contains("lunch-1"), "\(conflict.text)")
 
-        // The key outlives the store's process, and is This iPhone's own.
+        // The key outlives the store's process, and belongs to its server.
         let reopened = PhoneToolsIdempotencyStore(directory: harness.directory)
         let fingerprint = try PhoneCreateEventRequest(Self.lunch.objectValue!).fingerprint
-        #expect(reopened.lookup(key: "lunch-1", scope: Harness.caller(.thisIPhone).idempotencyScope, fingerprint: fingerprint) != .new)
-        #expect(reopened.lookup(key: "lunch-1", scope: Harness.caller(.server).idempotencyScope, fingerprint: fingerprint) == .new)
+        #expect(reopened.lookup(key: "lunch-1", scope: Harness.caller(.server).idempotencyScope, fingerprint: fingerprint) != .new)
+        #expect(reopened.lookup(key: "lunch-1", scope: Harness.caller(.server, serverId: "other-id").idempotencyScope, fingerprint: fingerprint) == .new)
     }
 
     @Test("two creates with one key in flight add one event; each server has its own keys")
@@ -518,6 +518,47 @@ struct PhoneToolsServiceTests {
         #expect(store.lookup(key: "k", scope: "server:studio-id", fingerprint: "f") == .duplicate(event))
         now = now.addingTimeInterval(PhoneToolsIdempotencyStore.lifetime + 1)
         #expect(store.lookup(key: "k", scope: "server:studio-id", fingerprint: "f") == .new)
+    }
+
+    @Test("stored Always Allow grants with an unknown caller kind keep the kinds this build knows")
+    func storedGrantsDropUnknownCallerKind() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PhoneToolsTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stored = """
+        [{"tool":"calendar_list","caller":"thisIPhone"},{"tool":"calendar_events","caller":"server"},{"tool":"calendar_create_event","caller":"localClient"}]
+        """
+        try Data(stored.utf8).write(to: directory.appendingPathComponent("approvals.json"))
+
+        let grants = PhoneToolsGrantStore(directory: directory)
+        #expect(grants.grants == Set([
+            PhoneToolsGrantStore.Grant(tool: .calendarEvents, caller: .server),
+            PhoneToolsGrantStore.Grant(tool: .calendarCreateEvent, caller: .localClient),
+        ]))
+        #expect(grants.allows(.calendarEvents, for: .server))
+        #expect(grants.allows(.calendarCreateEvent, for: .localClient))
+
+        grants.revoke(.init(tool: .calendarEvents, caller: .server))
+        let reopened = PhoneToolsGrantStore(directory: directory)
+        #expect(reopened.grants == Set([.init(tool: .calendarCreateEvent, caller: .localClient)]))
+    }
+
+    @Test("stored created events under a scope this build no longer uses still decode and keep the server scopes")
+    func storedIdempotencyKeepsKnownScopes() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PhoneToolsTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = PhoneCalendarEvent(
+            id: "a@1", title: "A", start: now, end: now, allDay: false,
+            location: nil, notes: nil, calendarId: "home", calendarTitle: "Home"
+        )
+        let store = PhoneToolsIdempotencyStore(directory: directory) { now }
+        store.remember(key: "lunch-1", scope: "thisIPhone", fingerprint: "old", event: event)
+        store.remember(key: "lunch-1", scope: "server:studio-id", fingerprint: "new", event: event)
+
+        let reopened = PhoneToolsIdempotencyStore(directory: directory) { now }
+        #expect(reopened.lookup(key: "lunch-1", scope: "server:studio-id", fingerprint: "new") == .duplicate(event))
+        #expect(reopened.lookup(key: "lunch-1", scope: "localClient:studio-id", fingerprint: "x") == .new)
     }
 
     // MARK: - Definitions

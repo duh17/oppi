@@ -218,11 +218,9 @@ final class OppiApp {
         #else
         serverStore = ServerStore()
         #endif
-        // This iPhone's host is built and listed only while `PlatformCapabilities.onDeviceHost`.
         let coordinator = ConnectionCoordinator(
             serverStore: serverStore,
-            seenStorage: SessionSeenLedgerStorage(defaults: .standard),
-            deviceHost: DeviceHostProvision.appDefault()
+            seenStorage: SessionSeenLedgerStorage(defaults: .standard)
         )
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
@@ -254,16 +252,6 @@ final class OppiApp {
         // An invite or a background pairing deny can arrive before launch has
         // read the pairing list; acting on an unread store would miss servers.
         opener.awaitPairedServers = { [weak self] in await self?.loadPairedServers() }
-        // This iPhone turned off: the window shows the server the coordinator moved to,
-        // or, with none paired, onboarding (the local home once chosen).
-        coordinator.onDeviceHostHidden = { [weak coordinator, weak navigation] in
-            guard let coordinator, let navigation else { return }
-            if let serverId = coordinator.activeServerId {
-                navigation.recordChosenServer(serverId)
-            } else if coordinator.serverStore.pairedRemoteServerCount == 0 {
-                navigation.app.showOnboarding = true
-            }
-        }
     }
 
     /// The window's root: a debug harness chosen by launch arguments, else the app.
@@ -325,10 +313,9 @@ final class OppiApp {
         case .background: .background
         }
         RenderPreviewController.shared.scenePhaseChanged(renderPhase)
-        // Nobody can answer a phone tool's or an MCP tool call's sheet from the background; servers hear the phase.
+        // Nobody can answer a phone tool call's sheet from the background; servers hear the phase.
         if phase == .background {
             ApprovalQueues.phoneTools.appEnteredBackground()
-            ApprovalQueues.deviceMcp.appEnteredBackground()
         }
         PhoneToolsRelay.shared.scenePhaseChanged(PhoneToolsProviderFrame.Phase(rawValue: renderPhase.rawValue) ?? .inactive)
     }
@@ -507,7 +494,7 @@ final class OppiApp {
             Task { await coordinator.handleTailnetRouteChange() }
         }
         TailnetNodeController.shared.startAtLaunchIfNeeded(
-            pairedHosts: coordinator.serverStore.pairedRemoteServers.map(\.host)
+            pairedHosts: coordinator.serverStore.servers.map(\.host)
         )
         // Navigation gates know sessions only by id; their workspace and
         // Incognito state come from the loaded stores.
@@ -544,7 +531,7 @@ final class OppiApp {
                 // replaying a consumed pairing token.
                 let inviteCredentials = ServerCredentials.decodeInviteURL(e2eURL)
                 var removed = 0
-                for server in serverStore.pairedRemoteServers {
+                for server in serverStore.servers {
                     let preserve = inviteCredentials.map {
                         E2EAppAuthBootstrap.shouldPreserveServer(server, matching: $0)
                     } ?? false
@@ -986,34 +973,13 @@ final class OppiApp {
         // 1. Load credentials — prefer the last active server, then the first
         navigation.app.localModeChosen = AppPreferences.LocalMode.isChosen()
         let lastActiveId = AppPreferences.LastActiveServer.id()
-        let builtInId = serverStore.builtInServer?.id
-        let wantsBuiltIn: Bool
-        #if DEBUG
-        let launchIntoDeviceHost = UserDefaults.standard.bool(forKey: "oppi.deviceHostLaunch")
-        wantsBuiltIn = builtInId != nil && (launchIntoDeviceHost || lastActiveId == builtInId)
-        #else
-        wantsBuiltIn = builtInId != nil && lastActiveId == builtInId
-        #endif
-        let effectiveServerCount: Int
-        if serverStore.pairedRemoteServerCount > 0 {
-            effectiveServerCount = serverStore.servers.count
-        } else if wantsBuiltIn {
-            effectiveServerCount = serverStore.servers.count
-        } else {
-            effectiveServerCount = 0
-        }
         let route = AppLaunchPairingPolicy.route(
             loadState: serverStore.loadState,
-            pairedServerCount: effectiveServerCount,
+            pairedServerCount: serverStore.servers.count,
             localModeChosen: navigation.app.localModeChosen
         )
-        #if DEBUG
-        let preferredLaunchId = (launchIntoDeviceHost ? builtInId : nil) ?? lastActiveId
-        #else
-        let preferredLaunchId = lastActiveId
-        #endif
         let targetServer = AppLaunchPairingPolicy.launchServer(
-            lastActiveId: preferredLaunchId,
+            lastActiveId: lastActiveId,
             servers: serverStore.servers
         )
 

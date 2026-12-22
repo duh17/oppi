@@ -30,7 +30,7 @@ The server switcher at the top changes servers and opens **Providers**, **Models
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
-| **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules**, **Run Agents on This iPhone** (**Run Agents on This iPad** on iPad: Pi on this device with no server, with [MCP servers](mcp.md#this-iphone) you add by URL; its **MCP Servers** row opens them) (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. After **Continue Without a Computer**, only **Run Agents on This iPhone** shows; turned on, **Use This iPhone** on the dictation screen opens it |
+| **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules** (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. Not shown after **Continue Without a Computer** |
 | **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 
 ### Chat
@@ -62,7 +62,7 @@ The server switcher at the top changes servers and opens **Providers**, **Models
 
 | Row | Does |
 |---|---|
-| **Providers** | Connected providers with what each offers (Chat, Image, Classifier, Voice) and [remaining quota](provider-quotas.md); what runs on the server's own machine; **Add Provider** to search every provider, sign in, set an API key, or add a custom endpoint. Each section folds, and stays folded on this device |
+| **Providers** | Connected providers with what each offers (Chat, Image, Classifier, Voice) and [remaining quota](provider-quotas.md); what runs on the server's own machine; **Add Provider** to search every provider, sign in, or set an API key. Each section folds, and stays folded on this device |
 | **Models** | Which model does each job on this server: the default model and thinking, the models the picker shows, titles and suggestions, and the image and classifier models agents can call. Each row says where its data goes; tap a section's heading to fold it *(this device)*. **This iPhone** opens Voice & Dictation. Appears when the server offers it. |
 | **Workspaces** | Opens each workspace's settings |
 | **Dictation Dictionary** | Server-wide names and terms for dictation (saves immediately) |
@@ -133,8 +133,6 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 | `example-*` | Five [example plugins](extensions/plugins.md#examples) | Off |
 
 A saved [Agent](agents.md) receives every plugin it names even if disabled here.
-
-On **This iPhone**, **Extensions** lists only `composer-suggestions` and `auto-name`, both off by default. There they run on Apple's on-device model, never the session's model; while Apple Intelligence is off or unsupported, the row says so and nothing runs.
 
 **Inspecting built-in pages from the CLI:** `oppi view show <id>` prints server-drawn pages (**Skills**, **MCP Servers**, **Dictation Dictionary**, **Usage**, **Server Metrics**) as text—for example `oppi view show oppi.mcp --page server/<name>` or `--scope workspace:<id>`.
 

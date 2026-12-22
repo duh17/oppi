@@ -3,16 +3,14 @@ import OSLog
 
 private let storeLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "PhoneTools")
 
-/// Who calls a phone tool: this device's own Pi (This iPhone), a paired server's session, or a local MCP client on a
+/// Who calls a phone tool: a paired server's session, or a local MCP client on a
 /// paired server's machine (`oppi mcp phone`). Always Allow is kept per tool and per kind, so one never covers another.
 enum PhoneToolCallerKind: String, Codable, Sendable, CaseIterable {
-    case thisIPhone
     case server
     case localClient
 }
 
-/// Where phone tools keep what the owner decided: `Application Support/<app>/PhoneTools/`, outside every
-/// workspace folder an agent's tools reach (those live in Documents).
+/// Where phone tools keep what the owner decided: `PhoneTools/` in the app's Application Support folder.
 enum PhoneToolsStorage {
     static func appDefault(fileManager: FileManager = .default) -> URL {
         AppLibrary.applicationSupport(fileManager: fileManager).appendingPathComponent("PhoneTools", isDirectory: true)
@@ -30,9 +28,22 @@ final class PhoneToolsGrantStore {
     private(set) var grants: Set<Grant>
     @ObservationIgnored private let fileURL: URL
 
+    /// One stored grant, or nil for a caller kind this build does not know: decoding
+    /// drops that entry alone, so the owner's other Always Allow choices survive.
+    private struct StoredGrant: Decodable {
+        let grant: Grant?
+
+        init(from decoder: Decoder) throws {
+            grant = try? Grant(from: decoder)
+        }
+    }
+
     init(directory: URL) {
         fileURL = directory.appendingPathComponent("approvals.json")
-        grants = (try? Data(contentsOf: fileURL)).flatMap { try? JSONDecoder().decode(Set<Grant>.self, from: $0) } ?? []
+        let stored = (try? Data(contentsOf: fileURL)).flatMap {
+            try? JSONDecoder().decode([StoredGrant].self, from: $0)
+        } ?? []
+        grants = Set(stored.compactMap(\.grant))
     }
 
     func allows(_ tool: PhoneTool, for caller: PhoneToolCallerKind) -> Bool {
@@ -61,7 +72,7 @@ final class PhoneToolsGrantStore {
     }
 }
 
-/// The events `calendar_create_event` added under an idempotency key, per scope (This iPhone, or one paired server:
+/// The events `calendar_create_event` added under an idempotency key, per scope (one paired server:
 /// `PhoneToolCaller.idempotencyScope`), for 30 days and at most 500: a repeat with the same key returns the first
 /// event instead of adding another.
 @MainActor

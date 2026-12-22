@@ -1,9 +1,7 @@
 /**
- * Nested tool calls as the protocol shows them, with no Node or server imports: the server
- * (`tool-nested-calls.ts`, `durable-conversation-view.ts`) and the on-device runtime
- * (`clients/apple/PiDeviceKit/js/session-stream.ts`, through `durable-conversation-stream.ts`
- * into `durable-conversation-view.ts`) both project through these functions, so a codemode
- * script's calls look the same on either host. Callers pass how a tool name is displayed.
+ * Nested tool calls as the protocol shows them, with no Node or server imports: `tool-nested-calls.ts`
+ * and `durable-conversation-view.ts` project through these functions. Callers pass how a tool
+ * name is displayed.
  */
 import type { NestedToolSlot } from "@earendil-works/pi-durable";
 import type { NestedToolCallRecord, NestedToolCalls, ToolDisplay } from "./types.js";

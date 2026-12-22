@@ -1038,7 +1038,7 @@ struct FileShareServiceTests {
         try? fm.createDirectory(at: htmlFolder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: htmlFolder) }
         let pageContext = SandboxWebPageContext(
-            pageSource: LocalFolderPageSource(rootURL: htmlFolder),
+            pageSource: FixtureFolderPageSource(rootURL: htmlFolder),
             entryRelativePath: "scene.html"
         )
         let htmlController = FullScreenCodeViewController(
@@ -1119,7 +1119,7 @@ struct FileShareServiceTests {
         """
 
         let pageContext = try #require(SandboxWebPageContext(
-            pageSource: LocalFolderPageSource(rootURL: folder),
+            pageSource: FixtureFolderPageSource(rootURL: folder),
             entryRelativePath: "index.html"
         ))
         let shareable = FileShareService.ShareableContent.html(

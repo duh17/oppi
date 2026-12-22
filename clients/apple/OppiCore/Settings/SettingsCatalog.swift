@@ -385,41 +385,19 @@ enum SettingsCatalog {
         )
     )
 
-    /// Run Agents on This iPhone (This iPad on iPad, `deviceName`): Pi running inside the app with no
-    /// server, and the network MCP servers the owner adds for its sessions (`DeviceMcpService`). Off, the host is
-    /// hidden and never built, and its data stays on the device; the coordinator follows a flip at once
-    /// (`SettingsStore.liveAfterWrite`). The Mac has no in-process host, so its page leaves the row out.
-    static func experimentDeviceHost(deviceName: String) -> SettingDeclaration<Bool> {
-        SettingDeclaration(
-            id: experimentDeviceHostId,
-            key: AppPreferenceStore.Experiments.deviceHostKey,
-            storage: .device(perServer: false),
-            default: AppPreferenceStore.Experiments.enabledDefault,
-            copy: SettingCopy(
-                title: String(localized: "Run Agents on \(deviceName)"),
-                footer: String(localized: "Runs Pi inside Oppi on this device, with no server, as \(deviceName) in your server list. Sessions and files stay on this device, and each turn goes to the model provider you choose, with your own key or your signed-in ChatGPT plan. Its agents can also use MCP servers you add by URL: a tool's arguments, which can include your files and conversation, go to that server, and tools that change something ask you first unless you chose Always Allow. While off, \(deviceName) is hidden; its sessions, workspaces, keys, sign-ins, and servers stay on this device for when you turn it on again.")
-            )
-        )
-    }
-
-    static let experimentDeviceHostId = "settings.experiments.deviceHost"
-
-    /// Phone Tools: calendar tools this device offers its own Pi (This iPhone) and paired servers' sessions, each
+    /// Phone Tools: calendar tools this device offers paired servers' sessions, each
     /// call approved on the device; the switch at the top of the Phone page. The Mac has no Phone page
     /// (`PlatformCapabilities.phoneToolsAvailable`); a flip reaches the servers at once (`SettingsStore.liveAfterWrite`).
-    /// The footer names this device (`deviceName`): This iPhone, or This iPad.
-    static func phoneTools(deviceName: String) -> SettingDeclaration<Bool> {
-        SettingDeclaration(
-            id: phoneToolsId,
-            key: AppPreferenceStore.PhoneTools.enabledKey,
-            storage: .device(perServer: false),
-            default: AppPreferenceStore.PhoneTools.enabledDefault,
-            copy: SettingCopy(
-                title: String(localized: "Phone Tools"),
-                footer: String(localized: "Lets agents list your calendars, read events, and add events on this device, from \(deviceName)'s sessions and from your servers' sessions while Oppi is open here. Each call asks you first, unless you chose Always Allow for that tool. What a call reads goes to the session that asked and its model provider.")
-            )
+    static let phoneTools = SettingDeclaration<Bool>(
+        id: phoneToolsId,
+        key: AppPreferenceStore.PhoneTools.enabledKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.PhoneTools.enabledDefault,
+        copy: SettingCopy(
+            title: String(localized: "Phone Tools"),
+            footer: String(localized: "Lets agents list your calendars, read events, and add events on this device, from your servers' sessions while Oppi is open here. Each call asks you first, unless you chose Always Allow for that tool. What a call reads goes to the session that asked and its model provider.")
         )
-    }
+    )
 
     static let phoneToolsId = "settings.phoneTools.enabled"
 
@@ -552,8 +530,7 @@ enum SettingsCatalog {
         terminalFindsTailnetRex.descriptor,
         experimentCalendarEvents.descriptor,
         experimentLiveActivity.descriptor,
-        experimentDeviceHost(deviceName: String(localized: "This iPhone")).descriptor,
-        phoneTools(deviceName: String(localized: "This iPhone")).descriptor,
+        phoneTools.descriptor,
         calendarEventsHiddenCalendars.descriptor,
         serverMetricsEnabled.descriptor,
         mobileOutputGuideEnabled.descriptor,

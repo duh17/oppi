@@ -588,10 +588,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             services: .init(
                 apiClient: apiClient,
                 audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore,
-                localWorkspaceRoot: { [weak connection] workspaceId in
-                    await connection?.localWorkspaceRootResolver?(workspaceId)
-                }
+                sessionStore: connection.sessionStore
             )
         )
         viewer.onBackNavigation = { [weak self] in self?.navigateBack() }
@@ -624,10 +621,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             services: .init(
                 apiClient: apiClient,
                 audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore,
-                localWorkspaceRoot: { [weak connection] workspaceId in
-                    await connection?.localWorkspaceRootResolver?(workspaceId)
-                }
+                sessionStore: connection.sessionStore
             )
         )
         preview.onViewerChange = { [weak self] in self?.setNeedsUpdateProperties() }
@@ -847,8 +841,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         if case .html(let html, let fileName, nil) = content {
             let pageContext = currentFileViewerConfiguration.fileAccess.makeHTMLPageContext(
                 sourcePath: currentFile.path,
-                api: apiClient,
-                localWorkspaceRootURL: nil
+                api: apiClient
             )
             return .html(html, fileName: fileName, pageContext: pageContext)
         }

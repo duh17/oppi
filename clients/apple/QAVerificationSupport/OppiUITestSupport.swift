@@ -382,35 +382,3 @@ extension XCUIApplication {
         }
     }
 }
-
-extension PreviewUITestCase where Self: XCTestCase {
-    /// From This iPhone's sessions, gives Quick Session a provider: a placeholder Anthropic key (never sent anywhere;
-    /// the faux provider takes the requests) gives it the default model, then goes back to the sessions. The key is in
-    /// the simulator's Keychain, which the launch reset leaves, so an earlier test may have set it: then Providers
-    /// shows Anthropic connected and there is nothing to do.
-    func setPlaceholderProviderKey() {
-        // While a place over All Sessions pops, its bar's switcher and the list's are both in the tree for a moment.
-        let hostPill = app.buttons.matching(identifier: "server.switcher").firstMatch
-        XCTAssertTrue(hostPill.waitUntilExists(timeout: 10), "This iPhone's sessions have no host pill")
-        hostPill.tap()
-        let providers = app.buttons["workspace.modelProviders.open"]
-        XCTAssertTrue(providers.waitUntilExists(timeout: 5), "The host pill has no Providers")
-        providers.tap()
-        let addProvider = app.buttons["server.modelProviders.addProvider"]
-        XCTAssertTrue(addProvider.waitUntilExists(timeout: 10), "Providers has no Add Provider")
-        guard !app.buttons["server.modelProviders.anthropic.manage"].exists else {
-            return app.buttons["BackButton"].firstMatch.tap()
-        }
-        addProvider.tap()
-        let connect = app.buttons["server.modelProviders.anthropic.connect"]
-        XCTAssertTrue(connect.waitUntilExists(timeout: 10), "Add Provider has no Anthropic")
-        connect.tap()
-        let field = app.secureTextFields["server.modelProviders.apiKey.field"]
-        XCTAssertTrue(field.waitUntilExists(timeout: 5), "The key sheet did not open")
-        field.tap()
-        field.typeText("sk-ant-placeholder-for-faux-demo")
-        app.buttons["server.modelProviders.apiKey.save"].tap()
-        XCTAssertTrue(field.waitUntilGone(timeout: 10), "The key sheet did not close")
-        app.buttons["BackButton"].firstMatch.tap()
-    }
-}

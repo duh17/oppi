@@ -22,8 +22,8 @@ const NAMESPACE_ICONS: Readonly<Record<string, string>> = {
 };
 /**
  * The app's phone tools (its `PhoneTool.symbol`): reached as the MCP server `phone`
- * (`mcp__phone__<tool>`) from a server and on This iPhone alike. `protocol/phone-tools.json`
- * (`icons`) keeps it equal to `PhoneTool.symbol`.
+ * (`mcp__phone__<tool>`) from a server. `protocol/phone-tools.json` (`icons`) keeps it equal to
+ * `PhoneTool.symbol`.
  */
 export const PHONE_TOOL_ICONS: Readonly<Record<string, string>> = {
   calendar_list: "calendar",

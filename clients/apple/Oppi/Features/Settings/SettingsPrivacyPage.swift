@@ -158,7 +158,6 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         let systemImage = switch grant.recipient.kind {
         case .modelProvider: "sparkles"
         case .dictation, .liveVoice: "waveform"
-        case .mcpServer: IconRole.entityMcpServer.appleName
         }
         cell.configure(
             title: SettingsPrivacyCopy.aiServiceTitle(grant.recipient),
@@ -319,7 +318,6 @@ enum SettingsPrivacyCopy {
         case .modelProvider: recipient.name
         case .dictation: String(localized: "Dictation: \(recipient.name)")
         case .liveVoice: String(localized: "Live Voice: \(recipient.name)")
-        case .mcpServer: String(localized: "MCP Server: \(recipient.name)")
         }
     }
 
@@ -328,7 +326,6 @@ enum SettingsPrivacyCopy {
         return switch recipient.kind {
         case .modelProvider: String(localized: "Model provider, through \(server)")
         case .dictation, .liveVoice: String(localized: "Voice, through \(server)")
-        case .mcpServer: String(localized: "Tool calls from \(server)")
         }
     }
 

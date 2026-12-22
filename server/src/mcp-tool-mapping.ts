@@ -1,7 +1,6 @@
 /**
  * How an MCP tool becomes a pi-durable tool, the parts that need no connection: what a program
- * (a codemode script) gets from a call, and whether a call a crash cut off runs again. Node-free:
- * host sessions (`durable-mcp.ts`) and the device's Pi (PiDeviceKit `js/mcp.ts`) both use it.
+ * (a codemode script) gets from a call, and whether a call a crash cut off runs again.
  */
 import type { JsonValue } from "@earendil-works/chord/json";
 

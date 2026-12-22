@@ -83,9 +83,8 @@ enum ShellRouteScreens {
             return AgentListViewController(root: root)
         case .pluginScreen(let entry):
             let listed = root.windowConnection?.serverCapabilities?.pluginSidebar?.first { $0.id == entry }
-            // A host's MCP Servers view is one host of the MCP Servers page. This iPhone's is named before its
-            // capabilities may have loaded (Settings › Experiments opens it), and it serves no plugin page.
-            if listed?.feature == ServerFeature.mcp.rawValue || entry == DeviceHostServer.mcpServersViewId {
+            // A host's MCP Servers view is one host of the MCP Servers page.
+            if listed?.feature == ServerFeature.mcp.rawValue {
                 return McpServersRouteViewController(root: root, placeEntry: entry)
             }
             return PluginScreenViewController(entry: entry, page: "list", title: listed?.title ?? "", root: root, showsHost: true)

@@ -286,7 +286,7 @@ export function replayCacheMissHistory(
 
 /**
  * Every entry of `conversation`, oldest first, including entries before the active head: the
- * history `durableCacheMissHistory` reads. No Node imports, so the device bundle runs it too.
+ * history `durableCacheMissHistory` reads.
  */
 export async function readDurableHistoryEntries(
   conversation: Pick<Conversation, "entries">,

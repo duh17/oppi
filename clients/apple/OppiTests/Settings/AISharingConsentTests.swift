@@ -223,113 +223,6 @@ struct AISharingConsentTests {
         #expect(AISharingConsentSheetViewController.Copy.message(for: cloud).contains("third-party"))
     }
 
-    @Test func deviceHostCopyComposesNaturalSentencesFromDestinationPartsWithoutProviderBranches() throws {
-        let openRouterDestination = ModelDestination(
-            kind: .cloud,
-            name: "OpenRouter",
-            forwardsTo: .modelHost
-        )
-        let customRouterDestination = ModelDestination(
-            kind: .cloud,
-            name: "ProxyAI",
-            forwardsTo: .modelHost
-        )
-        let customCloudDestination = ModelDestination(
-            kind: .cloud,
-            name: "ExampleAI"
-        )
-        let catalog = [
-            ModelInfo(
-                id: "openrouter/anthropic/claude-sonnet-4.6",
-                name: "Anthropic: Claude Sonnet 4.6",
-                provider: "openrouter",
-                contextWindow: 200_000,
-                authKind: "apiKey",
-                destination: openRouterDestination
-            ),
-            ModelInfo(
-                id: "proxyai/model-1",
-                name: "Model 1",
-                provider: "proxyai",
-                contextWindow: 128_000,
-                authKind: "apiKey",
-                destination: customRouterDestination
-            ),
-            ModelInfo(
-                id: "example/model-1",
-                name: "Model 1",
-                provider: "example",
-                contextWindow: 128_000,
-                authKind: "apiKey",
-                destination: customCloudDestination
-            ),
-        ]
-
-        let openRouter = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "openrouter/anthropic/claude-sonnet-4.6", catalog: catalog)
-        )
-        #expect(openRouter.destination == AISharingConsent.Destination(
-            kind: "cloud",
-            name: "OpenRouter",
-            forwardsTo: "modelHost"
-        ))
-
-        let deviceCopy = AISharingConsentSheetViewController.Copy.message(
-            for: openRouter,
-            host: .device(name: "This iPhone")
-        )
-        #expect(deviceCopy.hasPrefix("This iPhone sends what you give this session to OpenRouter, a third-party AI service, using your OpenRouter key stored on this iPhone. OpenRouter passes it to the company that runs the model you pick."))
-        #expect(!deviceCopy.contains("A cloud service:"))
-        #expect(deviceCopy.contains("OpenRouter handles this content under its terms and privacy policy."))
-        #expect(deviceCopy.contains("Oppi asks once for each service on this iPhone."))
-        #expect(!deviceCopy.contains("Your server"))
-        #expect(!deviceCopy.contains("its own"))
-
-        // Arbitrary provider with forwardsTo == .modelHost gets the exact same phrasing (no provider-name branches).
-        let proxy = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "proxyai/model-1", catalog: catalog)
-        )
-        let proxyCopy = AISharingConsentSheetViewController.Copy.message(
-            for: proxy,
-            host: .device(name: "This iPhone")
-        )
-        #expect(proxyCopy.hasPrefix("This iPhone sends what you give this session to ProxyAI, a third-party AI service, using your ProxyAI key stored on this iPhone. ProxyAI passes it to the company that runs the model you pick."))
-
-        let custom = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "example/model-1", catalog: catalog)
-        )
-        let customCopy = AISharingConsentSheetViewController.Copy.message(
-            for: custom,
-            host: .device(name: "This iPad")
-        )
-        #expect(customCopy.hasPrefix("This iPad sends what you give this session to ExampleAI, a third-party AI service, using your ExampleAI key stored on this iPad."))
-        #expect(!customCopy.contains("passes it to"))
-        #expect(!customCopy.contains("A cloud service:"))
-        #expect(!customCopy.contains("Your server"))
-
-        // Keyless cloud custom endpoint (authKind == nil) must not claim "your <host> key".
-        let keylessCloudCatalog = [
-            ModelInfo(
-                id: "open-proxy/qwen",
-                name: "Qwen",
-                provider: "open-proxy",
-                contextWindow: 128_000,
-                authKind: nil,
-                destination: ModelDestination(kind: .cloud, name: "api.example.com")
-            ),
-        ]
-        let keylessCloud = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "open-proxy/qwen", catalog: keylessCloudCatalog)
-        )
-        #expect(keylessCloud.hasCredential == false)
-        let keylessCopy = AISharingConsentSheetViewController.Copy.message(
-            for: keylessCloud,
-            host: .device(name: "This iPhone")
-        )
-        #expect(keylessCopy.hasPrefix("This iPhone sends what you give this session to api.example.com, a third-party AI service, using the endpoint settings stored on this iPhone."))
-        #expect(!keylessCopy.contains("key stored on"))
-    }
-
     @Test func pairedServerCopyComposesNaturalSentencesAndNeverSkipsConsentForDestinationKind() throws {
         let openRouterDestination = ModelDestination(
             kind: .cloud,
@@ -376,7 +269,7 @@ struct AISharingConsentTests {
         let openRouter = try #require(
             AISharingConsent.Recipient.modelProvider(modelId: "openrouter/anthropic/claude-sonnet-4.6", catalog: catalog)
         )
-        let serverCopy = AISharingConsentSheetViewController.Copy.message(for: openRouter, host: .pairedServer)
+        let serverCopy = AISharingConsentSheetViewController.Copy.message(for: openRouter)
         #expect(serverCopy.contains("Your server sends what you give this session to OpenRouter, a third-party AI model provider, to get the model's replies. OpenRouter passes it to the company that runs the model you pick."))
         #expect(!serverCopy.contains("A cloud service:"))
         #expect(serverCopy.contains("Your server uses its own OpenRouter account"))
@@ -390,7 +283,7 @@ struct AISharingConsentTests {
         )
         #expect(local.isOnServerComputer)
         #expect(consent.decide([local], serverId: "remote-1", canAsk: true) == .ask(local))
-        let localCopy = AISharingConsentSheetViewController.Copy.message(for: local, host: .pairedServer)
+        let localCopy = AISharingConsentSheetViewController.Copy.message(for: local)
         #expect(localCopy.hasPrefix("Your server sends what you give this session to \(local.name) to get the model's replies."))
         #expect(!localCopy.contains("(This server)"))
         #expect(localCopy.contains("same computer as your server"))
@@ -403,7 +296,7 @@ struct AISharingConsentTests {
         )
         #expect(!spoofedHost.isOnServerComputer)
         #expect(consent.decide([spoofedHost], serverId: "remote-1", canAsk: true) == .ask(spoofedHost))
-        let spoofedCopy = AISharingConsentSheetViewController.Copy.message(for: spoofedHost, host: .pairedServer)
+        let spoofedCopy = AISharingConsentSheetViewController.Copy.message(for: spoofedHost)
         #expect(spoofedCopy.contains("third-party AI model provider"))
 
         let network = try #require(
@@ -411,66 +304,32 @@ struct AISharingConsentTests {
         )
         #expect(consent.decide([network], serverId: "remote-1", canAsk: true) == .ask(network))
         // Network destinations fall through to the third-party wording (never claim "not a cloud third party").
-        let networkServerCopy = AISharingConsentSheetViewController.Copy.message(for: network, host: .pairedServer)
+        let networkServerCopy = AISharingConsentSheetViewController.Copy.message(for: network)
         #expect(networkServerCopy.hasPrefix("Your server sends what you give this session to mac-studio.local, a third-party AI model provider, to get the model's replies."))
         #expect(!networkServerCopy.contains("not a cloud third party"))
-
-        let networkDeviceCopy = AISharingConsentSheetViewController.Copy.message(
-            for: network,
-            host: .device(name: "This iPhone")
-        )
-        #expect(networkDeviceCopy.hasPrefix("This iPhone sends what you give this session to mac-studio.local on your network using the endpoint settings stored on this iPhone."))
-        #expect(!networkDeviceCopy.contains("not a third party"))
-        #expect(!networkDeviceCopy.contains("not a cloud third party"))
-
-        // Tailscale MagicDNS and Tailscale IP network endpoints on This iPhone mention Tailscale
-        // explicitly, never claim "not a third party", and still require per-endpoint consent.
-        let tailscaleModel = ModelInfo(
-            id: "mac-studio-omlx/qwen4-35b-a3b",
-            name: "Qwen4 35B A3B",
-            provider: "mac-studio-omlx",
-            contextWindow: 131_072,
-            destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
-        )
-        let tailscaleRecipient = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "mac-studio-omlx/qwen4-35b-a3b", catalog: [tailscaleModel])
-        )
-        #expect(consent.decide([tailscaleRecipient], serverId: DeviceHostIdentity.serverId, canAsk: true) == .ask(tailscaleRecipient))
-        let tsCopy = AISharingConsentSheetViewController.Copy.message(
-            for: tailscaleRecipient,
-            host: .device(name: "This iPhone")
-        )
-        #expect(tsCopy.hasPrefix("This iPhone sends what you give this session to mac-studio.example.ts.net on your network (over Tailscale) using the endpoint settings stored on this iPhone."))
-        #expect(!tsCopy.contains("not a third party"))
-        #expect(!tsCopy.contains("third-party AI service"))
-        #expect(tsCopy.contains("Oppi asks once for each service on this iPhone."))
-
-        let tailscaleIPModel = ModelInfo(
-            id: "studio-ip/qwen4-35b-a3b",
-            name: "Qwen4",
-            provider: "studio-ip",
-            contextWindow: 131_072,
-            destination: ModelDestination(kind: .network, name: "100.64.1.2")
-        )
-        let tsIPRecipient = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "studio-ip/qwen4-35b-a3b", catalog: [tailscaleIPModel])
-        )
-        let tsIPCopy = AISharingConsentSheetViewController.Copy.message(
-            for: tsIPRecipient,
-            host: .device(name: "This iPhone")
-        )
-        #expect(tsIPCopy.hasPrefix("This iPhone sends what you give this session to 100.64.1.2 on your network (over Tailscale) using"))
-        #expect(!tsIPCopy.contains("not a third party"))
     }
 
-    @Test @MainActor func hostResolverMapsDeviceAndRemoteServerIds() {
-        let deviceHost = AISharingConsentSheetViewController.Copy.Host.forServerId(DeviceHostIdentity.serverId)
-        if case .device(let name) = deviceHost {
-            #expect(name == "This iPhone" || name == "This iPad")
-        } else {
-            Issue.record("Expected device host for DeviceHostIdentity.serverId, got \(deviceHost)")
-        }
-        #expect(AISharingConsentSheetViewController.Copy.Host.forServerId("sha256:remote-server") == .pairedServer)
+    @Test func storedGrantsWithUnknownRecipientKindKeepTheKnownOnes() throws {
+        let defaults = try #require(UserDefaults(suiteName: "AISharingConsentTests.lossy.\(UUID().uuidString)"))
+        let consent = AISharingConsent(defaults: defaults)
+        let provider = try #require(AISharingConsent.Recipient.modelProvider("anthropic"))
+        let voice = AISharingConsent.Recipient.voice(.dictation, target: "xAI")
+        consent.grant(provider, serverId: "s1")
+        consent.grant(voice, serverId: "s2")
+
+        let data = try #require(defaults.data(forKey: AISharingConsent.storageKey))
+        var entries = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        entries.append([
+            "serverId": "s1",
+            "recipient": ["kind": "mcpServer", "id": "https://mcp.example", "name": "mcp.example", "isOnServerComputer": false],
+            "grantedAt": 0,
+        ])
+        defaults.set(try JSONSerialization.data(withJSONObject: entries), forKey: AISharingConsent.storageKey)
+
+        let reopened = AISharingConsent(defaults: defaults)
+        #expect(reopened.grants.count == 2)
+        #expect(reopened.isGranted(provider, serverId: "s1"))
+        #expect(reopened.isGranted(voice, serverId: "s2"))
     }
 
     /// A `GET /models` row, as the app decodes it.
@@ -766,47 +625,6 @@ struct AISharingConsentGateTests {
         sheet.answer(.notNow)
         #expect(await window.consentSheetCloses())
         #expect(await task.value == false)
-    }
-
-    @Test func deviceHostNetworkEndpointConsentSheetShowsTailscaleWordingAndAsksOnce() async throws {
-        let serverId = DeviceHostIdentity.serverId
-        let defaults = try #require(UserDefaults(suiteName: "AISharingConsentGateTests.network.\(UUID().uuidString)"))
-        let consent = AISharingConsent(defaults: defaults)
-        let catalog = [
-            ModelInfo(
-                id: "mac-studio-omlx/qwen4-35b-a3b",
-                name: "Qwen4 35B A3B",
-                provider: "mac-studio-omlx",
-                contextWindow: 131_072,
-                destination: ModelDestination(kind: .network, name: "mac-studio.example.ts.net")
-            ),
-        ]
-        let recipient = try #require(
-            AISharingConsent.Recipient.modelProvider(modelId: "mac-studio-omlx/qwen4-35b-a3b", catalog: catalog)
-        )
-        let window = ConsentWindow(UIViewController())
-        window.window.traitOverrides.preferredContentSizeCategory = .large
-        defer { window.close() }
-
-        let task = Task {
-            await AISharingConsentPrompt.request(
-                [recipient],
-                serverId: serverId,
-                from: window.presenter,
-                consent: consent
-            )
-        }
-
-        let sheet = try #require(await window.consentSheet())
-        let body = try #require(sheet.message)
-        #expect(body.contains("to mac-studio.example.ts.net on your network (over Tailscale) using"))
-        #expect(!body.contains("not a third party"))
-
-        sheet.answer(.allow)
-        #expect(await window.consentSheetCloses())
-        #expect(await task.value == true)
-        // Second request for the same endpoint does not ask again.
-        #expect(consent.decide([recipient], serverId: serverId, canAsk: true) == .send)
     }
 }
 

@@ -2,8 +2,6 @@
  * What a prompt stored beside its input: its content's fingerprint and how the queue shows it
  * (`RequestDisplay`), and the queue item of a queued input read from them. The conversation
  * stream's `pi.inbox` view and `get_queue` read it here; `DurableAgentController` writes it.
- * Free of the controller, so the on-device runtime (clients/apple/PiDeviceKit) reads it too; its
- * `node:crypto` is the host's there (build-bundle.ts maps it).
  */
 import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";

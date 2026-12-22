@@ -45,8 +45,7 @@ function parseLevel(raw: string | undefined): LogLevel | undefined {
   }
 }
 
-// `globalThis.process` is absent where the on-device bundle runs server modules: there the
-// default level is info and lines go to `console.error`.
+// Where `globalThis.process` is absent, the default level is info and lines go to `console.error`.
 function resolveDefaultLevel(): LogLevel {
   return parseLevel(globalThis.process?.env.OPPI_LOG_LEVEL) ?? "info";
 }

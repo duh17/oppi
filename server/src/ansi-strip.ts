@@ -1,6 +1,6 @@
 /**
- * ANSI sanitization of untrusted text: strings only, with no terminal or process state, so the
- * on-device runtime (clients/apple/PiDeviceKit) runs it too. Colors for the CLI are `ansi.ts`.
+ * ANSI sanitization of untrusted text: strings only, with no terminal or process state.
+ * Colors for the CLI are `ansi.ts`.
  */
 
 /**

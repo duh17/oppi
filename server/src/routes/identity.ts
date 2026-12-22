@@ -650,8 +650,8 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
             : undefined,
         // `GET /model-jobs` and `PUT /model-jobs/{id}`: the Models page.
         modelJobs: { version: 1 } satisfies ModelJobsCapability,
-        // Structural host surfaces: every real Oppi server serves all of them; an in-process
-        // device host sets the server-only ones to false so the app hides them generically.
+        // Structural host surfaces: every real Oppi server serves all of them; a host that is
+        // not a full Oppi server sets the server-only ones to false so the app hides them generically.
         surfaces: {
           version: 1,
           agents: true,

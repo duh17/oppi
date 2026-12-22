@@ -25,7 +25,6 @@ final class SessionContentAccess {
     private let currentServerId: @MainActor () -> String?
     private let speechRequestFailed: @MainActor () -> Void
     private let offersServerPageFolders: @MainActor () -> Bool
-    private let localWorkspaceRoot: @MainActor (String) async -> URL?
     private let sessionStore: SessionStore
     private let workspaceStore: WorkspaceStore
     private let readinessPoll: Duration
@@ -35,7 +34,6 @@ final class SessionContentAccess {
         serverId: @escaping @MainActor () -> String?,
         speechRequestFailed: @escaping @MainActor () -> Void = {},
         offersServerPageFolders: @escaping @MainActor () -> Bool = { true },
-        localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil },
         sessionStore: SessionStore,
         workspaceStore: WorkspaceStore,
         readinessPoll: Duration = SessionContentAccess.defaultReadinessPoll
@@ -44,7 +42,6 @@ final class SessionContentAccess {
         self.currentServerId = serverId
         self.speechRequestFailed = speechRequestFailed
         self.offersServerPageFolders = offersServerPageFolders
-        self.localWorkspaceRoot = localWorkspaceRoot
         self.sessionStore = sessionStore
         self.workspaceStore = workspaceStore
         self.readinessPoll = readinessPoll
@@ -500,11 +497,10 @@ final class SessionContentAccess {
     /// row (write, edit, read, or HTML output with a file path), matching what
     /// a chat link to that file gets: its folder on the session's host, read
     /// through the session's server only when it advertises
-    /// `capabilities.htmlPageFolders`, or on a host that serves no page folder
-    /// reads itself (`capabilities.surfaces.serverPageFolders` is false), its
-    /// folder on disk under the root the connection resolves for the workspace.
-    /// Nil when `filePath` is empty, names a broad/unconfined folder, or no
-    /// server is available; the page then opens entry-only.
+    /// `capabilities.htmlPageFolders`. Nil when `filePath` is empty, names a
+    /// broad/unconfined folder, no server is available, or the host serves no
+    /// page folder reads itself (`capabilities.surfaces.serverPageFolders` is
+    /// false); the page then opens entry-only.
     func htmlPageContext(
         for filePath: String,
         serverID: String?,
@@ -513,34 +509,9 @@ final class SessionContentAccess {
     ) -> SandboxWebPageContext? {
         let trimmed = filePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if !offersServerPageFolders(), serverID != nil { return nil }
 
         let runtime = boundWorkspaceRuntime(workspaceID: workspaceID, serverID: serverID)
-
-        if let serverID, !offersServerPageFolders() {
-            guard let workspaceID else { return nil }
-            let localAccess = FileViewerFileAccess(
-                source: .workspaceFile,
-                serverId: serverID,
-                workspaceId: workspaceID,
-                worktreeId: nil,
-                sessionId: sessionID,
-                workspaceRuntime: runtime
-            )
-            let resolveRoot = localWorkspaceRoot
-            let folder = Task { @MainActor () -> (any PageSource)? in
-                guard let root = await resolveRoot(workspaceID) else { return nil }
-                return localAccess.makeHTMLPageContext(
-                    sourcePath: trimmed.workspaceRelativePath(hostMount: root.path) ?? trimmed,
-                    api: nil,
-                    localWorkspaceRootURL: root
-                )?.pageSource
-            }
-            return SandboxWebPageContext(
-                pageSource: ResolvingPageSource(source: folder),
-                entryRelativePath: SandboxWebPathConfinement.splitDirectoryAndFileName(for: trimmed).fileName
-            )
-        }
-
         let hostMount = boundWorkspaceHostMount(workspaceID: workspaceID, serverID: serverID)
         let origin = SessionTouchedFileOrigin(
             sessionId: sessionID,
@@ -557,8 +528,7 @@ final class SessionContentAccess {
         )
         return access.makeHTMLPageContext(
             sourcePath: trimmed,
-            api: currentAPIClient(),
-            localWorkspaceRootURL: nil
+            api: currentAPIClient()
         )
     }
 
@@ -907,17 +877,5 @@ enum MarkdownVideoMediaSourceRoute: Equatable {
                 current: currentRuntime
             )
         )
-    }
-}
-
-/// A page folder known only once `source` resolves (This iPhone's workspace
-/// root comes from an async lookup); every read waits for it, and a folder
-/// that does not resolve has no files.
-private struct ResolvingPageSource: PageSource {
-    let source: Task<(any PageSource)?, Never>
-
-    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
-        guard let folder = await source.value else { throw PageSourceError.notFound }
-        return try await folder.read(relativePath: relativePath)
     }
 }

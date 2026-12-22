@@ -88,9 +88,6 @@ extension SettingsStore {
             case SettingsCatalog.phoneToolsId:
                 // Every server hears at once whether this device serves phone tools.
                 PhoneToolsRelay.shared.announce()
-            case SettingsCatalog.experimentDeviceHostId:
-                // This iPhone's host starts and joins the server list, or stops and leaves it.
-                coordinator?.deviceHostExperimentChanged()
             case SettingsCatalog.sessionIconSize.id:
                 // Every session row asks the size again on this signal: the rows
                 // on screen redraw at the new size where they are, and a row

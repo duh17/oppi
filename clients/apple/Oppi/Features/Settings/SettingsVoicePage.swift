@@ -72,7 +72,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     }
 
     /// No paired remote server at all (the local home): only on-device dictation exists.
-    private var hasServer: Bool { root.coordinator.serverStore.pairedRemoteServerCount > 0 }
+    private var hasServer: Bool { !root.coordinator.serverStore.servers.isEmpty }
 
     private var serverTakesDictation: Bool? {
         hasServer ? Self.serverTakesDictation(root.windowConnection) : false

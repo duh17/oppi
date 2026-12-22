@@ -1,8 +1,7 @@
 /**
  * Rules over a durable conversation's entries that the conversation stream, the classic events, and
  * trace history share: which aborted attempts a retry hides, where a retry's evidence is, and the
- * cache-miss replay seed. Free of the trace and search readers in `durable-history.ts`, so the
- * on-device runtime (clients/apple/PiDeviceKit) runs them too.
+ * cache-miss replay seed. Free of the trace and search readers in `durable-history.ts`.
  */
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {

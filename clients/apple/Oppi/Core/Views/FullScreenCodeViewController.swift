@@ -121,8 +121,6 @@ final class FullScreenCodeViewController: UIViewController {
     private(set) var barOffers: [ReaderBarAction: [UIBarButtonItem]] = [:]
     /// Runs when `barOffers` change, so the embedding screen lays out its bar.
     var onBarOffersChange: (() -> Void)?
-    /// Runs when a local hosted HTML page's folder changes on disk.
-    var onHostedFolderChanged: (() -> Void)? { didSet { syncHostedFolderObserver(on: installedBodyView) } }
     private var annotateBarItem: UIBarButtonItem?
     private var stashBarItem: UIBarButtonItem?
     private var backSwipeDismissHandler: HorizontalBackSwipeGestureInstaller?

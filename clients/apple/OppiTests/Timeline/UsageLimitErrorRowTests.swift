@@ -28,7 +28,7 @@ struct UsageLimitErrorRowTests {
             message: #"API error (429): {"error":{"message":"You have reached your usage limit.","code":"plan_usage_limit_exceeded"}}"#,
             code: "model_error"
         ))
-        // A host (a server or This iPhone): the readable message, and the provider's code beside it.
+        // A host: the readable message, and the provider's code beside it.
         reducer.process(.error(sessionId: "s-usage", message: "You have reached your usage limit.", code: "plan_usage_limit_exceeded"))
         reducer.process(.error(sessionId: "s-usage", message: "API error (500): upstream failed", code: "model_error"))
         let ids = reducer.items.map(\.id)

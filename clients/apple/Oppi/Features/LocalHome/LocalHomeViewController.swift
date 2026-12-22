@@ -13,8 +13,7 @@ import UIKit
 ///
 /// The bar holds Settings (only the pages that work without a server) and
 /// Connect a Computer (the pairing flow as a sheet; a pairing swaps this
-/// screen for the server's shell). While the This iPhone experiment is on, Use
-/// This iPhone opens its shell, as onboarding's button does. The text shows once its file was read:
+/// screen for the server's shell). The text shows once its file was read:
 /// while the locked device keeps it closed, the text and mic wait, and the
 /// read runs again when protected data unlocks or the scene comes forward.
 @MainActor
@@ -39,9 +38,6 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
     private let emptyTitle = UILabel()
     private let emptyMessage = UILabel()
     private let emptyConnectButton = UIButton(configuration: .bordered())
-    private let emptyDeviceHostButton = UIButton(configuration: .bordered())
-    /// Use This iPhone in the bar, shown while its experiment is on.
-    private var deviceHostItem: UIBarButtonItem?
     private let micButton = UIButton(configuration: .filled())
     private let statusLabel = UILabel()
     private let copyButton = UIButton(configuration: .plain())
@@ -154,21 +150,11 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         connect.accessibilityLabel = String(localized: "Connect a Computer")
         connect.accessibilityIdentifier = "localHome.connect"
         connect.accessibilityHint = Self.connectHint
-        let deviceHost = UIBarButtonItem(
-            image: nil,
-            primaryAction: UIAction { [weak self] _ in self?.openDeviceHost() }
-        )
-        deviceHost.accessibilityIdentifier = "localHome.deviceHost"
-        deviceHost.accessibilityHint = Self.deviceHostHint
-        deviceHostItem = deviceHost
         // The first item sits at the trailing edge.
-        navigationItem.rightBarButtonItems = [settings, connect, deviceHost]
+        navigationItem.rightBarButtonItems = [settings, connect]
     }
 
     private static let connectHint = String(localized: "Pairs this device with Oppi on your Mac or Linux computer")
-    private static let deviceHostHint = String(
-        localized: "Opens a local workspace on this device with no computer paired"
-    )
 
     private func buildHierarchy() {
         textView.delegate = self
@@ -273,18 +259,9 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         emptyConnectButton.accessibilityHint = Self.connectHint
         emptyConnectButton.addAction(UIAction { [weak self] _ in self?.connectComputer() }, for: .primaryActionTriggered)
 
-        var deviceHost = UIButton.Configuration.bordered()
-        deviceHost.buttonSize = .medium
-        deviceHost.titleLineBreakMode = .byWordWrapping
-        emptyDeviceHostButton.configuration = deviceHost
-        emptyDeviceHostButton.accessibilityIdentifier = "localHome.empty.deviceHost"
-        emptyDeviceHostButton.accessibilityHint = Self.deviceHostHint
-        emptyDeviceHostButton.addAction(UIAction { [weak self] _ in self?.openDeviceHost() }, for: .primaryActionTriggered)
-
         emptyState.addArrangedSubview(emptyTitle)
         emptyState.addArrangedSubview(emptyMessage)
         emptyState.addArrangedSubview(emptyConnectButton)
-        emptyState.addArrangedSubview(emptyDeviceHostButton)
         emptyState.axis = .vertical
         emptyState.alignment = .center
         emptyState.spacing = 8
@@ -330,7 +307,6 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         emptyTitle.textColor = colors.fg
         emptyMessage.textColor = colors.comment
         emptyConnectButton.configuration?.baseForegroundColor = colors.blue
-        applyDeviceHost(colors: colors)
         copyButton.configuration?.baseForegroundColor = colors.blue
         shareButton.configuration?.baseForegroundColor = colors.blue
         // Clear removes the text: the one destructive action, in red.
@@ -352,19 +328,6 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         textView.tintColor = colors.blue
         updateTextDependents(busy: busy)
         applyStatus(presentation, colors: colors)
-    }
-
-    /// Use This iPhone follows its experiment while the screen is up, as on onboarding.
-    private func applyDeviceHost(colors: ComposerThemeColors) {
-        let builtIn = root.coordinator.serverStore.builtInServer
-        deviceHostItem?.isHidden = builtIn == nil
-        emptyDeviceHostButton.isHidden = builtIn == nil
-        guard let builtIn else { return }
-        let title = String(localized: "Use \(builtIn.name)")
-        deviceHostItem?.image = EntityIcon.image(.server(builtIn.id, builtIn.resolvedBadgeIcon), size: 24)
-        deviceHostItem?.accessibilityLabel = title
-        emptyDeviceHostButton.configuration?.title = title
-        emptyDeviceHostButton.configuration?.baseForegroundColor = colors.blue
     }
 
     /// The empty state and the actions follow the text.
@@ -652,10 +615,6 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
 
     private func openSettings() {
         Router.push(SettingsRootViewController(root: root, isLocal: true), from: self)
-    }
-
-    private func openDeviceHost() {
-        root.navigation.openDeviceHost(coordinator: root.coordinator)
     }
 
     private func connectComputer() {

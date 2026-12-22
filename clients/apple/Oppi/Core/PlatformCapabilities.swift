@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import UIKit
 #if !targetEnvironment(macCatalyst)
 import QuickLook
 #endif
@@ -37,24 +38,12 @@ enum PlatformCapabilities {
     /// On-device Cohere dictation and its model downloads are iOS/iPadOS only in v1.
     static let cohereDictation = !isMacCatalyst
 
-    /// Whether this build can run the in-process on-device Oppi host ("This iPhone" /
-    /// "This iPad"): iOS and iPadOS only; Mac Catalyst runs a full local server via
-    /// `BundledServerAgent` instead. Settings › Experiments offers its switch here.
-    static let deviceHostAvailable = !isMacCatalyst
-
-    /// The in-process host runs: the build can (`deviceHostAvailable`) and its experiment
-    /// is on (`SettingsCatalog.experimentDeviceHost`, off by default). The one gate: the
-    /// host and its server-list row exist only while this is true.
-    static var onDeviceHost: Bool {
-        deviceHostAvailable && AppPreferenceStore.Experiments.deviceHostEnabled
-    }
-
-    /// Phone tools (calendar tools for This iPhone's sessions and paired servers) can be offered: iOS and
+    /// Phone tools (calendar tools for paired servers) can be offered: iOS and
     /// iPadOS only. A Mac app is always in front, so a server would choose it over the phone the owner holds.
     static let phoneToolsAvailable = !isMacCatalyst
 
     /// Phone tools are on: the build offers them and the Phone page's switch is on
-    /// (`SettingsCatalog.phoneTools(deviceName:)`, off by default). Off, no session gets them and no server hears of them.
+    /// (`SettingsCatalog.phoneTools`, off by default). Off, no session gets them and no server hears of them.
     static var phoneTools: Bool {
         phoneToolsAvailable && AppPreferenceStore.PhoneTools.isEnabled
     }
@@ -82,9 +71,19 @@ enum PlatformCapabilities {
     /// (`arm64`). Uploads from the Mac then never mix with the iPad's.
     static let reportsAsMac = isMacCatalyst
 
+    /// This device's kind as system prompts name it: "iPad" or "iPhone".
+    @MainActor static var deviceKind: String {
+        UIDevice.current.model.localizedCaseInsensitiveContains("ipad") ? "iPad" : "iPhone"
+    }
+
     /// This device as copy names it: "Mac", "iPad" or "iPhone".
     @MainActor static var deviceName: String {
-        isMacCatalyst ? "Mac" : DeviceHostIdentity.deviceKind(deviceModel: DeviceHostIdentity.currentDeviceModel())
+        isMacCatalyst ? "Mac" : deviceKind
+    }
+
+    /// The badge this device gets in server lists.
+    @MainActor static var deviceBadgeIcon: ServerBadgeIcon {
+        UIDevice.current.model.localizedCaseInsensitiveContains("ipad") ? .ipad : .iphone
     }
 
     /// Automatic same-Mac pairing and transport over the owner Unix socket

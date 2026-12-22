@@ -1,6 +1,6 @@
 // What the Providers page shows beyond each provider's auth status: what a connected provider
 // offers (capability tags), the few providers Add Provider suggests, and the voice services on the
-// server's own machine. Server only; the on-device host answers the bare status.
+// server's own machine.
 import { resolveAsrProvider } from "../dictation-types.js";
 import { FISH_REALTIME_LABEL } from "../grok-live-voice.js";
 import { isLoopbackBaseUrl } from "../provider-destination.js";

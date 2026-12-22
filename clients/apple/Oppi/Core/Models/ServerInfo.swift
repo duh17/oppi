@@ -238,9 +238,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/types/protocol.ts`).
         /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
         var surfaces: ServerSurfacesCapability? = nil
-        /// User-configured custom model endpoints (`CustomEndpointsCapability` in `server/src/types/protocol.ts`).
-        /// Hosts that advertise this capability serve `/model-endpoints*`; nil means not supported.
-        var customEndpoints: CustomEndpointsCapability? = nil
         /// The Models page (`ModelJobsCapability` in `server/src/types/protocol.ts`): the host serves
         /// `GET /model-jobs` and `PUT /model-jobs/{id}`. Nil means the app shows no Models page.
         var modelJobs: CapabilityVersion? = nil
@@ -294,7 +291,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         }
 
         /// Whether this server serves its Server Settings routes (`capabilities.surfaces.serverSettings`;
-        /// defaults on). Off for the in-process device host, which has none of them.
+        /// defaults on).
         var offersServerSettings: Bool {
             surfaces?.serverSettings ?? true
         }
@@ -324,8 +321,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         }
 
         /// Whether the host serves an HTML page's folder reads itself
-        /// (`capabilities.surfaces.serverPageFolders`; defaults on). Off on an in-process host,
-        /// whose workspace files live on this device.
+        /// (`capabilities.surfaces.serverPageFolders`; defaults on).
         var offersServerPageFolders: Bool {
             surfaces?.serverPageFolders ?? true
         }
@@ -433,12 +429,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
     struct SessionCommandsCapability: Codable, Sendable, Equatable {
         let version: Int
         let commands: [String]
-    }
-
-    /// `capabilities.customEndpoints`: user-configured custom model endpoints (`CustomEndpointsCapability`).
-    struct CustomEndpointsCapability: Codable, Sendable, Equatable {
-        let version: Int
-        let apis: [String]
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

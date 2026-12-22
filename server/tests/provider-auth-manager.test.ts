@@ -171,7 +171,7 @@ describe("ProviderAuthManager", () => {
     await waitFor(() => manager.getFlow(started.flowId).status === "completed");
 
     expect(refreshCount).toBe(1);
-    // Remote servers show the same sign-in wording as This iPhone, so both introduce the app as Oppi.
+    // Sign-in introduces the app as Oppi.
     expect(runtime.loginOptions.map((options) => options?.agentName)).toEqual(["Oppi"]);
     const status = (await manager.getStatus()).find((provider) => provider.id === "openai-codex");
     expect(status?.authenticated).toBe(true);

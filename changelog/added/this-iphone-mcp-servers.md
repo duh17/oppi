@@ -1,1 +1,0 @@
-- **Client:** This iPhone can use [MCP servers](docs/mcp.md#this-iphone) you add by URL, with OAuth sign-in or a pasted token kept in the Keychain. With **Settings → Experiments → Run Agents on This iPhone** on, add them on This iPhone's **MCP Servers**. Code mode scripts call their tools; calls that are not read-only ask you first.

@@ -43,10 +43,6 @@ final class AppRootViewController: UIViewController {
     private lazy var phoneToolsApprovals = ApprovalPresentation(
         approvals: ApprovalQueues.phoneTools, root: root, anchor: self
     )
-    /// The MCP server tool call approval sheet, over whatever the window shows.
-    private lazy var deviceMcpApprovals = ApprovalPresentation(
-        approvals: ApprovalQueues.deviceMcp, root: root, anchor: self
-    )
 
 #if DEBUG
     /// What the app-wide dialog slot holds, for an E2E's failure message.
@@ -96,7 +92,6 @@ final class AppRootViewController: UIViewController {
         // A request that came in before the window was up presents now.
         pairingApprovals.anchorDidAppear()
         phoneToolsApprovals.anchorDidAppear()
-        deviceMcpApprovals.anchorDidAppear()
         workspaceCreation.anchorDidAppear()
         modals.anchorDidAppear()
     }
@@ -126,7 +121,6 @@ final class AppRootViewController: UIViewController {
 
         pairingApprovals.update()
         phoneToolsApprovals.update()
-        deviceMcpApprovals.update()
 
         // A Quick Session parked during launch/onboarding can run now that the
         // root shows the shell.

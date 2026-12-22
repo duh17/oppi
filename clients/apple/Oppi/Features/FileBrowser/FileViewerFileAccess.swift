@@ -154,8 +154,7 @@ struct FileViewerFileAccess {
         sourcePath: String,
         pagePath: String? = nil,
         api: APIClient?,
-        audioPlayer: AudioPlayerService?,
-        localWorkspaceRootURL: URL? = nil
+        audioPlayer: AudioPlayerService?
     ) -> FullScreenCodeContent {
         let base: FullScreenCodeContent
         if let api {
@@ -177,16 +176,14 @@ struct FileViewerFileAccess {
         if case .html(let content, let filePath, nil) = base,
            let pageContext = makeHTMLPageContext(
                sourcePath: pagePath ?? sourcePath,
-               api: api,
-               localWorkspaceRootURL: localWorkspaceRootURL
+               api: api
            ) {
             return .html(content: content, filePath: filePath, pageContext: pageContext)
         }
         return base
     }
 
-    /// Builds the `oppi-view://` page context for an HTML file, using a confined
-    /// `LocalFolderPageSource` for This iPhone workspaces or a `ServerFolderPageSource`
+    /// Builds the `oppi-view://` page context for an HTML file, using a `ServerFolderPageSource`
     /// scoped to the page's own folder for a workspace, revision, session, host or
     /// session-touched file read through the server. Nil when there is no server
     /// to read from or the path names no folder the page may read; the page then
@@ -194,25 +191,10 @@ struct FileViewerFileAccess {
     /// (`pageFolderRead`).
     func makeHTMLPageContext(
         sourcePath: String,
-        api: APIClient?,
-        localWorkspaceRootURL: URL?
+        api: APIClient?
     ) -> SandboxWebPageContext? {
         let (directory, fileName) = SandboxWebPathConfinement.splitDirectoryAndFileName(for: sourcePath)
         guard !fileName.isEmpty else { return nil }
-
-        // On-device "This iPhone" workspace: serve sibling assets directly from the confined local folder.
-        if let localWorkspaceRootURL,
-           revision == nil,
-           source == .workspaceFile || source.routesFileReferencesThroughSession,
-           let pageFolderURL = try? LocalFolderPageSource.confinedDirectoryURL(
-               relativeDirectory: directory,
-               within: localWorkspaceRootURL
-           ) {
-            return SandboxWebPageContext(
-                pageSource: LocalFolderPageSource(rootURL: pageFolderURL),
-                entryRelativePath: fileName
-            )
-        }
 
         // Read sibling assets through the server's file API, under the page's folder only.
         guard let api else { return nil }

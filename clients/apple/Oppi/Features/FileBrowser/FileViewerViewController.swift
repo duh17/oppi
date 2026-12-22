@@ -76,42 +76,33 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let sessionStore: SessionStore?
         /// The server's pins, where it keeps them, for the … menu's Pin.
         let pins: @MainActor () -> PinStore?
-        /// Local filesystem root for workspaces hosted in-process, when the host provides one.
-        let localWorkspaceRoot: @MainActor (String) async -> URL?
 
         init(connection: ServerConnection) {
             apiClient = { connection.apiClient }
             audioPlayer = connection.audioPlayer
             sessionStore = connection.sessionStore
             pins = { connection.pinsAvailable ? connection.pins : nil }
-            localWorkspaceRoot = { [weak connection] workspaceId in
-                await connection?.localWorkspaceRootResolver?(workspaceId)
-            }
         }
 
         init(
             apiClient: APIClient?,
             audioPlayer: AudioPlayerService? = nil,
             sessionStore: SessionStore? = nil,
-            pins: PinStore? = nil,
-            localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil }
+            pins: PinStore? = nil
         ) {
             self.apiClient = { apiClient }
             self.audioPlayer = audioPlayer
             self.sessionStore = sessionStore
             self.pins = { pins }
-            self.localWorkspaceRoot = localWorkspaceRoot
         }
 
         init(
-            apiClientProvider: @escaping @MainActor () -> APIClient?,
-            localWorkspaceRoot: @escaping @MainActor (String) async -> URL? = { _ in nil }
+            apiClientProvider: @escaping @MainActor () -> APIClient?
         ) {
             self.apiClient = apiClientProvider
             self.audioPlayer = nil
             self.sessionStore = nil
             self.pins = { nil }
-            self.localWorkspaceRoot = localWorkspaceRoot
         }
     }
 
@@ -191,8 +182,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
     /// The API client of the last load, for reader resources and the editor.
     var loadedApiClient: APIClient?
-    /// Resolved local workspace root for in-process HTML pages, when the host provides one.
-    private var loadedLocalWorkspaceRootURL: URL?
     /// The tagged read of the displayed bytes, the open editor, and the edit
     /// entry's bar items. One owner decides all three.
     private lazy var editOwner = makeEditOwner()
@@ -202,14 +191,12 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var settledHidesHostBar = false
 
     private var loadTask: Task<Void, Never>?
-    var hostedRefreshTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
     /// Monotonic counter ordering concurrent text reads (re-show, live reload, full load)
     /// so an older slow read can never overwrite newer HTML.
     var textReadGeneration: UInt64 = 0
     private lazy var workspaceHTMLWatcher = SandboxWebWorkspaceChangeWatcher { [weak self] in
-        guard let self, self.loadedLocalWorkspaceRootURL == nil else { return }
-        await self.refreshHostedHTML(forceReload: false)
+        await self?.refreshHostedHTML()
     }
     private(set) var isOnScreen = false
 
@@ -265,7 +252,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     isolated deinit {
         loadTask?.cancel()
-        hostedRefreshTask?.cancel()
         networkTask?.cancel()
     }
 
@@ -284,8 +270,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // its bytes are read, so no control outlives the previous file.
         guard !alreadyShown else { return }
         workspaceHTMLWatcher.cancelPending()
-        hostedRefreshTask?.cancel()
-        hostedRefreshTask = nil
         textReadGeneration &+= 1
         editOwner.begin(subject: editSubject(for: selection.path))
         content = .loading
@@ -350,8 +334,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         workspaceHTMLWatcher.stop()
         loadTask?.cancel()
         loadTask = nil
-        hostedRefreshTask?.cancel()
-        hostedRefreshTask = nil
         networkTask?.cancel()
         networkTask = nil
         if case .rendered(let renderer, _) = content {
@@ -467,8 +449,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 // reloads what it must (a deleted file's draft discarded).
                 didFinishEditing: { [weak self] in
                     guard let self, let session = editOwner.session else { return }
-                    hostedRefreshTask?.cancel()
-                    hostedRefreshTask = nil
                     textReadGeneration &+= 1
                     content = .text(session.currentText)
                 },
@@ -776,9 +756,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // Without a bar of its own, the reader's Find, Outline, Copy, source
         // toggle, and Viewing Options join this viewer's (`updateBar`).
         reader.onBarOffersChange = { [weak self] in self?.updateBar() }
-        reader.onHostedFolderChanged = { [weak self] in
-            self?.startHostedHTMLRefresh(forceReload: true)
-        }
         let page = UIView()
         addPage(page)
         mountChild(reader) {
@@ -1081,7 +1058,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         }
 
         loadedApiClient = api
-        loadedLocalWorkspaceRootURL = await services.localWorkspaceRoot(configuration.workspaceId)
         // The read that follows adopts whatever this file's edit entry resolves:
         // a tagged read and a live or kept draft, or nothing to edit at all.
         editOwner.begin(subject: editSubject(for: requestedPath))
@@ -1093,7 +1069,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         // inline players; missing or denied files must not show stale text.
         if !force, loadedTextPath == requestedPath, case .text = content {
             do {
-                if try await revalidateLoadedText(api: api, path: requestedPath, forceHostedReload: false) == .handled {
+                if try await revalidateLoadedText(api: api, path: requestedPath) == .handled {
                     return
                 }
             } catch {
@@ -1290,8 +1266,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             sourcePath: loadedHostFilePath ?? currentFilePath,
             pagePath: currentFilePath,
             api: loadedApiClient ?? services.apiClient(),
-            audioPlayer: services.audioPlayer,
-            localWorkspaceRootURL: loadedLocalWorkspaceRootURL
+            audioPlayer: services.audioPlayer
         )
     }
 
@@ -1348,8 +1323,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let outgoing = spec == nil ? nil : pageView.snapshotView(afterScreenUpdates: false)
         activeSelection = next
         workspaceHTMLWatcher.cancelPending()
-        hostedRefreshTask?.cancel()
-        hostedRefreshTask = nil
         textReadGeneration &+= 1
         content = .loading
         onNavigationSelectionChange?(next)
@@ -1461,10 +1434,7 @@ enum FileBrowserViewerFactory {
                 apiClient: services.apiClient,
                 audioPlayer: services.connection.audioPlayer,
                 sessionStore: services.connection.sessionStore,
-                pins: services.connection.pinsAvailable ? services.connection.pins : nil,
-                localWorkspaceRoot: { [weak connection = services.connection] workspaceId in
-                    await connection?.localWorkspaceRootResolver?(workspaceId)
-                }
+                pins: services.connection.pinsAvailable ? services.connection.pins : nil
             )
         )
         viewer.markdownViewportRestore = request.viewportRestore

@@ -271,31 +271,14 @@ struct ModelInfoCodableTests {
             let models: [ModelInfo]
             let providers: [ProviderAuthProviderStatus]
             let local: ProviderLocalSection
-            let customEndpointsCapability: ServerInfo.CustomEndpointsCapability
-            let endpoints: [ModelEndpoint]
-            let probeResponse: ProbeModelEndpointResponse
         }
 
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("model-providers.json"))
         #expect(fixture.models.count >= 4)
         #expect(fixture.providers.count >= 4)
-        #expect(fixture.customEndpointsCapability == ServerInfo.CustomEndpointsCapability(
-            version: 1,
-            apis: ["openai-completions", "anthropic-messages"]
-        ))
-        #expect(fixture.endpoints.count == 2)
-        let omlx = try #require(fixture.endpoints.first { $0.id == "mac-studio-omlx" })
-        #expect(omlx.api == .openAICompletions)
-        #expect(omlx.hasApiKey == false)
-        #expect(omlx.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
-        #expect(omlx.compat?["thinkingFormat"] == .string("chat-template"))
-        #expect(omlx.compat?["maxTokensField"] == .string("max_tokens"))
-        #expect(fixture.probeResponse.modelIds == ["qwen4-35b-a3b", "llama-4-8b"])
-        #expect(fixture.probeResponse.destination == ModelDestination(kind: .network, name: "mac-studio.example.ts.net"))
 
         let chatGPT = try #require(fixture.providers.first { $0.id == "openai" }?.oauth)
         #expect(chatGPT.supportsServerBrowserLaunch == false)
-        #expect(chatGPT.phoneLoopbackCallback == true)
         #expect(chatGPT.presentation?.actionTitle == "Continue with ChatGPT")
         #expect(chatGPT.presentation?.planLabel == "Using ChatGPT plan")
         #expect(chatGPT.presentation?.manageUsageURL == URL(string: "https://chatgpt.com/settings/usage"))
@@ -347,7 +330,7 @@ struct ModelInfoCodableTests {
 
         let hostModel = try #require(fixture.models.first { $0.destination?.kind == .host })
         #expect(hostModel.destination?.displayLabel(hostLabel: "This server") == "This server")
-        #expect(hostModel.destination?.displayLabel(hostLabel: "This iPhone") == "This iPhone")
+        #expect(hostModel.destination?.displayLabel(hostLabel: "Studio Mac") == "Studio Mac")
 
         let networkModel = try #require(fixture.models.first { $0.destination?.kind == .network })
         #expect(networkModel.destination?.displayLabel() == "Your network: mac-studio.local")

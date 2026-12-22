@@ -387,7 +387,7 @@ final class SceneNavigation {
     func activeServerId(in coordinator: ConnectionCoordinator) -> String? {
         guard let chosenServerId else { return coordinator.activeServerId }
         if coordinator.serverStore.server(for: chosenServerId) != nil { return chosenServerId }
-        return coordinator.serverStore.pairedRemoteServers.first?.id
+        return coordinator.serverStore.servers.first?.id
     }
 
     /// Makes the paired `serverId` this window's server now; its transport
@@ -398,18 +398,6 @@ final class SceneNavigation {
         guard coordinator.restoreActiveServer(serverId) else { return false }
         recordChosenServer(serverId)
         return true
-    }
-
-    /// Opens This iPhone's shell with no computer paired, from onboarding or the
-    /// local home; nothing while its experiment is off.
-    func openDeviceHost(coordinator: ConnectionCoordinator) {
-        guard let server = coordinator.serverStore.builtInServer else { return }
-        _ = chooseServer(server.id, coordinator: coordinator)
-        app.revealPairedServerShell()
-        Task {
-            await coordinator.prepareSelectedServerShell(for: server)
-            await coordinator.refreshAllServers()
-        }
     }
 
     /// Makes `serverId` this window's server once its transport is ready.

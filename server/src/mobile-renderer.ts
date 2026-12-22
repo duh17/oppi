@@ -11,8 +11,7 @@
  *
  * User renderers live in a dedicated directory separate from pi extensions
  * so the pi CLI doesn't try to load them as extensions. Finding them on disk is
- * `mobile-renderer-files.ts`, so the registry runs where there is no file system (the
- * on-device runtime, clients/apple/PiDeviceKit).
+ * `mobile-renderer-files.ts`.
  */
 
 import { createLogger } from "./logger.js";

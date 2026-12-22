@@ -1,5 +1,3 @@
-// Free of Node imports: the device runtime bundle reads model ids with it too.
-
 /** `provider/modelId` split at its first slash; undefined when either side is empty. */
 export function splitCanonicalModelId(
   id: string,

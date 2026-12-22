@@ -23,14 +23,6 @@ struct ProvidersPageLayoutTests {
         )
     }
 
-    private func endpoint(_ id: String, destination: ModelDestination.Kind) -> ModelEndpoint {
-        ModelEndpoint(
-            id: id, name: id, api: .openAICompletions, baseUrl: "http://127.0.0.1:8000/v1",
-            models: [ModelEndpointModel(id: "m")], hasApiKey: false,
-            destination: ModelDestination(kind: destination, name: id)
-        )
-    }
-
     private let local = ProviderLocalSection(
         title: "On this Mac",
         services: [ProviderLocalService(
@@ -39,7 +31,7 @@ struct ProvidersPageLayoutTests {
         )]
     )
 
-    @Test("loopback providers and endpoints go under the host's machine only when the host names it; a custom endpoint is one row")
+    @Test("loopback providers go under the host's machine only when the host names it")
     func providerGroupsSplitConnectedLocalAndAddable() {
         let statuses = [
             status("openrouter", name: "OpenRouter", authenticated: true),
@@ -50,22 +42,21 @@ struct ProvidersPageLayoutTests {
             status("groq", name: "Groq", authenticated: false),
             status("deepseek", name: "DeepSeek", authenticated: false),
         ]
-        let endpoints = [endpoint("studio", destination: .host), endpoint("lan", destination: .network)]
 
-        let withLocal = ModelProvidersViewController.providerGroups(statuses: statuses, customEndpoints: endpoints, local: local)
-        #expect(withLocal.connected == [.provider("anthropic"), .provider("openrouter"), .customEndpoint("lan")])
-        #expect(withLocal.local == [.provider("omlx"), .customEndpoint("studio"), .localService("http://127.0.0.1:7936")])
+        let withLocal = ModelProvidersViewController.providerGroups(statuses: statuses, local: local)
+        #expect(withLocal.connected == [.provider("anthropic"), .provider("lan"), .provider("openrouter")])
+        #expect(withLocal.local == [.provider("omlx"), .provider("studio"), .localService("http://127.0.0.1:7936")])
         #expect(withLocal.addable == ["deepseek", "groq"])
 
-        // An older host (or This iPhone) sends no `local`: everything connected stays under Connected.
-        let older = ModelProvidersViewController.providerGroups(statuses: statuses, customEndpoints: [], local: nil)
+        // An older host sends no `local`: everything connected stays under Connected.
+        let older = ModelProvidersViewController.providerGroups(statuses: statuses, local: nil)
         #expect(older.connected == [
             .provider("anthropic"), .provider("lan"), .provider("omlx"), .provider("openrouter"), .provider("studio"),
         ])
         #expect(older.local.isEmpty)
     }
 
-    @Test("Add Provider lists the host's suggestions first, then the rest, and searches names, ids and the custom endpoint")
+    @Test("Add Provider lists the host's suggestions first, then the rest, and searches names and ids")
     func addProviderGroupsAndSearch() {
         let providers = [
             status("openai", name: "OpenAI", authenticated: false, suggested: true),
@@ -73,20 +64,16 @@ struct ProvidersPageLayoutTests {
             status("google", name: "Google", authenticated: false, suggested: true),
             status("groq", name: "Groq", authenticated: false),
         ]
-        let all = ModelProviderAddViewController.groups(providers: providers, offersCustomEndpoint: true, query: "")
+        let all = ModelProviderAddViewController.groups(providers: providers, query: "")
         #expect(all.suggested == ["google", "openai"])
-        #expect(all.customEndpoint)
         #expect(all.all == ["amazon-bedrock", "groq"])
 
-        let searched = ModelProviderAddViewController.groups(providers: providers, offersCustomEndpoint: true, query: "g")
+        let searched = ModelProviderAddViewController.groups(providers: providers, query: "g")
         #expect(searched.suggested == ["google"])
-        #expect(!searched.customEndpoint)
         #expect(searched.all == ["groq"])
 
-        let byId = ModelProviderAddViewController.groups(providers: providers, offersCustomEndpoint: true, query: "bedrock")
+        let byId = ModelProviderAddViewController.groups(providers: providers, query: "bedrock")
         #expect(byId.all == ["amazon-bedrock"])
-        #expect(ModelProviderAddViewController.groups(providers: providers, offersCustomEndpoint: true, query: "endpoint").customEndpoint)
-        #expect(!ModelProviderAddViewController.groups(providers: providers, offersCustomEndpoint: false, query: "").customEndpoint)
     }
 
     @Test("a local service's line says how it is, then what it serves")
@@ -119,25 +106,17 @@ struct ProvidersPageLayoutTests {
         #expect(!ListFoldMemory(page: "models", defaults: defaults).isFolded("connected"))
     }
 
-    @Test("with Provider Sign-In off, Connected stays and its endpoints are read-only; there is no Add Provider, and one line says why")
+    @Test("with Provider Sign-In off, Connected stays read-only; there is no Add Provider, and one line says why")
     func signInOffKeepsConnectedReadOnly() async throws {
         let serverId = "providers-sign-in-off"
-        let lan = ModelEndpoint(
-            id: "lan", name: "LAN Box", api: .openAICompletions, baseUrl: "https://lan.example.ts.net/v1",
-            models: [ModelEndpointModel(id: "m")], hasApiKey: true,
-            destination: ModelDestination(kind: .network, name: "lan.example.ts.net")
-        )
         let statusBody = try JSONEncoder().encode(ProviderAuthStatusResponse(providers: [
             status("anthropic", name: "Anthropic", authenticated: true),
-            status("lan", name: "LAN Box", authenticated: true, destination: .network),
             status("groq", name: "Groq", authenticated: false),
         ]))
-        let endpoints = try JSONEncoder().encode(ModelEndpointsListResponse(endpoints: [lan]))
         let scope = TestURLProtocol.routeScope(mockPageRoutes { request in
             let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             switch request.url?.path {
             case let path? where path.hasSuffix("/provider-auth/status"): return (statusBody, ok)
-            case let path? where path.hasSuffix("/model-endpoints"): return (endpoints, ok)
             case let path? where path.hasSuffix("/server/provider-quotas"): return (Data(#"{"providers":[],"fetchedAt":0}"#.utf8), ok)
             default: return nil
             }
@@ -150,7 +129,6 @@ struct ProvidersPageLayoutTests {
         )
         let connection = try #require(root.coordinator.connection(for: serverId))
         connection.setSplitStreamCapabilitiesForTesting(features: [ServerFeature.providerAuth.rawValue: false])
-        connection.serverCapabilities?.customEndpoints = .init(version: 1, apis: ["openai-completions"])
 
         let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -164,7 +142,7 @@ struct ProvidersPageLayoutTests {
         }
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.items(in: .connected) == [.provider("anthropic"), .customEndpoint("lan")]
+            page.items(in: .connected) == [.provider("anthropic")]
         })
         let order = page.sections().map(\.id)
         #expect(order.firstIndex(of: .signInOff) == order.firstIndex(of: .connected).map { $0 + 1 },
@@ -173,10 +151,6 @@ struct ProvidersPageLayoutTests {
         #expect(!page.shownItems.contains(.onboarding))
 
         page.view.layoutIfNeeded()
-        let endpointRow = try #require(page.indexPath(for: .customEndpoint("lan")).flatMap(page.collectionView.cellForItem(at:)) as? SidebarListCell)
-        #expect(endpointRow.trailingControls.isEmpty, "no manage menu: the server refuses key changes")
-        #expect(endpointRow.element.isHidden, "the row does not open the endpoint editor")
-        #expect(Self.view(withIdentifier: "server.modelProviders.lan.manage", in: page.view) == nil)
         #expect(Self.view(withIdentifier: "server.modelProviders.anthropic.manage", in: page.view) == nil)
     }
 

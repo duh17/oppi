@@ -93,7 +93,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         let schemeHandler: SandboxWebSchemeHandler
         let entryRelativePath: String
         let entryURL: URL
-        let localFolderURL: URL?
     }
 
     private var webView: ReviewCommentWKWebView
@@ -103,7 +102,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     private var currentPageZoom: CGFloat = 1.0
     private let contentTracker = HTMLContentTracker()
     private let pickController: HTMLDOMPickController
-    private var folderWatcher: SandboxWebFolderWatcher?
     /// Scroll distance from top-left preserved across hosted live reloads.
     private var pendingReloadScrollDistance: CGPoint?
     /// Whether a hosted view's network blocker is in place; it loads nothing before.
@@ -120,13 +118,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     private(set) var isInternetAllowed = false
     /// Notified when `isInternetAllowed` changes so the owning viewer updates its menu.
     var onInternetPermissionChanged: (() -> Void)?
-    /// Notified when the local page folder changes on disk.
-    /// Polling runs only while an owner is attached and the view is in a foreground scene.
-    var onHostedFolderChanged: (() -> Void)? {
-        didSet {
-            folderWatcher?.setEnabled(onHostedFolderChanged != nil)
-        }
-    }
     /// A change reaches the reader through the picker's `onPickStateChange`:
     /// what can be picked and whether Annotate can snapshot change together.
     private(set) var isRenderReady = false
@@ -154,8 +145,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         let hosted = HostedSession(
             schemeHandler: handler,
             entryRelativePath: pageContext.entryRelativePath,
-            entryURL: entryURL,
-            localFolderURL: (pageContext.pageSource as? LocalFolderPageSource)?.rootURL
+            entryURL: entryURL
         )
         let wv = SandboxWebHost.makeHostedDocumentWebView(
             schemeHandler: handler,
@@ -176,11 +166,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
         configureWebView(htmlString: htmlString)
         pickController.configure(router: reviewCommentRouter, sourceContext: sourceContext)
-        if let localFolderURL = hosted.localFolderURL {
-            self.folderWatcher = SandboxWebFolderWatcher(rootURL: localFolderURL, isEnabled: false) { [weak self] in
-                self?.onHostedFolderChanged?()
-            }
-        }
     }
 
     private static func configureChrome(on webView: ReviewCommentWKWebView) {
@@ -210,7 +195,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         contentTracker.setContent(htmlString)
     }
 
-    private func loadTrackedContent(_ content: String, captureFolderBaseline: Bool = true) {
+    private func loadTrackedContent(_ content: String) {
         if isRenderReady {
             captureScrollDistanceForReload()
         }
@@ -223,9 +208,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
             relativePath: hostedSession.entryRelativePath,
             html: content
         )
-        if captureFolderBaseline {
-            folderWatcher?.captureBaselineNow()
-        }
         loadHostedRequest(for: hostedSession)
     }
 
@@ -312,7 +294,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        folderWatcher?.updateAttachment(onScreen: window != nil, windowScene: window?.windowScene)
         if window != nil {
             flushIfReady()
         } else {
@@ -334,7 +315,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         pendingRecoveryReload = false
         pickController.setLoadedSource(htmlString)
         if let html = contentTracker.setContent(htmlString, force: force) {
-            loadTrackedContent(html, captureFolderBaseline: !force)
+            loadTrackedContent(html)
         }
     }
 
@@ -594,5 +575,4 @@ extension HTMLRenderView {
     var navigationGenerationForTesting: UInt64 { pickController.navigationGeneration }
     var hostedViewHostForTesting: String { hostedSession.schemeHandler.viewHost }
     var hostedEntryURLForTesting: URL { hostedSession.entryURL }
-    var isFolderWatcherPollingForTesting: Bool { folderWatcher?.isPolling ?? false }
 }

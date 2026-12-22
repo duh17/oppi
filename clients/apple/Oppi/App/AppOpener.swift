@@ -1386,7 +1386,7 @@ final class AppOpener {
             toast("Server not found for this workspace link")
             return nil
         }
-        let remoteServers = serverStore.pairedRemoteServers
+        let remoteServers = serverStore.servers
         if remoteServers.count == 1, let server = remoteServers.first {
             return server
         }

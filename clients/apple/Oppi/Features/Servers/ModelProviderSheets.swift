@@ -40,8 +40,6 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
     private var webAuthSession: ASWebAuthenticationSession?
     private var webAuthContextProvider: WebAuthPresentationContextProvider?
     private var webAuthGeneration = 0
-    /// The sign-in page this sheet opened by itself (a phone-loopback sign-in opens as soon as its link arrives).
-    private var autoOpenedSignInURL: String?
     /// The first-use notice is waiting to present or showing.
     private var isNoticePending = false
 
@@ -83,9 +81,6 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private var palette: ThemePalette { root.themeStore.activeThemeID.palette }
 
-    /// The host on this phone answers the sign-in page's loopback redirect: the flow finishes without a pasted code.
-    private var finishesByLoopback: Bool { attempt.oauth?.phoneLoopbackCallback == true }
-
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // What waits for a window (the sign-in page, the notice) goes now.
@@ -104,25 +99,11 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         isModalInPresentation = attempt.isCancelling
         if attempt.isSettled {
             cancelWebAuthSession()
-        } else {
-            openLoopbackSignInIfReady()
         }
         if attempt.flow.status == .completed {
             showFirstUseNoticeIfNeeded()
         }
         super.updateProperties()
-    }
-
-    /// A phone-loopback sign-in opens its page in the in-app sign-in browser as soon as the link arrives: there is
-    /// nothing to paste, so nothing to read first. Open sign-in page reopens it.
-    private func openLoopbackSignInIfReady() {
-        guard finishesByLoopback, view.window != nil, let auth = attempt.flow.auth, auth.url != autoOpenedSignInURL,
-              let url = ProviderAuthFlowPresentation.signInURL(auth.url),
-              case .webAuthenticationSession = ProviderAuthFlowPresentation.signInBrowserMode(
-                  for: url, phoneLoopbackCallback: true
-              ) else { return }
-        autoOpenedSignInURL = auth.url
-        openSignInPage()
     }
 
     // MARK: - First-use notice
@@ -183,10 +164,6 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private var statusText: String {
         if attempt.isGone { return "No longer on the server" }
-        // The code arrives by itself; the paste field is only a fallback.
-        if finishesByLoopback, attempt.flow.status == .awaitingManualCode {
-            return ProviderAuthFlowPresentation.statusText(.awaitingExternal)
-        }
         return ProviderAuthFlowPresentation.statusText(attempt.flow.status)
     }
 
@@ -224,8 +201,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             }
             sections.append(ListSection(.prompt, header: prompt.message, items: items))
         }
-        let manualCode = flow.status == .awaitingManualCode
-        if manualCode, !finishesByLoopback {
+        if flow.status == .awaitingManualCode {
             sections.append(ListSection(.manualCode, header: "Authorization Code", items: [.input, .submit]))
         }
         if flow.lastProgress?.isEmpty == false {
@@ -233,14 +209,6 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         }
         if flow.error?.isEmpty == false {
             sections.append(ListSection(.error, header: "Error", items: [.error]))
-        }
-        if manualCode, finishesByLoopback {
-            sections.append(ListSection(
-                .manualCode,
-                header: "If Sign-In Doesn't Finish",
-                footer: "Sign-in finishes on its own when the page returns to this device. If the page stays open instead, copy its address and paste it here.",
-                items: [.input, .submit]
-            ))
         }
         var notices: [Item] = []
         if attempt.isGone { notices.append(.gone) }
@@ -448,10 +416,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     private func openSignInPage() {
         guard let auth = attempt.flow.auth, let url = ProviderAuthFlowPresentation.signInURL(auth.url) else { return }
-        switch ProviderAuthFlowPresentation.signInBrowserMode(
-            for: url,
-            phoneLoopbackCallback: attempt.oauth?.phoneLoopbackCallback == true
-        ) {
+        switch ProviderAuthFlowPresentation.signInBrowserMode(for: url) {
         case .externalBrowser:
             attempt.logStep("page opened", metadata: ["browser": "safari"])
             openExternalBrowser(url)

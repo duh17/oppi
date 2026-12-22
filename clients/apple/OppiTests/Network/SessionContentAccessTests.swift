@@ -197,19 +197,8 @@ struct SessionContentAccessTests {
         expectCurrentFile(sbReq, origin: "session", sessionId: "s-html", file: "/workspace/site/helper.js")
         #expect(queryValue("pageRoot", in: sbReq) == "/workspace/site")
 
-        // On-device This iPhone workspace serves sibling files directly from disk, under the
-        // root the connection resolves for chat links (here the catalog has no mount yet).
-        let fm = FileManager.default
-        let localRoot = fm.temporaryDirectory.appendingPathComponent("oppi-local-tool-\(UUID().uuidString)", isDirectory: true)
-        let localDemo = localRoot.appendingPathComponent("demo", isDirectory: true)
-        try fm.createDirectory(at: localDemo, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: localRoot) }
-        try Data("export const ok = true;".utf8).write(to: localDemo.appendingPathComponent("helper.js"))
-
-        connection.localWorkspaceRootResolver = { workspaceId in
-            workspaceId == DeviceHostIdentity.defaultWorkspaceId ? localRoot : nil
-        }
-        // This iPhone's /server/info: it serves no page folder reads itself.
+        // A host that serves no page folder reads itself (`surfaces.serverPageFolders` false):
+        // the page opens alone and no request leaves the client.
         connection.serverCapabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
             dictationStream: nil,
@@ -228,23 +217,20 @@ struct SessionContentAccessTests {
                 serverPageFolders: false
             )
         )
-        let requestsBeforeLocal = RecordingContentProtocol.requests.count
-        for path in ["demo/index.html", localDemo.appendingPathComponent("index.html").path] {
-            let localCtx = try #require(content.htmlPageContext(
-                for: path,
-                serverID: DeviceHostIdentity.serverId,
-                workspaceID: DeviceHostIdentity.defaultWorkspaceId,
-                sessionID: "s-local"
-            ))
-            #expect(localCtx.entryRelativePath == "index.html")
-            let (localData, localMime) = try await localCtx.pageSource.read(relativePath: "helper.js")
-            #expect(String(decoding: localData, as: UTF8.self) == "export const ok = true;")
-            #expect(localMime == "text/javascript")
-            await #expect(throws: PageSourceError.self) {
-                _ = try await localCtx.pageSource.read(relativePath: "../escape.js")
-            }
-        }
-        #expect(RecordingContentProtocol.requests.count == requestsBeforeLocal)
+        let requestsBeforeGate = RecordingContentProtocol.requests.count
+        #expect(content.htmlPageContext(
+            for: "demo/index.html",
+            serverID: "server-a",
+            workspaceID: "w-host",
+            sessionID: "s-html"
+        ) == nil)
+        #expect(content.htmlPageContext(
+            for: "/tmp/stage-demo/index.html",
+            serverID: "server-a",
+            workspaceID: "w-host",
+            sessionID: "s-html"
+        ) == nil)
+        #expect(RecordingContentProtocol.requests.count == requestsBeforeGate)
     }
 
     @Test("Cancelling a waiting request throws cancellation and never sends a request")

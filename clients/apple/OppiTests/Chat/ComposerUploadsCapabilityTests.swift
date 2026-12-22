@@ -2,8 +2,8 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// A server that leaves `uploadProtocol` out of `/server/info` (the in-process
-/// device host) takes no uploads, so no composer path offers one: the attach
+/// A server that leaves `uploadProtocol` out of `/server/info`
+/// takes no uploads, so no composer path offers one: the attach
 /// button, image paste, the expanded composer's attach, a file dropped from
 /// outside the app, and a Quick Session launch with files. A server that sends
 /// it keeps every path.

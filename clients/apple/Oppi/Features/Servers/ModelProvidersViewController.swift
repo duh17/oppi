@@ -2,16 +2,16 @@ import UIKit
 
 /// Providers for the visible server (route `.modelProviders`): the connected
 /// providers with their usage and what each offers; Add Provider right under
-/// them, a sheet of every provider not connected yet and the custom endpoint
-/// editor; and what runs on the host's own machine ("On this Mac": its loopback
-/// providers and local voice services, when the host says so). Sign-in flows and API keys run from here.
+/// them, a sheet of every provider not connected yet; and what runs on the
+/// host's own machine ("On this Mac": its loopback providers and local voice
+/// services, when the host says so). Sign-in flows and API keys run from here.
 /// The host switcher in the bar changes the server; this screen follows it and
 /// reloads. A live sign-in stays with the server that started it. Every section
 /// with a heading folds, and stays folded on this device (`ListFoldMemory`).
 ///
 /// A server with Provider Sign-In off (`ServerFeature.providerAuth`) sets its
 /// providers up outside Oppi: the page lists the connected ones with their usage,
-/// offers no Add Provider, sign-in, sign-out or endpoint change, and says why in one line.
+/// offers no Add Provider, sign-in or sign-out, and says why in one line.
 ///
 /// Usage reloads on appearance, pull to refresh, a return to the foreground,
 /// and after a credential change, so the even-pace tick on each bar reflects
@@ -32,7 +32,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case signInAttempt
         case onboarding
         case provider(String)
-        case customEndpoint(String)
         /// A voice service on the host's own machine (`local.services`), by its id.
         case localService(String)
         /// Opens Add Provider.
@@ -42,28 +41,22 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case error
     }
 
-    /// The page's provider rows and Add Provider's: the connected providers, then the custom
-    /// endpoints, each under Connected, or under the host's own machine (`local`) when their
-    /// destination is the host and the host names that section; the local voice services after
-    /// them; and the ids of the providers not connected yet. A custom endpoint is one row, its
-    /// endpoint's: its provider status is not listed again. Providers sort by name.
+    /// The page's provider rows and Add Provider's: the connected providers, each under
+    /// Connected, or under the host's own machine (`local`) when their destination is the
+    /// host and the host names that section; the local voice services after them; and the
+    /// ids of the providers not connected yet. Providers sort by name.
     static func providerGroups(
         statuses: [ProviderAuthProviderStatus],
-        customEndpoints: [ModelEndpoint],
         local: ProviderLocalSection?
     ) -> (connected: [Item], local: [Item], addable: [String]) {
-        let endpointIds = Set(customEndpoints.map(\.id))
         let sorted = statuses
-            .filter { !endpointIds.contains($0.id) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         func onHost(_ destination: ModelDestination?) -> Bool {
             local != nil && destination?.kind == .host
         }
         let providers = sorted.filter(\.authenticated)
         let connected = providers.filter { !onHost($0.destination) }.map { Item.provider($0.id) }
-            + customEndpoints.filter { !onHost($0.destination) }.map { Item.customEndpoint($0.id) }
         let onMachine = providers.filter { onHost($0.destination) }.map { Item.provider($0.id) }
-            + customEndpoints.filter { onHost($0.destination) }.map { Item.customEndpoint($0.id) }
             + (local?.services ?? []).map { Item.localService($0.id) }
         return (connected, onMachine, sorted.filter { !$0.authenticated }.map(\.id))
     }
@@ -77,11 +70,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     private var statuses: [ProviderAuthProviderStatus] = [] {
         didSet { setNeedsUpdateProperties() }
     }
-    /// What runs on the host's own machine, as the host words it; nil from an older host or This iPhone.
+    /// What runs on the host's own machine, as the host words it; nil from an older host.
     private(set) var local: ProviderLocalSection? {
-        didSet { setNeedsUpdateProperties() }
-    }
-    private(set) var customEndpoints: [ModelEndpoint] = [] {
         didSet { setNeedsUpdateProperties() }
     }
     private var setupState: ProviderSetupState = .unknown {
@@ -119,10 +109,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     private weak var addSheet: ModelProviderAddViewController?
     /// The sections the person folded, on this device.
     private let folds: ListFoldMemory
-    weak var endpointEditorSheet: ModelEndpointEditorViewController?
-    /// Tracks capability transitions so a server whose `/server/info` lands after the first load
-    /// immediately fetches `/model-endpoints`.
-    private var lastOffersCustomEndpoints = false
     /// The attempt's last settled state, so settling reloads the providers once.
     private var attemptWasSettled = false
 
@@ -207,13 +193,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         }
         attemptWasSettled = settled
         addSheet?.refresh()
-        let currentCustomEndpointsCap = offersCustomEndpoints
-        if currentCustomEndpointsCap != lastOffersCustomEndpoints {
-            lastOffersCustomEndpoints = currentCustomEndpointsCap
-            if currentCustomEndpointsCap, setupState != .unknown {
-                setNeedsLoad()
-            }
-        }
         super.updateProperties()
     }
 
@@ -234,16 +213,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     override func subjectDidChange() {
         statuses = []
         local = nil
-        customEndpoints = []
         setupState = .unknown
         quotas = nil
         quotaReadFailed = false
         quotaTask?.cancel()
         endpointRecheckTask?.cancel()
         errorMessage = nil
-        lastOffersCustomEndpoints = offersCustomEndpoints
         if let apiKeySheet { Router.finish(apiKeySheet) }
-        if let endpointEditorSheet { Router.finish(endpointEditorSheet) }
         if let addSheet { Router.finish(addSheet) }
     }
 
@@ -293,33 +269,20 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         // pull to refresh) ends with the providers. A read that fails keeps the
         // usage already on screen.
         let usage = Task { try? await client.fetchProviderQuotas() }
-        let fetchCustomEndpoints = offersCustomEndpoints
-        let endpointsTask: Task<[ModelEndpoint], Error>? = fetchCustomEndpoints
-            ? Task { try await client.listModelEndpoints() }
-            : nil
         let page: ProviderAuthStatusResponse
-        let loadedEndpoints: [ModelEndpoint]
         do {
             page = try await client.providersPageStatus()
-            loadedEndpoints = if let endpointsTask {
-                (try? await endpointsTask.value) ?? []
-            } else {
-                []
-            }
         } catch {
             usage.cancel()
-            endpointsTask?.cancel()
             throw error
         }
         guard !Task.isCancelled else {
             usage.cancel()
-            endpointsTask?.cancel()
             return
         }
         let loaded = page.providers
         statuses = loaded
         local = page.local
-        customEndpoints = loadedEndpoints
         setupState = ProviderSetupState(providerStatuses: loaded)
         // The host answers `checking` rather than hold the list for a slow endpoint; its probe
         // ends within seconds, so one reload then shows the result.
@@ -353,40 +316,20 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     // MARK: - List
 
-    private var customEndpointIds: Set<String> {
-        guard offersCustomEndpoints else { return [] }
-        return Set(customEndpoints.map(\.id))
-    }
-
     private var connectedProviders: [ProviderAuthProviderStatus] {
-        let excluded = customEndpointIds
-        return statuses
-            .filter { $0.authenticated && !excluded.contains($0.id) }
+        statuses
+            .filter(\.authenticated)
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private var groups: (connected: [Item], local: [Item], addable: [String]) {
-        Self.providerGroups(
-            statuses: statuses,
-            customEndpoints: offersCustomEndpoints ? customEndpoints : [],
-            local: local
-        )
+        Self.providerGroups(statuses: statuses, local: local)
     }
 
     /// The providers Add Provider lists: those not connected yet.
     private var addableProviders: [ProviderAuthProviderStatus] {
         let ids = Set(groups.addable)
         return statuses.filter { ids.contains($0.id) }
-    }
-
-    /// Whether the visible host advertises `capabilities.customEndpoints`.
-    private var offersCustomEndpoints: Bool {
-        loadConnection()?.offersCustomEndpoints ?? false
-    }
-
-    var supportedEndpointAPIs: [CustomEndpointApi] {
-        let advertised = loadConnection()?.customEndpointsCapability?.apis.compactMap(CustomEndpointApi.init(rawValue:)) ?? []
-        return advertised.isEmpty ? CustomEndpointApi.allCases : advertised
     }
 
     /// Every connected provider says something about its usage, even when
@@ -517,20 +460,10 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
             ])
-        case .customEndpoint(let id):
-            guard let endpoint = customEndpoints.first(where: { $0.id == id }) else { return AnyHashable(0) }
-            return AnyHashable([
-                AnyHashable(endpoint),
-                AnyHashable(hostLabel),
-                AnyHashable(local != nil),
-                AnyHashable(actionInFlightId == id),
-                AnyHashable(actionInFlightId != nil),
-                AnyHashable(signInOn),
-            ])
         case .localService(let id):
             return AnyHashable(local?.services.first { $0.id == id })
         case .addProvider:
-            return AnyHashable([AnyHashable(addableProviders.count), AnyHashable(offersCustomEndpoints)])
+            return AnyHashable(addableProviders.count)
         case .error:
             return AnyHashable([AnyHashable(errorMessage)])
         case .onboarding, .signInOff:
@@ -593,8 +526,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 hostLabel: hostLabel,
                 inHostSection: local != nil
             )
-        case .customEndpoint(let id):
-            configureCustomEndpointRow(cell, id: id, palette: palette)
         case .localService(let id):
             configureLocalServiceRow(cell, id: id, palette: palette)
         case .addProvider:
@@ -711,9 +642,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         let title = String(localized: "Add Provider")
         let count = addableProviders.count
         let providersText = count == 1 ? String(localized: "1 provider") : String(localized: "\(count) providers")
-        let detail = offersCustomEndpoints
-            ? String(localized: "\(providersText), or your own endpoint")
-            : providersText
+        let detail = providersText
         ListScreen.buttonRow(cell, identifier: "server.modelProviders.addProvider", label: title, value: detail) { [weak self] in
             self?.presentAddProvider()
         }
@@ -726,21 +655,14 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         let sheet = ModelProviderAddViewController(
             root: root,
             model: { [weak self] in
-                guard let self else { return .init(providers: [], customEndpointAPIs: nil, hostLabel: "") }
-                return .init(
-                    providers: addableProviders,
-                    customEndpointAPIs: offersCustomEndpoints ? supportedEndpointAPIs.map(\.displayName) : nil,
-                    hostLabel: hostLabel
-                )
+                guard let self else { return .init(providers: [], hostLabel: "") }
+                return .init(providers: addableProviders, hostLabel: hostLabel)
             },
             action: { [weak self] provider, sheet in
                 self?.rowAction(for: provider) { [weak sheet] run in
                     guard let sheet else { return run() }
                     Router.finish(sheet, completion: run)
                 } ?? .noAction
-            },
-            onAddEndpoint: { [weak self] sheet in
-                Router.finish(sheet) { self?.presentEndpointEditor(existing: nil) }
             }
         )
         addSheet = sheet
@@ -810,7 +732,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// Where the sign-in page opens, asked before any flow starts.
     private func askWhereToSignIn(_ provider: ProviderAuthProviderStatus) {
         guard !hasLiveSignIn else { return }
-        // A host with one place to open the page (This iPhone has no desktop of its own) asks nothing.
+        // A host with one place to open the page asks nothing.
         if let oauth = provider.oauth, oauth.supportsServerBrowserLaunch != oauth.supportsPhoneBrowserLaunch {
             startFlow(provider, launchMode: oauth.supportsPhoneBrowserLaunch ? .phoneBrowser : .serverBrowser)
             return

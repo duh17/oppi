@@ -1,6 +1,6 @@
 // The `/provider-auth/*` routes over a `ProviderAuthManager`, without Node's HTTP types: the server's
-// route table and the on-device host both answer through this. A `ProviderAuthError` (an
-// `HttpStatusError`) thrown here is the caller's to answer with its status and message.
+// route table answers through this. A `ProviderAuthError` (an `HttpStatusError`) thrown here is the
+// caller's to answer with its status and message.
 import type { ProviderAuthManager } from "./provider-auth-manager.js";
 import type { ProviderAuthLaunchMode } from "./types.js";
 

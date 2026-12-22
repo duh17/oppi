@@ -12,13 +12,11 @@ A sandbox workspace loads only the global servers you pick for it ([MCP servers 
 
 A stdio server runs as a host process with your authority. Configure only servers you trust.
 
-The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, This iPhone sessions and durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json`, and an Agent gets it only when it lists `phone`. On iPhone and iPad, the **Phone** row at the top of the MCP Servers screen, on every host, turns it on and off.
-
-This iPhone can also use servers you add on the device: see [This iPhone](#this-iphone).
+The built-in server `phone` is your iPhone or iPad itself: with [Phone tools](phone-tools.md) on, durable sessions in a host workspace can read and add calendar events there from code mode scripts, and you approve each call on the device. It is not in `mcp.json`, and an Agent gets it only when it lists `phone`. On iPhone and iPad, the **Phone** row at the top of the MCP Servers screen, on every server, turns it on and off.
 
 ## The MCP Servers screen
 
-- **MCP Servers** in the sidebar lists the global servers, under the **Phone** row on iPhone and iPad ([Phone tools](phone-tools.md#turn-them-on)). The host switcher in its bar chooses the host, as on Providers and Models; This iPhone is one of the hosts (see [This iPhone](#this-iphone)).
+- **MCP Servers** in the sidebar lists the global servers, under the **Phone** row on iPhone and iPad ([Phone tools](phone-tools.md#turn-them-on)). The switcher in its bar chooses the server, as on Providers and Models.
 - **Workspace Settings → MCP Servers** lists the workspace's servers and, read-only under **From Global**, the global servers that also load there.
 
 The list shows each server's status from a live probe; pull to refresh for a new one. **Connected** means the server accepted its stored credentials.
@@ -68,22 +66,6 @@ From the host: `oppi mcp set <server> --elicitation off|form|form-and-links` (ad
 - A question waits as long as the server's tool timeout: 60 seconds unless its `mcp.json` entry sets `timeout`.
 - **A page to open:** the card shows the host on its own and the whole address, and warns when the host could pass for another site. Nothing is fetched until you tap **Open in Browser**, and the page opens in a browser Oppi cannot read. Oppi opens only `https` addresses, or `http` on localhost.
 - Your answers go to the server as you gave them. A server must not ask for passwords or keys on a card, and Oppi cannot stop one that does, so allow only servers you trust.
-
-## This iPhone
-
-**MCP Servers** in the sidebar of This iPhone (**This iPad** on iPad) always shows the **Phone** row; on a server's MCP Servers you can pick This iPhone in the host switcher.
-
-This iPhone can also use MCP servers you add on the device, over Streamable HTTP, whenever **Settings → Experiments → Run Agents on This iPhone** is on. Its MCP Servers lists your servers under the **Phone** row, with **Add Server** in the bar; the **MCP Servers** row under the switch switches to This iPhone and opens it. Servers you add here are kept on the device, not in a workspace, and only This iPhone's sessions use them; a paired server's `mcp.json` is separate.
-
-- **Add Server** takes a name and the server's URL: `https`, or `http` to this device or a Tailscale address. Scripts call its tools as `mcp__<name>__<tool>`, from code mode only, in sessions opened after you add it. **Advanced** holds a token and a pre-registered client's **Client ID** and **Client Secret**; most servers need none of them.
-- Before it adds the server, the app asks once whether This iPhone may send tool calls to the server's origin, since a tool's arguments can include your files and conversation. **Settings → Privacy & Security → AI Services** lists the answer. Withdraw it and sessions stop using that server, including sessions already open; the server's page then shows **Not Allowed**, and **Allow…** asks again.
-- The list and each server's page show its status, which the app checks with the server when the page opens: **Ready**, **Needs Sign-In**, **Token Refused**, **Server Error** with the HTTP code the server answered (such as 404 for a wrong path), **Can't Reach**, **Not Allowed**, or **Off**. The app sends nothing to a server that is **Not Allowed** or **Off**.
-- **Sign In**, offered when the server needs it, opens the server's sign-in page in Apple's sign-in browser. The server returns to the app on this device (`http://127.0.0.1:<port>/callback`), and the app registers itself with the server's authorization server, or uses the client ID and secret you entered when adding the server. Once signed in, the page offers **Sign In Again** and **Sign Out**. Sign-in needs `https` or `http` to this device, so a server reached over `http` at a Tailscale address needs a token.
-- For a server whose sign-in the app can't do, such as GitHub's, use a token: under **Advanced** when you add it, or **Use a Token…** on its page, offered whenever the server has no token and no **Sign In** to offer, even while it is **Off** or **Can't Reach**. The app sends it as `Authorization: Bearer`. With a token, the page offers **Replace Token…** and **Remove Token**.
-- Tokens stay in this device's Keychain. The app reads them at each request, adds them only to requests for the server's URL (its origin, at its path or below), renews an expired sign-in once, and never gives them to the session's scripts or the model. **Sign Out**, **Remove Token** and **Remove Server** delete them, and sessions already open stop sending them.
-- Every call is checked when it is made: This iPhone must still be on, and the server still added, on and allowed. A tool the server marks read-only then runs without asking. Every other call shows a sheet with the session, the server, the tool, and its arguments: **Allow Once**, **Always Allow** (that tool on that server), or **Deny**. Unanswered after 2 minutes, or once Oppi leaves the screen, the call is denied. The server's page lists each **Always Allow**; swipe to remove one.
-- **Use in Sessions** turns a server off without removing it; calls from sessions already open are refused from then on. A server that does not connect and list its tools within 10 seconds shows as unavailable in that session's code mode list, and the session goes on.
-- **Remove Server** deletes its sign-in, token, client secret and **Always Allow** choices, and withdraws the permission for its origin unless another server you added uses it.
 
 ## Project trust
 

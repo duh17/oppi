@@ -71,14 +71,8 @@ enum IconRole: String, CaseIterable, Sendable {
 
     // MARK: Providers: what a model provider is, and what a row's menu does to it
 
-    /// A custom model endpoint: one the owner pointed Oppi at.
-    case providerEndpoint = "provider.endpoint"
-    /// Adds a provider or an endpoint.
+    /// Adds a provider.
     case providerAdd = "provider.add"
-    case providerEdit = "provider.edit"
-    case providerSetKey = "provider.setKey"
-    case providerRemoveKey = "provider.removeKey"
-    case providerDelete = "provider.delete"
 
     // MARK: Actions: what a control, shortcut or menu item starts
 

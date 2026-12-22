@@ -46,15 +46,12 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
     }
 
-    /// The pages that work with no server: device settings the local home uses,
-    /// and Experiments where this device can run This iPhone, the one experiment
-    /// it lists there. Chat, Session Rows, Panes and Editor shape server-backed
-    /// screens, and Text sizes code and messages the local home never shows;
-    /// Terminal, Tailscale and WireGuard reach computers, which Connect a
-    /// Computer sets up.
-    static let localPages: [Item] = [.general, .appearance, .voice, .privacy, .experiments, .storage].filter {
-        $0 != .experiments || PlatformCapabilities.deviceHostAvailable
-    }
+    /// The pages that work with no server: device settings the local home uses.
+    /// Chat, Session Rows, Panes and Editor shape server-backed screens, Text
+    /// sizes code and messages the local home never shows, and Experiments holds
+    /// only server-backed features; Terminal, Tailscale and WireGuard reach
+    /// computers, which Connect a Computer sets up.
+    static let localPages: [Item] = [.general, .appearance, .voice, .privacy, .storage]
 
     /// The pages section's rows: every page, or the local ones; Panes only
     /// where the window splits.
@@ -134,7 +131,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
-                items: serverStore.pairedRemoteServers.map { .server($0.id) } + [.addServer]
+                items: serverStore.servers.map { .server($0.id) } + [.addServer]
                     + (showsMacServerRow ? [.macServer] : [])
             ),
             pages,
@@ -388,7 +385,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     }
 
     private var experimentsSummary: String {
-        let count = SettingsExperimentsViewController.enabledCount(root.coordinator, isLocal: isLocal)
+        let count = SettingsExperimentsViewController.enabledCount(root.coordinator)
         return "\(count) on"
     }
 
@@ -451,7 +448,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .privacy:
             Router.push(SettingsPrivacyViewController(root: root), from: self)
         case .experiments:
-            Router.push(SettingsExperimentsViewController(root: root, isLocal: isLocal), from: self)
+            Router.push(SettingsExperimentsViewController(root: root), from: self)
         case .storage:
             Router.push(SettingsStorageViewController(root: root), from: self)
         case .server:
@@ -463,7 +460,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     /// server's settings first makes it the window's, as the host switcher
     /// does. A locked server asks first; cancel stays in Settings.
     private func openServerSettings(_ server: PairedServer) {
-        guard server.id != serverStore.builtInServer?.id else { return }
         let coordinator = coordinator
         let navigation = navigation
         let perform: @MainActor () -> Void = {

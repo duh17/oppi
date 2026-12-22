@@ -55,11 +55,11 @@ final class PhoneToolsE2ETests: E2ETestCase {
         XCTAssertTrue(createSheet.waitForExistence(timeout: 90), "The create sheet did not show")
         sleep(1)
         try saveLabScreenshot(name: "phone-tools-b1-create-sheet")
-        // As it opens, the header names the session, and the model on the server (never This iPhone).
+        // As it opens, the header names the session, and the model on the server.
         XCTAssertTrue(app.staticTexts["phoneTools.approval.header.session"].isHittable, "The sheet does not name the session")
         let caller = app.staticTexts["phoneTools.approval.header.caller"]
         XCTAssertTrue(caller.isHittable && caller.label.contains("oppi-e2e-faux"), "The sheet does not name the model: \(caller.label)")
-        XCTAssertTrue(caller.label.contains(" on ") && !caller.label.contains("This iPhone"), "The machine is the server: \(caller.label)")
+        XCTAssertTrue(caller.label.contains(" on "), "The machine is the server: \(caller.label)")
         XCTAssertTrue(app.cells["phoneTools.approval.detail.title"].isHittable, "The sheet does not show the event")
         let alwaysAllow = app.buttons["phoneTools.approval.alwaysAllow"]
         XCTAssertEqual(alwaysAllow.label, "Always Allow from Servers")

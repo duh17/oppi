@@ -412,7 +412,7 @@ final class ChatViewController: UIViewController {
     }
 
     /// The canvas destination handed to viewers and the chat's anchor: nil on
-    /// hosts without uploads (such as This iPhone), so Annotate cannot stage a
+    /// hosts without uploads, so Annotate cannot stage a
     /// PNG the host would reject.
     var activeCanvasDestination: ComposerCanvasDestination? {
         connection.uploadsAvailable ? canvasDestination : nil

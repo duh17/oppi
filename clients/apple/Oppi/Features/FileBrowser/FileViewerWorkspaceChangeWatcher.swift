@@ -92,13 +92,12 @@ extension FileViewerViewController {
         case needsFullReload
     }
 
-    /// Single draft-aware read/compare/reload path shared by re-show, paired-server
-    /// change notifications, and local folder changes. Ordered by `textReadGeneration`
-    /// so an older slow read can never overwrite newer HTML.
+    /// Single draft-aware read/compare/reload path shared by re-show and paired-server
+    /// change notifications. Ordered by `textReadGeneration` so an older slow read can
+    /// never overwrite newer HTML.
     func revalidateLoadedText(
         api: APIClient,
-        path requestedPath: String,
-        forceHostedReload: Bool
+        path requestedPath: String
     ) async throws -> TextRevalidationResult {
         textReadGeneration &+= 1
         let generation = textReadGeneration
@@ -123,41 +122,30 @@ extension FileViewerViewController {
         else {
             return .needsFullReload
         }
-        if updatedText == shownText && !forceHostedReload {
+        if updatedText == shownText {
             return .handled
         }
         if let resolvedHostPath {
             loadedHostFilePath = resolvedHostPath
         }
-        if reloadHostedHTMLInPlace(updatedText, force: forceHostedReload) {
+        if reloadHostedHTMLInPlace(updatedText) {
             return .handled
         }
-        return updatedText == shownText ? .handled : .needsFullReload
+        return .needsFullReload
     }
 
-    func startHostedHTMLRefresh(forceReload: Bool) {
-        hostedRefreshTask?.cancel()
-        hostedRefreshTask = Task { [weak self] in
-            await self?.refreshHostedHTML(forceReload: forceReload)
-        }
-    }
-
-    func refreshHostedHTML(forceReload: Bool) async {
+    func refreshHostedHTML() async {
         let requestedPath = currentFilePath
         guard isOnScreen, !isEditingText, configuration.revision == nil,
               reader?.isShowingHostedHTML == true,
               loadedTextPath == requestedPath, shownTextContent != nil,
               let api = refreshAPIClient
         else { return }
-        _ = try? await revalidateLoadedText(
-            api: api,
-            path: requestedPath,
-            forceHostedReload: forceReload
-        )
+        _ = try? await revalidateLoadedText(api: api, path: requestedPath)
     }
 
-    func reloadHostedHTMLInPlace(_ text: String, force: Bool = false) -> Bool {
-        guard !isEditingText, let reader, reader.reloadHostedHTMLInPlace(text, force: force) else { return false }
+    func reloadHostedHTMLInPlace(_ text: String) -> Bool {
+        guard !isEditingText, let reader, reader.reloadHostedHTMLInPlace(text) else { return false }
         syncHostedHTMLTextInPlace(text)
         return true
     }

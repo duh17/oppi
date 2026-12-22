@@ -1,5 +1,4 @@
-// The `oppi.agent` document: what a durable conversation was launched as. Free of Node and
-// server-only imports, so the device runtime bundle can read it beside the server.
+// The `oppi.agent` document: what a durable conversation was launched as.
 import { defineDoc } from "@earendil-works/pi-durable";
 
 import type { AgentDefinition } from "./agent-definition.js";

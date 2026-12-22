@@ -32,10 +32,6 @@ import {
   serializeScheduleCalendarFixture,
 } from "../tests/schedule-calendar-fixtures.js";
 import { SCREENS_SNAPSHOT_FILE, serializeScreensFixture } from "../tests/screens-fixtures.js";
-import {
-  SESSION_COMMANDS_SNAPSHOT_FILE,
-  serializeSessionCommandsFixture,
-} from "../tests/session-commands-fixtures.js";
 import { PINS_HTTP_SNAPSHOT_FILE, serializePinsHttpFixture } from "../tests/pins-fixtures.js";
 import {
   LIVE_STREAMS_SNAPSHOT_FILE,
@@ -96,8 +92,6 @@ const fixtures = [
   { path: MODEL_PROVIDERS_SNAPSHOT_FILE, content: serializeModelProvidersFixture() },
   // The Models page: capabilities.modelJobs and the real job registry's GET /model-jobs answer.
   { path: MODEL_JOBS_SNAPSHOT_FILE, content: await serializeModelJobsFixture() },
-  // The session commands This iPhone's host runs (`capabilities.sessionCommands`).
-  { path: SESSION_COMMANDS_SNAPSHOT_FILE, content: serializeSessionCommandsFixture() },
   // One schedule calendar answer, every entry shape.
   { path: SCHEDULE_CALENDAR_SNAPSHOT_FILE, content: serializeScheduleCalendarFixture() },
   // The plugin screen vocabulary and its stream, from the MCP Servers plugin's real pages.

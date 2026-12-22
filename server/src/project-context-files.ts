@@ -1,12 +1,11 @@
-// Pi's AGENTS files as one workspace root presents them. Free of Node: the device runtime bundle
-// (clients/apple/PiDeviceKit) runs this module too.
+// Pi's AGENTS files as one workspace root presents them.
 
 /** One AGENTS file as presented to the model: its path in the session's view, and its text. */
 export type ContextFile = { path: string; content: string };
 
 /**
  * Pi's `loadContextFileFromDir` names, in its order: a session that reads only its workspace root
- * (a sandbox, This iPhone) uses the first one it can read.
+ * (a sandbox) uses the first one it can read.
  */
 export const CONTEXT_FILE_NAMES = [
   "AGENTS.override.md",

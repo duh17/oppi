@@ -13,9 +13,6 @@ struct ProviderAuthOAuthCapabilities: Codable, Sendable, Equatable {
     let supportsPhoneBrowserLaunch: Bool
     let supportsManualCodeInput: Bool
     let mayPromptForInput: Bool
-    /// The host runs on this phone and answers the sign-in page's loopback redirect itself, so the page
-    /// opens in an in-app authentication session that finishes without pasting the final URL.
-    let phoneLoopbackCallback: Bool?
     /// Wording the provider's sign-in terms require, shown as given.
     let presentation: ProviderSignInPresentation?
 
@@ -25,7 +22,6 @@ struct ProviderAuthOAuthCapabilities: Codable, Sendable, Equatable {
         supportsPhoneBrowserLaunch: Bool,
         supportsManualCodeInput: Bool,
         mayPromptForInput: Bool,
-        phoneLoopbackCallback: Bool? = nil,
         presentation: ProviderSignInPresentation? = nil
     ) {
         self.flowType = flowType
@@ -33,7 +29,6 @@ struct ProviderAuthOAuthCapabilities: Codable, Sendable, Equatable {
         self.supportsPhoneBrowserLaunch = supportsPhoneBrowserLaunch
         self.supportsManualCodeInput = supportsManualCodeInput
         self.mayPromptForInput = mayPromptForInput
-        self.phoneLoopbackCallback = phoneLoopbackCallback
         self.presentation = presentation
     }
 }
@@ -119,7 +114,7 @@ struct ProviderLocalSection: Codable, Sendable, Equatable {
     let services: [ProviderLocalService]
 }
 
-/// `GET /provider-auth/status`. An older server and the on-device host send no `local`.
+/// `GET /provider-auth/status`. An older server sends no `local`.
 struct ProviderAuthStatusResponse: Codable, Sendable, Equatable {
     let providers: [ProviderAuthProviderStatus]
     let local: ProviderLocalSection?

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Phone tools: tools this app implements in Swift for agents, offered as the MCP server `phone`
-/// (`PhoneToolsMCPSession`) to a paired server's sessions over the relay and to This iPhone's sessions in process.
+/// (`PhoneToolsMCPSession`) to a paired server's sessions over the relay.
 /// Each tool has this one definition: name, description, input and output JSON Schemas, and MCP annotations. Every
 /// call runs through `PhoneToolsService`, which asks the owner first.
 enum PhoneTool: String, CaseIterable, Sendable, Codable {

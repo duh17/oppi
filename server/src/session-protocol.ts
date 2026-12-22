@@ -864,7 +864,7 @@ function contentIndexFrom(value: unknown): number | undefined {
  * keeps them for `/events` readers. Run boundaries, session state, stop feedback, errors, other
  * notices, extension UI, command results, and audio still go: no entry or document carries
  * those effects to clients yet. Here rather than in `durable-conversation-stream.ts`, which
- * loads lazily; the on-device runtime (clients/apple/PiDeviceKit) filters its frames with it too.
+ * loads lazily, so a caller can filter frames without loading the stream.
  */
 export function restatedByConversationStream(message: ServerMessage): boolean {
   switch (message.type) {

@@ -2,8 +2,8 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// A host that lists its session commands (`capabilities.sessionCommands`, the
-/// in-process device host) gets none it does not run: typed `/compact` and
+/// A host that lists its session commands (`capabilities.sessionCommands`)
+/// gets none it does not run: typed `/compact` and
 /// `/reload` stay in the composer, and Stop with a queued message stops the
 /// turn without first asking for the queue back. A server that lists none
 /// runs every command, as before.

@@ -154,7 +154,7 @@ actor APIClient: ClientLogUploading {
         )
     }
 
-    /// Init with a custom `URLSessionConfiguration` (used by `DeviceHostTransport` and tests).
+    /// Init with a custom `URLSessionConfiguration`.
     init(
         environment: OppiClientEnvironment,
         configuration: URLSessionConfiguration,

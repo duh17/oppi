@@ -2,7 +2,7 @@
  * tool_end → Pi trace-append handoff together. No disk cache; turn_end/disposal
  * releases it. Pi-truncated snapshots are delta baselines only, never full output.
  * The Pi file, once named, is the full log for an explicit open (`tool-output-sidecar.ts`
- * serves it). Free of the file system, so the on-device runtime translates events with it too. */
+ * serves it). */
 export class ToolOutputSnapshots {
   private readonly snapshots = new Map<string, { text: string; complete: boolean }>();
 

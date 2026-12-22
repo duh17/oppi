@@ -73,12 +73,6 @@ export interface ProviderAuthOAuthCapabilities {
   supportsPhoneBrowserLaunch: boolean;
   supportsManualCodeInput: boolean;
   mayPromptForInput: boolean;
-  /**
-   * The host itself runs on the phone and answers the sign-in page's loopback redirect
-   * (`http://127.0.0.1:…`), so a phone-browser sign-in finishes in an in-app
-   * authentication session without pasting the final URL. Absent on servers.
-   */
-  phoneLoopbackCallback?: boolean;
   presentation?: ProviderSignInPresentation;
 }
 
@@ -169,8 +163,9 @@ export interface ProviderLocalSection {
 }
 
 /**
- * `GET /provider-auth/status`. A server adds `local` and each provider's `capabilities` and
- * `suggested`; older servers and the on-device host leave them out, and the app hides what is absent.
+ * `GET /provider-auth/status`. A full Oppi server adds `local` and each provider's `capabilities`
+ * and `suggested`; older servers and hosts that are not full Oppi servers leave them out, and the
+ * app hides what is absent.
  */
 export interface ProviderAuthStatusResponse {
   providers: ProviderAuthProviderStatus[];

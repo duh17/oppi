@@ -12,22 +12,20 @@ extension FullScreenCodeViewController {
 
     /// Reloads a mounted hosted HTML page in place on the same web view and
     /// `oppi-view://` origin, keeping `sessionStorage` and scroll position.
-    /// Pass `force: true` to reload even when `html` is unchanged (e.g. when a
-    /// sibling asset changed on disk).
     @discardableResult
-    func reloadHostedHTMLInPlace(_ html: String, force: Bool = false) -> Bool {
+    func reloadHostedHTMLInPlace(_ html: String) -> Bool {
         guard !isShowingSourceForHostedHTML,
               case .html(_, let filePath, let pageContext?) = content,
               let htmlView = installedBodyView as? HTMLRenderView
         else { return false }
         content = .html(content: html, filePath: filePath, pageContext: pageContext)
-        htmlView.load(html, force: force)
+        htmlView.load(html)
         return true
     }
 
-    /// Wires a newly installed body: the hosted folder observer and the back gesture.
+    /// Wires a newly installed body: the hosted page's menu and the back gesture.
     func syncHostedPage(on bodyView: any ReaderBody) {
-        syncHostedFolderObserver(on: bodyView)
+        syncHostedPageObserver(on: bodyView)
         syncContentPopGesture(onScreen: viewIfLoaded?.window != nil)
     }
 
@@ -55,15 +53,8 @@ extension FullScreenCodeViewController {
         contentPopSuppressedNavigation = navigation
     }
 
-    func syncHostedFolderObserver(on bodyView: (any ReaderBody)?) {
+    func syncHostedPageObserver(on bodyView: (any ReaderBody)?) {
         guard let htmlView = bodyView as? HTMLRenderView else { return }
-        if onHostedFolderChanged != nil {
-            htmlView.onHostedFolderChanged = { [weak self] in
-                self?.onHostedFolderChanged?()
-            }
-        } else {
-            htmlView.onHostedFolderChanged = nil
-        }
         htmlView.onInternetPermissionChanged = { [weak self] in
             self?.refreshHostedHTMLMenu()
         }

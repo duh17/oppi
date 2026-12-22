@@ -256,16 +256,6 @@ final class ConnectionCoordinator {
     #endif
 
     private let lanDiscovery: LANDiscovery
-    /// What `"This iPhone"` needs (iOS and iPadOS only); nil where there is none.
-    @ObservationIgnored private let deviceHost: DeviceHostProvision?
-    /// The in-process host, built only while its experiment is on; nil while off.
-    @ObservationIgnored private(set) var deviceHostTransport: DeviceHostTransport?
-    /// The last experiment flip still being applied; the next one waits for it, so a host
-    /// never starts on the stores an earlier one is still closing.
-    @ObservationIgnored private var deviceHostChange: Task<Void, Never>?
-    /// Runs after This iPhone left the server list while the app was running, so the
-    /// app can move its window off it (`OppiApp`).
-    @ObservationIgnored var onDeviceHostHidden: (@MainActor () -> Void)?
     private let deviceCredentialRefreshSaver: DeviceCredentialRefreshSaver
     /// Waits between automatic retries of a first setup that failed retryably.
     /// Tests replace it to run the backoff on their own clock.
@@ -303,8 +293,7 @@ final class ConnectionCoordinator {
         timelineCache: TimelineCache? = nil,
         fileBrowserCache: FileBrowserCache = .shared,
         seenStorage: SessionSeenLedgerStorage? = nil,
-        setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) },
-        deviceHost: DeviceHostProvision? = nil
+        setUploadClient: @escaping @MainActor (APIClient?) -> Void = { MetricKitService.shared.setUploadClient($0) }
     ) {
         self.serverStore = serverStore
         self.wireGuardProfiles = wireGuardProfiles
@@ -314,7 +303,6 @@ final class ConnectionCoordinator {
         self.seenStorage = seenStorage
         self.lanDiscovery = lanDiscovery
         self.setUploadClient = setUploadClient
-        self.deviceHost = deviceHost
         deviceCredentialRefreshSaver = DeviceCredentialRefreshSaver(
             save: { [serverStore] serverId, expectedDeviceId, result in
                 try serverStore.persistDeviceCredentialRefresh(
@@ -338,9 +326,6 @@ final class ConnectionCoordinator {
         }
         serverStore.onWireGuardBindingsChange = { [weak self] reboundServerIds in
             self?.trackWireGuardChange { await self?.handleWireGuardBindingsChange(reboundServerIds: reboundServerIds) }
-        }
-        if let deviceHost, deviceHost.isEnabled() {
-            showDeviceHost(deviceHost)
         }
     }
 
@@ -405,9 +390,6 @@ final class ConnectionCoordinator {
         }
         let staged = makeConnection()
         initializeStores(for: staged, serverId: server.id)
-        if DeviceHostIdentity.isDeviceHost(server.id) {
-            deviceHostTransport?.seedCapabilities(on: staged)
-        }
         connections[server.id] = staged
         return staged
     }
@@ -609,7 +591,6 @@ final class ConnectionCoordinator {
     }
 
     private func initialLANEndpoint(for server: PairedServer) async -> LANDiscoveredEndpoint? {
-        if DeviceHostIdentity.isDeviceHost(server.id) { return nil }
         let endpoint = bestLANEndpoint(forServerId: server.id)
         #if DEBUG
         if endpoint == nil, let testEndpoint = _initialLANEndpointForTesting {
@@ -697,13 +678,12 @@ final class ConnectionCoordinator {
         }
         let defaultBootstrap: ServerConnectionInfoBootstrap = { try await $0.serverInfo(bootstrapDeadline: $1) }
         let defaultAPIFactory: ServerConnectionAPIClientFactory = { APIClient(environment: $0, availabilityObserver: $1) }
-        let deviceHostAPIFactory = deviceHostTransport?.configure(connection, for: credentials)
         #if DEBUG
         let bootstrap = _serverInfoBootstrapForTesting ?? defaultBootstrap
-        let apiFactory = deviceHostAPIFactory ?? _apiClientFactoryForTesting ?? defaultAPIFactory
+        let apiFactory = _apiClientFactoryForTesting ?? defaultAPIFactory
         #else
         let bootstrap = defaultBootstrap
-        let apiFactory = deviceHostAPIFactory ?? defaultAPIFactory
+        let apiFactory = defaultAPIFactory
         #endif
         if preservingPersistentStreams {
             return await connection.route.reconfigureForExplicitRetry(
@@ -747,7 +727,7 @@ final class ConnectionCoordinator {
     }
 
     func prepareInactiveConnectionsReady(excluding selectedServerId: String) async {
-        for server in serverStore.pairedRemoteServers where server.id != selectedServerId {
+        for server in serverStore.servers where server.id != selectedServerId {
             _ = stagePairedServerConnection(server)
             _ = await ensureConnectionReady(for: server)
         }
@@ -1223,52 +1203,6 @@ final class ConnectionCoordinator {
         }
     }
 
-    // MARK: - This iPhone Experiment
-
-    /// The This iPhone experiment changed: on builds the host and lists it; off stops
-    /// the host and takes it out of the list, keeping everything it stored. Flips apply
-    /// in order; the returned task ends when this one has.
-    @discardableResult
-    func deviceHostExperimentChanged() -> Task<Void, Never> {
-        let previous = deviceHostChange
-        let change = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, let deviceHost = self.deviceHost else { return }
-            if deviceHost.isEnabled() {
-                self.showDeviceHost(deviceHost)
-            } else {
-                await self.hideDeviceHost()
-            }
-        }
-        deviceHostChange = change
-        return change
-    }
-
-    private func showDeviceHost(_ deviceHost: DeviceHostProvision) {
-        guard deviceHostTransport == nil else { return }
-        deviceHostTransport = deviceHost.makeTransport()
-        serverStore.setBuiltInServer(deviceHost.server)
-    }
-
-    /// Closes the host's connection as removing a server does, but deletes nothing: its
-    /// caches, sessions, workspaces, keys and settings stay for when it shows again. A
-    /// chat of it still open elsewhere stays on screen, disconnected.
-    private func hideDeviceHost() async {
-        guard let transport = deviceHostTransport, let id = serverStore.builtInServer?.id else { return }
-        deviceHostTransport = nil
-        selectionRevision += 1
-        serverStore.setBuiltInServer(nil)
-        serverSettings[id] = nil
-        serverLifetimes[id] = UUID()
-        // A chat still holding the closed connection keeps its in-process factory; the
-        // stopped host refuses its sockets and requests at once.
-        _ = await closeConnection(id)
-        LiveActivityManager.shared.serverStopped(id)
-        await transport.shutDown()
-        await leaveRemovedActiveServer(id)
-        onDeviceHostHidden?()
-    }
-
     // MARK: - Server Lifecycle
 
     @discardableResult
@@ -1355,7 +1289,6 @@ final class ConnectionCoordinator {
 
     /// Remove a server. Cleans up all associated data.
     func removeServer(id: String) async {
-        guard !DeviceHostIdentity.isDeviceHost(id) else { return }
         // Revoke pending activation even when an inactive pairing is removed.
         selectionRevision += 1
         if serverStore.server(for: id)?.resolvedScheme == .unix {
@@ -1427,7 +1360,7 @@ final class ConnectionCoordinator {
     private func leaveRemovedActiveServer(_ id: String) async {
         guard id == activeServerId else { return }
         activeServerId = nil
-        if let firstServer = serverStore.pairedRemoteServers.first {
+        if let firstServer = serverStore.servers.first {
             _ = restoreActiveServer(firstServer.id)
             await prepareSelectedServerShell(for: firstServer)
         }
@@ -1642,8 +1575,7 @@ final class ConnectionCoordinator {
     }
 
     private func _refreshAllServersImpl() async {
-        // Skip the built-in host unless active or already connected.
-        for server in serverStore.servers where server.id != serverStore.builtInServer?.id || server.id == activeServerId || connections[server.id] != nil {
+        for server in serverStore.servers {
             await refreshServer(server.id, force: true)
         }
     }

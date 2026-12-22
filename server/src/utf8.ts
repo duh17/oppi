@@ -1,6 +1,5 @@
 /**
- * UTF-8 sizes and cuts of text, with the web's encoder so the same code runs in the server and in
- * the on-device runtime (clients/apple/PiDeviceKit), which has no `Buffer`.
+ * UTF-8 sizes and cuts of text, with the web's encoder so it runs without `Buffer`.
  */
 const encoder = new TextEncoder();
 // Keeps a leading U+FEFF, as `Buffer` does.

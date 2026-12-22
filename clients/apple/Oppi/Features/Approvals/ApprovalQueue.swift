@@ -21,7 +21,7 @@ enum ApprovalOutcome: Equatable, Sendable {
 
 /// One approval surface, whoever calls: callers wait in `ask`, the sheet shows `presented` (one at a time, oldest
 /// first) and answers it with `answer`. Only Swift code in this app reaches either; a session's tools and scripts get
-/// the outcome, never the sheet. Phone tools and MCP servers on This iPhone each have one (`ApprovalQueues`).
+/// the outcome, never the sheet. Phone tools have one (`ApprovalQueues`).
 ///
 /// Each request expires `timeout` after it was asked (`expired`), the app going to the background denies every
 /// waiting request (`background`), and a caller that gives up removes its request (`cancelled`).
@@ -90,7 +90,6 @@ final class ApprovalQueue<Request: Identifiable & Sendable> where Request.ID == 
 @MainActor
 enum ApprovalQueues {
     static let phoneTools = ApprovalQueue<PhoneToolsApprovalRequest>()
-    static let deviceMcp = ApprovalQueue<DeviceMcpApprovalRequest>()
 }
 
 /// Presents the sheet for a queue's `presented` request over whatever the window shows, in a router modal slot on the
