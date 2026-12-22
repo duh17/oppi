@@ -39,7 +39,7 @@
 #   {"kind":"lane"|"run","runId","sha","name"?,"status","startedAt","finishedAt","seconds","log",
 #    "reason"?,"failed"?,"flaked"?}
 # and $STATE/runs/<run-id>/run.json holds the run row. A failed lane's row carries "failed": [test
-# ids] read from its log (compile lanes: up to five unique 'error:' lines, worktree path stripped);
+# ids] read from its log (a log naming no test: up to five unique 'error:' lines, worktree path stripped);
 # a failed lane with none gets [] (an e2e rerun that names none keeps the first run's ids). An e2e
 # lane whose failed tests all passed on the one rerun passes and carries "flaked": [ids]. A lane
 # that cannot run here is "skipped" with its reason. Run status:
@@ -186,11 +186,12 @@ compile_failed_json() { # log
   printf '[%s]' "$out"
 }
 
+# A lane that failed before naming a test (e2e.sh's model check) names its error lines instead.
 lane_failed_json() { # lane log
-  case "$1" in
-    ios-release | catalyst) compile_failed_json "$2" ;;
-    *) test_failed_json "$2" ;;
-  esac
+  local out="[]"
+  case "$1" in ios-release | catalyst) ;; *) out="$(test_failed_json "$2")" ;; esac
+  [[ "$out" != "[]" ]] || out="$(compile_failed_json "$2")"
+  printf '%s' "$out"
 }
 
 run_lane() { # name need_gb command...
@@ -203,7 +204,7 @@ run_lane() { # name need_gb command...
   (cd "$WT" && "$@") >"$DIR/$name.log" 2>&1
   rc=$?
   if [[ $rc -ne 0 && "$name" == e2e ]]; then
-    failed="$(lane_failed_json e2e "$DIR/e2e.log")"
+    failed="$(test_failed_json "$DIR/e2e.log")"
     local count id sep="" ids_text=""
     count="$(printf '%s' "$failed" | jq 'length' 2>/dev/null)" || count=0
     if [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 && count <= 5 )); then
@@ -225,7 +226,7 @@ run_lane() { # name need_gb command...
         flaked="$failed"
       else
         rc=$rerun_rc
-        rerun_failed="$(lane_failed_json e2e "$DIR/e2e-rerun.log")"
+        rerun_failed="$(test_failed_json "$DIR/e2e-rerun.log")"
         # A crash names no test: keep the first run's failed ids.
         [[ "$rerun_failed" == "[]" ]] || failed="$rerun_failed"
       fi
@@ -236,7 +237,7 @@ run_lane() { # name need_gb command...
     [[ -n "$flaked" ]] && extra=",\"flaked\":$flaked"
   else
     status=fail; ANY_FAIL=1; note="exit $rc"
-    [[ -n "$failed" ]] || failed="$(lane_failed_json "$name" "$DIR/$name.log")"
+    [[ -n "$failed" && "$failed" != "[]" ]] || failed="$(lane_failed_json "$name" "$DIR/$name.log")"
     extra=",\"failed\":$failed"
   fi
   lane_row "$name" "$status" "$started" "$(now)" $((SECONDS - t0)) "$DIR/$name.log" "$note" "$extra"

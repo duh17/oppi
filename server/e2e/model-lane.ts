@@ -25,9 +25,13 @@
  *
  * Shell callers (`clients/apple/scripts/e2e.sh`) run:
  *   node server/e2e/model-lane.ts write <pi-agent-dir>
- * which prints the model ref on success.
+ * which prints the model ref on success, then
+ *   node server/e2e/model-lane.ts check <pi-agent-dir>
+ * which fails unless the lane model answers one request: many UI cases check only that a turn
+ * ended, so against a dead model they pass without a reply.
  */
 
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -143,6 +147,39 @@ export function writeE2EModelLaneFiles(piAgentDir: string, lane: E2EModelLane): 
   );
 }
 
+/** A cold local model may load for a minute before its first token. */
+const CHECK_TIMEOUT_MS = 180_000;
+
+/** Send the lane model one request from the isolated agent dir; throws with the provider's error. */
+export async function checkE2EModelLane(
+  piAgentDir: string,
+  model: string = E2E_MODEL,
+): Promise<void> {
+  const { provider, modelId } = parseE2EModel(model);
+  const runtime = await ModelRuntime.create({
+    authPath: join(piAgentDir, "auth.json"),
+    modelsPath: join(piAgentDir, "models.json"),
+    refreshOnCreate: false,
+  });
+  const laneModel = runtime.getModel(provider, modelId);
+  if (!laneModel) throw new Error(`[e2e] Model ${model} is not in ${piAgentDir}`);
+  const reply = await runtime.completeSimple(
+    laneModel,
+    { messages: [{ role: "user", content: "Reply with OK.", timestamp: Date.now() }] },
+    // OpenCode Go refuses a request without a session id.
+    { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS), sessionId: randomUUID() },
+  );
+  if (
+    reply.stopReason === "error" ||
+    reply.stopReason === "aborted" ||
+    reply.content.length === 0
+  ) {
+    throw new Error(
+      `[e2e] error: the E2E model ${model} does not answer: ${reply.errorMessage ?? "empty reply"}`,
+    );
+  }
+}
+
 /** Real path of a path, or the resolved path when it does not exist. */
 function realPathOrSelf(path: string): string {
   try {
@@ -171,9 +208,10 @@ export function isEntrypoint(
 
 async function main(argv: string[]): Promise<void> {
   const [command, dir] = argv;
-  if (command !== "write" || !dir) {
-    throw new Error("usage: model-lane.ts write <pi-agent-dir>");
+  if ((command !== "write" && command !== "check") || !dir) {
+    throw new Error("usage: model-lane.ts write|check <pi-agent-dir>");
   }
+  if (command === "check") return checkE2EModelLane(resolve(dir));
   await writeE2EModelLane(resolve(dir));
   console.log(E2E_MODEL);
 }

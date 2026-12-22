@@ -435,6 +435,8 @@ else
     }
     E2E_LANE_MODEL="$E2E_MODEL"
     echo "[e2e] Model: $E2E_MODEL"
+    # Cases that check only that a turn ended pass against a dead model, so ask it one thing first.
+    E2E_MODEL="$E2E_MODEL" node "$REPO_ROOT/server/e2e/model-lane.ts" check "$MODEL_LANE_DIR" || exit 1
     # The Docker lane mounts only auth.json and settings.json.
     if ! $NATIVE_MODE && [ -f "$MODEL_LANE_DIR/models.json" ]; then
         echo "[e2e] ERROR: $E2E_MODEL comes from the source models.json, which the Docker lane does not mount: use --native" >&2

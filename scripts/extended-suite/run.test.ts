@@ -110,6 +110,7 @@ beforeEach(() => {
       'n=$(( $(cat "$FAKE_DIR/e2e-count" 2>/dev/null || echo 0) + 1 ))\n' +
       'echo $n >"$FAKE_DIR/e2e-count"\n' +
       'sleep "${FAKE_E2E_SLEEP:-0}"\n' +
+      'if [[ -n "${FAKE_E2E_ERROR:-}" ]]; then echo "$FAKE_E2E_ERROR"; exit 1; fi\n' +
       'if [[ -n "${FAKE_E2E_FAIL_TESTS:-}" ]]; then\n' +
       '  IFS="," read -ra ids <<< "$FAKE_E2E_FAIL_TESTS"\n' +
       '  if [[ $n -eq 1 ]]; then for id in "${ids[@]}"; do echo "✘ ${id}(): failed"; done; exit 1; fi\n' +
@@ -232,6 +233,12 @@ describe("extended-suite run.sh", () => {
     expect(runOnce({ FAKE_E2E_PASS_ON: "2" }).lanes.e2e).toEqual({ status: "fail", seconds: expect.any(Number), reason: "exit 1", failed: [] });
     expect(lines("e2e-count")).toEqual(["1"]);
     expect(lines("e2e-calls")).toEqual(["--native --group full-regression"]);
+  });
+
+  test("an e2e lane that stops before its tests names its error and is not rerun", () => {
+    const error = "[e2e] error: the E2E model omlx/x does not answer: 500";
+    expect(runOnce({ OPPI_EXTENDED_SUITE_LANES: "e2e", FAKE_E2E_ERROR: error }).lanes.e2e).toMatchObject({ status: "fail", failed: [error] });
+    expect(lines("e2e-count")).toEqual(["1"]);
   });
 
   test("e2e flakes: 1-5 failed tests rerun once and all passing makes the lane pass with flaked ids", () => {
