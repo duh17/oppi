@@ -185,7 +185,7 @@ describe("red lanes", () => {
     expect(guessCause(cas, []).cause).toBe("infra");
   });
 
-  test("failing tests come from the runners' FAILED lines and Vitest, not from XCTest lines a rerun may have cleared", () => {
+  test("failing tests come from the runners' FAILED lines, Vitest, bun, and E2E's summary, not XCTest case lines a rerun may have cleared", () => {
     const output = [
       "Test Case '-[OppiUITests.A testFlaky]' failed (3.0 seconds).",
       "[ui-shards] FAILED OppiUITests/A/testRed",
@@ -193,8 +193,28 @@ describe("red lanes", () => {
       "\x1b[31m FAIL \x1b[39m tests/a.test.ts > group > case",
       "(fail) group > case [1.00ms]",
       "(fail) group > case without a timing",
+      "✘ OppiE2ETests/SessionLifecycleE2ETests/testStopMidStream(): XCTAssertTrue failed - Stop button never appeared",
+      "✘ OppiE2ETests/SessionLifecycleE2ETests/testStopMidStream(): Health probe failed after the test",
+      "✘ Test something() recorded an issue at A.swift:1:2: Expectation failed",
     ].join("\n");
-    expect(failedTestsInOutput(output)).toEqual(["OppiUITests/A/testRed", "OppiTests/S/red()", "server/tests/a.test.ts > group > case", "group > case", "group > case without a timing"]);
+    expect(failedTestsInOutput(output)).toEqual([
+      "OppiUITests/A/testRed", "OppiTests/S/red()", "server/tests/a.test.ts > group > case",
+      "group > case", "group > case without a timing",
+      "OppiE2ETests/SessionLifecycleE2ETests/testStopMidStream",
+    ]);
+  });
+
+  test("failed-tests CLI prints the log's failing test ids as JSON", () => {
+    const dir = checkout();
+    const log = join(dir, "lane.log");
+    writeFileSync(log, [
+      " FAIL  tests/a.test.ts > group > case",
+      "[unit-shards] FAILED OppiTests/S/red()",
+      "✘ OppiE2ETests/C/testY(): failed",
+    ].join("\n"));
+    const run = Bun.spawnSync(["bun", join(import.meta.dir, "gate-report.ts"), "failed-tests", log], { cwd: dir });
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString())).toEqual(["OppiTests/S/red()", "server/tests/a.test.ts > group > case", "OppiE2ETests/C/testY"]);
   });
 
   test("a red lane of a land-queue batch is one ledger row with a labelled guess; outside a batch nothing is written", () => {

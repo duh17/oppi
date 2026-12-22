@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Extended suite runner: the deeper lanes no push or land gate runs (server coverage, which runs the
-# full Node suite, an unsigned Release compile, the full E2E lane) against one commit, on a machine
-# with time to spare. A driver on another machine pushes the commit there, sends this file over,
-# starts it, and reads the result back with --status.
+# Extended suite runner: everything the push/land gate no longer runs, so a nightly red names the
+# failing tests and the change that caused them. Runs against one commit on a machine with time to
+# spare. A driver on another machine pushes the commit there, sends this file over, starts it, and
+# reads the result back with --status.
 #
 #   run.sh --start <run-id> <sha>   start a detached run; exits 3 when one is already in flight
 #   run.sh --status [<run-id>]      print {"inFlight": <current.json>|null, "run": <run row>|null}
@@ -13,38 +13,63 @@
 # run id, so a record left by a reboot (its pid since reused) does not block the next start.
 #
 # The commit is checked out detached in a worktree of its own ($STATE/worktree), never in the
-# repo's main checkout. Lanes run one after another, each through scripts/heavy.sh's slot class
-# where one applies (sim-pool takes its own slots for E2E), so a run never competes with itself; the
-# full server suite also boots VMs that time out under load. Each lane runs once. The e2e lane starts
-# e2e.sh without this machine's provider credentials (every *_API_KEY, *_AUTH_TOKEN, *_OAUTH_TOKEN,
-# *_IDENTITY_TOKEN and AWS_* variable, COPILOT_GITHUB_TOKEN, HF_TOKEN and
-# GOOGLE_APPLICATION_CREDENTIALS, but OPENCODE_API_KEY when the lane model is OpenCode Go's): any
-# other provider credential reaching the E2E server makes the app refuse sends. The lane model is
+# repo's main checkout. Lanes run one after another in the order named by OPPI_EXTENDED_SUITE_LANES
+# (default "harness server-bun server-coverage ios-release catalyst ios-unit e2e"), where one
+# applies through scripts/heavy.sh's slot class (sim-pool takes its own slots for the Apple lanes),
+# so a run never competes with itself: the full server suites boot VMs that time out under load.
+#   harness         every root script test, then .githooks/pre-push --self-test (its fixtures and
+#                   sim-pool self-test) as it is; this runner never copies the hook's logic.
+#   server-bun      full `npm run test:bun` from server/ in the server-full slot, then the two
+#                   built-in plugins' bun test suites (background-jobs, subagents).
+#   server-coverage the full Node suite (npm run test:gate:ci-coverage) in the server-full slot.
+#   ios-release     unsigned Release device-SDK compile, then its DerivedData is deleted.
+#   catalyst        unsigned Mac Catalyst Debug compile, then its DerivedData is deleted.
+#   ios-unit        the full OppiTests suite via unit-shards --scheme Oppi, so e2e reuses its build.
+#   e2e             e2e.sh --native --group full-regression, last; when it fails with 1-5 tests the
+#                   runner retries just those tests once with --native --only-testing each, and
+#                   passes with "flaked" when they all pass. One rerun, never more; a rerun that
+#                   names no failing test (a crash) keeps the first run's ids.
+# The e2e lane starts e2e.sh without this machine's provider credentials (every *_API_KEY,
+# *_AUTH_TOKEN, *_OAUTH_TOKEN, *_IDENTITY_TOKEN and AWS_* variable, COPILOT_GITHUB_TOKEN, HF_TOKEN
+# and GOOGLE_APPLICATION_CREDENTIALS, but OPENCODE_API_KEY when the lane model is OpenCode Go's):
+# any other provider credential reaching the E2E server makes the app refuse sends. The lane model is
 # e2e.sh's default unless OPPI_EXTENDED_SUITE_E2E_MODEL names one (<provider>/<model>, passed on
 # as E2E_MODEL); a model from this machine's Pi models.json brings its key as written there.
 #
 # Results: each lane and each run appends one row to $STATE/results.jsonl
-#   {"kind":"lane"|"run","runId","sha","name"?,"status","startedAt","finishedAt","seconds","log","reason"?,...}
-# and $STATE/runs/<run-id>/run.json holds the run row. A lane that cannot run here is "skipped"
-# with its reason. Run status: "fail" when a lane failed; "pass" only when every lane passed;
-# "partial" when lanes passed and others were skipped (its reason names them); "error" when no lane
-# ran. The newest 10 run folders are kept.
+#   {"kind":"lane"|"run","runId","sha","name"?,"status","startedAt","finishedAt","seconds","log",
+#    "reason"?,"failed"?,"flaked"?}
+# and $STATE/runs/<run-id>/run.json holds the run row. A failed lane's row carries "failed": [test
+# ids] read from its log (compile lanes: up to five unique 'error:' lines, worktree path stripped);
+# a failed lane with none gets [] (an e2e rerun that names none keeps the first run's ids). An e2e
+# lane whose failed tests all passed on the one rerun passes and carries "flaked": [ids]. A lane
+# that cannot run here is "skipped" with its reason. Run status:
+# "fail" when a lane failed; "pass" only when every lane passed; "partial" when lanes passed and
+# others were skipped (its reason names them); "error" when no lane ran. The newest 10 run folders
+# are kept.
 #
 # Disk: a step (the checkout, then each lane) starts only when free space covers its estimated growth
 # plus a margin of OPPI_EXTENDED_SUITE_MARGIN_GB (default 20) GB, so the machine keeps about that much
-# free. There is no other floor.
+# free. There is no other floor. Each compile lane removes its own DerivedData when it ends, so a
+# night's compiles do not eat into the later lanes' room.
 #
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
 # <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
-# "server-coverage ios-release e2e"), OPPI_EXTENDED_SUITE_E2E_MODEL.
+# "harness server-bun server-coverage ios-release catalyst ios-unit e2e"),
+# OPPI_EXTENDED_SUITE_E2E_MODEL.
 set -uo pipefail
-export PATH="/opt/homebrew/bin:$PATH"
+# The pinned Bun lives in ~/.bun/bin; /opt/homebrew/bin's bun can be older, so keep it after.
+export PATH="$HOME/.bun/bin:$PATH"
+case ":$PATH:" in *:/opt/homebrew/bin:*) ;; *) export PATH="$PATH:/opt/homebrew/bin" ;; esac
+# Like the push gate, let sim-pool wait for its machine-wide slots (first boot, ui-suite) instead of
+# failing after the 60 s developer default when this run's own shards queue behind each other.
+export OPPI_SIM_POOL_GATE=1
 
 REPO="${OPPI_EXTENDED_SUITE_REPO:-$HOME/workspace/oppi}"
 STATE="${OPPI_EXTENDED_SUITE_STATE:-$REPO/.pi/extended-suite}"
 WT="$STATE/worktree"
 MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-20}"
-LANES="${OPPI_EXTENDED_SUITE_LANES:-server-coverage ios-release e2e}"
+LANES="${OPPI_EXTENDED_SUITE_LANES:-harness server-bun server-coverage ios-release catalyst ios-unit e2e}"
 E2E_MODEL_REF="${OPPI_EXTENDED_SUITE_E2E_MODEL:-}"
 # e2e.sh's default lane model is OpenCode Go's.
 LANE_IS_OPENCODE_GO=0
@@ -115,12 +140,12 @@ ANY_FAIL=0
 SKIPPED=""
 echo "[extended-suite] run $RUN_ID: $SHA, lanes: $LANES"
 
-lane_row() { # name status startedAt finishedAt seconds log [reason]
-  local reason="" row
+lane_row() { # name status startedAt finishedAt seconds log [reason] [extra json]
+  local reason="" extra="${8:-}" row
   [[ -n "${7:-}" ]] && reason=",\"reason\":$(json_str "$7")"
-  row="{\"kind\":\"lane\",\"runId\":$(json_str "$RUN_ID"),\"sha\":$(json_str "$SHA"),\"name\":$(json_str "$1"),\"status\":$(json_str "$2"),\"startedAt\":$(json_str "$3"),\"finishedAt\":$(json_str "$4"),\"seconds\":$5,\"log\":$(json_str "$6")$reason}"
+  row="{\"kind\":\"lane\",\"runId\":$(json_str "$RUN_ID"),\"sha\":$(json_str "$SHA"),\"name\":$(json_str "$1"),\"status\":$(json_str "$2"),\"startedAt\":$(json_str "$3"),\"finishedAt\":$(json_str "$4"),\"seconds\":$5,\"log\":$(json_str "$6")$reason$extra}"
   printf '%s\n' "$row" >>"$STATE/results.jsonl"
-  LANES_JSON+="${LANES_JSON:+,}$(json_str "$1"):{\"status\":$(json_str "$2"),\"seconds\":$5$reason}"
+  LANES_JSON+="${LANES_JSON:+,}$(json_str "$1"):{\"status\":$(json_str "$2"),\"seconds\":$5$reason$extra}"
   echo "[extended-suite] $1: $2${7:+ ($7)} in ${5}s, log $6"
 }
 
@@ -139,8 +164,38 @@ disk_block() {
   fi
 }
 
+# Test ids a lane's log names as failing, as a JSON array; empty for a log that names none.
+test_failed_json() { # log
+  local out
+  out="$(cd "$WT" && bun scripts/gate-report.ts failed-tests "$1" 2>/dev/null)" || out=""
+  [[ "$out" == \[*\] ]] || out="[]"
+  printf '%s' "$out"
+}
+
+# A compile lane's log: the first five unique 'error:' lines, worktree path stripped, as JSON.
+compile_failed_json() { # log
+  local line seen="" out="" sep="" count=0
+  while IFS= read -r line; do
+    line="${line//$WT\//}"
+    if printf '%s\n' "$seen" | grep -Fxq -e "$line"; then continue; fi
+    seen+="$line"$'\n'
+    out+="$sep$(json_str "$line")"
+    sep=","
+    count=$((count + 1))
+    (( count >= 5 )) && break
+  done < <(grep -E 'error:' "$1" 2>/dev/null || true)
+  printf '[%s]' "$out"
+}
+
+lane_failed_json() { # lane log
+  case "$1" in
+    ios-release | catalyst) compile_failed_json "$2" ;;
+    *) test_failed_json "$2" ;;
+  esac
+}
+
 run_lane() { # name need_gb command...
-  local name="$1" need="$2" reason started t0 status rc note=""
+  local name="$1" need="$2" reason started t0 status rc note="" extra="" failed="" flaked="" rerun_failed=""
   shift 2
   reason="$(disk_block "$need")" || reason="disk: check failed"
   [[ -z "$reason" ]] || { skip_lane "$name" "$reason"; return; }
@@ -148,30 +203,95 @@ run_lane() { # name need_gb command...
   echo "[extended-suite] $name: started $started"
   (cd "$WT" && "$@") >"$DIR/$name.log" 2>&1
   rc=$?
+  if [[ $rc -ne 0 && "$name" == e2e ]]; then
+    failed="$(lane_failed_json e2e "$DIR/e2e.log")"
+    local count id sep="" ids_text=""
+    count="$(printf '%s' "$failed" | jq 'length' 2>/dev/null)" || count=0
+    if [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 && count <= 5 )); then
+      local -a rerun_args=()
+      while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        rerun_args+=(--only-testing "$id")
+        ids_text+="$sep$id"; sep=", "
+      done < <(printf '%s' "$failed" | jq -r '.[]')
+      echo "[extended-suite] e2e: rerunning $count failed test(s) once: $ids_text"
+      (cd "$WT" && with_e2e_env env E2E_ARTIFACT_DIR="$DIR/e2e-rerun" "clients/apple/scripts/e2e.sh" --native "${rerun_args[@]}") >"$DIR/e2e-rerun.log" 2>&1
+      local rerun_rc=$?
+      {
+        printf '\n===== e2e rerun (%s): %s =====\n' "$rerun_rc" "$ids_text"
+        cat "$DIR/e2e-rerun.log"
+      } >>"$DIR/$name.log"
+      if [[ $rerun_rc -eq 0 ]]; then
+        rc=0
+        flaked="$failed"
+      else
+        rc=$rerun_rc
+        rerun_failed="$(lane_failed_json e2e "$DIR/e2e-rerun.log")"
+        # A crash names no test: keep the first run's failed ids.
+        [[ "$rerun_failed" == "[]" ]] || failed="$rerun_failed"
+      fi
+    fi
+  fi
   if [[ $rc -eq 0 ]]; then
     status=pass; ANY_PASS=1
+    [[ -n "$flaked" ]] && extra=",\"flaked\":$flaked"
   else
     status=fail; ANY_FAIL=1; note="exit $rc"
+    [[ -n "$failed" ]] || failed="$(lane_failed_json "$name" "$DIR/$name.log")"
+    extra=",\"failed\":$failed"
   fi
-  lane_row "$name" "$status" "$started" "$(now)" $((SECONDS - t0)) "$DIR/$name.log" "$note"
+  lane_row "$name" "$status" "$started" "$(now)" $((SECONDS - t0)) "$DIR/$name.log" "$note" "$extra"
 }
 
-# The Release device-SDK compile the pre-push hook's ios-release lane runs, unsigned, in a
-# DerivedData of its own.
+harness() {
+  local rc=0 file
+  local -a files=()
+  while IFS= read -r file; do files+=("$file"); done < <(find scripts -name '*.test.ts' | sort)
+  bun test "${files[@]}" || rc=1
+  bash .githooks/pre-push --self-test || rc=1
+  return $rc
+}
+
+server_bun() {
+  local rc=0 plugin
+  # Half width on the 14-core mini keeps a test's 10 s timeout from starving under the full
+  # Vitest fan-out; an explicit value wins.
+  (cd server && OPPI_VITEST_MAX_WORKERS="${OPPI_VITEST_MAX_WORKERS:-4}" ../scripts/heavy.sh server-full -- npm run test:bun) || rc=1
+  for plugin in background-jobs subagents; do
+    (cd "server/plugins/$plugin" && bun test --silent) || rc=1
+  done
+  return $rc
+}
+
+ios_unit() { bun clients/apple/scripts/unit-shards.ts --scheme Oppi; }
+
+# One compile lane under the pinned Xcode, in a heavy.sh xcode-build slot and a DerivedData of its
+# own (created first: xcodebuild resolves an existing path through the .build link but keeps a
+# missing one as spelled, and switching between spellings made it discard GhosttyVt's products as
+# stale). The caller removes the DerivedData when the lane ends.
+compile_lane() { # derived-data-folder xcodebuild args...
+  local derived_data="$1"; shift
+  (cd "$WT/clients/apple" || exit 1
+   source scripts/xcode-toolchain.sh && oppi_use_xcode_toolchain || exit 1
+   scripts/generate-project.sh || exit 1
+   scripts/ensure-prebuilt-frameworks.sh || exit 1
+   mkdir -p ".build/$derived_data" || exit 1
+   ../../scripts/heavy.sh xcode-build -- xcodebuild -project Oppi.xcodeproj "$@" \
+     -derivedDataPath ".build/$derived_data" CODE_SIGNING_ALLOWED=NO build)
+}
+
 ios_release() {
-  cd clients/apple || return 1
-  source scripts/xcode-toolchain.sh && oppi_use_xcode_toolchain || return 1
-  scripts/generate-project.sh || return 1
-  scripts/ensure-prebuilt-frameworks.sh || return 1
-  mkdir -p .build/extended-release
-  ../../scripts/heavy.sh xcode-build -- xcodebuild -project Oppi.xcodeproj -scheme Oppi -configuration Release \
-    -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build/extended-release CODE_SIGNING_ALLOWED=NO build
+  compile_lane extended-release -scheme Oppi -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
+}
+
+catalyst() {
+  compile_lane extended-catalyst -scheme Oppi -configuration Debug -destination 'generic/platform=macOS,variant=Mac Catalyst'
 }
 
 # Runs in run_lane's subshell, so the unset credentials stay set for the rest of the run. The
 # names are the provider credentials Pi reads; only OpenCode Go's key, for its lane model, reaches
 # the test server.
-e2e() {
+with_e2e_env() {
   local key
   for key in $(compgen -e); do
     case "$key" in
@@ -180,7 +300,11 @@ e2e() {
     esac
   done
   [[ -n "$E2E_MODEL_REF" ]] && export E2E_MODEL="$E2E_MODEL_REF"
-  E2E_ARTIFACT_DIR="$DIR/e2e" clients/apple/scripts/e2e.sh --native --group full-regression
+  "$@"
+}
+
+e2e() {
+  with_e2e_env env E2E_ARTIFACT_DIR="$DIR/e2e" clients/apple/scripts/e2e.sh --native --group full-regression
 }
 
 finish() { # status [reason]
@@ -207,20 +331,42 @@ else
   git -C "$REPO" worktree add --quiet --detach "$WT" "$SHA" || skip_all "setup: worktree add failed"
 fi
 (cd "$WT/server" && node scripts/ensure-installed-deps.mjs) >"$DIR/setup.log" 2>&1 || skip_all "setup: npm ci failed (see $DIR/setup.log)"
+# The worktree's own TypeScript (server/node_modules/.bin/tsc); the mini has no global tsc, and
+# the harness self-test runs `tsc --noEmit -p clients/apple/scripts/tsconfig.json`.
+export PATH="$WT/server/node_modules/.bin:$PATH"
 
 xcode_app="$(head -n 1 "$WT/clients/apple/scripts/xcode-toolchain.txt" | tr -d '[:space:]')"
+if [[ -z "${DEVELOPER_DIR:-}" && -d "$xcode_app/Contents/Developer" ]]; then
+  export DEVELOPER_DIR="$xcode_app/Contents/Developer"
+fi
 for lane in $LANES; do
   case "$lane" in
-    server-coverage) run_lane server-coverage 1 bash -c 'cd server && ../scripts/heavy.sh server-full -- npm run test:gate:ci-coverage' ;;
+    harness) run_lane harness 1 harness ;;
+    server-bun) run_lane server-bun 2 server_bun ;;
+    server-coverage) run_lane server-coverage 2 bash -c 'cd server && ../scripts/heavy.sh server-full -- npm run test:gate:ci-coverage' ;;
     ios-release)
       if [[ ! -d "$xcode_app" ]]; then skip_lane ios-release "no $xcode_app on this machine"
-      else run_lane ios-release 10 ios_release; fi
+      else
+        run_lane ios-release 6 ios_release
+        rm -rf "$WT/clients/apple/.build/extended-release"
+      fi
+      ;;
+    catalyst)
+      if [[ ! -d "$xcode_app" ]]; then skip_lane catalyst "no $xcode_app on this machine"
+      else
+        run_lane catalyst 6 catalyst
+        rm -rf "$WT/clients/apple/.build/extended-catalyst"
+      fi
+      ;;
+    ios-unit)
+      if [[ ! -d "$xcode_app" ]]; then skip_lane ios-unit "no $xcode_app on this machine"
+      else run_lane ios-unit 6 ios_unit; fi
       ;;
     e2e)
       if [[ ! -d "$xcode_app" ]]; then skip_lane e2e "no $xcode_app on this machine"
       elif [[ $LANE_IS_OPENCODE_GO -eq 1 && -z "${OPENCODE_API_KEY:-}" ]] && ! jq -e '."opencode-go"' "$HOME/.pi/agent/auth.json" >/dev/null 2>&1; then
         skip_lane e2e "no OpenCode Go credential on this machine (the E2E model lane needs one)"
-      else run_lane e2e 15 e2e; fi
+      else run_lane e2e 4 e2e; fi
       ;;
     *) skip_lane "$lane" "unknown lane" ;;
   esac

@@ -1229,13 +1229,24 @@ struct SandboxWebHostIntegrationTests {
     func preconnectToUnproxiedLiteralsOpensNoConnection() async throws {
         var listeners: [LoopbackListener] = []
         defer { listeners.forEach { $0.cancel() } }
-        var links = ["http://169.254.77.77:47777"]
+        var targets: [(address: String, port: UInt16, listener: LoopbackListener)] = []
         for address in ["127.0.0.1", "::1"] + (Self.ownIPv4Address().map { [$0] } ?? []) {
             let listener = try LoopbackListener(parameters: .tcp, host: NWEndpoint.Host(address))
             listeners.append(listener)
-            let port = try #require(await listener.ready())
-            let literal = address.contains(":") ? "[\(address)]" : address
-            links += ["http://\(literal):\(port)", "https://\(literal):\(port)"]
+            targets.append((address, try #require(await listener.ready()), listener))
+        }
+        // A host application firewall can block its own address for a direct connection too;
+        // probe before the control page and leave that address out only when it is blocked.
+        if let own = targets.firstIndex(where: { $0.address != "127.0.0.1" && $0.address != "::1" }) {
+            let target = targets[own]
+            let reachable = await Self.directConnectionReaches(target.listener, host: target.address, port: target.port)
+            print("preconnect own-address \(target.address): \(reachable ? "included" : "blocked, left out")")
+            if !reachable { targets.remove(at: own) }
+        }
+        var links = ["http://169.254.77.77:47777"]
+        for target in targets {
+            let literal = target.address.contains(":") ? "[\(target.address)]" : target.address
+            links += ["http://\(literal):\(target.port)", "https://\(literal):\(target.port)"]
         }
         let html = """
         <!doctype html><html><head>
@@ -1243,10 +1254,11 @@ struct SandboxWebHostIntegrationTests {
         </head><body><script>setTimeout(() => { window.__probe = "done"; }, 3000);</script></body></html>
         """
 
-        // Control: with no proxy and no blocker, the same page reaches every listener.
+        // Control: with no proxy and no blocker, the same page reaches every selected listener.
+        let before = targets.map(\.listener.connectionCount)
         try await loadSideChannelPage(html, guarded: false)
-        #expect(listeners.allSatisfy { $0.connectionCount > 0 }, "\(listeners.map(\.connectionCount))")
-        let before = listeners.map(\.connectionCount)
+        let afterControl = targets.map(\.listener.connectionCount)
+        #expect(afterControl.indices.allSatisfy { afterControl[$0] > before[$0] }, "\(afterControl) from \(before)")
 
         let context = try #require(SandboxWebPageContext(
             pageSource: MemoryPageSource(files: ["index.html": (Data(html.utf8), "text/html")]),
@@ -1267,7 +1279,22 @@ struct SandboxWebHostIntegrationTests {
         }
         #expect(probe == "done")
         try? await Task.sleep(for: .milliseconds(500))
-        #expect(listeners.map(\.connectionCount) == before)
+        #expect(targets.map(\.listener.connectionCount) == afterControl)
+    }
+
+    /// Opens a plain TCP connection from this process to `listener`; true when the listener sees it within a short wait.
+    private static func directConnectionReaches(_ listener: LoopbackListener, host: String, port: UInt16) async -> Bool {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
+        let before = listener.connectionCount
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+        connection.start(queue: .global())
+        defer { connection.cancel() }
+        let deadline = ContinuousClock.now + .seconds(1)
+        while ContinuousClock.now < deadline {
+            if listener.connectionCount > before { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return listener.connectionCount > before
     }
 
     /// This device's first IPv4 address that is neither loopback nor link-local.

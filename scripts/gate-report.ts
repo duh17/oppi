@@ -16,6 +16,7 @@
 //   bun scripts/gate-report.ts red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>]
 //   bun scripts/gate-report.ts server-record --server-dir <dir> --report <json> --mode <full|changed>
 //   bun scripts/gate-report.ts server-rerun --server-dir <dir> --report <json> --log <file> --mode <full|changed> [--failed-out <json>]
+//   bun scripts/gate-report.ts failed-tests <log>
 //
 // The CLI is for the pre-push hook's bash lanes; `red-lane` records nothing outside a land-queue
 // batch (LAND_QUEUE_BATCH unset), so a developer's own push never writes the queue's ledger.
@@ -487,9 +488,10 @@ const BUN_NON_FAIL_RESULT = /^\s*(?:\[[\w-]+\] )?\((?:pass|skip|todo)\) /;
 /**
  * Test ids a lane's output names as failing: the shard runners' `FAILED <id>` lines (the tests that
  * stayed red after their rerun), Vitest `FAIL <file> > <test>` lines, including a test file that
- * failed to load (`FAIL <file> [ <file> ]`), and bun test `(fail) <name>` lines. XCTest case lines are
- * not read here: a shard's output tail repeats first-run failures that its rerun may have cleared, so
- * XCTest failures come from a run's own sim-pool log (failedXCTestCases).
+ * failed to load (`FAIL <file> [ <file> ]`), bun test `(fail) <name>` lines, and E2E's
+ * `✘ OppiE2ETests/<Class>/<test>(): ...` summary lines (XCTest case lines and other targets' `✘`
+ * summaries are not read here: a shard's output tail repeats first-run failures that its rerun may
+ * have cleared, so XCTest failures come from a run's own sim-pool log (failedXCTestCases)).
  */
 export function failedTestsInOutput(output: string): string[] {
   const text = output.replace(ANSI, "");
@@ -498,6 +500,8 @@ export function failedTestsInOutput(output: string): string[] {
     ...[...text.matchAll(/^ FAIL +(\S+\.test\.ts(?: > .+?)?)(?: \[[^\]]*\])?\s*$/gm)].map((match) => `server/${match[1]}`),
     // `(fail) <file> > <group> > <test> [1.23ms]`, which a gate prefixes with its lane (`[pre-push] `).
     ...[...text.matchAll(/^\s*(?:\[[\w-]+\] )?\(fail\) (.+?)(?: \[\d+(?:\.\d+)?ms\])?\s*$/gm)].map((match) => match[1]),
+    // `✘ OppiE2ETests/<Class>/<test>(): <message>` from e2e.sh's failure summary.
+    ...[...text.matchAll(/^✘ (OppiE2ETests\/[^\s:()]+)(?:\(\))?(?::|$)/gm)].map((match) => match[1]),
   ];
   return [...new Set(ids)];
 }
@@ -752,6 +756,11 @@ function main(argv: string[]): number {
     console.log(`[${lane}] ${redLaneLine(lane, result)}`);
     return 0;
   }
+  if (command === "failed-tests" && rest.length === 1) {
+    const log = rest[0];
+    console.log(JSON.stringify(failedTestsInOutput(log && existsSync(log) ? readFileSync(log, "utf8") : "")));
+    return 0;
+  }
   if (command === "server-record") {
     const serverDir = option(rest, "--server-dir");
     const reportPath = option(rest, "--report");
@@ -788,7 +797,7 @@ function main(argv: string[]): number {
     return 1;
   }
   console.error(
-    "usage: gate-report.ts budget <lane> <wall seconds> | red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>] | server-record ... | server-rerun ...",
+    "usage: gate-report.ts budget <lane> <wall seconds> | red-lane --lane <lane> --exit <code> [--seconds N] [--log <file>] [--tests-file <json>] | failed-tests <log> | server-record ... | server-rerun ...",
   );
   return 2;
 }
