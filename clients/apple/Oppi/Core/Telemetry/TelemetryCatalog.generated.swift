@@ -813,6 +813,22 @@ enum TelemetryTag {
         case herdr
         case deviceCalendar = "device_calendar"
     }
+
+    /// Which kind of server database: a session tree's durable store, the shared session-state file, or the search index. Never a path or a store id.
+    enum SqliteDatabase: String, Sendable, CaseIterable {
+        case durableStore = "durable_store"
+        case sessionState = "session_state"
+        case sessionSearch = "session_search"
+    }
+
+    /// What a SQLite call did: `commit` (a write outside a transaction included), an explicit `checkpoint`, `read`, `write` (a statement inside a transaction, taking the write lock, or a connection setting), or `close`.
+    enum SqliteOperation: String, Sendable, CaseIterable {
+        case commit
+        case checkpoint
+        case read
+        case write
+        case close
+    }
 }
 
 // MARK: - App events

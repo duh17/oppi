@@ -272,6 +272,7 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 | `server.mcp_connect` | How long did a durable session's first connect to an MCP server take, at session start or at the first call of a codemode-only server, and did it fail? | `duration_ms` ms | `status`*: `ok`, `error`<br>`error_kind`: `auth`, `connect`, `config` | none |
 | `server.schedule_run` | How long did dispatching a schedule run take, and why did it fail? | `duration_ms` ms | `run_kind`*<br>`status`*: `ok`, `error`<br>`reason`: `lease_lost`, `not_found`, `launch_in_progress`, `other` | none |
 | `server.push` | How did a push send resolve, in which envelope suite, and how long did seal-and-relay take? | `send_ms` ms (optional) | `notification`*<br>`suite`<br>`result`*: `delivered`, `gone`, `rejected`, `unavailable`, `failed`, `throttled`, `no_activity` | none |
+| `server.sqlite_slow_call` | Which synchronous SQLite calls held the server's event loop for 100 ms or more, on which kind of database, doing what? A commit includes the automatic WAL checkpoint it may run. Not timed: the driver opening a file, and calls while the server is constructed. ts is when the call ended. Read it beside server.resources event_loop_max_ms. | `duration_ms` ms | `sqlite_database`*<br>`sqlite_operation`* | none |
 
 #### Feature Use
 

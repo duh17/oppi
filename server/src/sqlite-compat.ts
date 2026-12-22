@@ -11,6 +11,7 @@ import { chmodSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import { createLogger } from "./logger.js";
+import { SqliteTimer, type SqliteDatabaseName } from "./sqlite-timing.js";
 
 const cjsRequire = createRequire(import.meta.url);
 const log = createLogger({ base: { component: "sqlite" } });
@@ -34,6 +35,8 @@ export interface OpenDatabaseOptions {
   wal?: boolean;
   /** File mode for the database, set before WAL so its `-wal` and `-shm` files take it too. */
   mode?: number;
+  /** Report this connection's slow calls under this name (`sqlite-timing.ts`). */
+  timedAs?: SqliteDatabaseName;
 }
 
 const isBun = typeof (globalThis as Record<string, unknown>).Bun !== "undefined";
@@ -87,6 +90,44 @@ export function openDatabase(path: string, options?: OpenDatabaseOptions): Sqlit
   return openNodeSqliteDatabase(path, options);
 }
 
+/** `db` with its calls timed. The driver runs a transaction's BEGIN and COMMIT, around `fn`. */
+function timed(
+  db: SqliteDatabase,
+  name: SqliteDatabaseName | undefined,
+  inTransaction: () => boolean,
+): SqliteDatabase {
+  if (!name) return db;
+  const timer = new SqliteTimer(name, inTransaction);
+  timer.attach(db);
+  const { transaction } = db;
+  db.transaction = <T>(fn: () => T) => {
+    // When the driver last took over: at the call, then again once `fn` ended.
+    let driverSince = 0;
+    let completed = false;
+    const run = transaction(() => {
+      timer.end(driverSince, "write");
+      try {
+        const result = fn();
+        completed = true;
+        return result;
+      } finally {
+        driverSince = performance.now();
+      }
+    });
+    return () => {
+      driverSince = performance.now();
+      completed = false;
+      try {
+        return run();
+      } finally {
+        // A failed BEGIN, a rollback, and a nested transaction's savepoint commit nothing.
+        timer.end(driverSince, completed && !inTransaction() ? "commit" : "write");
+      }
+    };
+  };
+  return db;
+}
+
 // ---------------------------------------------------------------------------
 // Bun runtime
 // ---------------------------------------------------------------------------
@@ -98,14 +139,18 @@ function openBunDatabase(path: string, options?: OpenDatabaseOptions): SqliteDat
     Database: new (path: string) => BunSqliteDb;
   };
   const db = new Database(path);
-  initializeDatabase(db, path, "bun:sqlite", options);
-
-  return {
-    exec: (sql: string) => db.exec(sql),
-    prepare: (sql: string) => normalizeBunStatement(db.prepare(sql) as SqliteStatement),
-    transaction: <T>(fn: () => T) => db.transaction(fn) as () => T,
-    close: () => db.close(),
-  };
+  const database = timed(
+    {
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => normalizeBunStatement(db.prepare(sql) as SqliteStatement),
+      transaction: <T>(fn: () => T) => db.transaction(fn) as () => T,
+      close: () => db.close(),
+    },
+    options?.timedAs,
+    () => db.inTransaction,
+  );
+  initializeDatabase(database, path, "bun:sqlite", options);
+  return database;
 }
 
 function normalizeBunStatement(statement: SqliteStatement): SqliteStatement {
@@ -125,6 +170,7 @@ interface BunSqliteDb {
   prepare(sql: string): SqliteStatement;
   transaction<T>(fn: () => T): () => T;
   close(): void;
+  readonly inTransaction: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -136,27 +182,31 @@ function openNodeSqliteDatabase(path: string, options?: OpenDatabaseOptions): Sq
     DatabaseSync: new (path: string) => NodeSqliteDb;
   };
   const db = new DatabaseSync(path);
-  initializeDatabase(db, path, "node:sqlite", options);
-
-  return {
-    exec: (sql: string) => db.exec(sql),
-    prepare: (sql: string) => db.prepare(sql) as SqliteStatement,
-    transaction: <T>(fn: () => T) => {
-      // node:sqlite DatabaseSync lacks .transaction() — emulate with BEGIN/COMMIT/ROLLBACK
-      return () => {
-        db.exec("BEGIN");
-        try {
-          const result = fn();
-          db.exec("COMMIT");
-          return result;
-        } catch (err) {
-          db.exec("ROLLBACK");
-          throw err;
-        }
-      };
+  const database = timed(
+    {
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => db.prepare(sql) as SqliteStatement,
+      transaction: <T>(fn: () => T) => {
+        // node:sqlite DatabaseSync lacks .transaction() — emulate with BEGIN/COMMIT/ROLLBACK
+        return () => {
+          db.exec("BEGIN");
+          try {
+            const result = fn();
+            db.exec("COMMIT");
+            return result;
+          } catch (err) {
+            db.exec("ROLLBACK");
+            throw err;
+          }
+        };
+      },
+      close: () => db.close(),
     },
-    close: () => db.close(),
-  };
+    options?.timedAs,
+    () => db.isTransaction,
+  );
+  initializeDatabase(database, path, "node:sqlite", options);
+  return database;
 }
 
 /** Minimal node:sqlite DatabaseSync shape. */
@@ -164,6 +214,7 @@ interface NodeSqliteDb {
   exec(sql: string): void;
   prepare(sql: string): SqliteStatement;
   close(): void;
+  readonly isTransaction: boolean;
 }
 
 function initializeDatabase(

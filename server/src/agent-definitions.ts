@@ -164,7 +164,7 @@ export class AgentDefinitionStore {
     const resolvedDataDir = resolve(dataDir);
     this.dataDir = resolvedDataDir;
     const resolvedDbPath = resolve(dbPath ?? join(dataDir, "session-state.db"));
-    this.db = openDatabase(resolvedDbPath, { wal: true, mode: 0o600 });
+    this.db = openDatabase(resolvedDbPath, { wal: true, mode: 0o600, timedAs: "session_state" });
     this.ensureSchema();
     runSessionStateDeadSchemaCleanup(this.db, resolvedDataDir);
   }

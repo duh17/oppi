@@ -709,6 +709,18 @@ const TAGS = {
     description:
       "A feature that had no usage signal of its own: the session outline, a reader task edit, timed lyrics or transcript, the HTML element picker, Vim mode, the Living π scene, the Game of Life spinner, the markup canvas, a keyboard shortcut, an App Lock or scoped-lock prompt, the review-comment stash, the Herdr sheet, or device calendar events in Schedules.",
   },
+  sqlite_database: {
+    kind: "enum",
+    values: ["durable_store", "session_state", "session_search"],
+    description:
+      "Which kind of server database: a session tree's durable store, the shared session-state file, or the search index. Never a path or a store id.",
+  },
+  sqlite_operation: {
+    kind: "enum",
+    values: ["commit", "checkpoint", "read", "write", "close"],
+    description:
+      "What a SQLite call did: `commit` (a write outside a transaction included), an explicit `checkpoint`, `read`, `write` (a statement inside a transaction, taking the write lock, or a connection setting), or `close`.",
+  },
   dropped_event: {
     kind: "name",
     description:

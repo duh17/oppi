@@ -1467,12 +1467,8 @@ export class DurableHarness {
     const local = join(directory, STORAGE_FILE);
     const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
     if (!this.stateStore) {
-      const { openNodeSqliteDatabase } =
-        await import("@earendil-works/pi-durable/storage/sqlite/node");
-      const db = await openNodeSqliteDatabase(local);
-      // Apple's SQLite defaults it on; Homebrew's, which Bun loads on macOS, does not.
-      await db.exec("PRAGMA checkpoint_fullfsync = ON");
-      return SqliteStorage.open(db);
+      const { openDurableSqlite } = await import("./durable-sqlite.js");
+      return SqliteStorage.open(await openDurableSqlite(local));
     }
     if (existsSync(local)) {
       throw new Error(

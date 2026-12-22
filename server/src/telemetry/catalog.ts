@@ -1444,6 +1444,14 @@ const EVENTS = {
     },
   },
 
+  "server.sqlite_slow_call": {
+    description:
+      "Which synchronous SQLite calls held the server's event loop for 100 ms or more, on which kind of database, doing what? A commit includes the automatic WAL checkpoint it may run. Not timed: the driver opening a file, and calls while the server is constructed. ts is when the call ended. Read it beside server.resources event_loop_max_ms.",
+    group: "server_ops",
+    fields: { duration_ms: "ms" },
+    tags: { sqlite_database: { required: true }, sqlite_operation: { required: true } },
+  },
+
   // ─── Server: resources ───
   "server.resources": {
     description:

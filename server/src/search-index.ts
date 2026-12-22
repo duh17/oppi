@@ -372,7 +372,7 @@ export class SearchIndex {
   constructor(dataDir: string, getSession: (id: string) => Session | undefined) {
     this.getSession = getSession;
     const dbPath = join(dataDir, "session-search.db");
-    this.db = openDatabase(dbPath, { wal: true });
+    this.db = openDatabase(dbPath, { wal: true, timedAs: "session_search" });
     this.ensureSchema();
     this.prepareStatements();
     this.migrateToV6();

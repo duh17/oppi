@@ -165,7 +165,7 @@ export class SessionSqliteStore {
 
     this.dataDir = resolve(dataDir);
     const dbPath = resolve(options.dbPath ?? join(dataDir, "session-state.db"));
-    this.db = openDatabase(dbPath, { wal: true, mode: 0o600 });
+    this.db = openDatabase(dbPath, { wal: true, mode: 0o600, timedAs: "session_state" });
     this.ensureSchema();
     this.prepareStatements();
   }

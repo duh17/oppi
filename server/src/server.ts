@@ -62,6 +62,7 @@ import { serveDeviceHostToPlugins } from "./invite.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
 import { SearchIndex } from "./search-index.js";
 import { TelemetryEventWriter } from "./telemetry/event-writer.js";
+import { onSlowSqliteCall } from "./sqlite-timing.js";
 import { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import { WsMessageHandler } from "./ws-message-handler.js";
 import { authenticatedVoiceDeviceId, VoiceCallController } from "./continuous-voice-call.js";
@@ -376,6 +377,8 @@ export class Server {
   // Server telemetry events (latencies, counts, errors, resource samples)
   private telemetryWriter: TelemetryEventWriter;
   private opsMetrics: ServerTelemetry;
+  /** Ends the slow SQLite call reports; set while the server runs. */
+  private stopSqliteTiming?: () => void;
 
   // End-to-end-encrypted session alerts through the push relay.
   private sessionPushNotifier: SessionPushNotifier;
@@ -1093,6 +1096,14 @@ export class Server {
       log.warn("startup.security.warning", { warning });
     }
 
+    this.stopSqliteTiming = onSlowSqliteCall(({ database, operation, durationMs }) =>
+      this.opsMetrics.record(
+        "server.sqlite_slow_call",
+        { duration_ms: durationMs },
+        { sqlite_database: database, sqlite_operation: operation },
+      ),
+    );
+
     // Sessions list `/share` only once this check says GitHub CLI can publish a gist.
     void shareAvailability.refresh();
     await this.sessions.expectDurableModelRuntime();
@@ -1320,6 +1331,9 @@ export class Server {
       // stopped Server alive after an update restore replaces it. The cleanup and the
       // GC wait come before mcp.dispose(), whose rejection would skip them.
       this.sockets.clearAccessDeadlines();
+      // Closing the databases above can be slow too: write what it recorded after opsMetrics.stop().
+      this.stopSqliteTiming?.();
+      this.opsMetrics.flush();
       await this.uploadGc.drain();
       await this.extensionProviderCatalog?.dispose();
       await this.settleModelWrites();

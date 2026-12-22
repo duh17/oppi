@@ -292,7 +292,7 @@ class TuiSessionCatalog {
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = join(dataDir, "session-state.db");
-    this.db = openDatabase(dbPath, { wal: true, mode: 0o600 });
+    this.db = openDatabase(dbPath, { wal: true, mode: 0o600, timedAs: "session_state" });
     this.ensureSchema();
     runSessionStateDeadSchemaCleanup(this.db, dataDir);
   }
