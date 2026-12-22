@@ -34,6 +34,6 @@ export function messageMediaStore(scope: MessageMediaStoreScope): MessageMediaSt
         toolCallId,
         content,
         details,
-      ),
+      ).media,
   };
 }

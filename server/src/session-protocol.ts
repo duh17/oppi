@@ -617,16 +617,19 @@ function mergeAttachmentMediaIntoDetails(
           !!item && typeof item === "object" && !Array.isArray(item),
       )
     : [];
-  const merged = new Map<string, Record<string, unknown>>();
-  for (const media of [...existingMedia, ...attachmentMedia]) {
-    const kind = typeof media.kind === "string" ? media.kind : "unknown";
-    const id = typeof media.id === "string" ? media.id : JSON.stringify(media);
-    merged.set(`${kind}:${id}`, media);
-  }
+  // Two content blocks with one id are two pictures. `details` only names pictures: one a block
+  // holds, or one it already named, is not another, as history lists them too.
+  const listed = new Set(attachmentMedia.map((media) => media.id));
+  const named = existingMedia.filter((media) => {
+    if (typeof media.id !== "string") return true;
+    if (listed.has(media.id)) return false;
+    listed.add(media.id);
+    return true;
+  });
 
   return {
     ...root,
-    media: Array.from(merged.values()),
+    media: [...attachmentMedia, ...named],
   };
 }
 

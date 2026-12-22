@@ -10,9 +10,10 @@ import type { Message, NestedToolCalls as PiNestedToolCalls } from "@earendil-wo
 import { performance } from "node:perf_hooks";
 import {
   buildSessionContext,
-  extractText,
+  toolResultPayload,
   type SessionEntry,
   type LiveEntryRendererSet,
+  type ToolMediaStore,
   type TraceEvent,
   type TraceViewMode,
 } from "./trace.js";
@@ -254,15 +255,16 @@ function openIndex(harness: Harness): Map<ConversationId, ToolResults> {
   return byConversation;
 }
 
-/** A result as the client is sent it: the text of `clientToolResult` and its error flag. */
+/** A result as the client is sent it: the text of `clientToolResult` (`toolResultPayload`) and its error flag. */
 function toolOutput(
   entry: EntryRecord,
   toolCallId: string,
+  mediaStore?: ToolMediaStore,
 ): { text: string; isError: boolean } | null {
   const message = entry.model?.[0];
   if (message?.role !== "toolResult" || message.toolCallId !== toolCallId) return null;
   const result = clientToolResult(message, entry.data);
-  return { text: extractText(result.content), isError: result.isError === true };
+  return { text: toolResultPayload(result, mediaStore).text, isError: result.isError === true };
 }
 
 /** The one entry `entryId`, read by id rather than by scanning up to it. */
@@ -301,6 +303,8 @@ export async function readDurableToolOutput(
   harness: Harness,
   id: ConversationId,
   toolCallId: string,
+  /** Where history stores the result's images; without it they stay data URIs. */
+  mediaStore?: ToolMediaStore,
 ): Promise<{ text: string; isError: boolean } | null> {
   const conversation = await harness.conversation(id, context);
   if (!conversation) return null;
@@ -308,7 +312,7 @@ export async function readDurableToolOutput(
   const known = index.get(toolCallId);
   if (known !== undefined) {
     const entry = await entryById(conversation, known);
-    const output = entry ? toolOutput(entry, toolCallId) : null;
+    const output = entry ? toolOutput(entry, toolCallId, mediaStore) : null;
     if (output) return output;
     index.forget(toolCallId);
   }
@@ -320,7 +324,7 @@ export async function readDurableToolOutput(
       const message = entry.model?.[0];
       if (message?.role !== "toolResult") continue;
       index.record(message.toolCallId, entry.id);
-      if (message.toolCallId === toolCallId) return toolOutput(entry, toolCallId);
+      if (message.toolCallId === toolCallId) return toolOutput(entry, toolCallId, mediaStore);
     }
     cursor = page.next;
     limit = TOOL_OUTPUT_PAGE;

@@ -2072,7 +2072,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                 ExpandedToolOutputFetch.shouldSkipExpandFetch(
                     availability: self.toolArgsStore?.outputAvailability(for: itemID),
                     hasCompleteOutput: toolOutputStore.hasCompleteOutput(for: itemID),
-                    storedPreview: toolOutputStore.fullOutput(for: itemID)
+                    storedPreview: toolOutputStore.fullOutput(for: itemID),
+                    hasOnlyMedia: outputByteCount == 0 && !ToolContentDescriptorBuilder
+                        .mediaAttachments(from: self.toolDetailsStore?.details(for: itemID)).isEmpty
                 )
             },
             activeSessionID: sessionId,

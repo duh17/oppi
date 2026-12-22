@@ -1197,16 +1197,17 @@ function mediaDetailsForReplayRecord(
   return kind === "image" ? imageAttachmentDetails(record) : attachmentDetails(record);
 }
 
+/** The id of each media block, in content order: a result that holds a picture twice lists it twice. */
 function referencedAttachmentIdsFromContents(
   contents: unknown,
   toolCallId: string | undefined,
-): Set<string> {
-  const ids = new Set<string>();
+): Array<{ blockIndex: number; id: string }> {
+  const ids: Array<{ blockIndex: number; id: string }> = [];
   if (!Array.isArray(contents)) {
     return ids;
   }
 
-  for (const block of contents) {
+  for (const [blockIndex, block] of contents.entries()) {
     const record = asRecord(block);
     if (!record) continue;
     const type = record.type;
@@ -1218,7 +1219,7 @@ function referencedAttachmentIdsFromContents(
       kind: type === "image" ? "image" : type === "video" ? "video" : "audio",
     });
     if (id) {
-      ids.add(id);
+      ids.push({ blockIndex, id });
     }
   }
 
@@ -1315,24 +1316,39 @@ export function sessionAttachmentMediaDetailsForToolCall(
     .map(attachmentDetails);
 }
 
+/**
+ * The stored media a tool result references, as `details.media` lists it, and the indexes of the
+ * content blocks among them. Any other media block is in no list, so its bytes stay inline.
+ */
 export function sessionAttachmentMediaDetailsForToolResult(
   dataDir: string,
   sessionId: string,
   toolCallId: string | undefined,
   content: unknown,
   details?: unknown,
-): Record<string, unknown>[] {
-  if (!toolCallId) return [];
-  const ids = new Set<string>([
-    ...referencedAttachmentIdsFromContents(content, toolCallId),
-    ...referencedAttachmentIdsFromDetails(details, toolCallId),
-  ]);
-  if (ids.size === 0) {
-    return [];
-  }
+): { media: Record<string, unknown>[]; blockIndexes: Set<number> } {
+  const media: Record<string, unknown>[] = [];
+  const blockIndexes = new Set<number>();
+  if (!toolCallId) return { media, blockIndexes };
+  const blocks = referencedAttachmentIdsFromContents(content, toolCallId);
+  // `details` may name what a content block already holds: the same picture, not another one.
+  const detailIds = referencedAttachmentIdsFromDetails(details, toolCallId);
+  for (const { id } of blocks) detailIds.delete(id);
+  if (blocks.length === 0 && detailIds.size === 0) return { media, blockIndexes };
 
   const manifest = readManifest(dataDir, sessionId);
-  return manifest.attachments.filter((item) => ids.has(item.id)).map(attachmentDetails);
+  const byId = new Map(manifest.attachments.map((item) => [item.id, item]));
+  for (const { blockIndex, id } of blocks) {
+    const record = byId.get(id);
+    if (!record) continue;
+    media.push(attachmentDetails(record));
+    blockIndexes.add(blockIndex);
+  }
+  for (const id of detailIds) {
+    const record = byId.get(id);
+    if (record) media.push(attachmentDetails(record));
+  }
+  return { media, blockIndexes };
 }
 
 export async function getSessionAttachment(

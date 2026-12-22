@@ -36,6 +36,14 @@ struct ToolOutputFetchTests {
         #expect(!skipsEmptyPreview)
         #expect(
             ExpandedToolOutputFetch.shouldSkipExpandFetch(
+                availability: .init(complete: true),
+                hasCompleteOutput: false,
+                storedPreview: "",
+                hasOnlyMedia: true
+            )
+        )
+        #expect(
+            ExpandedToolOutputFetch.shouldSkipExpandFetch(
                 availability: nil,
                 hasCompleteOutput: true,
                 storedPreview: "file body"

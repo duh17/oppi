@@ -585,6 +585,13 @@ describe("SessionTraceService", () => {
         mimeType: "image/png",
       }),
     ]);
+    // Opening the row fetches the text history shows, never the listed picture again.
+    const traceFile = join(traceDir, "2026-05-03T000000Z_pi-1.jsonl");
+    const fetched = await service.getToolOutput(
+      { ...session, piSessionFile: traceFile },
+      "tc-image",
+    );
+    expect(fetched?.output).toBe(toolResult?.output);
   });
 
   it("finds JSONL tool output across existing session trace files", async () => {
@@ -726,9 +733,7 @@ describe("SessionTraceService", () => {
     });
     expect(result.kind === "ok" ? result.diff.hunks.length : 0).toBeGreaterThan(0);
     expect(
-      result.kind === "ok"
-        ? result.diff.hunks[0]?.lines.map((line) => [line.kind, line.text])
-        : [],
+      result.kind === "ok" ? result.diff.hunks[0]?.lines.map((line) => [line.kind, line.text]) : [],
     ).toEqual(
       expect.arrayContaining([
         ["removed", "old"],

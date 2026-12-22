@@ -984,7 +984,7 @@ describe("user message images", () => {
     expect(
       sessionAttachmentMediaDetailsForToolResult(root, "s-scope", "tool-1", [
         { type: "image", data: png.toString("base64"), mimeType: "image/png" },
-      ]),
+      ]).media,
     ).toEqual([]);
     expect(stored[0]?.details.id).toBeDefined();
   });

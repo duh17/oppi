@@ -111,9 +111,11 @@ export class DurableSessionAccess {
     toolCallId: string,
   ): Promise<{ text: string; isError: boolean } | null> {
     return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-history.js").then(({ readDurableToolOutput }) =>
-        readDurableToolOutput(harness, conversationId, toolCallId),
-      ),
+      import("./durable-history.js").then(({ readDurableToolOutput }) => {
+        const session = this.deps.storage.getSession(sessionId);
+        const media = session ? this.messageMediaScope(session, conversationId) : undefined;
+        return readDurableToolOutput(harness, conversationId, toolCallId, media);
+      }),
     );
   }
 

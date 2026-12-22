@@ -299,7 +299,9 @@ export class SessionTraceService {
     const jsonlPaths = await this.collectExistingSessionJsonlPaths(session);
 
     for (const jsonlPath of jsonlPaths) {
-      const output = findToolOutput(jsonlPath, toolCallId);
+      const output = findToolOutput(jsonlPath, toolCallId, {
+        mediaStore: { dataDir: this.traceBaseDir(), sessionId: session.id },
+      });
       if (output !== null) {
         return {
           toolCallId,
@@ -330,7 +332,10 @@ export class SessionTraceService {
     const session = this.deps.storage.getSession(sessionId);
     if (!session) return null;
     for (const jsonlPath of await this.collectExistingSessionJsonlPaths(session)) {
-      const output = findToolOutput(jsonlPath, toolCallId, { requireComplete: true });
+      const output = findToolOutput(jsonlPath, toolCallId, {
+        requireComplete: true,
+        mediaStore: { dataDir: this.traceBaseDir(), sessionId },
+      });
       if (output !== null) return { toolCallId, output: output.text };
     }
     return null;

@@ -1181,27 +1181,12 @@ function emitMessageEvents(
     const rawMsg = msg as Record<string, unknown>;
     const rawDetails =
       rawMsg.details !== undefined && rawMsg.details !== null ? rawMsg.details : undefined;
-    // Like a user message's, a tool result's images move into the session attachment store
-    // at read time, so history lists them in `details.media` instead of carrying their bytes.
-    if (options.attachmentDataDir && options.attachmentSessionId && msg.toolCallId) {
-      storeMessageImages({
-        dataDir: options.attachmentDataDir,
-        sessionId: options.attachmentSessionId,
-        content,
-        toolCallId: msg.toolCallId,
-      });
-    }
-    const mediaDetails =
+    const { text: output, media: mediaDetails } = toolResultPayload(
+      { toolCallId: msg.toolCallId, content, details: rawDetails },
       options.attachmentDataDir && options.attachmentSessionId
-        ? sessionAttachmentMediaDetailsForToolResult(
-            options.attachmentDataDir,
-            options.attachmentSessionId,
-            msg.toolCallId,
-            content,
-            rawDetails,
-          )
-        : [];
-    const output = extractText(content, { includeMediaDataURIs: mediaDetails.length === 0 });
+        ? { dataDir: options.attachmentDataDir, sessionId: options.attachmentSessionId }
+        : undefined,
+    );
     const replayDetails =
       rawDetails !== undefined && options.attachmentDataDir && options.attachmentSessionId
         ? sessionAttachmentDetailsForToolCall(
@@ -1230,6 +1215,37 @@ function emitMessageEvents(
         : {}),
     });
   }
+}
+
+/** The session whose attachment store holds a tool result's media. */
+export interface ToolMediaStore {
+  dataDir: string;
+  sessionId: string;
+}
+
+/**
+ * A tool result as clients get it: its text, and its stored media as `details.media` lists it.
+ * Like a user message's, its images move into the session attachment store at read time. Each
+ * media block is in exactly one of the two: history and the tool-output lookup must agree on
+ * that, or a client that reads both shows a picture twice. A block that is not stored stays in
+ * `text` as a data URI, as every block does without `store`.
+ */
+export function toolResultPayload(
+  result: { toolCallId?: string; content: unknown; details?: unknown },
+  store?: ToolMediaStore,
+): { text: string; media: Record<string, unknown>[] } {
+  const { toolCallId, content, details } = result;
+  if (!store || !toolCallId) return { text: extractText(content), media: [] };
+  const { dataDir, sessionId } = store;
+  storeMessageImages({ dataDir, sessionId, content, toolCallId });
+  const { media, blockIndexes } = sessionAttachmentMediaDetailsForToolResult(
+    dataDir,
+    sessionId,
+    toolCallId,
+    content,
+    details,
+  );
+  return { text: extractText(content, { skipMediaBlockIndexes: blockIndexes }), media };
 }
 
 const TRACE_RENDERABLE_TYPES = new Set<TraceEvent["type"]>(["assistant", "thinking", "toolCall"]);
@@ -1366,7 +1382,7 @@ function readTraceFromFiles(
 export function findToolOutput(
   jsonlPath: string,
   toolCallId: string,
-  options: { requireComplete?: boolean } = {},
+  options: { requireComplete?: boolean; mediaStore?: ToolMediaStore } = {},
 ): { text: string; isError: boolean } | null {
   if (!existsSync(jsonlPath)) return null;
 
@@ -1396,7 +1412,7 @@ export function findToolOutput(
       return null;
 
     return {
-      text: extractText(msg.content),
+      text: toolResultPayload(msg, options.mediaStore).text,
       isError: msg.isError === true,
     };
   }

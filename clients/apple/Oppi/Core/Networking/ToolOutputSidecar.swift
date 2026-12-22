@@ -83,9 +83,11 @@ enum ExpandedToolOutputFetch {
     static func shouldSkipExpandFetch(
         availability: ToolOutputAvailability?,
         hasCompleteOutput: Bool,
-        storedPreview: String
+        storedPreview: String,
+        hasOnlyMedia: Bool = false
     ) -> Bool {
-        if hasCompleteOutput {
+        // A result that is only pictures lists them in its details: there is no text to fetch.
+        if hasCompleteOutput || hasOnlyMedia {
             return true
         }
         return availability?.hasSidecar == true && !storedPreview.isEmpty

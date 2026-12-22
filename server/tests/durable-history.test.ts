@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
-import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   readDurableSearchAddition,
@@ -90,6 +90,8 @@ async function history(options: {
   toolName?: string;
   /** Store the tool result the way pi-durable does: its diagnostics rendered into the content. */
   diagnostics?: boolean;
+  /** The tool result's content; one line of text by default. */
+  toolContent?: ToolResultMessage["content"];
   /** Store the tool result failed, as a tool that threw does. */
   toolIsError?: boolean;
   prefix?: number;
@@ -132,7 +134,7 @@ async function history(options: {
           toolCallId: "stub-tool",
           toolName: "bash",
           content: [
-            { type: "text", text: "retained result" },
+            ...(options.toolContent ?? [{ type: "text" as const, text: "retained result" }]),
             ...(options.diagnostics ? [{ type: "text" as const, text: RENDERED_DIAGNOSTICS }] : []),
           ],
           isError: options.toolIsError === true,
@@ -474,6 +476,29 @@ it("finds an old tool result in a long conversation with the payload the trace s
   expect(output).toEqual({ text: shown?.output, isError: false });
   expect(output?.text).toBe(`retained result\n${TOOL_DIAGNOSTICS[1]!.message}`);
   expect(f.resume).not.toHaveBeenCalled();
+});
+
+// The phone paints a tool row from both: the pictures history lists in `details.media`, and any
+// left in the text it fetches when the row opens. A picture in both showed twice.
+it("lists each picture of a tool result once, in history or in the fetched text", async () => {
+  const picture = { type: "image" as const, data: IMAGE_BASE64, mimeType: "image/png" };
+  // Base64 the store refuses, so its bytes stay inline.
+  const unstorable = { ...picture, data: "not base64!" };
+  const inline = `data:image/png;base64,${unstorable.data}`;
+  const toolContent = [picture, unstorable, picture];
+  const f = await history({ stopped: false, tool: true, toolContent });
+  const media = { dataDir: makeTempDir("oppi-durable-history-media-"), sessionId: "session-1" };
+
+  const shown = (await readDurableTrace(f.harness, f.id, "full", undefined, media)).find(
+    (event) => event.type === "toolResult",
+  );
+  // Two blocks are two pictures, even when their bytes are the same.
+  expect((shown?.details as { media: unknown[] }).media).toHaveLength(2);
+  expect(shown?.output).toBe(inline);
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool", media)).toEqual({
+    text: inline,
+    isError: false,
+  });
 });
 
 it("answers a second lookup of an old tool result with one entry read", async () => {
