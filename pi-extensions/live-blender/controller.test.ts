@@ -8,7 +8,7 @@ import { LiveStreams } from "../../server/src/live-streams/live-streams.ts";
 import { readMediaFrameHeader } from "../../server/src/live-streams/media-frame.ts";
 import type { ViewerSocket } from "../../server/src/live-streams/relay.ts";
 import { DEFAULT_CONFIG, type LiveBlenderConfig } from "./config.ts";
-import { LiveBlenderController } from "./controller.ts";
+import { LiveBlenderController, LiveBlenders } from "./controller.ts";
 import { FrameListener } from "./frames.ts";
 import { findFfmpeg } from "./live-view.ts";
 import { TestBlender, type TestBlenderOptions } from "./test-blender.ts";
@@ -307,6 +307,77 @@ describe("LiveBlenderController", () => {
     expect(controller.callEnded("chat", SCENE)?.unavailable).toBe(
       "Blender: RuntimeError: Blender shows no 3D viewport",
     );
+  });
+});
+
+describe("LiveBlenders", () => {
+  const call = (id: string) => ({ id, name: "mcp__blender__execute_blender_code" });
+
+  async function setupBlenders() {
+    const { streams } = await setup();
+    const launch = async () => {
+      const blender = await TestBlender.launch();
+      cleanups.push(() => blender.close());
+      return blender;
+    };
+    const shared = await launch();
+    const config = { ...DEFAULT_CONFIG, stream: STREAM, port: shared.port };
+    const blenders = new LiveBlenders({ config: () => config, ffmpeg });
+    cleanups.push(() => blenders.dispose());
+    return { streams, launch, shared, config, blenders };
+  }
+
+  it("streams each session's own Blender, under a name no other session's takes", async () => {
+    const { streams, launch, shared, blenders } = await setupBlenders();
+    const [first, second] = [await launch(), await launch()];
+    const one = session(streams, () => "one-2");
+    const two = session(streams, () => "two-2");
+
+    // The call that opens the session's Blender names its port; the next one streams it.
+    blenders.callStarted("one", call("one-1"), one.api);
+    await until(() => shared.drawing, "the configured Blender");
+    await until(() => one.named.length > 0, "the first call's row");
+    // The first call's result keeps no stream of the configured Blender.
+    expect(
+      blenders.callEnded("one", call("one-1"), { result: "", port: first.port }),
+    ).toBeUndefined();
+    await until(() => !shared.drawing, "the configured Blender to be left");
+    one.named.length = 0;
+    blenders.callStarted("one", call("one-2"), one.api);
+    await until(() => first.drawing && one.named.length > 0, "the first session's stream");
+
+    // Its stream ends: another session's Blender does not take the name its rows hold.
+    blenders.callEnded("one", call("one-2"), { result: "", port: first.port });
+    blenders.turnEnded("one");
+    await until(() => !first.drawing, "the first Blender to stop drawing");
+    blenders.callStarted("two", call("two-1"), two.api);
+    blenders.callEnded("two", call("two-1"), { result: "", port: second.port });
+    await until(() => !shared.drawing, "the configured Blender to be left again");
+    two.named.length = 0;
+    blenders.callStarted("two", call("two-2"), two.api);
+    await until(() => two.named.length > 0, "the second session's row");
+    expect(one.named[0]?.stream.name).toBe(`${STREAM}-${first.port}`);
+    expect(two.named[0]?.stream.name).toBe(`${STREAM}-${second.port}`);
+
+    // One session's end leaves the other's stream on.
+    blenders.callStarted("one", call("one-3"), one.api);
+    await until(() => first.drawing, "the first Blender again");
+    blenders.turnEnded("one");
+    await until(() => !first.drawing, "the first Blender to stop drawing");
+    expect(second.drawing).toBe(true);
+    expect(shared.drawing).toBe(false);
+  });
+
+  it("stops a stream at the turn's end after the configured port was edited during a call", async () => {
+    const { streams, launch, shared, config, blenders } = await setupBlenders();
+    const other = await launch();
+    const chat = session(streams, () => "call-1");
+    blenders.callStarted("chat", call("call-1"), chat.api);
+    await until(() => shared.drawing, "the stream");
+    config.port = other.port;
+    blenders.callEnded("chat", call("call-1"), { result: "" });
+    blenders.turnEnded("chat");
+    await until(() => !shared.drawing, "Blender to stop drawing");
   });
 });
 

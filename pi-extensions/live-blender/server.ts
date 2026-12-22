@@ -20,27 +20,42 @@
 import {
   defineExtension,
   definePlugin,
+  DurableSessionDoc,
   GenerationTask,
   hook,
   oppiHost,
   ToolTask,
+  type Context,
+  type ConversationId,
+  type DocumentReader,
   type OppiSessionLiveStreams,
 } from "oppi/v1";
 import { readConfig } from "./config.ts";
-import { LiveBlenderController } from "./controller.ts";
+import { LiveBlenders } from "./controller.ts";
 import { findFfmpeg } from "./live-view.ts";
 
 /**
- * One controller per server process, shared by every load of this module (each plugin reload is
- * one), so a reload never leaves a second stream drawing the same Blender.
+ * One set of Blenders per server process, shared by every load of this module (each plugin reload
+ * is one), so a reload never leaves a second stream drawing the same Blender.
  */
-const CONTROLLER = Symbol.for("oppi.live-blender.controller");
-const controller = ((globalThis as { [CONTROLLER]?: LiveBlenderController })[CONTROLLER] ??=
-  (() => {
-    const created = new LiveBlenderController({ config: () => readConfig(), ffmpeg: findFfmpeg() });
-    process.once("exit", () => created.view.kill());
-    return created;
-  })());
+const BLENDERS = Symbol.for("oppi.live-blender.blenders");
+const blenders = ((globalThis as { [BLENDERS]?: LiveBlenders })[BLENDERS] ??= (() => {
+  const created = new LiveBlenders({ config: () => readConfig(), ffmpeg: findFfmpeg() });
+  process.once("exit", () => created.kill());
+  return created;
+})());
+
+/**
+ * The Oppi Session a hook's conversation belongs to: the key to its Blender. A conversation id is
+ * unique only within its store, and every Session has a store of its own, so most Sessions share
+ * one. Undefined until the server binds the conversation to a Session.
+ */
+async function sessionOf(
+  api: DocumentReader & { readonly conversationId: ConversationId },
+  context: Context,
+): Promise<string | undefined> {
+  return (await api.snapshot(DurableSessionDoc, api.conversationId, context))?.sessionId;
+}
 
 /** The Session's live streams for a hook; undefined on an Oppi server from before them. */
 async function sessionLiveStreams(
@@ -58,9 +73,11 @@ export const LiveBlenderExtension = defineExtension({
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         // Only a Blender call needs the Session's streams; every other call passes at once.
-        if (!controller.isBlenderCall(call.name)) return undefined;
-        controller.callStarted(
-          String(api.conversationId),
+        if (!blenders.isBlenderCall(call.name)) return undefined;
+        const session = await sessionOf(api, context);
+        if (!session) return undefined;
+        blenders.callStarted(
+          session,
           {
             id: call.id,
             name: call.name,
@@ -70,12 +87,18 @@ export const LiveBlenderExtension = defineExtension({
         );
         return undefined;
       },
-      afterTool(call, result, api) {
-        const outcome = controller.callEnded(String(api.conversationId), {
-          id: call.id,
-          name: call.name,
-          ...(call.parent ? { parentCallId: call.parent.callId } : {}),
-        });
+      async afterTool(call, result, api, context) {
+        const session = await sessionOf(api, context);
+        if (!session) return undefined;
+        const outcome = blenders.callEnded(
+          session,
+          {
+            id: call.id,
+            name: call.name,
+            ...(call.parent ? { parentCallId: call.parent.callId } : {}),
+          },
+          result.structuredOutput,
+        );
         if (!outcome) return undefined;
         const own = result.details;
         const details = own !== null && typeof own === "object" && !Array.isArray(own) ? own : {};
@@ -93,8 +116,9 @@ export const LiveBlenderExtension = defineExtension({
     // The final answer ends the turn: stop streaming now instead of at the idle stop. Not
     // `afterRun`: a selected `afterRun` hook holds every run open after its answer.
     hook(GenerationTask, {
-      onYield(_answer, api) {
-        controller.turnEnded(String(api.conversationId));
+      async onYield(_answer, api, context) {
+        const session = await sessionOf(api, context);
+        if (session) blenders.turnEnded(session);
         return undefined;
       },
     }),

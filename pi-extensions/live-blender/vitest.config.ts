@@ -11,6 +11,15 @@ export default {
       { find: /^oppi\/v1$/, replacement: server("src/oppi-v1.ts") },
       { find: /^oppi\/v1\/schema$/, replacement: server("src/oppi-v1-schema.ts") },
       { find: /^(\..+)\.js$/, replacement: "$1.ts" },
+      // The packages `server.test.ts` runs a throwaway durable server with, from the server's own.
+      {
+        find: /^@earendil-works\/pi-coding-agent$/,
+        replacement: server("node_modules/@earendil-works/pi-coding-agent/dist/index.js"),
+      },
+      {
+        find: /^@earendil-works\/pi-ai\/providers\/faux$/,
+        replacement: server("node_modules/@earendil-works/pi-ai/dist/providers/faux.js"),
+      },
     ],
   },
   test: {

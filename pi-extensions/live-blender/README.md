@@ -39,14 +39,18 @@ Capturing runs on Blender's main thread, which also runs the agent's commands an
 |---|---|---|
 | `servers` | `blender` | MCP servers (their names in `mcp.json`) whose tool calls are Blender work |
 | `tools` | none | More tool names that are Blender work; `*` matches any run of characters |
-| `stream` | `blender` | The live stream to publish to |
-| `port` | `9876` | The Blender MCP add-on's port on 127.0.0.1 |
+| `stream` | `blender` | The live stream to publish to; at most 26 characters, so `-<port>` fits a stream name's 32 |
+| `port` | `9876` | The Blender MCP add-on's port on 127.0.0.1, until a call's result names the session's own (below) |
 | `fps` | `15` | Frames a second, 1 to 60 |
 | `width` | `1280` | The largest frame width, 160 to 3840; the height follows the 3D view's shape |
 | `idleSeconds` | `60` | How long it stays on after the last Blender call ended |
 | `capture` | `viewport` | `viewport` reads back the frame Blender rendered; `offscreen` renders the view again as displayed, overlays and view transform included |
 
 `LIVE_BLENDER_FFMPEG` in the server's environment picks another ffmpeg.
+
+### A Blender for each session
+
+An MCP server that opens a Blender of its own for each session names its port in every successful tool result, as `port` in `structuredContent` (a number), from a tool that declares an `outputSchema`: Oppi passes on structured results only from those. The plugin streams that Blender for that session from the next Blender call on, as `blender-<port>`, so each session's rows show its own scene. Sessions whose results name no port share the Blender on the configured one.
 
 ## Privacy and security
 
@@ -70,8 +74,8 @@ Once linked and reloaded, it is on for every durable session. `oppi extensions d
 
 | File | Does |
 |---|---|
-| `server.ts` | `ToolTask` hooks report each Blender call's start and end, a code mode script's nested calls included (`call.parent`), to the controller; an `afterTool` hook keeps the stream, or why there was none, in the result of the call whose row showed it; `onYield` ends the turn |
-| `controller.ts` | When it streams and which row shows it: names the stream on the running call's row with `oppiHost().sessionLiveStreams(api, context).showOnRunningCall()` |
+| `server.ts` | `ToolTask` hooks report each Blender call's start and end, a code mode script's nested calls included (`call.parent`), to the controller; an `afterTool` hook keeps the stream, or why there was none, in the result of the call whose row showed it; `onYield` ends the turn; a Blender call's `structuredOutput` may name the session's port |
+| `controller.ts` | Which Blender a session's stream shows, by port; when it streams and which row shows it: names the stream on the running call's row with `oppiHost().sessionLiveStreams(api, context).showOnRunningCall()` |
 | `live-view.ts` | Publishes the stream, starts Blender's capture, and runs ffmpeg (scaled, the viewport's scene-linear colour encoded for display, x264 `ultrafast` `zerolatency`, a keyframe every 2 s) from Blender's raw frames into the stream's FLV publish; pauses Blender while nobody watches (`onWatchers`); publishes again with backoff when the server lets go of the publish or ffmpeg exits, and stops everything when Blender goes away or the stream is removed |
 | `blender.ts` | The add-on's socket protocol (`execute_code`, as the Blender MCP server sends it) and the fixed code |
 | `viewport.py` | In Blender: a `PRE_VIEW` draw handler reads back the view's rendered frame while a timer asks for a redraw up to `fps` times a second, spaced by the redraw's cost that a `POST_PIXEL` handler measures (or the timer renders it again off screen), and a thread sends the newest frame; it pauses and resumes at the plugin's `0` and `1` on the connection, and stops when the plugin closes it |

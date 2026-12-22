@@ -1,0 +1,1 @@
+- **Server:** The `live-blender` plugin can show each session its own Blender: a Blender MCP server that opens one per session names its `port` in its results.

@@ -57,7 +57,7 @@ export interface ControllerOptions {
 
 export class LiveBlenderController {
   readonly view: BlenderLiveView;
-  /** Sessions that made a Blender call this turn, by conversation id. */
+  /** Sessions that made a Blender call this turn, by Oppi Session id. */
   private readonly conversations = new Map<string, Conversation>();
   private idle: NodeJS.Timeout | undefined;
   private startedAgainAt = 0;
@@ -108,7 +108,7 @@ export class LiveBlenderController {
     if (this.conversations.size === 0) {
       clearTimeout(this.idle);
       void this.view.stop();
-    }
+    } else this.scheduleIdle();
   }
 
   /** Stops the view; Blender stops drawing. */
@@ -189,6 +189,78 @@ export class LiveBlenderController {
       if (conversation.blender.size > 0) return;
     this.idle = setTimeout(() => void this.view.stop(), this.options.config().idleSeconds * 1_000);
   }
+}
+
+/**
+ * One controller per Blender, by its add-on's port. A session's Blender is on the configured port
+ * until a Blender call's result names another: an MCP server that opens a Blender for each session
+ * puts its `port` in `structuredContent`. Sessions that share a port share its stream. The app finds
+ * a row's stream by name, so a Blender on another port than the configured one has a name of its
+ * own, `<stream>-<port>`: a freed name another Blender took would show that one in the row.
+ */
+export class LiveBlenders {
+  private readonly blenders = new Map<number, LiveBlenderController>();
+  /** The port of a session's own Blender, by Oppi Session id. */
+  private readonly ports = new Map<string, number>();
+
+  constructor(private readonly options: ControllerOptions) {}
+
+  isBlenderCall(name: string): boolean {
+    return blenderCall(this.options.config(), name);
+  }
+
+  callStarted(session: string, call: Call, streams?: OppiSessionLiveStreams): void {
+    this.blenderOf(session).callStarted(session, call, streams);
+  }
+
+  /** `output` is a script's value for the call: a Blender call's may name the session's port. */
+  callEnded(session: string, call: Call, output?: unknown): CallOutcome | undefined {
+    const named = this.isBlenderCall(call.name) ? portIn(output) : undefined;
+    if (named !== undefined) this.ports.set(session, named);
+    let outcome: CallOutcome | undefined;
+    // Each controller: the port may have changed since the call started, by a result or an edit.
+    for (const [port, blender] of this.blenders) {
+      const ended = blender.callEnded(session, call);
+      // The session has a Blender of its own: what another one showed for the call is not its.
+      if (named !== undefined && port !== named) blender.turnEnded(session);
+      else outcome = ended ?? outcome;
+    }
+    return outcome;
+  }
+
+  turnEnded(session: string): void {
+    for (const blender of this.blenders.values()) blender.turnEnded(session);
+  }
+
+  /** Ends every stream now, for a process that is exiting. */
+  kill(): void {
+    for (const blender of this.blenders.values()) blender.view.kill();
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.blenders.values()].map((blender) => blender.dispose()));
+  }
+
+  private blenderOf(session: string): LiveBlenderController {
+    const port = this.ports.get(session) ?? this.options.config().port;
+    let blender = this.blenders.get(port);
+    if (!blender) {
+      const config = (): LiveBlenderConfig => {
+        const base = this.options.config();
+        return port === base.port ? base : { ...base, port, stream: `${base.stream}-${port}` };
+      };
+      blender = new LiveBlenderController({ config, ffmpeg: this.options.ffmpeg });
+      this.blenders.set(port, blender);
+    }
+    return blender;
+  }
+}
+
+function portIn(output: unknown): number | undefined {
+  const port = (output as { port?: unknown } | null | undefined)?.port;
+  return typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65_536
+    ? port
+    : undefined;
 }
 
 function settingsOf(config: LiveBlenderConfig): LiveViewSettings {
