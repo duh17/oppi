@@ -626,23 +626,6 @@ describe("SessionLifecycleService", () => {
       expect(result.session).toMatchObject({ runtime: "oppi", status: "ready" });
     });
 
-    it("refuses to resume a disconnected host mirror as an Oppi session", async () => {
-      const hostSession = makeSession({
-        runtime: "pi-tui",
-        status: "stopped",
-        mirror: { status: "disconnected", host: { id: "pi-roam", name: "Pi Roam" } },
-        piSessionFile: "/tmp/host-mirror.jsonl",
-      });
-      const { service, startSession, saveSession } = makeService({ mirrorConnected: false });
-
-      await expect(
-        service.resumeWorkspaceSession({ session: hostSession, workspace: makeWorkspace() }),
-      ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Pi Roam") });
-      expect(startSession).not.toHaveBeenCalled();
-      expect(saveSession).not.toHaveBeenCalled();
-      expect(hostSession).toMatchObject({ runtime: "pi-tui", mirror: { status: "disconnected" } });
-    });
-
     it("rebinds removed-worktree sessions onto main and resumes the same id", async () => {
       const root = makeTempDir("oppi-lifecycle-resume-main-");
       const dataDir = makeTempDir("oppi-lifecycle-resume-data-");
@@ -1476,27 +1459,6 @@ describe("SessionLifecycleService", () => {
       expect(saveSession).toHaveBeenCalledWith(expect.objectContaining({ runtime: "oppi" }));
       expect(startSession).toHaveBeenCalledWith("sess-1", expect.objectContaining({ id: "ws-1" }));
       expect(result).toMatchObject({ owner: "oppi", startedSession: true });
-    });
-
-    it("keeps a stopped disconnected host mirror read-only when a focused stream opens", async () => {
-      const host = { id: "pi-roam", name: "Pi Roam" };
-      const hostSession = makeSession({
-        runtime: "pi-tui",
-        status: "stopped",
-        mirror: { status: "disconnected", host },
-        piSessionFile: "/tmp/host-mirror.jsonl",
-      });
-      const { service, startSession, saveSession } = makeService({ mirrorConnected: false });
-
-      const result = await service.openFocusedSession({
-        session: hostSession,
-        workspace: makeWorkspace(),
-      });
-
-      expect(result).toMatchObject({ owner: "pi-tui", startedSession: false });
-      expect(result.session).toMatchObject({ runtime: "pi-tui", mirror: { host } });
-      expect(startSession).not.toHaveBeenCalled();
-      expect(saveSession).not.toHaveBeenCalled();
     });
 
     it("rebinds removed-worktree sessions onto main when a focused stream opens", async () => {

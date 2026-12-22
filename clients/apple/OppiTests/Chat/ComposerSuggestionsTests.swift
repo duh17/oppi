@@ -32,7 +32,7 @@ struct ComposerSuggestionsTests {
 
         #expect(ChatViewController.resolvedComposerSuggestions(
             turn,
-            isReadOnly: false,
+            isStopped: false,
             isBusy: false,
             composerMode: .message,
             activeAskRequest: nil,
@@ -45,31 +45,31 @@ struct ComposerSuggestionsTests {
 
         // Hidden while busy, with an ask up, with draft text, attachments, pointers, dialog, or stopped.
         #expect(ChatViewController.resolvedComposerSuggestions(
-            turn, isReadOnly: false, isBusy: true, composerMode: .message,
+            turn, isStopped: false, isBusy: true, composerMode: .message,
             activeAskRequest: nil, hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
-            turn, isReadOnly: false, isBusy: false, composerMode: .ask,
+            turn, isStopped: false, isBusy: false, composerMode: .ask,
             activeAskRequest: Self.makeAsk(), hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
-            turn, isReadOnly: false, isBusy: false, composerMode: .message,
+            turn, isStopped: false, isBusy: false, composerMode: .message,
             activeAskRequest: nil, hasPendingExtensionDialog: false,
             draftTextIsEmpty: false, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
-            turn, isReadOnly: false, isBusy: false, composerMode: .message,
+            turn, isStopped: false, isBusy: false, composerMode: .message,
             activeAskRequest: nil, hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: true, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
-            turn, isReadOnly: false, isBusy: false, composerMode: .message,
+            turn, isStopped: false, isBusy: false, composerMode: .message,
             activeAskRequest: nil, hasPendingExtensionDialog: true,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
@@ -86,7 +86,7 @@ struct ComposerSuggestionsTests {
         // Turn is busy while the ask is pending, and saved message attachments do not block ask drafts.
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false,
+            isStopped: false,
             isBusy: true,
             composerMode: .ask,
             activeAskRequest: matchingAsk,
@@ -100,7 +100,7 @@ struct ComposerSuggestionsTests {
         // Hidden when composer holds text (after tapping a chip or typing).
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: matchingAsk, hasPendingExtensionDialog: false,
             draftTextIsEmpty: false, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
@@ -110,49 +110,49 @@ struct ComposerSuggestionsTests {
         // review comment mode, submission in flight (Send/Ignore pressed), or another dialog.
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: Self.makeAsk(id: "ask-2", allowCustom: true),
             hasPendingExtensionDialog: false, draftTextIsEmpty: true,
             hasPendingAttachments: false, hasRepoPointers: false, isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: Self.makeAsk(id: "ask-1", allowCustom: false),
             hasPendingExtensionDialog: false, draftTextIsEmpty: true,
             hasPendingAttachments: false, hasRepoPointers: false, isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: Self.makeAsk(id: "ask-1", allowCustom: true, questionCount: 2),
             hasPendingExtensionDialog: false, draftTextIsEmpty: true,
             hasPendingAttachments: false, hasRepoPointers: false, isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: false, composerMode: .message,
+            isStopped: false, isBusy: false, composerMode: .message,
             activeAskRequest: nil, hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .reviewComment,
+            isStopped: false, isBusy: true, composerMode: .reviewComment,
             activeAskRequest: matchingAsk, hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: matchingAsk, hasPendingExtensionDialog: true,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: false
         ).isEmpty)
         #expect(ChatViewController.resolvedComposerSuggestions(
             askSuggestions,
-            isReadOnly: false, isBusy: true, composerMode: .ask,
+            isStopped: false, isBusy: true, composerMode: .ask,
             activeAskRequest: matchingAsk, hasPendingExtensionDialog: false,
             draftTextIsEmpty: true, hasPendingAttachments: false, hasRepoPointers: false,
             isSubmissionInFlight: true

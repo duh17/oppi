@@ -500,7 +500,6 @@ export function normalizeConfig(
           key !== "serverDurable" &&
           key !== "serverDurableRevision" &&
           key !== "durableExtensions" &&
-          key !== "mirrorHosts" &&
           key !== "localPhoneMcp" &&
           strictUnknown
         ) {
@@ -530,13 +529,6 @@ export function normalizeConfig(
           errors.push(parsed.error);
         } else {
           experimental.durableExtensions = parsed.switches;
-        }
-      }
-      if ("mirrorHosts" in obj.experimental) {
-        if (typeof obj.experimental.mirrorHosts !== "boolean") {
-          errors.push("config.experimental.mirrorHosts: expected boolean");
-        } else {
-          experimental.mirrorHosts = obj.experimental.mirrorHosts;
         }
       }
       if ("localPhoneMcp" in obj.experimental) {

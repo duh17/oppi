@@ -1,9 +1,6 @@
 import UIKit
 
 struct TerminalMirrorIndicatorPresentation: Equatable {
-    /// The mirrored host's name (`mirror.host`), drawn in place of the terminal
-    /// glyph; nil for a terminal Pi.
-    let hostName: String?
     let accessibilityLabel: String
     let color: UIColor
     let isAnimated: Bool
@@ -16,79 +13,45 @@ struct TerminalMirrorIndicatorPresentation: Equatable {
     init?(session: Session) {
         guard session.runtime == .piTui else { return nil }
 
-        hostName = session.mirror?.host?.name
-        let subject = hostName ?? "pi-tui"
         if session.mirror?.status == "connected" {
-            accessibilityLabel = "\(subject) live"
+            accessibilityLabel = "pi-tui live"
             color = ThemeRuntimeState.currentPalette().green
             isAnimated = true
         } else {
-            accessibilityLabel = "\(subject) offline"
+            accessibilityLabel = "pi-tui offline"
             color = ThemeRuntimeState.currentPalette().comment
             isAnimated = false
         }
     }
 }
 
-/// The pi-tui mirror mark: a terminal glyph, or the mirrored host's name on a
-/// capsule, green and breathing while the mirror is live (unless Reduce Motion
-/// is on), gray while it is offline. Session rows and the chat title draw it.
-final class TerminalMirrorIndicatorUIView: UIStackView {
+/// The pi-tui mirror mark: a terminal glyph, green and breathing while the
+/// mirror is live (unless Reduce Motion is on), gray while it is offline.
+/// Session rows and the chat title draw it.
+final class TerminalMirrorIndicatorUIView: UIImageView {
     static let size = CGSize(width: 18, height: 16)
-    /// The widest a host's name draws; a longer one truncates at its tail.
-    static let hostBadgeMaxWidth: CGFloat = 120
-    /// The narrowest a tight row truncates a host's name to before the session title gives way.
-    static let hostBadgeMinWidth: CGFloat = 48
 
-    private let glyph = UIImageView()
-    private let hostBadge = InsetLabel(insets: UIEdgeInsets(top: 1, left: 6, bottom: 1, right: 6), capsule: true)
     private var isAnimated = false
 
     init() {
         super.init(frame: .zero)
-        axis = .horizontal
-        alignment = .center
+        contentMode = .right
         isAccessibilityElement = true
         translatesAutoresizingMaskIntoConstraints = false
-        glyph.contentMode = .right
-        glyph.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            glyph.widthAnchor.constraint(equalToConstant: Self.size.width),
-            glyph.heightAnchor.constraint(equalToConstant: Self.size.height),
+            widthAnchor.constraint(equalToConstant: Self.size.width),
+            heightAnchor.constraint(equalToConstant: Self.size.height),
         ])
-        hostBadge.font = UIFont.scaled(.caption2, .medium)
-        hostBadge.lineBreakMode = .byTruncatingTail
-        // Below the session title's `.defaultLow`, so a tight row truncates the host name
-        // first, down to a floor held just above the title so the badge never vanishes.
-        hostBadge.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
-        let floor = hostBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.hostBadgeMinWidth)
-        floor.priority = .defaultLow + 1
-        NSLayoutConstraint.activate([
-            hostBadge.widthAnchor.constraint(lessThanOrEqualToConstant: Self.hostBadgeMaxWidth),
-            floor,
-        ])
-        hostBadge.isHidden = true
-        addArrangedSubview(glyph)
-        addArrangedSubview(hostBadge)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
     @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    required init?(coder: NSCoder) { nil }
 
     func apply(_ presentation: TerminalMirrorIndicatorPresentation) {
-        if let hostName = presentation.hostName {
-            hostBadge.text = hostName
-            hostBadge.textColor = presentation.color
-            hostBadge.backgroundColor = presentation.color.withAlphaComponent(0.14)
-            glyph.image = nil
-        } else {
-            glyph.image = .scaledSymbol("terminal.fill", style: .caption2, weight: .semibold)
-            glyph.tintColor = presentation.color
-        }
-        glyph.setHiddenIfChanged(presentation.hostName != nil)
-        hostBadge.setHiddenIfChanged(presentation.hostName == nil)
+        image = .scaledSymbol("terminal.fill", style: .caption2, weight: .semibold)
+        tintColor = presentation.color
         accessibilityLabel = presentation.accessibilityLabel
         isAnimated = presentation.isAnimated
         updateBreathing()

@@ -46,10 +46,6 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
-  "experimental.mirrorHosts": {
-    type: "boolean",
-    desc: "Mirror hosts: true lets a mirror bridge name the host it mirrors (such as Pi Roam), shown in place of the terminal mark; off (default false) refuses such a bridge. Terminal Pi mirrors work either way (restart)",
-  },
   "experimental.localPhoneMcp": {
     type: "boolean",
     desc: "Phone tools for local MCP clients: true lets a program of yours on this Mac call your iPhone's phone tools through 'oppi mcp phone' over the owner's local socket, each call approved on the phone; off (default false) refuses it (restart)",

@@ -60,23 +60,9 @@ export interface PiTuiMirrorTerminalInfo {
   disconnectReason?: string;
 }
 
-/**
- * The host a mirror bridge says it mirrors (bridge hello `host`, `experimental.mirrorHosts`),
- * such as `{ id: "pi-roam", name: "Pi Roam" }`. Absent for a terminal Pi. A session with a host
- * belongs to that host: Oppi never promotes it to an Oppi-owned session.
- */
-export interface PiTuiMirrorHostInfo {
-  id: string;
-  /** What the app shows in place of the terminal mark. */
-  name: string;
-  /** An http(s) link to the session in the host. */
-  sessionUrl?: string;
-}
-
 export interface PiTuiMirrorSessionMetadata {
   status: "connected" | "disconnected";
   terminal?: PiTuiMirrorTerminalInfo;
-  host?: PiTuiMirrorHostInfo;
   capabilities?: string[];
   protocolVersion?: number;
 }

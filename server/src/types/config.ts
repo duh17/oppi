@@ -274,14 +274,6 @@ export interface ServerConfig {
      */
     durableExtensions?: DurableExtensionSwitches;
     /**
-     * Mirror hosts, on only when `true`: a mirror bridge hello may describe the host it mirrors
-     * (`host: { id, name, sessionUrl? }`, such as Pi Roam); the server saves it as
-     * `session.mirror.host` and the app shows the host's name. Off (the default, unset included),
-     * a hello with `host` is refused with `mirror_host_disabled`; terminal Pi mirrors work either
-     * way. Needs a server restart.
-     */
-    mirrorHosts?: boolean;
-    /**
      * Phone tools for local MCP clients, on only when `true`: a program of the owner's on this
      * machine reaches the `phone` MCP server with `oppi mcp phone` over the owner's local socket
      * (`POST /phone-tools/mcp`), and the phone asks about each call as a local MCP client's. Off

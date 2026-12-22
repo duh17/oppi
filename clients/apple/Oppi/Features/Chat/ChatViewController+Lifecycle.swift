@@ -332,7 +332,7 @@ extension ChatViewController {
         observeChanges()
         updateTitleMaxWidth()
         updateTimelineChrome()
-        composer.view.isHidden = isReadOnly
+        composer.view.isHidden = isStopped
         loadSessionTouchedListIfNeeded()
         barItems.update()
         updateTopBarTip()

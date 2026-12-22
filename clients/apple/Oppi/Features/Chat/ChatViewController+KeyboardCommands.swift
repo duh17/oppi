@@ -13,8 +13,8 @@ extension ChatViewController {
         sessionManager.isBusy && !isStopping
     }
 
-    /// The composer is hidden for a read-only session: a stopped one offers Resume instead.
-    var canFocusComposer: Bool { !isReadOnly }
+    /// The composer is hidden for a stopped session, which offers Resume instead.
+    var canFocusComposer: Bool { !isStopped }
 
     /// A panel shows beside the chat (a compact width presents it as a
     /// sheet, which closes as any sheet does).

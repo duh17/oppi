@@ -6,7 +6,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 
 `SessionRuntimes` (`runtime-router.ts`) dispatches by persisted `Session.runtime`: `"oppi"` → `SessionManager`, `"pi-tui"` → `PiTuiMirrorRuntime`.
 
-- A stopped, disconnected mirror with a canonical session file promotes to `"oppi"` on resume or stream open (never one with `mirror.host`); a bridge takes over an `"oppi"` session only after terminal confirmation and managed stop.
+- A stopped, disconnected mirror with a canonical session file promotes to `"oppi"` on resume or stream open; a bridge takes over an `"oppi"` session only after terminal confirmation and managed stop.
 - Crash startup resumes sessions stored as running (never `stopping` or create-only `ready`).
 
 ## Managed SDK runtime
@@ -89,5 +89,3 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 ## Terminal mirror runtime
 
 `PiTuiMirrorRuntime` owns `/mirror/v1/bridge` on the shared `AgentRuntimeTransport` interface. Disconnected mirrors stay `"pi-tui"` until explicitly resumed as managed.
-
-Hello `host` needs `experimental.mirrorHosts`.

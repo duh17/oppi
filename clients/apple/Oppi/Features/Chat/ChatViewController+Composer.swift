@@ -336,8 +336,8 @@ extension ChatViewController {
     }
 
     func presentComposer() {
-        // A read-only session's composer sends by resuming it, which its server may not do.
-        guard activeComposerAskRequest == nil, !isReadOnly || resumesHere else { return }
+        // A stopped session's composer sends by resuming it, which its server may not do.
+        guard activeComposerAskRequest == nil, !isStopped || resumesHere else { return }
         AppHaptics.toolbarExpansion()
         model.showComposer = true
     }
@@ -379,7 +379,7 @@ extension ChatViewController {
     var shownComposerSuggestions: [String] {
         Self.resolvedComposerSuggestions(
             sessionManager.composerSuggestions,
-            isReadOnly: isReadOnly,
+            isStopped: isStopped,
             isBusy: sessionManager.isBusy,
             composerMode: composerDraftController.mode,
             activeAskRequest: composerAskRequest,
@@ -393,7 +393,7 @@ extension ChatViewController {
 
     static func resolvedComposerSuggestions(
         _ suggestions: ComposerSuggestions,
-        isReadOnly: Bool,
+        isStopped: Bool,
         isBusy: Bool,
         composerMode: ChatComposerDraftController.Mode,
         activeAskRequest: AskRequest?,
@@ -403,7 +403,7 @@ extension ChatViewController {
         hasRepoPointers: Bool,
         isSubmissionInFlight: Bool
     ) -> [String] {
-        guard !isReadOnly, !suggestions.isEmpty, draftTextIsEmpty, !isSubmissionInFlight,
+        guard !isStopped, !suggestions.isEmpty, draftTextIsEmpty, !isSubmissionInFlight,
               !hasPendingExtensionDialog
         else { return [] }
 
@@ -434,10 +434,10 @@ extension ChatViewController {
         revealComposer()
     }
 
-    /// Shows the expanded composer for a read-only session it can resume, else
+    /// Shows the expanded composer for a stopped session it can resume, else
     /// focuses the inline one.
     private func revealComposer() {
-        if isReadOnly {
+        if isStopped {
             guard resumesHere else { return }
             model.showComposer = true
         } else if !model.showComposer {

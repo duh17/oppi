@@ -96,7 +96,6 @@ import type {
   MessageQueueItem,
   MessageQueueKind,
   MessageQueueState,
-  PiTuiMirrorHostInfo,
   ServerMessage,
   Session,
   Workspace,
@@ -112,10 +111,6 @@ const OPPI_RUNTIME_TAKEOVER_STOP_POLL_MS = 50;
 const PI_TUI_STOP_TIMEOUT_MS = 15_000;
 const MIRROR_RUNTIME_LOG_TAG = "pi-tui";
 const TASK_RECORD_REJECTION_LOG_INTERVAL_MS = 60_000;
-const MIRROR_HOST_TEXT_MAX_LENGTH = 32;
-/** Control and format characters (bidi overrides, zero-width) that could disguise a host name. */
-const MIRROR_HOST_TEXT_FORBIDDEN = /[\p{Cc}\p{Cf}]/u;
-const MIRROR_HOST_URL_MAX_LENGTH = 2048;
 
 class BridgeRegistrationError extends Error {
   constructor(
@@ -154,8 +149,6 @@ interface PiBridgeHelloMessage {
   takeoverConfirmation?: { sessionId?: string };
   capabilities: string[];
   state?: PiBridgeStateSnapshot;
-  /** The host this bridge mirrors; absent for a terminal Pi (`experimental.mirrorHosts`). */
-  host?: PiTuiMirrorHostInfo;
 }
 
 interface PiBridgeStateMessage {
@@ -237,7 +230,6 @@ interface BridgeConnection extends MirrorBridgeCommandConnection {
   cwd?: string;
   capabilities: string[];
   protocolVersion: number;
-  host?: PiTuiMirrorHostInfo;
   connectedAt: number;
   lastSeenAt: number;
   fireAndForgetCommandIds: Set<string>;
@@ -330,47 +322,7 @@ function bridgeProtocolVersionDiagnostic(value: unknown): {
   };
 }
 
-function invalidMirrorHost(message: string): BridgeRegistrationError {
-  return new BridgeRegistrationError(`Bridge hello host ${message}`, "invalid_bridge_hello");
-}
-
-function mirrorHostText(value: unknown, field: string): string {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.trim() !== value ||
-    value.length > MIRROR_HOST_TEXT_MAX_LENGTH ||
-    MIRROR_HOST_TEXT_FORBIDDEN.test(value)
-  ) {
-    throw invalidMirrorHost(
-      `${field} must be a non-empty trimmed string of at most ${MIRROR_HOST_TEXT_MAX_LENGTH} characters, without control or format characters`,
-    );
-  }
-  return value;
-}
-
-function parseMirrorHost(value: unknown): PiTuiMirrorHostInfo {
-  const record = asRecord(value);
-  if (!record) throw invalidMirrorHost("must be an object");
-  const host: PiTuiMirrorHostInfo = {
-    id: mirrorHostText(record.id, "id"),
-    name: mirrorHostText(record.name, "name"),
-  };
-  const sessionUrl = record.sessionUrl;
-  if (sessionUrl === undefined) return host;
-  const protocol =
-    typeof sessionUrl === "string" && sessionUrl.length <= MIRROR_HOST_URL_MAX_LENGTH
-      ? URL.parse(sessionUrl)?.protocol
-      : undefined;
-  if (typeof sessionUrl !== "string" || (protocol !== "http:" && protocol !== "https:")) {
-    throw invalidMirrorHost(
-      `sessionUrl must be an http or https URL of at most ${MIRROR_HOST_URL_MAX_LENGTH} characters`,
-    );
-  }
-  return { ...host, sessionUrl };
-}
-
-function parseBridgeMessage(data: RawData, mirrorHostsEnabled: boolean): PiBridgeInboundMessage {
+function parseBridgeMessage(data: RawData): PiBridgeInboundMessage {
   const parsed = JSON.parse(rawDataToText(data)) as unknown;
   const record = asRecord(parsed);
   if (!record || typeof record.type !== "string") {
@@ -418,15 +370,7 @@ function parseBridgeMessage(data: RawData, mirrorHostsEnabled: boolean): PiBridg
     );
   }
 
-  const hello = record as unknown as PiBridgeHelloMessage;
-  if (record.host === undefined) return hello;
-  if (!mirrorHostsEnabled) {
-    throw new BridgeRegistrationError(
-      "This Oppi server does not accept mirror hosts; turn on experimental.mirrorHosts and restart the server to mirror this host's sessions",
-      "mirror_host_disabled",
-    );
-  }
-  return { ...hello, host: parseMirrorHost(record.host) };
+  return record as unknown as PiBridgeHelloMessage;
 }
 
 function normalizePath(path: string): string {
@@ -578,8 +522,6 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
   private readonly bridgeCommandDriver: MirrorBridgeCommandDriver;
   private taskRecordRejectionLogState:
     { key: string; lastLoggedAt: number; suppressedCount: number } | undefined;
-  /** `experimental.mirrorHosts`, latched at construction like its sibling flags. */
-  private readonly mirrorHostsEnabled: boolean;
   searchIndex: SearchIndex | null = null;
 
   constructor(
@@ -587,7 +529,6 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     private readonly options: PiTuiMirrorRuntimeOptions,
   ) {
     super();
-    this.mirrorHostsEnabled = storage.getConfig().experimental?.mirrorHosts === true;
     this.bridgeCommandDriver = new MirrorBridgeCommandDriver(undefined, {
       onCommandEvent: (event) => this.logBridgeCommandEvent(event),
     });
@@ -743,7 +684,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       }
 
       try {
-        const message = parseBridgeMessage(data, this.mirrorHostsEnabled);
+        const message = parseBridgeMessage(data);
         if (message.type === "hello") {
           if (connection || registration) {
             throw new Error("Bridge already registered");
@@ -931,19 +872,9 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     return root === null ? null : normalizePath(root);
   }
 
-  /** Input to a disconnected mirror fails naming where to continue: the host, else the terminal. */
-  private notConnectedError(sessionId: string): Error {
-    const hostName = this.getActiveSession(sessionId)?.mirror?.host?.name;
-    return new Error(
-      hostName
-        ? `${hostName} is not connected; continue this session in ${hostName}`
-        : "pi-tui is not connected",
-    );
-  }
-
   async sendPrompt(sessionId: string, message: string, opts: RuntimePromptOptions): Promise<void> {
     if (!this.connectedBridgeForSession(sessionId)) {
-      throw this.notConnectedError(sessionId);
+      throw new Error("pi-tui is not connected");
     }
     const active = this.requireActive(sessionId);
     if (isMirrorReloadPrompt(message, opts)) {
@@ -966,7 +897,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     opts: RuntimeQueuedInputOptions,
   ): Promise<void> {
     if (!this.connectedBridgeForSession(sessionId)) {
-      throw this.notConnectedError(sessionId);
+      throw new Error("pi-tui is not connected");
     }
     await this.inputCoordinator.sendSteer(sessionId, message, opts);
   }
@@ -977,7 +908,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     opts: RuntimeQueuedInputOptions,
   ): Promise<void> {
     if (!this.connectedBridgeForSession(sessionId)) {
-      throw this.notConnectedError(sessionId);
+      throw new Error("pi-tui is not connected");
     }
     await this.inputCoordinator.sendFollowUp(sessionId, message, opts);
   }
@@ -1280,7 +1211,6 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       cwd: hello.cwd,
       capabilities: [...hello.capabilities],
       protocolVersion,
-      host: hello.host,
       connectedAt: now,
       lastSeenAt: now,
       pendingCommands: new Map(),
@@ -1975,7 +1905,6 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       status: "connected",
       capabilities: connection.capabilities,
       protocolVersion: connection.protocolVersion,
-      ...(connection.host ? { host: connection.host } : {}),
       terminal: {
         bridgeId: connection.bridgeId,
         cwd: connection.cwd ?? state.cwd,

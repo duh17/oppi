@@ -384,9 +384,8 @@ final class ChatViewController: UIViewController {
         actionHandler.isStopping || session?.status == .stopping
     }
 
-    /// No composer, mic or focus: the session stopped, or its host is offline (`Session.isReadOnly`).
-    var isReadOnly: Bool {
-        session?.isReadOnly ?? false
+    var isStopped: Bool {
+        session?.status == .stopped
     }
 
     /// Whether this session resumes, or forks, on its server (`ServerConnection.resumes`): not a

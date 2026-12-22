@@ -180,19 +180,9 @@ struct PiTuiMirrorTerminalInfo: Codable, Sendable, Equatable {
     var disconnectedAt: Double?
 }
 
-/// The host a mirror bridge says it mirrors (server `experimental.mirrorHosts`). Absent for a
-/// terminal Pi. A session with a host belongs to it: the server never resumes it as its own.
-struct PiTuiMirrorHostInfo: Codable, Sendable, Equatable {
-    var id: String
-    /// Shown in place of the terminal mark.
-    var name: String
-    var sessionUrl: String?
-}
-
 struct PiTuiMirrorSessionMetadata: Codable, Sendable, Equatable {
     var status: String
     var terminal: PiTuiMirrorTerminalInfo?
-    var host: PiTuiMirrorHostInfo?
     var capabilities: [String]?
     var protocolVersion: Int?
 }
@@ -301,18 +291,6 @@ struct Session: Identifiable, Sendable, Equatable {
     var routeScope: SessionRouteScope? {
         guard let workspaceId, !workspaceId.isEmpty else { return nil }
         return .workspace(workspaceId)
-    }
-
-    /// The named host of a mirror whose bridge is not connected (`mirror.host`). Only that host
-    /// continues the session, so Oppi takes no input for it until the host is back.
-    var offlineMirrorHost: PiTuiMirrorHostInfo? {
-        guard let mirror, mirror.status != "connected" else { return nil }
-        return mirror.host
-    }
-
-    /// The chat takes no input: the session stopped, or its host is offline.
-    var isReadOnly: Bool {
-        status == .stopped || offlineMirrorHost != nil
     }
 
     /// Display title: name, first message preview, or session ID prefix.
