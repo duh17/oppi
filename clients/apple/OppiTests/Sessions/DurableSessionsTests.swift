@@ -1,6 +1,7 @@
 import Foundation
 import os
 import Testing
+import UIKit
 @testable import Oppi
 
 /// A `/server/info` whose `capabilities` hold `sessionStream` and `extra`, as a server sends them.
@@ -299,6 +300,158 @@ struct DurableSessionsServerShapeTests {
 
         #expect(model.engine == engine)
         #expect(model.slashCommands.map(\.name) == (engine == .durable ? ["skill:lint"] : ["review", "skill:lint"]))
+    }
+
+    private func allSubviews(of view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { allSubviews(of: $0) }
+    }
+
+    private func renderRow(
+        _ row: SessionListRowContent,
+        in window: UIWindow
+    ) -> (markerHidden: Bool?, label: String, spokenText: String) {
+        let view = SessionRowView(combinesAccessibility: true)
+        view.frame = CGRect(x: 0, y: 0, width: 360, height: 64)
+        window.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.apply(
+            SessionRowView.Content(presentation: row.presentation, isDurable: row.isDurable),
+            display: .standard,
+            themeID: .dark,
+            iconAssetCache: nil
+        )
+        window.layoutIfNeeded()
+        let marker = allSubviews(of: view).first { $0.accessibilityIdentifier == "session.durableMarker.\(row.entry.session.id)" }
+        let facts = (view.automationElements ?? []).compactMap { $0 as? UIView }
+        let spokenText = facts.compactMap { $0.accessibilityLabel ?? ($0 as? UILabel)?.text }.joined(separator: ", ")
+        return (marker?.isHidden, view.accessibilityLabel ?? "", spokenText)
+    }
+
+    @Test func durableOnlyServerHidesDurableMarkAndVoiceOverLabel() async throws {
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:durable-only-row-\(UUID().uuidString)",
+            apiClient: makeTestURLProtocolClient(host: "durable-only-row.test"),
+            serverInfo: serverInfo(capabilities: EngineCapability.durableOnly)
+        )
+        let connection = root.coordinator.activeConnection
+        var session = makeTestSession(id: "d-only-1", name: "Roam task")
+        session.engine = .durable
+
+        #expect(!connection.showsDurableMark(for: session))
+        let row = SessionListRowContent.make(
+            entry: SessionListEntry(session: session, thread: nil, outsideRoot: nil),
+            connection: connection,
+            searchSnippet: nil,
+            lockTarget: { _ in nil }
+        )
+        #expect(!row.isDurable)
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 200))
+        window.isHidden = false
+        defer { hideTestWindow(window) }
+
+        let rendered = renderRow(row, in: window)
+        #expect(rendered.markerHidden == true)
+        #expect(rendered.spokenText.contains("Roam task"))
+        #expect(!rendered.spokenText.localizedCaseInsensitiveContains("durable"))
+        #expect(!rendered.label.localizedCaseInsensitiveContains("durable"))
+    }
+
+    @Test func dualEngineServerShowsDurableMarkOnlyForDurableSessions() async throws {
+        let bothListed = #","sessionEngines":{"version":1,"default":"durable","engines":["classic","durable"]}"#
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 200))
+        window.isHidden = false
+        defer { hideTestWindow(window) }
+
+        for capability in [EngineCapability.durableDefault, bothListed] {
+            let root = try await makeTestAppRoot(
+                readyServerId: "sha256:dual-row-\(UUID().uuidString)",
+                apiClient: makeTestURLProtocolClient(host: "dual-row.test"),
+                serverInfo: serverInfo(capabilities: capability)
+            )
+            let connection = root.coordinator.activeConnection
+            var durable = makeTestSession(id: "dual-d", name: "Durable task")
+            durable.engine = .durable
+            let classic = makeTestSession(id: "dual-c", name: "Classic task")
+
+            let durableRow = SessionListRowContent.make(
+                entry: SessionListEntry(session: durable, thread: nil, outsideRoot: nil),
+                connection: connection,
+                searchSnippet: nil,
+                lockTarget: { _ in nil }
+            )
+            let classicRow = SessionListRowContent.make(
+                entry: SessionListEntry(session: classic, thread: nil, outsideRoot: nil),
+                connection: connection,
+                searchSnippet: nil,
+                lockTarget: { _ in nil }
+            )
+            #expect(durableRow.isDurable)
+            #expect(!classicRow.isDurable)
+
+            let renderedDurable = renderRow(durableRow, in: window)
+            #expect(renderedDurable.markerHidden == false)
+            #expect(renderedDurable.label.contains("Durable session"))
+
+            let renderedClassic = renderRow(classicRow, in: window)
+            #expect(renderedClassic.markerHidden == true)
+            #expect(renderedClassic.spokenText.contains("Classic task"))
+            #expect(!renderedClassic.spokenText.localizedCaseInsensitiveContains("durable"))
+            #expect(!renderedClassic.label.localizedCaseInsensitiveContains("durable"))
+        }
+    }
+
+    @Test func mixedServerListShowsDurableMarkPerServerCapability() async throws {
+        let dualId = "sha256:mixed-dual-\(UUID().uuidString)"
+        let durableOnlyId = "sha256:mixed-roam-\(UUID().uuidString)"
+        let root = try await makeTestTwoServerRoot(firstId: dualId, otherId: durableOnlyId)
+        let dualConnection = try #require(root.coordinator.connection(for: dualId))
+        let durableOnlyConnection = try #require(root.coordinator.connection(for: durableOnlyId))
+        dualConnection.serverCapabilities = try serverInfo(capabilities: EngineCapability.durableDefault).capabilities
+        durableOnlyConnection.serverCapabilities = try serverInfo(capabilities: EngineCapability.durableOnly).capabilities
+
+        var dualDurable = makeTestSession(id: "mixed-dual-d", name: "Mac task")
+        dualDurable.engine = .durable
+        let dualClassic = makeTestSession(id: "mixed-dual-c", name: "Mac classic")
+        var roamDurable = makeTestSession(id: "mixed-roam-d", name: "Roam task")
+        roamDurable.engine = .durable
+
+        let dualDurableRow = SessionListRowContent.make(
+            entry: SessionListEntry(session: dualDurable, thread: nil, outsideRoot: nil),
+            connection: dualConnection,
+            searchSnippet: nil,
+            lockTarget: { _ in nil }
+        )
+        let dualClassicRow = SessionListRowContent.make(
+            entry: SessionListEntry(session: dualClassic, thread: nil, outsideRoot: nil),
+            connection: dualConnection,
+            searchSnippet: nil,
+            lockTarget: { _ in nil }
+        )
+        let roamDurableRow = SessionListRowContent.make(
+            entry: SessionListEntry(session: roamDurable, thread: nil, outsideRoot: nil),
+            connection: durableOnlyConnection,
+            searchSnippet: nil,
+            lockTarget: { _ in nil }
+        )
+
+        #expect(dualDurableRow.isDurable)
+        #expect(!dualClassicRow.isDurable)
+        #expect(!roamDurableRow.isDurable)
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 200))
+        window.isHidden = false
+        defer { hideTestWindow(window) }
+
+        let renderedRoam = renderRow(roamDurableRow, in: window)
+        #expect(renderedRoam.markerHidden == true)
+        #expect(renderedRoam.spokenText.contains("Roam task"))
+        #expect(!renderedRoam.spokenText.localizedCaseInsensitiveContains("durable"))
+        #expect(!renderedRoam.label.localizedCaseInsensitiveContains("durable"))
+
+        let renderedDual = renderRow(dualDurableRow, in: window)
+        #expect(renderedDual.markerHidden == false)
+        #expect(renderedDual.label.contains("Durable session"))
     }
 
     /// URLSession hands a protocol a request body as a stream.

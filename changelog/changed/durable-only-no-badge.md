@@ -1,0 +1,1 @@
+- **Client:** Servers that run only durable sessions no longer show the ∞ mark on session rows or "Durable" labels in Extensions and Quick Session. Servers that offer both engines keep the mark, including in mixed multi-server lists.

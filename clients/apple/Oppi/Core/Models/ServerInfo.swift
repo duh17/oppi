@@ -370,6 +370,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
             session.engine == .durable || offersClassicSessions
         }
 
+        /// Whether `session` shows the durable ∞ mark on this server: hidden when the server runs
+        /// no classic sessions, where every session is durable and the mark says nothing.
+        func showsDurableMark(for session: Session) -> Bool {
+            session.showsDurableMark(serverOffersClassic: offersClassicSessions)
+        }
+
         /// The Durable Sessions setting as the server stored it, in the shape this server
         /// reports it, so an older server is never read as one that starts an unnamed create
         /// durable.

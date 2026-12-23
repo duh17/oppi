@@ -180,7 +180,7 @@ An Agent's **Fallback Models** ([Agents](agents.md#create-and-edit-an-agent)) do
 
 A server set up with `oppi config set profile durable-only` (and a restart) runs only durable sessions, for a deploy such as a cloud container with no terminal Pi. Durable Sessions is always on there, and the app leaves out what the server cannot run:
 
-- no **Durable / Classic** pill in Quick Session, no **Engine** constraint in the Agent editor, and no **Durable Sessions** switches in **Server Settings**;
+- no **∞** badge on session rows, no **Durable / Classic** pill in Quick Session, no **Engine** constraint in the Agent editor, and no **Durable Sessions** switches in **Server Settings**;
 - no **Incognito** pill;
 - no terminal Pi sessions to import in a workspace's list; `oppi session import` brings a session file in as a durable copy;
 - no Oppi Mirror: a terminal Pi cannot connect;

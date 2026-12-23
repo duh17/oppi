@@ -21,11 +21,11 @@ protocol ServerResourceDetailSummary {
     var canToggleServerDefault: Bool { get }
     /// What the Server Default section says instead of its usual footer, when
     /// this resource cannot follow it.
-    var serverDefaultNote: String? { get }
+    func serverDefaultNote(offersClassicSessions: Bool) -> String?
 }
 
 extension ServerResourceDetailSummary {
-    var serverDefaultNote: String? { nil }
+    func serverDefaultNote(offersClassicSessions: Bool) -> String? { nil }
 }
 
 extension ServerSkillSummary: ServerResourceDetailSummary {
@@ -55,10 +55,11 @@ extension ServerExtensionSummary: ServerResourceDetailSummary {
     var detailState: AnyHashable { AnyHashable(state) }
     var detailStatusLabel: String { ServerExtensionListPresentation.stateLabel(for: state) }
     var isUnreadable: Bool { state == .error || state == .unknown }
-    var serverDefaultNote: String? {
-        plugin?.required == true
+    func serverDefaultNote(offersClassicSessions: Bool) -> String? {
+        guard plugin?.required == true else { return nil }
+        return offersClassicSessions
             ? String(localized: "Part of the durable session runtime, so it’s always on in durable sessions.")
-            : nil
+            : String(localized: "Part of the session runtime, so it’s always on.")
     }
     /// A plugin whose reload failed but kept its previous code is on while that code runs: its
     /// row says `error`, its plugin `enabled`. A row being switched off shows off.
@@ -438,10 +439,11 @@ class ServerResourceDetailScreenController<
     /// The Server Default section: the switch and, after a failed save, why. A server whose
     /// switches apply at once (`surfaces.reload` false) says so instead of the reload hint.
     func serverDefaultSection() -> ListSection<Section, Item> {
-        ListSection(
+        let offersClassic = connection?.classicSessionsAvailable ?? true
+        return ListSection(
             .serverDefault,
             header: "Server Default",
-            footer: state?.summary.serverDefaultNote
+            footer: state?.summary.serverDefaultNote(offersClassicSessions: offersClassic)
                 ?? (connection?.serverCapabilities?.offersExtensionReload == false
                     ? "Applies at once, to running and new sessions."
                     : "New sessions use this setting. Reload an active session to apply it now."),

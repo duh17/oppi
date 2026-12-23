@@ -47,6 +47,8 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         /// The server loads Pi extensions from disk (`surfaces.piExtensions`): an empty list says
         /// where they come from.
         var offersPiExtensions: Bool
+        /// The server runs classic sessions (`sessionEngines.engines`): false on a durable-only server.
+        var offersClassicSessions: Bool
         var canReload: Bool
         /// The rows' extensions by id, built once per pass.
         var resources: [String: ServerExtensionSummary]
@@ -155,6 +157,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
             reload: reload,
             offersReload: capabilities?.offersExtensionReload ?? true,
             offersPiExtensions: capabilities?.offersPiExtensions ?? true,
+            offersClassicSessions: capabilities?.offersClassicSessions ?? true,
             canReload: isConnected && reload != .reloading,
             resources: Dictionary(
                 presentation.visibleExtensions.map { ($0.id, $0) },
@@ -204,8 +207,14 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
             for section in state.presentation.sections {
                 sections.append(ListSection(
                     .kind(section.kind),
-                    header: section.kind.rawValue,
-                    footer: ServerExtensionListPresentation.footer(for: section),
+                    header: ServerExtensionListPresentation.header(
+                        for: section.kind,
+                        offersClassicSessions: state.offersClassicSessions
+                    ),
+                    footer: ServerExtensionListPresentation.footer(
+                        for: section,
+                        offersClassicSessions: state.offersClassicSessions
+                    ),
                     items: section.extensions.filter { shown.insert($0.id).inserted }.map { Item.row($0.id) }
                 ))
             }

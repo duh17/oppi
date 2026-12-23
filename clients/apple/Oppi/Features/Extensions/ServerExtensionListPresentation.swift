@@ -104,11 +104,27 @@ struct ServerExtensionListPresentation: Sendable, Equatable {
         resource.state == .on && resource.plugin?.required == true
     }
 
+    /// The section's heading. On a durable-only server (`offersClassicSessions` false), every
+    /// session runs the same engine, so the built-in section drops "Durable Sessions".
+    static func header(for kind: ServerExtensionSectionKind, offersClassicSessions: Bool = true) -> String {
+        if kind == .builtIn, !offersClassicSessions {
+            return String(localized: "Built-in")
+        }
+        return kind.rawValue
+    }
+
     /// The section's one sentence, or nil for a section that needs none. The built-ins say why
-    /// some cannot be turned off only when one cannot.
-    static func footer(for section: ServerExtensionListSection) -> String? {
+    /// some cannot be turned off only when one cannot, and omit "durable sessions" on a server
+    /// that runs only durable sessions.
+    static func footer(for section: ServerExtensionListSection, offersClassicSessions: Bool = true) -> String? {
         guard section.kind == .builtIn else { return nil }
-        return section.extensions.contains { $0.plugin?.required == true }
+        let hasRequired = section.extensions.contains { $0.plugin?.required == true }
+        if !offersClassicSessions {
+            return hasRequired
+                ? String(localized: "These ship with Oppi; the ones you can’t turn off are part of the runtime.")
+                : String(localized: "These ship with Oppi.")
+        }
+        return hasRequired
             ? String(localized: "These ship with Oppi and run in durable sessions; the ones you can’t turn off are part of the runtime.")
             : String(localized: "These ship with Oppi and run in durable sessions.")
     }

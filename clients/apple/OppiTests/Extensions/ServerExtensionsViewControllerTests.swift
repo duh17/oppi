@@ -86,12 +86,16 @@ struct ServerExtensionsViewControllerTests {
             version: 1, agents: false, extensions: true, pairingApprovals: false, git: false, serverSettings: false,
             piExtensions: false, reload: false
         )
+        capabilities.sessionEngines = .init(version: 1, default: SessionEngine.durable.rawValue, engines: [SessionEngine.durable.rawValue])
         connection.serverCapabilities = capabilities
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             screen.view.layoutIfNeeded()
             return !hasReload() && !screen.sections().contains { $0.id == .noPi }
         })
-        #expect(screen.sections().first { $0.id == .kind(.builtIn) }?.items == [.row("auto-name")])
+        let builtIn = try #require(screen.sections().first { $0.id == .kind(.builtIn) })
+        #expect(builtIn.items == [.row("auto-name")])
+        #expect(builtIn.header == "Built-in")
+        #expect(builtIn.footer == "These ship with Oppi.")
     }
 
     @Test("the screen follows the active server and loads its catalog only while it is showing")

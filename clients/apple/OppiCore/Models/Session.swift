@@ -284,8 +284,11 @@ struct Session: Identifiable, Sendable, Equatable {
 
     var engine: SessionEngine = .classic
 
-    /// A session on the durable engine: the session list's ∞ mark.
-    var showsDurableMark: Bool { engine == .durable }
+    /// Whether the session list shows this session's durable ∞ mark: hidden on a durable-only
+    /// server, where every session is durable and the mark says nothing.
+    func showsDurableMark(serverOffersClassic: Bool) -> Bool {
+        engine == .durable && serverOffersClassic
+    }
 
     /// Route family from session fields alone; nil without a workspace id.
     var routeScope: SessionRouteScope? {

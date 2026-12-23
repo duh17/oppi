@@ -22,6 +22,11 @@ extension ServerConnection {
     func resumes(_ session: Session) -> Bool {
         serverCapabilities?.resumes(session) ?? true
     }
+    /// Whether `session` shows the durable ∞ mark here: hidden on a durable-only server
+    /// (`classicSessionsAvailable` false), where every session is durable.
+    func showsDurableMark(for session: Session) -> Bool {
+        session.showsDurableMark(serverOffersClassic: classicSessionsAvailable)
+    }
     /// The server takes attachment uploads (`uploadProtocol`): the composers offer attach, image
     /// paste, and file drop. On until capabilities load.
     var uploadsAvailable: Bool { serverCapabilities?.offersUploads ?? true }

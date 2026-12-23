@@ -413,6 +413,32 @@ struct ServerExtensionListPresentationTests {
         }
     }
 
+    @Test func durableOnlyServerOmitsDurableWordingFromBuiltInCopy() {
+        let required = extensionRow(
+            id: "control", name: "control", kind: .builtIn, state: .on,
+            kinds: [.plugin], source: .builtIn, plugin: plugin(required: true)
+        )
+        let optional = extensionRow(
+            id: "words", name: "words", kind: .builtIn, state: .on,
+            kinds: [.plugin], source: .builtIn, plugin: plugin()
+        )
+        let withRequired = ServerExtensionListSection(kind: .builtIn, extensions: [required])
+        let withoutRequired = ServerExtensionListSection(kind: .builtIn, extensions: [optional])
+
+        #expect(ServerExtensionListPresentation.header(for: .builtIn, offersClassicSessions: false) == "Built-in")
+        #expect(ServerExtensionListPresentation.header(for: .builtIn, offersClassicSessions: true) == "Built into Durable Sessions")
+
+        let durableOnlyRequiredFooter = ServerExtensionListPresentation.footer(for: withRequired, offersClassicSessions: false)
+        #expect(durableOnlyRequiredFooter == "These ship with Oppi; the ones you can’t turn off are part of the runtime.")
+        #expect(durableOnlyRequiredFooter?.localizedCaseInsensitiveContains("durable") == false)
+
+        let durableOnlyOptionalFooter = ServerExtensionListPresentation.footer(for: withoutRequired, offersClassicSessions: false)
+        #expect(durableOnlyOptionalFooter == "These ship with Oppi.")
+
+        #expect(required.serverDefaultNote(offersClassicSessions: false) == "Part of the session runtime, so it’s always on.")
+        #expect(required.serverDefaultNote(offersClassicSessions: true) == "Part of the durable session runtime, so it’s always on in durable sessions.")
+    }
+
     private func extensionRow(
         id: String,
         name: String,

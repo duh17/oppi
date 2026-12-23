@@ -25,7 +25,7 @@ struct SessionListRowContent: Equatable {
     var foreignWorkspaceNames: [String: String] = [:]
     /// Lock badge of every drawn session that has one (`lockBadges(of:target:)`).
     var lockBadges: [String: ScopedLockState] = [:]
-    /// The row session shows the durable mark (`Session.showsDurableMark`).
+    /// The row session shows the durable mark (`ServerConnection.showsDurableMark(for:)`).
     var isDurable = false
     /// The row session has the app's live Live Voice call (`LiveVoiceCallCenter.rowBadge`).
     var callBadge: SessionRowCallBadge?
@@ -118,7 +118,7 @@ struct SessionListRowContent: Equatable {
             expiredFailures: entry.thread?.expiredFailures { connection.sessionStore.seenAt(for: $0.id) } ?? [],
             foreignWorkspaceNames: foreignNames,
             lockBadges: Self.lockBadges(of: entry, target: lockTarget),
-            isDurable: session.showsDurableMark,
+            isDurable: connection.showsDurableMark(for: session),
             callBadge: callBadge
         )
     }
