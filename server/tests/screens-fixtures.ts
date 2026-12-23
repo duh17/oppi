@@ -43,6 +43,11 @@ import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type {
   ConversationDocOp,
+  PlaceItemPage,
+  PlacePage,
+  PlaceSession,
+  PlacesCapability,
+  PlaceTree,
   ScreenPage,
   ScreenRow,
   ScreenSection,
@@ -251,6 +256,114 @@ export function buildScreensFixture() {
     newer: newerPage(),
     client,
     server,
+    places: placesContract(),
+  };
+}
+
+/**
+ * What a host with `capabilities.places` answers (no Oppi server is one): the three watches, the
+ * tree before and after a place is renamed, moved and archived, a nested place, and one item at
+ * each step.
+ */
+function placesContract() {
+  const capability: PlacesCapability = { version: 1 };
+  const watch = (entry: string, page: string): ScreensClientMessage => ({
+    type: "watch",
+    watch: "w1",
+    entry,
+    scope: "server",
+    page,
+    v: SCREENS_VERSION,
+  });
+  const tree: PlaceTree = {
+    places: [
+      { id: "global", title: "Global", symbol: "globe" },
+      { id: "p-orchard", title: "Orchard", symbol: "tree", waiting: 2 },
+      { id: "p-greenhouse", parent: "p-orchard", title: "Greenhouse", symbol: "leaf" },
+      { id: "p-drip", parent: "p-greenhouse", title: "Drip Lines" },
+      { id: "p-website", title: "Website", symbol: "safari" },
+    ],
+  };
+  // On the desktop: Greenhouse gets a new name and moves to Website, and Orchard is archived.
+  const changed: PlaceTree = {
+    places: [
+      { id: "global", title: "Global", symbol: "globe" },
+      { id: "p-website", title: "Website", symbol: "safari" },
+      { id: "p-greenhouse", parent: "p-website", title: "Glasshouse", symbol: "leaf" },
+      { id: "p-drip", parent: "p-greenhouse", title: "Drip Lines" },
+      { id: "p-orchard", title: "Orchard", symbol: "tree", archived: true },
+    ],
+  };
+  const session = (id: string, name: string, more: Partial<PlaceSession>): PlaceSession => ({
+    id,
+    workspaceId: "p-greenhouse",
+    workspaceName: "Greenhouse",
+    name,
+    status: "ready",
+    createdAt: 1_766_390_400_000,
+    lastActivity: 1_766_394_000_000,
+    messageCount: 4,
+    tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0 },
+    cost: 0.66,
+    engine: "durable",
+    ...more,
+  });
+  const place: PlacePage = {
+    title: "Greenhouse",
+    path: ["Orchard"],
+    items: [
+      { id: "i-vents", title: "Vent Schedule", symbol: "doc.text", type: "Document" },
+      { id: "i-beds", title: "Bed Planner", symbol: "square.grid.2x2", type: "Planner" },
+    ],
+    sessions: [
+      // No `mark`: the app decides.
+      session("s-vents", "Vents open at night", { status: "busy" }),
+      session("s-seeds", "Order the seeds", { mark: "needs_you" }),
+      session("s-pump", "Fix the pump", {
+        mark: "failed",
+        reason: "The model's sign-in has expired.",
+      }),
+      session("s-heat", "Heating costs", { status: "busy", mark: "working" }),
+      session("s-trays", "Count the trays", { mark: "unread" }),
+      session("s-frost", "Frost alarm", { mark: null }),
+    ],
+    olderSessions: true,
+    places: ["p-drip"],
+  };
+  const items: Record<string, PlaceItemPage> = {
+    file: { title: "Vent Schedule", show: "file", name: "Vent Schedule.md", rev: "7", bytes: 412 },
+    page: {
+      title: "Seed Trays",
+      show: "page",
+      page: {
+        title: "Seed Trays",
+        sections: [
+          { id: "trays", rows: [{ kind: "value", id: "t1", label: "Tomato", value: "24" }] },
+        ],
+      },
+    },
+    web: { title: "Bed Planner", show: "web", path: "/w/greenhouse?thing=beds" },
+    elsewhere: {
+      title: "Bed Planner",
+      show: "elsewhere",
+      message: "Open it on the computer this server runs on.",
+    },
+  };
+  return {
+    capability,
+    watches: {
+      tree: watch("oppi.places", "tree"),
+      place: watch("oppi.place", "p-greenhouse"),
+      item: { ...watch("oppi.item", "i-vents"), draws: ["file", "page", "web"] },
+    },
+    tree,
+    treeOps: diffRevisions(
+      tree as unknown as JsonValue,
+      changed as unknown as JsonValue,
+    ) as ConversationDocOp[],
+    changed,
+    place,
+    items,
   };
 }
 

@@ -109,6 +109,8 @@ extension DocumentEditSubject {
                 origin = .session(sessionId: sessionId)
             case .sessionTouched(let touched):
                 origin = .session(sessionId: touched.sessionId)
+            case .item:
+                return nil
             }
             return FileEditLocation(serverId: fileServerId, origin: origin, path: readPath)
         case .piFile(let path, _):
@@ -146,7 +148,7 @@ extension DocumentEditSubject {
             case .hostFile:
                 guard let skillFile else { return nil }
                 return WorkspaceFileEditIdentity(serverId: fileServerId, skillId: skillFile.skillId, path: skillFile.path)
-            case .sessionFile:
+            case .sessionFile, .item:
                 return nil
             case .sessionTouched(let origin):
                 // The session's copy of a workspace file edits as that file: the

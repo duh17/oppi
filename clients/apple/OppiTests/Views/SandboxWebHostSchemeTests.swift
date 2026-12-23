@@ -1504,7 +1504,7 @@ struct SandboxWebHostIntegrationTests {
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { host.presentedViewController === first })
 
         // After Open, the next click brings one new confirm.
-        try await tap("sandbox-web.open-link", on: first)
+        try await tapAlertAction("sandbox-web.open-link", on: first)
         #expect(recorder.requests.count == 1)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             host.presentedViewController is UIAlertController && host.presentedViewController !== first
@@ -1513,7 +1513,7 @@ struct SandboxWebHostIntegrationTests {
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { host.presentedViewController === second })
 
         // After Cancel, the page keeps clicking and nothing comes back.
-        try await tap("sandbox-web.open-link-cancel", on: second)
+        try await tapAlertAction("sandbox-web.open-link-cancel", on: second)
         let clicksAfterCancel = await clicks()
         var afterCancel = clicksAfterCancel
         let cancelDeadline = ContinuousClock.now + .seconds(2)
@@ -1531,16 +1531,6 @@ struct SandboxWebHostIntegrationTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { host.presentedViewController is UIAlertController })
         #expect(host.presentedViewController !== second)
         #expect(recorder.requests.count == 1)
-    }
-
-    /// Taps a confirm button the way UIKit does: the alert closes, then the handler runs.
-    private func tap(_ identifier: String, on alert: UIAlertController) async throws {
-        let action = try #require(alert.actions.first { $0.accessibilityIdentifier == identifier })
-        typealias Handler = @convention(block) (UIAlertAction) -> Void
-        let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
-        alert.dismiss(animated: false)
-        block(action)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
     }
 
     @Test("HTMLRenderView loads sibling assets over oppi-view and keeps Pick Element working")

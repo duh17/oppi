@@ -38,6 +38,7 @@ struct FileViewerFileAccess {
         case .hostFile, .sessionTouched: .host
         case .sessionFile(let sessionId): .session(sessionId: sessionId)
         case .workspaceFile: .workspace(workspaceId: workspaceId, worktreeId: worktreeId)
+        case .item(let id, let rev): .item(id: id, rev: rev)
         }
     }
 
@@ -73,6 +74,10 @@ struct FileViewerFileAccess {
             )
         case .sessionTouched(let origin):
             return try await origin.mediaSource(api: api, path: path, contentTypeHint: contentTypeHint)
+        case .item:
+            return try await api.makeCurrentFileMediaSource(
+                currentFileOrigin, path: path, contentTypeHint: contentTypeHint, sourceFileExtension: sourceFileExtension
+            )
         case .workspaceFile:
             return try await api.makeWorkspaceMediaSource(
                 workspaceId: workspaceId,
@@ -123,8 +128,8 @@ struct FileViewerFileAccess {
         path: String,
         kind: TimedText.MediaKind
     ) async -> TimedText.LoadResult {
-        // Captions sit beside a working-tree file, not in a revision.
-        if revision != nil { return .empty }
+        // Captions sit beside a working-tree file, not in a revision or an item.
+        if revision != nil || source.isItem { return .empty }
         if case .sessionTouched(let origin) = source {
             return await origin.loadTimedText(api: api, workspaceId: workspaceId, mediaPath: path, kind: kind)
         }
@@ -133,7 +138,7 @@ struct FileViewerFileAccess {
             .host(path: path)
         case .sessionFile(let sessionId):
             .session(workspaceID: workspaceId, sessionID: sessionId, path: path)
-        case .workspaceFile:
+        case .workspaceFile, .item:
             .workspace(workspaceID: workspaceId, path: path, worktreeID: worktreeId)
         }
         return await TimedText.load(
@@ -208,6 +213,8 @@ struct FileViewerFileAccess {
             })
         } else {
             switch source {
+            case .item:
+                return nil
             case .hostFile:
                 pageSource = ServerFolderPageSource(absoluteFolder: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
                     try await api.currentFileData(.host, path: path, pageRoot: pageRoot)
@@ -264,6 +271,8 @@ struct FileViewerFileAccess {
     /// scenes, and captions, resolved where the file lives. A touched file routes per path
     /// through its own origin (`fullScreenContent`).
     func markdownResourceAccess(api: APIClient, audioPlayer: AudioPlayerService?) -> MarkdownResourceAccess {
+        // An item has nothing beside it: its links and images name no file of this server's.
+        if source.isItem { return .empty }
         let access = self
         return MarkdownResourceAccess(
             identity: MarkdownResourceAccess.Identity(

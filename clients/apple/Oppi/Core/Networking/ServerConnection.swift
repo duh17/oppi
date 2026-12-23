@@ -103,6 +103,8 @@ final class ServerConnection {
     /// Last capabilities snapshot from `/server/info`; nil until loaded and after a transport reset.
     /// The `*Available` flags in `ServerConnection+Capabilities.swift` read it.
     var serverCapabilities: ServerInfo.Capabilities?
+    /// The server's tree of places while a screen holds it (`placeTree`).
+    @ObservationIgnored weak var heldPlaceTree: ScreenWatch<PlaceTree>?
     /// Each voice feature's backend from the same snapshot; the AI sharing consent names
     /// where dictation and Live Voice audio goes from it.
     var voiceBackends: [ServerInfo.VoiceBackend]?

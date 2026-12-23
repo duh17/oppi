@@ -106,14 +106,11 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     private var pendingReloadScrollDistance: CGPoint?
     /// Whether a hosted view's network blocker is in place; it loads nothing before.
     private var networkBlocker = NetworkBlockerState.missing
-    /// Where this load of a hosted page stands with its open-link confirm.
-    private var linkConfirmState = LinkConfirmState.ready
+    private let linkConfirm = WebLinkConfirm()
     /// Whether the next tracked load is recovering from a process termination or navigation failure.
     private var pendingRecoveryReload = false
     /// Prevents stacking two menu-triggered Allow Internet alerts at once.
     private var isPresentingAllowInternetAlert = false
-    /// Monotonic load counter so an old confirm's answer never affects a newer load.
-    private var linkConfirmLoadGeneration: UInt64 = 0
     /// True only after the person explicitly confirmed "Allow Internet" for this view's lifetime.
     private(set) var isInternetAllowed = false
     /// Notified when `isInternetAllowed` changes so the owning viewer updates its menu.
@@ -202,7 +199,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         let preserveRefusal = pendingRecoveryReload
         pendingRecoveryReload = false
         setRenderReady(false)
-        beginLinkConfirmLoad(preserveRefusal: preserveRefusal)
+        linkConfirm.beginLoad(preserveRefusal: preserveRefusal)
         hostedSession.schemeHandler.resetForReload()
         hostedSession.schemeHandler.updateEntryHTMLOverride(
             relativePath: hostedSession.entryRelativePath,
@@ -236,13 +233,6 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         }
     }
 
-    private func beginLinkConfirmLoad(preserveRefusal: Bool = false) {
-        linkConfirmLoadGeneration &+= 1
-        if linkConfirmState != .asking && !(preserveRefusal && linkConfirmState == .refused) {
-            linkConfirmState = .ready
-        }
-    }
-
     private func captureScrollDistanceForReload() {
         let scrollView = webView.scrollView
         let insets = scrollView.adjustedContentInset
@@ -256,11 +246,11 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
     private func restoreScrollDistanceAfterReloadIfNeeded() {
         guard let distance = pendingReloadScrollDistance else { return }
         pendingReloadScrollDistance = nil
-        let loadGeneration = linkConfirmLoadGeneration
+        let loadGeneration = linkConfirm.load
         applyClampedScrollDistance(distance)
         // WebKit occasionally finalizes document contentSize after didFinish.
         let reapply: () -> Void = { [weak self] in
-            guard let self, self.linkConfirmLoadGeneration == loadGeneration else { return }
+            guard let self, self.linkConfirm.load == loadGeneration else { return }
             let scrollView = self.webView.scrollView
             guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
             self.applyClampedScrollDistance(distance)
@@ -424,7 +414,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         isInternetAllowed = true
         hostedSession.schemeHandler.allowInternet = true
         setRenderReady(false)
-        beginLinkConfirmLoad()
+        linkConfirm.beginLoad()
 
         let oldWebView = webView
         oldWebView.navigationDelegate = nil
@@ -459,41 +449,12 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, WKUIDelegate, ReaderBo
         newWebView.load(URLRequest(url: hostedSession.entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
-    /// A page's link reaches the opener only after the person confirms its
-    /// full address: WebKit cannot tell a page script's click from a tap.
     private func openWebLink(_ url: URL) {
-        // A page that keeps clicking can't stack confirms, and after Cancel it
-        // gets none until the next load.
-        guard linkConfirmState == .ready, let screen = nearestViewController else { return }
-        let loadGeneration = linkConfirmLoadGeneration
-        linkConfirmState = .asking
-        SandboxWebHost.externalLinkConfirmation(for: url).present(
-            from: screen,
-            anchor: nil,
-            onConfirm: { [weak self] in
-                guard let self else { return }
-                linkConfirmState = .ready
-                guard linkConfirmLoadGeneration == loadGeneration else { return }
-                AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
-            },
-            onCancel: { [weak self] in
-                guard let self else { return }
-                linkConfirmState = linkConfirmLoadGeneration == loadGeneration ? .refused : .ready
-            },
-            onUnableToPresent: { [weak self] in
-                guard let self else { return }
-                linkConfirmState = .ready
-            }
-        )
-    }
-
-    private enum LinkConfirmState {
-        /// The next link gets a confirm.
-        case ready
-        /// A confirm is on screen.
-        case asking
-        /// The person cancelled one; no more this load.
-        case refused
+        guard let screen = nearestViewController else { return }
+        linkConfirm.ask(url, from: screen) { [weak self] in
+            guard let self else { return }
+            AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
+        }
     }
 
     // MARK: - WKUIDelegate

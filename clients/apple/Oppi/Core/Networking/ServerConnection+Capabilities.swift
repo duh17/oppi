@@ -129,6 +129,14 @@ extension ServerConnection {
             $0.placement == "settings" && $0.settings?.topic == topic && $0.scopes.contains("server")
         } ?? []
     }
+    /// The app shows the server's tree of places in place of its workspaces: the server has one,
+    /// and the Project Tree experiment is on (`settings`, the device store). A new route reads the
+    /// capabilities again: a tree already here stays meanwhile.
+    func offersPlaces(settings: SettingsStore) -> Bool {
+        guard settings.read(SettingsCatalog.experimentProjectTree).current == true else { return false }
+        guard let serverCapabilities else { return heldPlaceTree?.value != nil }
+        return serverCapabilities.places?.version ?? 0 >= 1
+    }
     /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
     var pushRelay: URL? { serverCapabilities?.pushRelay }
 

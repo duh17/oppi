@@ -385,6 +385,19 @@ enum SettingsCatalog {
         )
     )
 
+    /// Project Tree: a server's places in the sidebar in place of its workspaces, each with a page
+    /// (`capabilities.places`). Turning it off ends every page of theirs that is open.
+    static let experimentProjectTree = SettingDeclaration<Bool>(
+        id: "settings.experiments.projectTree",
+        key: AppPreferenceStore.Experiments.projectTreeKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.Experiments.enabledDefault,
+        copy: SettingCopy(
+            title: String(localized: "Project Tree"),
+            footer: String(localized: "Shows projects inside projects in the sidebar, on servers that keep them that way. Each project has a page with its things, its sessions, and the projects inside it. Other servers look the same as before.")
+        )
+    )
+
     /// Phone Tools: calendar tools this device offers paired servers' sessions, each
     /// call approved on the device; the switch at the top of the Phone page. The Mac has no Phone page
     /// (`PlatformCapabilities.phoneToolsAvailable`); a flip reaches the servers at once (`SettingsStore.liveAfterWrite`).
@@ -530,6 +543,7 @@ enum SettingsCatalog {
         terminalFindsTailnetRex.descriptor,
         experimentCalendarEvents.descriptor,
         experimentLiveActivity.descriptor,
+        experimentProjectTree.descriptor,
         phoneTools.descriptor,
         calendarEventsHiddenCalendars.descriptor,
         serverMetricsEnabled.descriptor,

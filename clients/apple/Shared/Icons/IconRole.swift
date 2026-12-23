@@ -90,6 +90,9 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionAllow = "action.allow"
     /// Enter or replace a pasted token.
     case actionEnterToken = "action.enterToken"
+    case actionReload = "action.reload"
+    /// A bar button that opens a menu of the screen's other actions.
+    case actionMore = "action.more"
 
     // MARK: Navigation: places the app opens to
 
@@ -99,6 +102,9 @@ enum IconRole: String, CaseIterable, Sendable {
     // MARK: Entities and files
 
     case entityWorkspace = "entity.workspace"
+    case entitySession = "entity.session"
+    /// A server's archived places.
+    case entityArchive = "entity.archive"
     /// An MCP server the owner added.
     case entityMcpServer = "entity.mcpServer"
     /// This device's phone tools: the Phone row on MCP Servers.

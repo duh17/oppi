@@ -5,7 +5,9 @@ import UIKit
 ///
 /// A scrolling `UICollectionView` list holds the places (All Sessions first,
 /// then the built-in and plugin places by order), the Workspaces disclosure,
-/// and the workspace rows. New Workspace and App Settings sit in a
+/// and the workspace rows. A server whose sessions live in a tree of places
+/// (`ServerConnection.offersPlaces`) shows that tree there instead, each place
+/// folding what is inside it. New Workspace and App Settings sit in a
 /// second, non-scrolling list pinned below it. Everything reads
 /// `SceneNavigation` and the stores in `updateProperties()`: the selection a row
 /// paints is `SceneNavigation.currentPlace`, never the collection view's own. A store tick
@@ -45,6 +47,9 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     /// The next snapshot animates: the user toggled the disclosure.
     private var animatesNextSnapshot = false
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
+    /// The window's server's tree, watched while the sidebar shows it.
+    private var placeTree: ScreenWatch<PlaceTree>?
+    private let folds = PluginScreenDeviceMemory()
 
     private enum Section: Hashable { case main }
 
@@ -65,6 +70,10 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         case waking
         case noServer
         case newWorkspace
+        /// The heading of the server's tree, its places, and the fold of its archived ones.
+        case projects
+        case project(String)
+        case archive
     }
 
     /// The device's sidebar choices: the Workspaces fold and the places'
@@ -96,6 +105,14 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let lockBadge: ScopedLockState
     }
 
+    private struct ProjectRow: Equatable {
+        let row: PlaceTree.Row
+        let isSelected: Bool
+        let isArchived: Bool
+        /// An accessibility text size.
+        let isLarge: Bool
+    }
+
     /// Everything the cells draw, built in `updateProperties()`.
     private struct Model {
         var mainItems: [Item] = []
@@ -103,6 +120,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         var places: [NavigationPlace: PlaceRow] = [:]
         var workspaces: [String: WorkspaceRow] = [:]
         var workspacesExpanded = WorkspaceSidebarDisclosurePolicy.defaultExpanded
+        var projects: [String: ProjectRow] = [:]
+        var archiveFolded = true
         var server: PairedServer?
 
         func contentDiffers(_ item: Item, from previous: Self) -> Bool {
@@ -110,6 +129,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             case .place(let place): places[place] != previous.places[place]
             case .workspace(let id): workspaces[id] != previous.workspaces[id]
             case .disclosure: workspacesExpanded != previous.workspacesExpanded
+            case .project(let id): projects[id] != previous.projects[id]
+            case .archive: archiveFolded != previous.archiveFolded
             default: false
             }
         }
@@ -303,9 +324,15 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             model.places[item.place] = PlaceRow(item: item, isSelected: item.place == currentPlace)
             model.mainItems.append(.place(item.place))
         }
-        model.mainItems.append(.disclosure)
+        let showsTree = connection?.offersPlaces(settings: root.settings) == true
+        if !showsTree {
+            placeTree = nil
+            model.mainItems.append(.disclosure)
+        }
 
-        if model.workspacesExpanded, let server {
+        if showsTree, let server, let connection {
+            addTree(to: &model, server: server, connection: connection)
+        } else if model.workspacesExpanded, let server {
             let serverId = server.id
             let connection = coordinator.connection(for: serverId)
             let workspaceStore = connection?.workspaceStore
@@ -344,7 +371,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                     let target = WorkspaceNavTarget(serverId: serverId, workspace: workspace)
                     model.workspaces[workspace.id] = WorkspaceRow(
                         target: target,
-                        status: workspaceSessionStatus(workspaceId: workspace.id, connection: connection),
+                        status: connection?.sidebarStatus(ofWorkspace: workspace.id) ?? .init(sessions: []),
                         gitSummary: workspaceGitSummary(summaries[workspace.id]?.gitSummary),
                         isSelected: currentPlace == .sessions(target),
                         lockBadge: ScopedLockService.shared.badge(
@@ -358,31 +385,58 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             model.mainItems.append(.noServer)
         }
 
-        if server != nil { model.footerItems.append(.newWorkspace) }
+        if server != nil, !showsTree { model.footerItems.append(.newWorkspace) }
         let appSettings = WorkspaceSidebarPlaces.appSettings
         model.places[appSettings.place] = PlaceRow(item: appSettings, isSelected: appSettings.place == currentPlace)
         model.footerItems.append(.place(appSettings.place))
         return model
     }
 
-    private func workspaceSessionStatus(
-        workspaceId: String,
-        connection: ServerConnection?
-    ) -> WorkspaceSidebarSessionStatus {
-        guard let connection else {
-            return WorkspaceSidebarSessionStatus(sessions: [])
+    /// The server's places under their heading, the archived ones folded at the end; the last tree
+    /// stays, marked as saved workspaces are, while the connection is away.
+    private func addTree(to model: inout Model, server: PairedServer, connection: ServerConnection) {
+        if placeTree?.connection !== connection { placeTree = connection.placeTree }
+        placeTree?.resume()
+        model.mainItems.append(.projects)
+        let tree = placeTree?.value
+        if connection.devicePairing == .rejected {
+            model.mainItems.append(.unpaired)
+        } else if connection.isWakingServer {
+            model.mainItems.append(.waking)
+        } else if case .refused? = placeTree?.end {
+            model.mainItems.append(.unavailable)
+        } else if placeTree?.isUnreached == true {
+            model.mainItems.append(tree == nil ? .unavailable : .stale)
+        } else if tree == nil {
+            model.mainItems.append(placeTree?.end == .gone ? .empty : .loading)
         }
-
-        return WorkspaceSidebarSessionStatus(
-            sessions: connection.sessionStore.listProjectionSessions(workspaceId: workspaceId),
-            pendingAskCountForSession: { sessionId in
-                SessionListAttentionMerger.askCount(
-                    listCount: connection.sessionStore.listPendingAskCount(for: sessionId),
-                    hasPendingAsk: connection.askRequestStore.hasPending(for: sessionId),
-                    hasPendingExtensionDialog: connection.extensionDialogs.hasPending(for: sessionId)
+        guard let tree else { return }
+        let folded = folds.folds(server: server.id, entry: ServerPlaces.treeEntry, scope: "server")
+        model.archiveFolded = folded[Self.archiveFold] ?? true
+        func add(_ rows: [PlaceTree.Row]) {
+            for row in rows {
+                let place = NavigationPlace.utility(.serverPlace(.init(serverId: server.id, placeId: row.node.id)))
+                model.projects[row.node.id] = ProjectRow(
+                    row: row, isSelected: navigation.currentPlace == place, isArchived: tree.isArchived(row.node.id),
+                    isLarge: traitCollection.preferredContentSizeCategory.isAccessibilityCategory
                 )
+                model.mainItems.append(.project(row.node.id))
             }
-        )
+        }
+        add(tree.rows { folded[$0] ?? false })
+        guard tree.hasArchive else { return }
+        model.mainItems.append(.archive)
+        if !model.archiveFolded { add(tree.archiveRows { folded[$0] ?? false }) }
+    }
+
+    private static let archiveFold = "\u{1}archive"
+
+    /// Folds are this device's, by server and place.
+    private func toggleFold(_ id: String, isFolded: Bool) {
+        guard let server = model.server else { return }
+        animatesNextSnapshot = true
+        folds.setFolded(!isFolded, section: id, server: server.id, entry: ServerPlaces.treeEntry, scope: "server")
+        setNeedsUpdateProperties()
     }
 
     private func workspaceGitSummary(_ summary: WorkspaceGitSummary?) -> WorkspaceSidebarGitSummary? {
@@ -449,6 +503,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         // Reuse: every cell sets all of these. The cell's one accessibility
         // element is a button, as the SwiftUI rows were.
         cell.accessories = []
+        cell.trailingControls = []
         cell.accessibilityIdentifier = nil
         cell.accessibilityElements = [cell.element]
         cell.element.isHidden = false
@@ -494,16 +549,16 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             if row.isSelected { cell.element.accessibilityTraits.insert(.selected) }
         case .loading:
             configureNotice(
-                cell, text: "Loading workspaces…", symbol: "arrow.triangle.2.circlepath",
+                cell, text: placeTree == nil ? "Loading workspaces…" : "Loading projects…", symbol: "arrow.triangle.2.circlepath",
                 color: palette.ui.comment, margins: 12
             )
         case .unavailable:
             configureUnavailable(cell, palette: palette)
         case .empty:
-            configureNotice(cell, text: "No workspaces", symbol: nil, color: palette.ui.comment, margins: 12)
+            configureNotice(cell, text: placeTree == nil ? "No workspaces" : "No projects", symbol: nil, color: palette.ui.comment, margins: 12)
         case .stale:
             configureNotice(
-                cell, text: "Saved workspaces may be out of date",
+                cell, text: placeTree == nil ? "Saved workspaces may be out of date" : "Projects may be out of date",
                 symbol: "exclamationmark.arrow.triangle.2.circlepath",
                 color: palette.ui.orange, margins: 8
             )
@@ -524,6 +579,25 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             configureNotice(cell, text: "No server selected", symbol: nil, color: palette.ui.comment, margins: 12)
         case .newWorkspace:
             configureNewWorkspace(cell, palette: palette)
+        case .projects:
+            cell.contentConfiguration = heading(ServerPlaceWords.projects, palette: palette)
+            cell.element.isHidden = true
+            cell.accessibilityElements = nil
+        case .project(let id):
+            guard let project = model.projects[id] else { return }
+            paintsSelection = true
+            isSelected = project.isSelected
+            cell.element.paneItems = { [weak self] in self?.place(of: id).map { self?.placePaneItems($0) ?? [] } ?? [] }
+            configureProject(cell, project, palette: palette)
+        case .archive:
+            let isFolded = model.archiveFolded
+            cell.contentConfiguration = treeRow(ServerPlaceWords.archive, .icon(.entityArchive), palette: palette)
+            let fold = foldButton(isFolded: isFolded, palette: palette)
+            fold.isAccessibilityElement = false
+            cell.accessories = [Self.accessory(fold)]
+            cell.element.accessibilityIdentifier = "workspace.archive"
+            cell.element.accessibilityLabel = ServerPlaceWords.archive
+            cell.element.accessibilityValue = isFolded ? "Collapsed" : "Expanded"
         }
         applyBackground(to: cell, paintsSelection: paintsSelection, isSelected: isSelected, palette: palette)
         // After the content configuration: a list cell makes itself the
@@ -558,13 +632,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     private func configureDisclosure(_ cell: SidebarListCell, palette: ThemePalette) {
         let expanded = model.workspacesExpanded
         let comment = palette.ui.comment
-        var content = UIListContentConfiguration.cell()
-        content.text = "Workspaces"
-        content.textProperties.font = Self.font(.caption1, .semibold)
-        content.textProperties.color = comment
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 8, bottom: 6, trailing: 8)
-        cell.contentConfiguration = content
-        let chevron = UIImageView(image: UIImage(systemName: expanded ? "chevron.down" : "chevron.right"))
+        cell.contentConfiguration = heading("Workspaces", palette: palette)
+        let chevron = UIImageView(image: Self.foldChevron(isFolded: !expanded))
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: Self.font(.caption1, .semibold))
         chevron.tintColor = comment
         cell.accessories = [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
@@ -572,6 +641,72 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         cell.element.accessibilityLabel = "Workspaces"
         cell.element.accessibilityValue = expanded ? "Expanded" : "Collapsed"
         cell.element.accessibilityHint = expanded ? "Hides workspace rows" : "Shows workspace rows"
+    }
+
+    private func heading(_ text: String, palette: ThemePalette) -> UIListContentConfiguration {
+        var content = UIListContentConfiguration.cell()
+        content.text = text
+        content.textProperties.font = Self.font(.caption1, .semibold)
+        content.textProperties.color = palette.ui.comment
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 8, bottom: 6, trailing: 8)
+        return content
+    }
+
+    /// A place of the tree, in smaller letters than a sidebar place: its symbol, its name, the mark when something
+    /// waits there, and its fold, one column of them at the trailing edge.
+    private func configureProject(_ cell: SidebarListCell, _ project: ProjectRow, palette: ThemePalette) {
+        let row = project.row
+        let id = row.node.id
+        cell.contentConfiguration = treeRow(
+            row.node.title, ServerPlaceRows.image(row.node.symbol, or: .entityWorkspace), palette: palette, depth: row.depth,
+            color: project.isArchived ? palette.ui.comment : project.isSelected ? palette.ui.blue : nil, large: project.isLarge
+        )
+        if row.waits { cell.accessories = [ServerPlaceRows.waitingMark(palette: palette)] }
+        if row.hasPlacesInside {
+            let button = foldButton(isFolded: row.isFolded, palette: palette)
+            button.addAction(UIAction { [weak self] _ in self?.toggleFold(id, isFolded: row.isFolded) }, for: .primaryActionTriggered)
+            button.accessibilityIdentifier = "workspace.project.\(id).fold"
+            button.accessibilityLabel = row.isFolded
+                ? String(localized: "Show projects inside \(row.node.title)") : String(localized: "Hide projects inside \(row.node.title)")
+            cell.trailingControls = [button]
+            // The cell lists its elements itself, so an accessory alone is out of VoiceOver's reach.
+            cell.accessibilityElements = [cell.element, button]
+            cell.accessories.append(Self.accessory(button))
+        }
+        cell.element.accessibilityIdentifier = "workspace.project.\(id)"
+        cell.element.accessibilityLabel = row.node.title
+        cell.element.accessibilityValue = row.waits ? ServerPlaceWords.mark(.needsYou) : nil
+        if project.isSelected { cell.element.accessibilityTraits.insert(.selected) }
+    }
+
+    private func treeRow(
+        _ title: String, _ image: UIImage, palette: ThemePalette, depth: Int = 0, color: UIColor? = nil, large: Bool = false
+    ) -> UIListContentConfiguration {
+        var content = ServerPlaceRows.named(
+            title, image: image, tint: color ?? palette.ui.fgDim, column: 26, large: large, palette: palette
+        )
+        content.textProperties.font = Self.font(.subheadline, .medium)
+        if let color { content.textProperties.color = color }
+        content.axesPreservingSuperviewLayoutMargins = []
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 8 + CGFloat(depth) * 18, bottom: 12, trailing: 8)
+        return content
+    }
+
+    private static func accessory(_ button: UIButton) -> UICellAccessory {
+        .customView(configuration: .init(customView: button, placement: .trailing()))
+    }
+
+    private static func foldChevron(isFolded: Bool) -> UIImage? {
+        UIImage(systemName: isFolded ? "chevron.right" : "chevron.down")
+    }
+
+    private func foldButton(isFolded: Bool, palette: ThemePalette) -> UIButton {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = Self.foldChevron(isFolded: isFolded)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: Self.font(.caption1, .semibold))
+        configuration.baseForegroundColor = palette.ui.comment
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 4)
+        return UIButton(configuration: configuration)
     }
 
     private func configureNotice(
@@ -603,7 +738,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     /// element itself, so its label and the button stay separate.
     private func configureUnavailable(_ cell: SidebarListCell, palette: ThemePalette) {
         configureNotice(
-            cell, text: "Workspaces unavailable", symbol: "exclamationmark.triangle.fill",
+            cell, text: placeTree == nil ? "Workspaces unavailable" : "Projects unavailable", symbol: "exclamationmark.triangle.fill",
             color: palette.ui.orange, margins: 12
         )
         var configuration = UIButton.Configuration.tinted()
@@ -675,9 +810,19 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
 
     // MARK: Actions
 
+    private func place(of project: String) -> NavigationPlace? {
+        model.server.map { .utility(.serverPlace(.init(serverId: $0.id, placeId: project))) }
+    }
+
     /// A tap and accessibility activation run the same action.
     private func activate(_ item: Item) {
         switch item {
+        case .project(let id):
+            guard let place = place(of: id) else { return }
+            navigation.open(.place(place))
+            onSelect?()
+        case .archive:
+            toggleFold(Self.archiveFold, isFolded: model.archiveFolded)
         case .place(let place):
             navigation.open(.place(place))
             onSelect?()
@@ -691,13 +836,14 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             setNeedsUpdateProperties()
         case .newWorkspace:
             presentCreateWorkspace()
-        case .loading, .unavailable, .empty, .stale, .unpaired, .waking, .noServer:
+        case .loading, .unavailable, .empty, .stale, .unpaired, .waking, .noServer, .projects:
             break
         }
     }
 
     private func retryServer() {
         guard let serverId = model.server?.id else { return }
+        placeTree?.retry()
         let coordinator = coordinator
         Task {
             if coordinator.connection(for: serverId)?.apiClient == nil {

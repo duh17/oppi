@@ -2200,7 +2200,8 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     /// The segment anchor keeps the same paragraph visible when the reader is
     /// rebuilt; the absolute offset remains a safe fallback during partial
     /// render settlement.
-    func currentViewportIntent() -> FullScreenMarkdownViewportIntent {
+    /// Within `edgeSlop` of either end it is that end; a negative one always names the block.
+    func currentViewportIntent(edgeSlop: CGFloat = 28) -> FullScreenMarkdownViewportIntent {
         let visibleAnchor = captureViewportAnchor().map {
             FullScreenMarkdownViewportAnchor(
                 segmentID: $0.id,
@@ -2211,6 +2212,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         return .capturing(
             scrollView: collectionView,
             followsTail: viewportOwner.followsTail,
+            edgeSlop: edgeSlop,
             visibleAnchor: visibleAnchor
         )
     }

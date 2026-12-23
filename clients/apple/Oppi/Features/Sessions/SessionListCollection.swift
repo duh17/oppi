@@ -125,6 +125,14 @@ struct SessionListRowContent: Equatable {
 }
 
 extension ServerConnection {
+    /// What goes on in a workspace's listed sessions, for a row that names it.
+    func sidebarStatus(ofWorkspace id: String) -> WorkspaceSidebarSessionStatus {
+        WorkspaceSidebarSessionStatus(
+            sessions: sessionStore.listProjectionSessions(workspaceId: id),
+            pendingAskCountForSession: { self.sessionListAskCount(for: $0) }
+        )
+    }
+
     /// Questions and extension dialogs waiting on a session, as its list row counts them.
     func sessionListAskCount(for sessionId: String) -> Int {
         SessionListAttentionMerger.askCount(
@@ -301,6 +309,8 @@ final class SessionListCollection<
     /// Whether a row that is not a session takes a tap, and what the tap does.
     var isRowSelectable: (Row) -> Bool = { _ in false }
     var didSelectRow: (Row) -> Void = { _ in }
+    /// The session a row of the list's own shows, for the session rows' swipe, menu and drag.
+    var sessionOfRow: (Row) -> Session? = { _ in nil }
     /// A finger starts dragging the list (never a scroll the list made itself).
     var onUserScroll: () -> Void = {}
     /// The list's Pinned section (`SessionListPinsSection`): its header's Edit,
@@ -599,7 +609,7 @@ final class SessionListCollection<
 
     private func session(at indexPath: IndexPath) -> Session? {
         guard let item = dataSource?.itemIdentifier(for: indexPath) else { return nil }
-        return current.sessions[item]?.entry.session
+        return current.sessions[item]?.entry.session ?? current.rows[item].flatMap(sessionOfRow)
     }
 
     /// A row in Pinned's Edit mode has none: Edit removes and moves pins.
@@ -782,6 +792,26 @@ enum SessionListLifecycle {
         }
     }
 
+    /// A row's Archive (`SessionListRowActions.archive`); nil on a server that keeps no places.
+    static func archiveAction(
+        _ session: Session, connection: ServerConnection?, settings: SettingsStore, onError: @escaping (String) -> Void
+    ) -> (() -> Void)? {
+        guard let connection, connection.offersPlaces(settings: settings) else { return nil }
+        return { Task { await archive(session, connection: connection, onError: onError) } }
+    }
+
+    /// Archives the session: a server that keeps sessions in places archives what it is asked to
+    /// delete, and restores it there, so this device keeps its draft, lock and cached timeline.
+    private static func archive(_ session: Session, connection: ServerConnection, onError: (String) -> Void) async {
+        guard let api = connection.apiClient, let scope = session.routeScope else { return }
+        do {
+            try await api.deleteSession(scope: scope, sessionId: session.id)
+            connection.sessionStore.remove(id: session.id)
+        } catch {
+            onError(String(localized: "Archive failed: \(error.localizedDescription)"))
+        }
+    }
+
     /// Deletes the session on the server. The list, this device's cached
     /// timeline, its lock, and its draft go only once the server no longer
     /// has it (deleted, or already gone: 404); a refused delete keeps all of
@@ -836,6 +866,14 @@ enum SessionListRowMenus {
         actions: SessionListRowActions,
         palette: ThemePalette
     ) -> UISwipeActionsConfiguration {
+        if let archive = actions.archive(session) {
+            let configuration = UISwipeActionsConfiguration(actions: [
+                swipeButton("Archive", symbol: IconRole.entityArchive.appleName, color: palette.ui.orange, action: archive),
+            ] + (actions.pin(session).map { [$0.swipeAction(color: palette.ui.yellow)] } ?? []))
+            // Only the computer restores one, so a swipe alone never archives.
+            configuration.performsFirstActionWithFullSwipe = false
+            return configuration
+        }
         let isStopped = session.status == .stopped
         var buttons: [UIContextualAction] = []
         // UIContextualAction has no public accessibilityIdentifier: UI tests
@@ -886,10 +924,13 @@ enum SessionListRowMenus {
                 actions.open(session)
             },
         ]
-        if let dismiss = dismissAction(session, actions) {
+        let archive = actions.archive(session)
+        if archive == nil, let dismiss = dismissAction(session, actions) {
             main.append(menuAction("Dismiss", symbol: "xmark.circle", id: "session.dismiss.\(session.id)", action: dismiss))
         }
-        if session.status == .stopped {
+        if archive != nil {
+            // Its server rests and wakes a session by itself.
+        } else if session.status == .stopped {
             if canResume(session, actions) {
                 main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") {
                     actions.resume(session)
@@ -919,7 +960,9 @@ enum SessionListRowMenus {
             groups.append(UIMenu(options: .displayInline, children: panes.map(\.element)))
         }
         var last: [UIMenuElement] = [copy]
-        if session.status == .stopped, let delete = actions.delete(session) {
+        if let archive {
+            last.append(menuAction("Archive", symbol: IconRole.entityArchive.appleName, id: "session.archive.\(session.id)", action: archive))
+        } else if session.status == .stopped, let delete = actions.delete(session) {
             let deleteAction = menuAction("Delete", symbol: "trash", id: "session.menuDelete.\(session.id)", action: delete)
             deleteAction.attributes = .destructive
             last.append(deleteAction)
@@ -1247,12 +1290,16 @@ final class SessionListBottomBar {
         hasActivePlayback: Bool,
         toolbar: InAppNowPlayingChrome.SessionListToolbar,
         player: AudioPlayerService?,
-        columnWidth: CGFloat
+        columnWidth: CGFloat,
+        trailingReserve: CGFloat = SessionInboxComposeChrome.messageCapsuleFolderReserve,
+        placeholder: String = SessionInboxComposeChrome.compactBarPlaceholder
     ) {
         let content = SessionInboxMessageCapsule.Content(
             showsDictation: showsDictation,
             hasActivePlayback: hasActivePlayback,
-            columnWidth: columnWidth
+            columnWidth: columnWidth,
+            trailingReserve: trailingReserve,
+            placeholder: placeholder
         )
         let palette = root.themeStore.activeThemeID.palette
         if let messageCapsule {
@@ -1276,8 +1323,8 @@ final class SessionListBottomBar {
     }
 
     /// The horizontal bottom bar: Message, then Now Playing parked beside it
-    /// or centered, then `files` trailing.
-    func items(showsNowPlaying: Bool, parksNowPlayingNextToCompose: Bool, files: UIBarButtonItem) -> [UIBarButtonItem] {
+    /// or centered, then `files` trailing, on a list that has files.
+    func items(showsNowPlaying: Bool, parksNowPlayingNextToCompose: Bool, files: UIBarButtonItem?) -> [UIBarButtonItem] {
         var items: [UIBarButtonItem] = []
         if let messageCapsule {
             items.append(UIBarButtonItem(customView: messageCapsule))
@@ -1287,7 +1334,7 @@ final class SessionListBottomBar {
             items.append(UIBarButtonItem(customView: pill))
         }
         items.append(.flexibleSpace())
-        items.append(files)
+        if let files { items.append(files) }
         return items
     }
 

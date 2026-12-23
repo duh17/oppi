@@ -438,15 +438,15 @@ function runAppleGuardrails(): GuardrailResult {
 
   // Web views that show Oppi's own content (files, HTML previews, reviews)
   // use ReviewCommentWKWebView so selected text can become a review comment.
-  // The browser pane is exempt: it shows any web page, which is no workspace
-  // source to comment on, and it keeps Oppi's scripts out of the page.
+  // The browser pane and a server's own page are exempt: neither is workspace
+  // source to comment on, and both keep Oppi's scripts out of the page.
   hits = filterAllowed(
     rgFiles("(?<!ReviewComment)(?<!Pi)WKWebView\\(frame:", ["Oppi/"], {
       cwd: appleRoot,
       pcre2: true,
       type: "swift",
     }),
-    /(^|\/)(ReviewCommentWKWebView|BrowserPaneViewController)\.swift$/,
+    /(^|\/)(ReviewCommentWKWebView|BrowserPaneViewController|WebPageViewController)\.swift$/,
   );
   if (hits.length > 0) {
     err(

@@ -227,6 +227,8 @@ enum WorkspaceUtilityNavTarget: Hashable {
     case extensions
     /// A server plugin's sidebar entry, by its id (`PluginScreenViewController`).
     case pluginScreen(String)
+    /// One place of a server's tree (`ServerPlaceViewController`).
+    case serverPlace(ServerPlaceNavTarget)
     case sshTerminal
     /// Every Rex this device reaches (`RexListViewController`).
     case rex
@@ -240,7 +242,7 @@ enum WorkspaceUtilityNavTarget: Hashable {
     var serverFeature: ServerFeature? {
         switch self {
         case .schedules: .schedules
-        case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .serverMenuView, .appSettings: nil
+        case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .serverPlace, .serverMenuView, .appSettings: nil
         }
     }
 
@@ -250,9 +252,18 @@ enum WorkspaceUtilityNavTarget: Hashable {
     var appPlace: String? {
         switch self {
         case .pinned: "pinned"
-        case .schedules, .agents, .extensions, .sshTerminal, .rex, .pluginScreen, .serverMenuView, .appSettings: nil
+        case .schedules, .agents, .extensions, .sshTerminal, .rex, .pluginScreen, .serverPlace, .serverMenuView, .appSettings: nil
         }
     }
+}
+
+/// A place of a server's tree; its id is also its workspace's.
+struct ServerPlaceNavTarget: Hashable {
+    let serverId: String
+    let placeId: String
+
+    /// The lock that holds the place: its workspace's.
+    var lockTarget: ScopedLockTarget { .workspace(serverId: serverId, workspaceId: placeId) }
 }
 
 struct WorkspaceCreateSheetContext: Identifiable {

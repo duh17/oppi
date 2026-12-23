@@ -503,7 +503,8 @@ struct PluginScreenValue: Codable, Sendable, Equatable, Hashable {
 }
 
 enum PluginScreenClientMessage: Encodable, Equatable {
-    case watch(watch: String, entry: String, scope: String, page: String)
+    /// `draws`: on an item's watch, what the app can show it as (`PlaceItemPage.draws`).
+    case watch(watch: String, entry: String, scope: String, page: String, draws: [String]? = nil)
     case unwatch(watch: String)
     /// `section`: the section whose header menu asked; `order`: Edit's new order.
     case act(
@@ -511,18 +512,19 @@ enum PluginScreenClientMessage: Encodable, Equatable {
         order: [PluginScreenOrder]? = nil
     )
 
-    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, call, action, row, section, values, order }
+    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, draws, call, action, row, section, values, order }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         switch self {
-        case let .watch(watch, entry, scope, page):
+        case let .watch(watch, entry, scope, page, draws):
             try container.encode("watch", forKey: .type)
             try container.encode(watch, forKey: .watch)
             try container.encode(entry, forKey: .entry)
             try container.encode(scope, forKey: .scope)
             try container.encode(page, forKey: .page)
             try container.encode(PluginScreens.version, forKey: .v)
+            try container.encodeIfPresent(draws, forKey: .draws)
         case let .unwatch(watch):
             try container.encode("unwatch", forKey: .type)
             try container.encode(watch, forKey: .watch)
@@ -581,6 +583,11 @@ struct PluginScreenReplica: Equatable {
 
     /// Applies a `value` or `ops` frame and returns the page it leaves.
     mutating func apply(_ message: PluginScreenServerMessage) throws -> PluginScreenPage? {
+        try apply(message, as: PluginScreenPage.self)
+    }
+
+    /// The same for an entry whose value is not a page (`ServerPlaces`).
+    mutating func apply<Value: Decodable>(_ message: PluginScreenServerMessage, as type: Value.Type) throws -> Value? {
         switch message {
         case .value(_, let value):
             document = value
@@ -590,6 +597,6 @@ struct PluginScreenReplica: Equatable {
             return nil
         }
         guard let document else { return nil }
-        return try JSONDecoder().decode(PluginScreenPage.self, from: JSONEncoder().encode(document))
+        return try JSONDecoder().decode(type, from: JSONEncoder().encode(document))
     }
 }

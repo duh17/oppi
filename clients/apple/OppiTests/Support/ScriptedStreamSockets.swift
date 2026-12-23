@@ -78,6 +78,8 @@ final class ScriptedStreamSocket {
     private(set) var sent: [String] = []
     /// How long each of the next sends takes to reach the socket, in turn: a slow first send.
     var sendDelays: [Duration] = []
+    /// Runs with each text frame the app sent, for a script that answers it.
+    var onText: ((String) -> Void)?
     private var queued: [Message] = []
     private var pendingReceive: CheckedContinuation<Message, Error>?
     private var status: Int?
@@ -133,6 +135,7 @@ final class ScriptedStreamSocket {
     private func record(_ text: String) async {
         if !sendDelays.isEmpty { try? await Task.sleep(for: sendDelays.removeFirst()) }
         sent.append(text)
+        onText?(text)
     }
 
     /// The socket ends: a close, or with `status` an upgrade the server refused.

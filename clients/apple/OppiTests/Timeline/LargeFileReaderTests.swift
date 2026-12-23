@@ -67,6 +67,48 @@ struct LargeFileReaderTests {
         #expect(Self.find(LargeFileNoteView.self, in: window) == nil, "the note goes with the plain text")
     }
 
+    /// A source file over 128 KB is indexed off the main thread, so a body drawn anew has no height at first.
+    @Test func aLargeSourceFileKeepsItsPlaceThroughAThemeChangeAndANewVersion() async throws {
+        func source(_ version: Int, lines: Int = 8_000) -> String {
+            (1...lines).map { "let value\($0) = \($0) // version \(version)" }.joined(separator: "\n")
+        }
+        let controller = FullScreenCodeViewController(
+            content: .fromText(source(1), filePath: "Values.swift"), presentationMode: .embedded(onDismiss: {})
+        )
+        let window = makeSceneWindow()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        func list() -> UICollectionView? {
+            controller.installedBodyView.flatMap { Self.find(UICollectionView.self, in: $0) }
+        }
+        func hasText() -> Bool { list().map { $0.contentSize.height > 20_000 } ?? false }
+        try #require(await waitForMainActorCondition(timeout: .seconds(10), hasText))
+        list()?.setContentOffset(CGPoint(x: 0, y: 9_000), animated: false)
+
+        var body = controller.installedBodyView
+        controller.applyThemeIfNeeded(controller.bodyThemeID == .light ? .dark : .light)
+        #expect(controller.installedBodyView !== body)
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { hasText() && list()?.contentOffset.y == 9_000 },
+                "after a theme change it stands at \(list()?.contentOffset.y ?? -1)")
+
+        list()?.setContentOffset(CGPoint(x: 0, y: 9_000), animated: false)
+        body = controller.installedBodyView
+        controller.update(content: .fromText(source(2), filePath: "Values.swift"), from: source(1), to: source(2))
+        #expect(controller.installedBodyView !== body)
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { hasText() && list()?.contentOffset.y == 9_000 },
+                "after a new version it stands at \(list()?.contentOffset.y ?? -1)")
+
+        // The next one comes before the last has its place back.
+        controller.update(content: .fromText(source(3), filePath: "Values.swift"), from: source(2), to: source(3))
+        controller.update(content: .fromText(source(4), filePath: "Values.swift"), from: source(3), to: source(4))
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { hasText() && list()?.contentOffset.y == 9_000 },
+                "after two versions at once it stands at \(list()?.contentOffset.y ?? -1)")
+    }
+
     private static func find<View: UIView>(
         _ type: View.Type,
         in root: UIView,

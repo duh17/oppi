@@ -160,6 +160,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var content: Phase = .loading {
         didSet {
             if content != oldValue {
+                nextVersion = nil
                 if !suppressContentGenerationBump {
                     contentGeneration &+= 1
                 }
@@ -177,6 +178,13 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var renderedVersion: FileVersion?
     /// The host path the shown text resolved to; reader resources resolve against it.
     var loadedHostFilePath: String?
+    /// The item's version on screen, which needs no reading again.
+    var shownItem: FileBrowserContentSource?
+    /// The item's next version, which waits while the person has text selected or Find open
+    /// (`waitUntilUnused`), until it shows.
+    enum NextVersion { case held, wanted }
+    var nextVersion: NextVersion? { didSet { if nextVersion != oldValue { onNextVersionChange?() } } }
+    var onNextVersionChange: (() -> Void)?
     private var isExpensiveNetwork = false {
         didSet { if isExpensiveNetwork != oldValue { setNeedsUpdateProperties() } }
     }
@@ -203,9 +211,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     // MARK: Views
 
     /// Clips the page while it slides to the next file.
-    private let transitionView = UIView()
+    let transitionView = UIView()
     /// The shown file: content and the motion marker. Moves as one page.
-    private let pageView = UIView()
+    let pageView = UIView()
     private var mountedKey: MountKey?
     private var mountedView: UIView?
     private var mountedChildren: [UIViewController] = []
@@ -273,6 +281,21 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         textReadGeneration &+= 1
         editOwner.begin(subject: editSubject(for: selection.path))
         content = .loading
+        if isOnScreen { startLoad() }
+    }
+
+    /// The file shown is now `source`, another version of it, maybe under another name of the same
+    /// extension: reads it and shows it in place. Covered, the next appearance does.
+    func update(source: FileBrowserContentSource, fileName: String, title: String, fileSize: Int) {
+        let isSameFile = configuration.source == source && configuration.fileName == fileName
+        if configuration.title != title { setNeedsUpdateProperties() }
+        configuration.title = title
+        guard !isSameFile else { return }
+        configuration.source = source
+        configuration.filePath = fileName
+        configuration.fileName = fileName
+        configuration.fileSize = fileSize
+        if loadedTextPath != nil { loadedTextPath = fileName }
         if isOnScreen { startLoad() }
     }
 
@@ -947,7 +970,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 serverId: serverId, workspaceId: configuration.workspaceId, path: path,
                 sourceSessionId: configuration.sessionId
             )
-        case .sessionTouched:
+        case .sessionTouched, .item:
             return nil
         }
     }
@@ -1026,7 +1049,13 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         loadTask = Task { [weak self] in await self?.loadContent(force: force) }
     }
 
-    private func loadContent(force: Bool = false) async {
+    func loadContent(force: Bool = false) async {
+        if !force, configuration.source.isItem, shownItem == configuration.source {
+            switch content {
+            case .text, .rendered: return
+            default: break
+            }
+        }
         guard let api = services.apiClient() else {
             content = .error(String(localized: "Not connected"), retry: true)
             return
@@ -1042,7 +1071,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let requestedFormat = ContentFormat(path: requestedPath)
         // Nil: the reader shows the file's text.
         let fileRenderer = RendererRegistry.fileRenderer(for: requestedFormat)
-        if !force, case .rendered(let renderer, let path) = content,
+        if !force, !configuration.source.isItem, case .rendered(let renderer, let path) = content,
            type(of: renderer).retention == .keepOnReshow, path == requestedPath {
             // Keep the player while the file is the version it shows (a `304`);
             // a changed or removed file loads again, and one that cannot be
@@ -1073,8 +1102,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                     return
                 }
             } catch {
-                guard isCurrentFile(requestedPath),
-                      Self.isHTTPError(error, statusCodes: [401, 403, 404]) else { return }
+                guard isCurrentFile(requestedPath) else { return }
+                let isItem = configuration.source.isItem
+                if isItem, Self.isPassing(error) { return await readItemLater() }
+                guard isItem || Self.isHTTPError(error, statusCodes: [401, 403, 404]) else { return }
                 loadedTextPath = nil
                 loadedHostFilePath = nil
                 content = Self.failure(error)
@@ -1092,7 +1123,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         loadedTextPath = nil
         loadedHostFilePath = nil
         renderedVersion = nil
-        content = .loading
+        // An item's file stays on screen until its newer version can take its place.
+        var replaced: (any FileRenderer)?
+        if configuration.source.isItem, case .rendered(let shown, _) = content, !force { replaced = shown } else { content = .loading }
 
         do {
             if let renderer = fileRenderer {
@@ -1102,6 +1135,12 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 let version = renderer.retention == .keepOnReshow ? (try? await input.head())?.version : nil
                 guard let rendered = try await renderer.load(input) else { return }
                 renderedVersion = version
+                if let replaced {
+                    guard await waitUntilUnused(), input.isCurrent() else { return rendered.release() }
+                    rendered.open(at: replaced)
+                    coverReplacement()
+                }
+                shownItem = input.access.source
                 showMeasured(.rendered(rendered, path: requestedPath), bytes: requestedSelection.size) {
                     "\(requestedFormat.kind.previewCategory)"
                 }
@@ -1123,6 +1162,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 }
                 if let text = readerText(data: data, editedText: editedText, path: requestedPath) {
                     loadedTextPath = requestedPath
+                    shownItem = configuration.source
                     showMeasured(.text(text), bytes: data.count) {
                         FullScreenCodeContent.fromText(text, filePath: requestedPath).kindName
                     }
@@ -1156,6 +1196,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                     return
                 }
             }
+            if replaced != nil, Self.isPassing(error) { return await readItemLater() }
             content = Self.failure(error)
         }
     }
@@ -1260,7 +1301,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     /// Reader content with the file's origin, for relative images, media,
     /// 3D scenes, HTML sibling assets, and captions.
-    private func fullScreenContent(text: String) -> FullScreenCodeContent {
+    func fullScreenContent(text: String) -> FullScreenCodeContent {
         fileAccess.fullScreenContent(
             text: text,
             sourcePath: loadedHostFilePath ?? currentFilePath,
@@ -1281,7 +1322,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
     var refreshAPIClient: APIClient? { loadedApiClient ?? services.apiClient() }
 
-    func syncHostedHTMLTextInPlace(_ text: String) {
+    /// The reader shows `text` already.
+    func syncTextInPlace(_ text: String) {
         guard loadedTextPath == currentFilePath else { return }
         suppressContentGenerationBump = true
         content = .text(text)
@@ -1289,7 +1331,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         shareItemKey = nil
     }
 
-    private static func isHTTPError(_ error: Error, statusCodes: Set<Int>) -> Bool {
+    static func isHTTPError(_ error: Error, statusCodes: Set<Int>) -> Bool {
         switch error {
         case APIError.server(let status, _), APIError.codedServer(let status, _, _):
             return statusCodes.contains(status)

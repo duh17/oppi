@@ -76,6 +76,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let pinMenu: (() -> [UIMenuElement])?
     /// The holder's own row above the server's sections; nil for none.
     let leadRow: PluginScreenLeadRow?
+    /// The holder watches and hands over the page (`show(_:)`), as an item's screen does; the page is
+    /// then only read.
+    private let isGiven: Bool
 
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
@@ -193,7 +196,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
         showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
-        leadRow: PluginScreenLeadRow? = nil,
+        leadRow: PluginScreenLeadRow? = nil, given: PluginScreenPage? = nil,
         onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil,
         memory: PluginScreenDeviceMemory = PluginScreenDeviceMemory()
     ) {
@@ -204,6 +207,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self.memory = memory
         self.showsHost = showsHost
         self.leadRow = leadRow
+        self.isGiven = given != nil
+        self.content = given
         self.serverMenu = serverMenu
         self.pinned = connection
         self.onClose = onClose
@@ -217,6 +222,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         )
         traitOverrides.appRootEnvironment = root
     }
+
+    /// The next value of a page its holder watches.
+    func show(_ given: PluginScreenPage) { content = given }
 
     var palette: ThemePalette { ThemeRuntimeState.currentPalette() }
     var isForm: Bool { content?.submit != nil }
@@ -302,6 +310,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     func startWatching() {
+        if isGiven { return folds = recalledFolds() }
         guard watchId == nil else { return }
         if stream == nil, let connection { stream = PluginScreenStream.shared(for: connection) }
         guard let stream else {

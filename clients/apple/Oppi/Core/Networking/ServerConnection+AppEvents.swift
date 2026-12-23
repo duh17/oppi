@@ -30,8 +30,11 @@ extension ServerConnection {
                 PhoneToolsRelay.shared.streamConnected(serverId: currentServerId)
             }
 
-        case .sessionCreated(_, let workspaceId, _, let summary),
-             .sessionImported(_, let workspaceId, _, let summary),
+        case .sessionCreated(let sessionId, let workspaceId, _, let summary):
+            sessionStore.forgetDeletion(of: sessionId)
+            applyAppEventSummary(summary, workspaceId: workspaceId)
+
+        case .sessionImported(_, let workspaceId, _, let summary),
              .sessionDiscovered(_, let workspaceId, _, let summary),
              .sessionSummary(_, let workspaceId, _, let summary):
             applyAppEventSummary(summary, workspaceId: workspaceId)

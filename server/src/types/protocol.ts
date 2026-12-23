@@ -1316,6 +1316,33 @@ export interface ModelJobsCapability {
   version: 1;
 }
 
+/**
+ * The host's sessions live in a tree of places with items of their own (`capabilities.places`):
+ * `WS /screens/stream` answers `oppi.places`, `oppi.place` and `oppi.item` (`types/screens.ts`), and
+ * `GET /items/{id}/content` an item's file. `DELETE` on a session archives it: the host keeps it, and
+ * restoring it there sends `session_created` again. So the app offers Archive, without asking, in
+ * place of Stop, Resume and Delete. Oppi servers have none.
+ * @public
+ */
+export interface PlacesCapability {
+  version: 1;
+}
+
+/**
+ * `POST /web-pages/open`: signs the app's web view in to the page of an item shown as `web`.
+ * @public
+ */
+export interface WebPageOpenRequest {
+  /** An absolute path on the server (`PlaceItemPage`). */
+  path: string;
+}
+
+/** @public */
+export interface WebPageOpenResponse {
+  /** A path on the same server; its fragment carries a one-use code that signs the web view in. */
+  url: string;
+}
+
 // ── Model jobs (GET /model-jobs, PUT /model-jobs/{id}) ──
 
 /**

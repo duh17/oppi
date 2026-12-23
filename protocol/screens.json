@@ -3231,5 +3231,341 @@
       "watch": "w4",
       "reason": "unsupported"
     }
-  ]
+  ],
+  "places": {
+    "capability": {
+      "version": 1
+    },
+    "watches": {
+      "tree": {
+        "type": "watch",
+        "watch": "w1",
+        "entry": "oppi.places",
+        "scope": "server",
+        "page": "tree",
+        "v": 1
+      },
+      "place": {
+        "type": "watch",
+        "watch": "w1",
+        "entry": "oppi.place",
+        "scope": "server",
+        "page": "p-greenhouse",
+        "v": 1
+      },
+      "item": {
+        "type": "watch",
+        "watch": "w1",
+        "entry": "oppi.item",
+        "scope": "server",
+        "page": "i-vents",
+        "v": 1,
+        "draws": [
+          "file",
+          "page",
+          "web"
+        ]
+      }
+    },
+    "tree": {
+      "places": [
+        {
+          "id": "global",
+          "title": "Global",
+          "symbol": "globe"
+        },
+        {
+          "id": "p-orchard",
+          "title": "Orchard",
+          "symbol": "tree",
+          "waiting": 2
+        },
+        {
+          "id": "p-greenhouse",
+          "parent": "p-orchard",
+          "title": "Greenhouse",
+          "symbol": "leaf"
+        },
+        {
+          "id": "p-drip",
+          "parent": "p-greenhouse",
+          "title": "Drip Lines"
+        },
+        {
+          "id": "p-website",
+          "title": "Website",
+          "symbol": "safari"
+        }
+      ]
+    },
+    "treeOps": [
+      [
+        "p",
+        [
+          "places"
+        ],
+        1,
+        2,
+        [
+          {
+            "id": "p-website",
+            "title": "Website",
+            "symbol": "safari"
+          },
+          {
+            "id": "p-greenhouse",
+            "parent": "p-website",
+            "title": "Glasshouse",
+            "symbol": "leaf"
+          }
+        ]
+      ],
+      [
+        "s",
+        [
+          "places",
+          4,
+          "id"
+        ],
+        "p-orchard"
+      ],
+      [
+        "s",
+        [
+          "places",
+          4,
+          "title"
+        ],
+        "Orchard"
+      ],
+      [
+        "s",
+        [
+          "places",
+          4,
+          "symbol"
+        ],
+        "tree"
+      ],
+      [
+        "s",
+        [
+          "places",
+          4,
+          "archived"
+        ],
+        true
+      ]
+    ],
+    "changed": {
+      "places": [
+        {
+          "id": "global",
+          "title": "Global",
+          "symbol": "globe"
+        },
+        {
+          "id": "p-website",
+          "title": "Website",
+          "symbol": "safari"
+        },
+        {
+          "id": "p-greenhouse",
+          "parent": "p-website",
+          "title": "Glasshouse",
+          "symbol": "leaf"
+        },
+        {
+          "id": "p-drip",
+          "parent": "p-greenhouse",
+          "title": "Drip Lines"
+        },
+        {
+          "id": "p-orchard",
+          "title": "Orchard",
+          "symbol": "tree",
+          "archived": true
+        }
+      ]
+    },
+    "place": {
+      "title": "Greenhouse",
+      "path": [
+        "Orchard"
+      ],
+      "items": [
+        {
+          "id": "i-vents",
+          "title": "Vent Schedule",
+          "symbol": "doc.text",
+          "type": "Document"
+        },
+        {
+          "id": "i-beds",
+          "title": "Bed Planner",
+          "symbol": "square.grid.2x2",
+          "type": "Planner"
+        }
+      ],
+      "sessions": [
+        {
+          "id": "s-vents",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Vents open at night",
+          "status": "busy",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable"
+        },
+        {
+          "id": "s-seeds",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Order the seeds",
+          "status": "ready",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable",
+          "mark": "needs_you"
+        },
+        {
+          "id": "s-pump",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Fix the pump",
+          "status": "ready",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable",
+          "mark": "failed",
+          "reason": "The model's sign-in has expired."
+        },
+        {
+          "id": "s-heat",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Heating costs",
+          "status": "busy",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable",
+          "mark": "working"
+        },
+        {
+          "id": "s-trays",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Count the trays",
+          "status": "ready",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable",
+          "mark": "unread"
+        },
+        {
+          "id": "s-frost",
+          "workspaceId": "p-greenhouse",
+          "workspaceName": "Greenhouse",
+          "name": "Frost alarm",
+          "status": "ready",
+          "createdAt": 1766390400000,
+          "lastActivity": 1766394000000,
+          "messageCount": 4,
+          "tokens": {
+            "input": 1200,
+            "output": 300,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0.66,
+          "engine": "durable",
+          "mark": null
+        }
+      ],
+      "olderSessions": true,
+      "places": [
+        "p-drip"
+      ]
+    },
+    "items": {
+      "file": {
+        "title": "Vent Schedule",
+        "show": "file",
+        "name": "Vent Schedule.md",
+        "rev": "7",
+        "bytes": 412
+      },
+      "page": {
+        "title": "Seed Trays",
+        "show": "page",
+        "page": {
+          "title": "Seed Trays",
+          "sections": [
+            {
+              "id": "trays",
+              "rows": [
+                {
+                  "kind": "value",
+                  "id": "t1",
+                  "label": "Tomato",
+                  "value": "24"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "web": {
+        "title": "Bed Planner",
+        "show": "web",
+        "path": "/w/greenhouse?thing=beds"
+      },
+      "elsewhere": {
+        "title": "Bed Planner",
+        "show": "elsewhere",
+        "message": "Open it on the computer this server runs on."
+      }
+    }
+  }
 }

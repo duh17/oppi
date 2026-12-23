@@ -1,0 +1,134 @@
+import Observation
+import UIKit
+
+/// One page of a screens-stream entry, held as a value (`ServerPlaces`) while a screen keeps this.
+/// The last value stays while the connection is away or the watch is paused; the stream sends the
+/// watch again as it reconnects, and the current value comes back.
+@MainActor @Observable
+final class ScreenWatch<Value: Decodable & Equatable> {
+    /// Why the server stopped answering.
+    enum End: Equatable {
+        /// There is no such page any more.
+        case gone
+        /// The server has no such entry, or refused the page's value, in its words.
+        case refused(String?)
+    }
+
+    private(set) var value: Value?
+    private(set) var end: End?
+
+    /// The server is not reached, or its last refresh failed: what the app has of it may be out of date.
+    var isUnreached: Bool {
+        guard let connection else { return true }
+        return connection.apiClient == nil || connection.workspaceStore.lastSyncFailed
+            || connection.serverHealth().transportState == .disconnected || stream?.health.isLost == true
+    }
+
+    @ObservationIgnored private(set) weak var connection: ServerConnection?
+    @ObservationIgnored private let entry: String
+    @ObservationIgnored private let scope: String
+    @ObservationIgnored private let page: String
+    @ObservationIgnored private let draws: [String]?
+    @ObservationIgnored private var stream: PluginScreenStream?
+    @ObservationIgnored private var watchId: String?
+    @ObservationIgnored private var replica = PluginScreenReplica()
+    /// Ends a first load the server never answers, as a plugin page does; a later value still counts.
+    @ObservationIgnored private var stall: Task<Void, Never>?
+    /// The server was reached at the last pass.
+    @ObservationIgnored private var wasReached = false
+    @ObservationIgnored nonisolated(unsafe) private var foreground: NSObjectProtocol?
+
+    init(entry: String, scope: String = "server", page: String, draws: [String]? = nil, connection: ServerConnection) {
+        self.entry = entry
+        self.scope = scope
+        self.page = page
+        self.draws = draws
+        self.connection = connection
+        foreground = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.askAgainIfGone() }
+        }
+    }
+
+    isolated deinit {
+        pause()
+        if let foreground { NotificationCenter.default.removeObserver(foreground) }
+    }
+
+    /// A page can be back without a word: a role given again, a place restored. One that is gone is
+    /// asked for again as the server is reached again and as the app comes to the front.
+    private func askAgainIfGone() {
+        if end == .gone { end = nil }
+    }
+
+    /// Watches while the server takes this device: a refused pairing would only be refused again.
+    /// A screen calls it in each `updateProperties()`, so pairing again watches again.
+    func resume() {
+        guard let connection, connection.devicePairing != .rejected else { return pause() }
+        let isReached = connection.serverHealth().transportState == .connected
+        if isReached, !wasReached { askAgainIfGone() }
+        wasReached = isReached
+        guard watchId == nil, end == nil else { return }
+        // Read so the screen's pass runs again once the connection has a route to stream over.
+        _ = connection.apiClient
+        if stream == nil { stream = PluginScreenStream.shared(for: connection) }
+        guard let stream else { return }
+        watchId = stream.watch(entry: entry, scope: scope, page: page, draws: draws) { [weak self] in self?.receive($0) }
+        guard value == nil else { return }
+        stall = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(15))) != nil, let self, value == nil, end == nil else { return }
+            end = .refused(String(localized: "Your computer did not answer."))
+        }
+    }
+
+    /// Ends the watch until `resume()`, which asks a server that refused it once more.
+    func pause() {
+        stall?.cancel()
+        if case .refused = end { end = nil }
+        if let watchId { stream?.unwatch(watchId) }
+        watchId = nil
+    }
+
+    /// Watches anew after the server stopped answering, without waiting for its own next try.
+    func retry() {
+        pause()
+        end = nil
+        resume()
+        stream?.reconnect()
+    }
+
+    private func receive(_ message: PluginScreenServerMessage) {
+        switch message {
+        case .value, .ops:
+            do {
+                let next = try replica.apply(message, as: Value.self)
+                if next != value { value = next }
+                end = nil
+            } catch {
+                // An unfaithful copy: start over with a fresh value.
+                pause()
+                if case .value = message { end = .refused(nil) } else { resume() }
+            }
+        case .failed(_, let message):
+            end = .refused(message)
+        case .ended(_, let reason):
+            watchId = nil
+            if reason == "gone" { value = nil }
+            end = reason == "gone" ? .gone : .refused(nil)
+        case .result, .authRenewResult, .unknown:
+            break
+        }
+    }
+}
+
+extension ServerConnection {
+    /// The server's tree of places, one watch for the sidebar and every page that names a place;
+    /// it lasts while one of them holds it.
+    var placeTree: ScreenWatch<PlaceTree> {
+        if let heldPlaceTree { return heldPlaceTree }
+        let tree = ScreenWatch<PlaceTree>(entry: ServerPlaces.treeEntry, page: ServerPlaces.treePage, connection: self)
+        heldPlaceTree = tree
+        return tree
+    }
+}

@@ -321,6 +321,7 @@ enum AppPreferenceStore {
     enum Experiments {
         static let calendarEventsKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents"
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
+        static let projectTreeKey = "\(AppIdentifiers.subsystem).experiments.projectTree"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
         static let calendarEventsHiddenKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents.hidden"
@@ -333,6 +334,9 @@ enum AppPreferenceStore {
         /// Live Activity: the Lock Screen card and each server's switch for it. While off,
         /// every server's card reads off and its saved choice is kept (`LiveActivitySettings`).
         static var liveActivityEnabled: Bool { liveActivityEnabled(in: .standard) }
+
+        /// Project Tree: a server's places in the sidebar, in place of its workspaces.
+        static var projectTreeEnabled: Bool { flag(projectTreeKey) }
 
         static func liveActivityEnabled(in defaults: UserDefaults) -> Bool { flag(liveActivityKey, in: defaults) }
 

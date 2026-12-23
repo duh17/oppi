@@ -7,6 +7,9 @@ final class PDFFileRenderer: FileRenderer {
     private let file: FileRenderInput
     /// The host path the server resolved the file to, when it reported one.
     private let resolvedHostPath: String?
+    private weak var pdf: ReviewCommentPDFView?
+    /// Where the pages open, scrolled as an earlier version of the file was; nil opens at the top.
+    private var openingOffset: CGPoint?
 
     private init(data: Data, file: FileRenderInput, resolvedHostPath: String?) {
         self.data = data
@@ -21,6 +24,10 @@ final class PDFFileRenderer: FileRenderer {
 
     /// The page installs its own back swipe on the PDF view.
     var ownsBackSwipe: Bool { true }
+
+    func open(at previous: any FileRenderer) {
+        openingOffset = (previous as? Self)?.pdf?.pageScrollView?.contentOffset
+    }
 
     func mount(in host: FileRendererHost) -> UIView {
         guard let document = PDFDocument(data: data) else {
@@ -38,6 +45,8 @@ final class PDFFileRenderer: FileRenderer {
         pdf.displayDirection = .vertical
         pdf.backgroundColor = .clear
         pdf.documentAwaitingSize = document
+        pdf.openingOffset = openingOffset
+        self.pdf = pdf
         pdf.isFindInteractionEnabled = true
         pdf.accessibilityIdentifier = "fileViewer.pdf"
         if let selection = host.readerSelectionContext {
@@ -81,6 +90,8 @@ final class ReviewCommentPDFView: PDFView {
     /// it below a gap), so the opening scroll waits for those passes and then
     /// puts its scroll view at the top.
     var documentAwaitingSize: PDFDocument?
+    /// Where it opens instead of at the top of page 1.
+    var openingOffset: CGPoint?
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -88,16 +99,18 @@ final class ReviewCommentPDFView: PDFView {
         self.documentAwaitingSize = nil
         document = documentAwaitingSize
         DispatchQueue.main.async { [weak self] in
-            guard let scroll = self?.pageScrollView else { return }
+            guard let self, let scroll = pageScrollView else { return }
+            let top = -scroll.adjustedContentInset.top
+            let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             scroll.setContentOffset(
-                CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top),
+                CGPoint(x: scroll.contentOffset.x, y: min(openingOffset?.y ?? top, bottom)),
                 animated: false
             )
         }
     }
 
     /// The scroll view PDFKit draws the pages in.
-    private var pageScrollView: UIScrollView? {
+    var pageScrollView: UIScrollView? {
         var queue = subviews
         while !queue.isEmpty {
             let view = queue.removeFirst()

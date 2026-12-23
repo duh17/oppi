@@ -266,7 +266,7 @@ enum WorkspaceSidebarPlaceID: BarLayoutAction {
         case .sshTerminal: self = .terminal
         case .rex: self = .rex
         case .pluginScreen(let id): self = .plugin(id)
-        case .serverMenuView, .appSettings: return nil
+        case .serverMenuView, .serverPlace, .appSettings: return nil
         }
     }
 

@@ -161,6 +161,12 @@ final class WorkspaceDetailViewController: UIViewController {
         delete: { [weak self] session in
             { [weak self] in self?.confirmDelete(session) }
         },
+        archive: { [weak self] session in
+            guard let self else { return nil }
+            return SessionListLifecycle.archiveAction(session, connection: connection, settings: root.settings) { [weak self] in
+                self?.showError($0)
+            }
+        },
         dismiss: { [weak self] session in
             guard let connection = self?.connection, connection.sessionDismissAvailable else { return nil }
             return { [weak self] in

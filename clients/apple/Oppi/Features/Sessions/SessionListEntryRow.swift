@@ -6,16 +6,20 @@ import UIKit
 struct SessionListRowActions {
     let open: (Session) -> Void
     /// Opens or closes the thread a root session starts: its descendants list under it.
-    let toggleThread: (Session) -> Void
+    var toggleThread: (Session) -> Void = { _ in }
     /// Opens or closes the fold of an open thread's stopped members (`SessionThreadStoppedFold`).
-    let toggleStoppedMembers: (SessionThreadStoppedFold) -> Void
-    let stop: (Session) -> Void
-    let resume: (Session) -> Void
+    var toggleStoppedMembers: (SessionThreadStoppedFold) -> Void = { _ in }
+    var stop: (Session) -> Void = { _ in }
+    var resume: (Session) -> Void = { _ in }
     /// Whether the row's server can resume the session (`ServerConnection.resumes`): a server
     /// that runs no classic sessions offers no Resume on one.
     var resumes: (Session) -> Bool = { _ in true }
     /// Nil when this list cannot delete the session.
-    let delete: (Session) -> (() -> Void)?
+    var delete: (Session) -> (() -> Void)? = { _ in nil }
+    /// Archives the session, on a server that keeps sessions in places
+    /// (`ServerConnection.offersPlaces`): the one lifecycle action there, in place of Stop, Resume,
+    /// Dismiss and Delete. Nil elsewhere.
+    var archive: (Session) -> (() -> Void)? = { _ in nil }
     /// Dismisses the error the session stopped on; nil where the list's server offers no Dismiss
     /// (`ServerConnection.sessionDismissAvailable`). Offered only on a row with that error.
     var dismiss: (Session) -> (() -> Void)? = { _ in nil }

@@ -21,6 +21,7 @@
 import type { ServerFeature } from "./config.js";
 import type { IconChoice } from "./icon.js";
 import type { ConversationDocOp } from "./protocol.js";
+import type { SessionSummary } from "./session.js";
 
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
 export type ScreenTone = "secondary" | "accent" | "success" | "warning" | "danger";
@@ -426,6 +427,89 @@ export interface ScreenSidebarEntry {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Places (`capabilities.places`)
+// ---------------------------------------------------------------------------------------------
+//
+// A host whose sessions live in a tree of places answers three more entries, scope `server`, each
+// with a value of its own in place of a `ScreenPage`. All are read-only: none offers an `act`.
+// Ids are opaque: the app hands them back and never reads them. A place's id is also its
+// workspace's in `GET /workspaces`, so a session created there starts in that place.
+
+/** Entry `oppi.places`, page `tree`. @public */
+export interface PlaceTree {
+  /** Every place in display order; `parent` nests them. */
+  places: PlaceNode[];
+}
+
+/** @public */
+export interface PlaceNode {
+  id: string;
+  /** Absent: at the top. The app puts a place whose parent is not in the tree there too. */
+  parent?: string;
+  title: string;
+  /** An SF Symbol; the app has its own for a place without one. */
+  symbol?: string;
+  /** How many things here wait on the person; those in the places inside are not counted. */
+  waiting?: number;
+  archived?: true;
+}
+
+/** Entry `oppi.place`, page the place's id. `ended` `gone` once there is no such place. @public */
+export interface PlacePage {
+  title: string;
+  /** The titles of the places it is in, outermost first; empty at the top. */
+  path: string[];
+  items: PlaceItem[];
+  sessions: PlaceSession[];
+  /** It has older sessions than the ones listed; the app says they are on the computer. */
+  olderSessions?: true;
+  /** The places right inside it, by id, in display order; the tree names them. */
+  places: string[];
+}
+
+/** One of a place's own sessions, as `GET /sessions/recent` lists it, with its one mark. @public */
+export interface PlaceSession extends SessionSummary {
+  /**
+   * The first that fits: something from it waits on the person, its last run failed, a run is under
+   * way, it answered since the person last read it. `null`: none of them. Absent: the host does not
+   * say, and the app goes by the session's status and what this device has shown.
+   */
+  mark?: "needs_you" | "failed" | "working" | "unread" | null;
+  /** Why its last run failed, for the person; shown with the mark `failed` only. */
+  reason?: string;
+}
+
+/** @public */
+export interface PlaceItem {
+  id: string;
+  title: string;
+  symbol: string;
+  /** What it is, in the word the person reads: Document, Board. */
+  type: string;
+}
+
+/** A way to show an item that the app has, best first (`watch.draws`). @public */
+export type PlaceItemStep = "file" | "page" | "web";
+
+/**
+ * Entry `oppi.item`, page the item's id: the best step of `watch.draws` the host can offer.
+ * An item may change step while it is watched; the app follows. A `show` the app does not know
+ * reads as `elsewhere`.
+ * @public
+ */
+export type PlaceItemPage =
+  /**
+   * The app's own reader, by the file's name, over `GET /items/<id>/content?rev=`. The app reads
+   * it again when `rev` changes. `bytes` is its size.
+   */
+  | { title: string; show: "file"; name: string; rev: string; bytes: number }
+  | { title: string; show: "page"; page: ScreenPage }
+  /** A web page of the host's, opened with `path` by `POST /web-pages/open`. */
+  | { title: string; show: "web"; path: string }
+  /** Nothing the app can draw: `message` says where it opens. */
+  | { title: string; show: "elsewhere"; message: string };
+
+// ---------------------------------------------------------------------------------------------
 // WS /screens/stream
 // ---------------------------------------------------------------------------------------------
 
@@ -443,6 +527,8 @@ export type ScreensClientMessage =
       page: string;
       /** The vocabulary version the app draws (`capabilities.screens.v`). */
       v: number;
+      /** On an item's watch only: what the app can show it as, best first. */
+      draws?: PlaceItemStep[];
     }
   | { type: "unwatch"; watch: string }
   | {
@@ -463,7 +549,12 @@ export type ScreensClientMessage =
 export type ScreenEndReason = "gone" | "off" | "unsupported";
 
 export type ScreensServerMessage =
-  | { type: "value"; watch: string; value: ScreenPage }
+  | {
+      type: "value";
+      watch: string;
+      /** A `ScreenPage`, except on the entries of `capabilities.places`. */
+      value: ScreenPage | PlaceTree | PlacePage | PlaceItemPage;
+    }
   | { type: "ops"; watch: string; ops: ConversationDocOp[] }
   /** The page's new value broke the vocabulary or its budget; the app keeps the last one. */
   | { type: "failed"; watch: string; message: string }

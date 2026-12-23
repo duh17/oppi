@@ -220,11 +220,6 @@ extension PluginScreenViewController {
         let serverId = connection?.currentServerId
         return SessionListRowActions(
             open: { [weak self] _ in self?.openItem(row) },
-            toggleThread: { _ in },
-            toggleStoppedMembers: { _ in },
-            stop: { _ in },
-            resume: { _ in },
-            delete: { _ in nil },
             lockTarget: { session in serverId.map { ScopedLockTarget.session(session, serverId: $0) } }
         )
     }

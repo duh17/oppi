@@ -43,9 +43,6 @@ final class FullScreenCodeViewController: UIViewController {
         let readerPreferences: FullScreenReaderPreferences?
     }
 
-    /// Interaction state owned by a palette-capturing UIKit body. Views are
-    /// rebuilt for a theme change, so preserve equivalent descendant state by
-    /// stable traversal order before replacing the hierarchy.
     /// Chrome identity that a text chunk does not change. Rebuilding bar
     /// items on every chunk drops the button the reader already has.
     private struct NavigationPresentation: Equatable {
@@ -56,13 +53,6 @@ final class FullScreenCodeViewController: UIViewController {
             sourceToggleTitle = presentation.sourceToggleTitle
             readerFamily = presentation.readerFamily
         }
-    }
-
-    private struct BodyInteractionState {
-        let scrollOffsets: [CGPoint]
-        let selections: [NSRange]
-        let firstResponderTextViewIndex: Int?
-        let viewportIntent: FullScreenMarkdownViewportIntent?
     }
 
     var content: FullScreenCodeContent
@@ -107,7 +97,9 @@ final class FullScreenCodeViewController: UIViewController {
     var isShowingSourceForHostedHTML: Bool { showSource }
     private var largeFileNote: LargeFileNoteView?
     private var previewNoteView: LargeFileNoteView?
-    private var completeRawText: String?
+    var completeRawText: String?
+    /// Puts an updated document's text back where the person read (`update`).
+    var placeRestore: PlaceRestore?
     private var rawSidecarTask: Task<Void, Never>?
     private var copyButton: UIBarButtonItem?
     /// The reader's Outline (the popover's anchor) and Find bar items (`FullScreenCodeViewController+ReaderNavigation`).
@@ -329,71 +321,6 @@ final class FullScreenCodeViewController: UIViewController {
         configureNavigation(on: viewController, palette: palette)
     }
 
-    private func captureInteractionState(in body: any ReaderBody) -> BodyInteractionState {
-        let scrollViews = descendantViews(of: UIScrollView.self, in: body)
-        let textViews = descendantViews(of: UITextView.self, in: body)
-        return BodyInteractionState(
-            scrollOffsets: scrollViews.map(\.contentOffset),
-            selections: textViews.map(\.selectedRange),
-            firstResponderTextViewIndex: textViews.firstIndex(where: \.isFirstResponder),
-            viewportIntent: body.viewportIntent
-        )
-    }
-
-    private func restoreInteractionState(
-        _ state: BodyInteractionState,
-        in body: any ReaderBody,
-        host: UIView
-    ) {
-        host.setNeedsLayout()
-        host.layoutIfNeeded()
-
-        let scrollViews = descendantViews(of: UIScrollView.self, in: body)
-        for (scrollView, offset) in zip(scrollViews, state.scrollOffsets) {
-            scrollView.setContentOffset(offset, animated: false)
-        }
-
-        let textViews = descendantViews(of: UITextView.self, in: body)
-        for (textView, selection) in zip(textViews, state.selections) {
-            let textLength = (textView.attributedText?.length) ?? (textView.text as NSString?)?.length ?? 0
-            let location = min(selection.location, textLength)
-            let length = min(selection.length, max(0, textLength - location))
-            textView.selectedRange = NSRange(location: location, length: length)
-        }
-        if let index = state.firstResponderTextViewIndex,
-           textViews.indices.contains(index) {
-            textViews[index].becomeFirstResponder()
-        }
-        if let intent = state.viewportIntent {
-            body.restoreViewport(intent)
-        }
-
-        // Some bodies complete TextKit/WebKit layout on the next run-loop turn.
-        // Reapply to the same new body without retaining the retired hierarchy.
-        DispatchQueue.main.async { [weak body, weak host] in
-            guard let body, let host else { return }
-            host.layoutIfNeeded()
-            let deferredScrollViews = self.descendantViews(of: UIScrollView.self, in: body)
-            for (scrollView, offset) in zip(deferredScrollViews, state.scrollOffsets) {
-                scrollView.setContentOffset(offset, animated: false)
-            }
-            if let intent = state.viewportIntent {
-                body.restoreViewport(intent)
-            }
-        }
-    }
-
-    private func descendantViews<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
-        var matches: [T] = []
-        if let match = root as? T {
-            matches.append(match)
-        }
-        for child in root.subviews {
-            matches.append(contentsOf: descendantViews(of: type, in: child))
-        }
-        return matches
-    }
-
     private func setupBackSwipeDismissIfNeeded() {
         let handler: HorizontalBackSwipeGestureInstaller?
         switch presentationMode {
@@ -581,7 +508,7 @@ final class FullScreenCodeViewController: UIViewController {
         UIAccessibility.post(notification: .announcement, argument: message)
     }
 
-    private func configureNavigation(on viewController: UIViewController, palette: ThemePalette) {
+    func configureNavigation(on viewController: UIViewController, palette: ThemePalette) {
         let presentation = makePresentation()
         // No titleView — immersive mode shows only floating glass pills.
         // See FullScreenViewerChrome.
@@ -1065,7 +992,7 @@ final class FullScreenCodeViewController: UIViewController {
     /// Builds and installs the body for the current presentation. The body a
     /// live trace feeds takes over the reader's one observation of it.
     @discardableResult
-    private func installBody(on viewController: UIViewController, focusLineAnchor: Bool = true) -> any ReaderBody {
+    func installBody(on viewController: UIViewController, focusLineAnchor: Bool = true) -> any ReaderBody {
         traceObservation?.cancel()
         traceObservation = nil
         let body = makePresentation().bodyContent.makeFullScreenBody(

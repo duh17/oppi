@@ -22,7 +22,7 @@ final class USDZFileRenderer: FileRenderer {
             workspaceID: access.workspaceId,
             sessionID: access.sessionId,
             worktreeID: access.worktreeId,
-            path: access.revision.map { "\($0):\(file.path)" } ?? file.path
+            path: Self.storedPath(of: file)
         )
         let handle = try await USDZLocalFileStore.shared.store(
             key: key,
@@ -35,6 +35,12 @@ final class USDZFileRenderer: FileRenderer {
         }
         let mapped = (try? Data(contentsOf: handle.url, options: .alwaysMapped)) ?? read.data
         return USDZFileRenderer(handle: handle, fileName: file.fileName, data: mapped)
+    }
+
+    /// A version of its own per revision and per item, whose files only share a name.
+    private static func storedPath(of file: FileRenderInput) -> String {
+        if case .item(let id, let rev) = file.access.source { return "\(id):\(rev):\(file.path)" }
+        return file.access.revision.map { "\($0):\(file.path)" } ?? file.path
     }
 
     var share: ShareableFile { .loaded(.fileData(data, filename: fileName)) }

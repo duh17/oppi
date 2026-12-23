@@ -106,6 +106,8 @@ struct PaneOpenContent {
             }
         case .entry(let entry):
             PaneEntries.lockTarget(entry)
+        case .utility(.serverPlace(let place)):
+            place.lockTarget
         default:
             .server(screenServerId ?? "")
         }

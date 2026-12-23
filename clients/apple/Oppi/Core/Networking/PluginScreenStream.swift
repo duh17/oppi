@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import OSLog
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "PluginScreenStream")
@@ -73,10 +74,18 @@ final class PluginScreenStream {
         let tunnelRoute: TunnelRoute.Snapshot
     }
 
+    /// What a watching screen may say of the stream.
+    @MainActor @Observable
+    final class Health {
+        /// The last try to reach the server failed; a dropped socket that opens again at once is no such try.
+        fileprivate(set) var isLost = false
+    }
+
     private struct Watch {
         let entry: String
         let scope: String
         let page: String
+        let draws: [String]?
         let onMessage: (PluginScreenServerMessage) -> Void
     }
 
@@ -88,6 +97,7 @@ final class PluginScreenStream {
     private let endpoint: @MainActor () -> Endpoint?
     private let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)?
     private let timing: Timing
+    let health = Health()
     private var socket: PersistentWebSocketTransport?
     /// The current attempt's URLSession, when the transport is not a test's factory. It carries
     /// the attempt's route and trust delegate, so a session from an older route is not reused.
@@ -155,17 +165,17 @@ final class PluginScreenStream {
     }
 
     /// Watches `page` of `entry` in `scope` (`server`, `workspace:<id>`); `onMessage` gets its
-    /// `value`, `ops`, `failed` and `ended`. An open socket is pinged first thing: one the
+    /// `value`, `ops`, `failed` and `ended`. `draws` goes with an item's watch. An open socket is pinged first thing: one the
     /// network dropped is replaced, and the new one sends this watch with the others.
     func watch(
-        entry: String, scope: String, page: String,
+        entry: String, scope: String, page: String, draws: [String]? = nil,
         onMessage: @escaping (PluginScreenServerMessage) -> Void
     ) -> String {
         nextId += 1
         let id = "w\(nextId)"
-        watches[id] = Watch(entry: entry, scope: scope, page: page, onMessage: onMessage)
+        watches[id] = Watch(entry: entry, scope: scope, page: page, draws: draws, onMessage: onMessage)
         if let socket {
-            send(.watch(watch: id, entry: entry, scope: scope, page: page), on: socket)
+            send(.watch(watch: id, entry: entry, scope: scope, page: page, draws: draws), on: socket)
             checkAlive(socket, reason: "watch_ping")
         } else {
             startIfNeeded()
@@ -389,7 +399,7 @@ final class PluginScreenStream {
             socket.cancel(.goingAway, nil)
         }
         for (id, watch) in watches {
-            send(.watch(watch: id, entry: watch.entry, scope: watch.scope, page: watch.page), on: socket)
+            send(.watch(watch: id, entry: watch.entry, scope: watch.scope, page: watch.page, draws: watch.draws), on: socket)
         }
         var opened = false
         do {
@@ -398,6 +408,7 @@ final class PluginScreenStream {
                       let message = try? JSONDecoder().decode(PluginScreenServerMessage.self, from: Data(text.utf8)) else { continue }
                 if !opened {
                     opened = true
+                    health.isLost = false
                     if attemptLog.record(opened: true) == .recovered {
                         log("Plugin screen stream recovered", endpoint: endpoint, level: .info)
                     }
@@ -407,6 +418,7 @@ final class PluginScreenStream {
         } catch {
             logger.info("Plugin screen stream closed: \(error.localizedDescription, privacy: .public)")
             guard !Task.isCancelled else { return opened }
+            if !opened { health.isLost = true }
             logFailure(
                 opened ? "Plugin screen stream closed" : "Plugin screen stream connect failed",
                 endpoint: endpoint,

@@ -811,6 +811,11 @@ final class SessionStore {
         serverDeletedSessionTombstones[key] = tombstones
     }
 
+    /// The server lists the session again (`session_created`): one brought back from an archive.
+    func forgetDeletion(of sessionId: String) {
+        serverDeletedSessionTombstones[activeServerKey]?[sessionId] = nil
+    }
+
     private func isDeletedSessionTombstoned(_ sessionId: String, now: Date = Date()) -> Bool {
         let key = activeServerKey
         guard let deletedAt = serverDeletedSessionTombstones[key]?[sessionId] else {

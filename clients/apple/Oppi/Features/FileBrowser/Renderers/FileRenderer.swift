@@ -31,6 +31,9 @@ protocol FileRenderer: AnyObject {
     func updateMounted(palette: ThemePalette)
     func viewerDidAppear()
     func viewerDidDisappear()
+    /// This file is a newer version of the one `previous` shows, and mounts next in its place: open
+    /// where that one is.
+    func open(at previous: any FileRenderer)
     /// The viewer stopped showing this renderer: free what it holds.
     func release()
 }
@@ -42,6 +45,7 @@ extension FileRenderer {
     func updateMounted(palette: ThemePalette) {}
     func viewerDidAppear() {}
     func viewerDidDisappear() {}
+    func open(at previous: any FileRenderer) {}
     func release() {}
 }
 

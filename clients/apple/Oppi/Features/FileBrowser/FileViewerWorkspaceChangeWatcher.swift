@@ -122,13 +122,25 @@ extension FileViewerViewController {
         else {
             return .needsFullReload
         }
+        let source = fileAccess.source
         if updatedText == shownText {
+            shownItem = source
+            nextVersion = nil
             return .handled
         }
         if let resolvedHostPath {
             loadedHostFilePath = resolvedHostPath
         }
         if reloadHostedHTMLInPlace(updatedText) {
+            shownItem = source
+            return .handled
+        }
+        if source.isItem, let reader {
+            guard await waitUntilUnused(), generation == textReadGeneration, isCurrentFile(requestedPath) else { return .handled }
+            shownItem = source
+            coverReplacement()
+            reader.update(content: fullScreenContent(text: updatedText), from: shownText, to: updatedText)
+            syncTextInPlace(updatedText)
             return .handled
         }
         return .needsFullReload
@@ -146,7 +158,7 @@ extension FileViewerViewController {
 
     func reloadHostedHTMLInPlace(_ text: String) -> Bool {
         guard !isEditingText, let reader, reader.reloadHostedHTMLInPlace(text) else { return false }
-        syncHostedHTMLTextInPlace(text)
+        syncTextInPlace(text)
         return true
     }
 }

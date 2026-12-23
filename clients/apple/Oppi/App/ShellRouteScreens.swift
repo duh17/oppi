@@ -88,6 +88,8 @@ enum ShellRouteScreens {
                 return McpServersRouteViewController(root: root, placeEntry: entry)
             }
             return PluginScreenViewController(entry: entry, page: "list", title: listed?.title ?? "", root: root, showsHost: true)
+        case .serverPlace(let target):
+            return ServerPlaceViewController(target: target, root: root)
         case .appSettings:
             return SettingsRootViewController(root: root)
         case .serverMenuView(let view):

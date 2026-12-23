@@ -15,6 +15,14 @@ enum FileBrowserContentSource: Equatable {
     /// panel's This session): each path reads from the host or the session's copy, as
     /// `SessionTouchedFileLoadRoute` decides, and so do its resources.
     case sessionTouched(SessionTouchedFileOrigin)
+    /// The file an item of the server's shows as, at `rev` (`ServerItemViewController`): one file with
+    /// nothing beside it, read-only, shown again in place when `rev` changes.
+    case item(id: String, rev: String)
+
+    var isItem: Bool {
+        if case .item = self { return true }
+        return false
+    }
 
     var routesFileReferencesThroughSession: Bool {
         if case .sessionFile = self { return true }
@@ -54,7 +62,7 @@ enum FileBrowserContentRenderingPolicy {
                 fileName: fileName,
                 workspaceRuntime: origin.workspaceRuntime
             )
-        case .workspaceFile, .sessionFile:
+        case .workspaceFile, .sessionFile, .item:
             fileName
         }
     }

@@ -245,6 +245,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Nil from Oppi servers, which run every command.
         var sessionCommands: SessionCommandsCapability? = nil
 
+        /// The host's sessions live in a tree of places (`PlacesCapability` in
+        /// `server/src/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
+        var places: CapabilityVersion? = nil
+
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
         var pushRelay: URL? {

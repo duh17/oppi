@@ -42,6 +42,9 @@ extension APIClient {
         case pi
         /// Oppi's own prompt texts (`prompts/output-guide.md`), by data-directory-relative path.
         case oppi
+        /// The file an item of the server's shows as (`PlaceItemPage`), at one version; it has no
+        /// path, sidecars or media info.
+        case item(id: String, rev: String)
     }
 
     /// `/files/current` and its per-file companions, which take the same query.
@@ -65,6 +68,8 @@ extension APIClient {
     ) throws -> URL {
         var queryItems: [URLQueryItem]
         switch origin {
+        case .item(let id, let rev):
+            return try makeURL(pathSegments: ["items", id, "content"], queryItems: [URLQueryItem(name: "rev", value: rev)])
         case .host:
             queryItems = [URLQueryItem(name: "origin", value: "host")]
         case .workspace(let workspaceId, let worktreeId):
@@ -483,20 +488,21 @@ extension APIClient {
         )
     }
 
-    private func makeCurrentFileMediaSource(
+    func makeCurrentFileMediaSource(
         _ origin: CurrentFileOrigin,
         path: String,
         contentTypeHint: String?,
         sourceFileExtension: String?
     ) throws -> AuthenticatedMediaSource {
-        AuthenticatedMediaSource(
+        let hasMediaInfo = if case .item = origin { false } else { true }
+        return AuthenticatedMediaSource(
             url: try makeCurrentFileURL(origin, path: path),
             authorizationProvider: mediaAuthorizationProvider(),
             tlsCertFingerprint: tlsCertFingerprint,
             tlsServerName: environment.tlsServerName,
             contentTypeHint: contentTypeHint,
             sourceFileExtension: sourceFileExtension,
-            mediaInfoURL: try makeCurrentFileURL(origin, path: path, route: .mediaInfo),
+            mediaInfoURL: hasMediaInfo ? try makeCurrentFileURL(origin, path: path, route: .mediaInfo) : nil,
             session: pinnedSession
         )
     }

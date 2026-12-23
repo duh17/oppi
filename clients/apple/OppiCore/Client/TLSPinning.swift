@@ -63,7 +63,8 @@ final class PinnedServerTrustDelegate: NSObject, URLSessionDelegate, URLSessionT
         handleChallenge(challenge, completionHandler: completionHandler)
     }
 
-    private func handleChallenge(
+    /// Answers `challenge`, at once, whoever's connection it is (URLSession's or a web view's).
+    func handleChallenge(
         _ challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {

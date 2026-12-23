@@ -497,6 +497,17 @@ func hideTestWindow(_ window: UIWindow) {
     window.isHidden = true
 }
 
+/// Taps a confirm button the way UIKit does: the alert closes, then the handler runs.
+@MainActor
+func tapAlertAction(_ identifier: String, on alert: UIAlertController) async throws {
+    let action = try #require(alert.actions.first { $0.accessibilityIdentifier == identifier })
+    typealias Handler = @convention(block) (UIAlertAction) -> Void
+    let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
+    alert.dismiss(animated: false)
+    block(action)
+    #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
+}
+
 /// Closes an open inline review-comment composer the way its Cancel button
 /// does. Tests that leave one open would otherwise hide their window with a
 /// live input still focused, which keeps the simulator keyboard up for the rest

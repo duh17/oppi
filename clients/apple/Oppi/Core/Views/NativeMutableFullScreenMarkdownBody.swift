@@ -50,6 +50,37 @@ enum FullScreenMarkdownViewportIntent: Equatable {
             absoluteOffset: y
         ))
     }
+
+    /// The same place in `new`, a later version of the document `old`: its block stands where the line
+    /// it starts on went.
+    func moved(from old: String, to new: String) -> Self {
+        guard case .detached(var anchor) = self, let id = anchor.segmentID else { return self }
+        anchor.segmentID = MarkdownReaderSegmentID(
+            kind: id.kind,
+            sourceStartLine: Self.line(id.sourceStartLine, of: old, in: new),
+            occurrenceOrdinal: id.occurrenceOrdinal
+        )
+        return .detached(anchor)
+    }
+
+    /// Where line `line` (from 1) of `old` is in `new`.
+    private static func line(_ line: Int, of old: String, in new: String) -> Int {
+        let old = old.split(separator: "\n", omittingEmptySubsequences: false)
+        let new = new.split(separator: "\n", omittingEmptySubsequences: false)
+        let above = zip(old, new).prefix { $0 == $1 }.count
+        if line <= above { return line }
+        let below = zip(old.dropFirst(above).reversed(), new.dropFirst(above).reversed()).prefix { $0 == $1 }.count
+        if line > old.count - below { return line + new.count - old.count }
+        let (rewritten, written) = (old[above..<(old.count - below)], new[above..<(new.count - below)])
+        // A difference costs the square of what changed: a document written anew keeps its line numbers.
+        guard rewritten.count + written.count <= 2_000 else { return line }
+        let change = Array(written).difference(from: Array(rewritten))
+        var removedAbove = 0
+        for case .remove(let offset, _, _) in change.removals where offset < line - 1 - above { removedAbove += 1 }
+        var index = line - 1 - above - removedAbove
+        for case .insert(let offset, _, _) in change.insertions where offset <= index { index += 1 }
+        return index + above + 1
+    }
 }
 
 /// Full-screen host for append-only Markdown while its source is still changing.

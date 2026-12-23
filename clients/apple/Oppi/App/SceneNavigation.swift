@@ -1114,6 +1114,7 @@ final class SceneNavigation {
         case .agents: "agents"
         case .extensions: "extensions"
         case .pluginScreen: "plugin_screen"
+        case .serverPlace: "server_place"
         case .sshTerminal: "ssh_terminal"
         case .rex: "rex"
         case .serverMenuView: "server_menu_view"

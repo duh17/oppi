@@ -1,0 +1,1 @@
+- **Client:** **Settings → Experiments → Project Tree** shows projects inside projects in the sidebar, on servers that keep them that way. A project has a page with its things, sessions and inner projects, and its documents update while you read them. Off by default.

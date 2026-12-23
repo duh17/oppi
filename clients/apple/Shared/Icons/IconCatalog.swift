@@ -58,10 +58,14 @@ extension IconRole {
         case .actionSignOut: "rectangle.portrait.and.arrow.right"
         case .actionAllow: "checkmark.shield.fill"
         case .actionEnterToken: "key"
+        case .actionReload: "arrow.clockwise"
+        case .actionMore: "ellipsis"
 
         case .navPinned: "pin"
 
         case .entityWorkspace: "folder"
+        case .entitySession: "bubble.left"
+        case .entityArchive: "archivebox"
         case .entityMcpServer: "network"
         case .entityPhone: "iphone"
         case .entityPad: "ipad"
