@@ -227,13 +227,20 @@ struct DataSourceTrackTests {
     /// One track, one state: a card that mounts again while its track plays (the chat was left
     /// and reopened) shows the label, artist and cover that were read for it, as the pill does,
     /// not the document's label, and reads nothing again.
-    @Test func aCardThatMountsWhileItsTrackPlaysShowsWhatWasRead() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func aCardThatMountsWhileItsTrackPlaysShowsWhatWasRead() async throws {
+        let (labelAnswered, markLabelAnswered) = AsyncStream.makeStream(of: Void.self)
+        defer { markLabelAnswered.finish() }
         let scope = TestURLProtocol.routeScope { request in
             // The label; the waveform's HEAD of the track is answered as not there.
             let label = request.url?.path.hasSuffix("/media-info") == true
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: label ? 200 : 404, httpVersion: nil, headerFields: nil) else {
                 throw TestURLProtocol.UnplannedRoute(route: request.url?.path ?? "no path")
+            }
+            if label {
+                markLabelAnswered.yield()
+                markLabelAnswered.finish()
             }
             let body = Data(#"{"durationSeconds":60,"tags":{"title":"Tune in C","artist":"Oppi example"}}"#.utf8)
             return (label ? body : Data(), response)
@@ -242,6 +249,7 @@ struct DataSourceTrackTests {
         let configuration = URLSessionConfiguration.ephemeral
         TestURLProtocol.install(in: configuration)
         let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
         let base = "https://ready-server.test/data-sources/example/tune.audio?key=c"
         let source = AuthenticatedMediaSource(
             url: try #require(URL(string: base)), authorizationProvider: { "Bearer t" }, tlsCertFingerprint: nil,
@@ -271,8 +279,14 @@ struct DataSourceTrackTests {
                 .first { $0.accessibilityIdentifier?.hasSuffix(suffix) == true }?.text
         }
 
-        // The first card reads its label.
+        // The first card reads its label. Wait for TestURLProtocol to answer /media-info
+        // before polling the main actor: URLSession starts the protocol on CFNetwork's
+        // queue, which can stall past waitForMainActorCondition's turn budget when other
+        // suites' network work or parallel shards load the simulator.
         let first = mount(.loaded(defaults: [:], refreshes: false))
+        defer { first.prepareForRemoval() }
+        var labelAnswers = labelAnswered.makeAsyncIterator()
+        try #require(await labelAnswers.next() != nil)
         #expect(await waitForMainActorCondition { text(first, ".audio.title") == "Tune in C" })
         #expect(asked == 1)
         let itemID = try #require(timelineAllViews(in: first).compactMap { $0 as? NativeAudioTrackCardView }.first?.playbackItemID)
