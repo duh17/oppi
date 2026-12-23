@@ -931,7 +931,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return AnyHashable([
             // Read here, so a file's summary arriving redraws the row.
             AnyHashable(withLinkSummary(row)), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
-            AnyHashable(reserves), AnyHashable(editOrder?.section(of: item) != nil),
+            // Edit takes the menu away, and gives a row it moves its handle.
+            AnyHashable(reserves), AnyHashable(editOrder == nil), AnyHashable(editOrder?.section(of: item) != nil),
         ])
     }
 
@@ -1284,7 +1285,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let row = withLinkSummary(row)
         let hasDetail = !row.detailRows.isEmpty
         let moves = editOrder?.section(of: row.id) != nil
-        ListScreen.buttonRow(cell, identifier: id, label: row.title, value: itemValue(row, at: Date())) { [weak self] in
+        ListScreen.buttonRow(
+            cell, identifier: id, label: row.title, value: itemValue(row, at: Date()), contextMenu: rowMenu(for: row.id)
+        ) { [weak self] in
             // In Edit a row moves; it opens nothing.
             guard self?.editOrder == nil else { return }
             self?.openItem(row)
@@ -1355,21 +1358,27 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// An item's context menu: its `menu` when it has one, else its swipe actions (the kit's). In
-    /// Edit, a long press drags instead.
+    /// Edit, a long press drags instead. A row's button takes the press, so it carries the menu
+    /// (`configureItem`); a tile's comes from the list.
+    override func rowMenu(for item: String) -> UIMenu? {
+        guard editOrder == nil else { return nil }
+        guard let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
+            return super.rowMenu(for: item)
+        }
+        // Where its link opens first, as a link's own menu does; read as the menu opens, since it names the panes.
+        let open = paneEntry(of: row) == nil ? [] : [
+            UIDeferredMenuElement.uncached { [weak self] show in show(self?.linkOpenElements(row) ?? []) },
+        ]
+        return UIMenu(children: open + menuElements(menu, row: row.id, section: section, identifier: identifier(row.id, in: section)))
+    }
+
     override func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard editOrder == nil else { return nil }
-        guard let indexPath = indexPaths.first, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem,
-              let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
-            return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
+        guard let item = indexPaths.first.flatMap({ dataSource?.itemIdentifier(for: $0)?.pageItem }), let menu = rowMenu(for: item) else {
+            return editOrder == nil ? super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point) : nil
         }
-        let identifier = identifier(row.id, in: section)
-        return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-            guard let self else { return UIMenu() }
-            // Where its link opens first, as a link's own menu does.
-            return UIMenu(children: linkOpenElements(row) + menuElements(menu, row: row.id, section: section, identifier: identifier))
-        })
+        return UIContextMenuConfiguration(actionProvider: { _ in menu })
     }
 
     /// An item's swipe actions, which its context menu offers too (`ListScreenController`): each

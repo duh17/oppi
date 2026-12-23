@@ -378,6 +378,34 @@ struct PluginScreenRunningWorkTests {
         await live.end()
     }
 
+    @Test("the button that covers a row, and so takes a long press on it, carries the row's menu, except in Edit")
+    func rowsButtonCarriesTheRowsMenu() async throws {
+        let live = try await live()
+        let screen = live.screen
+        live.socket.yield(#"""
+        {"type":"value","watch":"\#(live.watchId)","value":{"title":"Rows","edit":{"action":"reorder"},"sections":[
+        {"id":"rows","header":"Rows","layout":"rows","reorderable":true,"rows":[
+        {"kind":"item","id":"job","title":"Job","actions":[{"id":"again","title":"Run Again"},{"id":"stop","title":"Stop"}]},
+        {"kind":"item","id":"place","title":"Place","actions":[{"id":"stop","title":"Stop"}],"menu":[{"id":"remove","title":"Remove"}]},
+        {"kind":"item","id":"plain","title":"Plain"}]}]}}
+        """#)
+        func button(_ row: String) -> UIButton? { views(UIButton.self, id("rows", row), in: screen).first }
+        func menu(_ row: String) throws -> [String] {
+            let button = try #require(button(row))
+            let middle = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: screen.collectionView)
+            #expect(screen.collectionView.hitTest(middle, with: nil) === button)
+            return button.isContextMenuInteractionEnabled ? button.menu?.children.map(\.title) ?? [] : []
+        }
+        await settle(screen) { button("plain") != nil }
+        #expect(try menu("job") == ["Run Again", "Stop"])
+        #expect(try menu("place") == ["Remove"], "its own menu, not its swipe")
+        #expect(try menu("plain").isEmpty)
+
+        screen.toggleEditing()
+        await settle(screen) { button("job")?.menu == nil }
+        #expect(try menu("job").isEmpty && menu("place").isEmpty)
+        await live.end()
+    }
 
     @Test("a gone tile opens and drags nothing: a tap asks in a centred alert with Cancel, then sends act for its row")
     func goneTileTapRunsItsAction() async throws {

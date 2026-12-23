@@ -1,0 +1,1 @@
+- **Client:** A long press on a row of a plugin's page opens the row's menu, as it does on tiles. It opened the row instead.
