@@ -84,6 +84,68 @@ struct ChatViewLifecycleTests {
         connection.disconnectStream()
     }
 
+    /// The server of an open chat is paired again and does not answer at first. The chat keeps its
+    /// connection, so its stream opens again once the server answers the new device.
+    @Test func anOpenChatGoesOnAfterItsServerIsPairedAgainWhileOutOfReach() async throws {
+        let scope = TestURLProtocol.routeScope { try mockJSONResponse(status: 404, json: "{}", for: $0) }
+        defer { scope.end() }
+        let serverId = "sha256:chat-repair"
+        func server(device: String) throws -> PairedServer {
+            try #require(PairedServer(from: ServerCredentials(
+                host: "studio.example.test", port: 7749, token: "", name: "Studio", scheme: .https, serverFingerprint: serverId,
+                deviceCredential: DeviceCredential(
+                    deviceId: device, accessToken: "at_\(device)", expiresAt: 4_102_444_800_000, refreshChallenge: nil
+                )
+            ), sortOrder: 0))
+        }
+        let store = ServerStore(loadServers: { .init(records: [], unreadableIds: []) }, saveServer: { _, _ in })
+        store.load()
+        let coordinator = ConnectionCoordinator(serverStore: store)
+        coordinator.networkPathType = { "wifi" }
+        coordinator._initialLANEndpointForTesting = { _ in nil }
+        coordinator._apiClientFactoryForTesting = { _, _ in makeTestURLProtocolClient() }
+        coordinator._serverInfoBootstrapForTesting = { _, _ in makeTestServerInfo() }
+        let clock = ManualRetryClock()
+        coordinator.initialSetupRetrySleep = { try await clock.sleep($0) }
+        coordinator.sceneDidBecomeActive()
+        let attempt = coordinator.beginPairingAttempt
+        #expect(await coordinator.addEnrolledServer(try server(device: "old"), attempt: attempt()) == .selected)
+
+        let connection = try #require(coordinator.connection(for: serverId))
+        let sessionId = "session-\(UUID().uuidString)"
+        let session = makeTestSession(id: sessionId, workspaceId: "w1", status: .busy)
+        connection.sessionStore.upsert(session)
+        let frames = ScriptedFrameStreamFactory()
+        connection._connectStreamForTesting = { [weak connection] in
+            connection?.wsClient?._setStatusForTesting(.connected)
+            return frames.makeStream()
+        }
+        let host = makeHost(connection: connection, sessionId: sessionId)
+        #expect(await frames.waitForCreated(1, timeoutMs: 3_000))
+        frames.yield(index: 0, event: StreamFrameEvent(sessionId: sessionId, message: .connected(session: session), meta: nil))
+        let chat = try #require(host.controller)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { chat.sessionManager.entryState == .streaming })
+
+        coordinator._serverInfoBootstrapForTesting = { _, _ in throw URLError(.timedOut) }
+        #expect(await coordinator.addEnrolledServer(try server(device: "new"), attempt: attempt()) == .selected)
+        coordinator._serverInfoBootstrapForTesting = { _, _ in makeTestServerInfo() }
+        #expect(await clock.waitForSleepers(1))
+        await clock.fire()
+
+        #expect(await frames.waitForCreated(2, timeoutMs: 15_000), "the open chat opens its stream again")
+        frames.yield(index: 1, event: StreamFrameEvent(sessionId: sessionId, message: .connected(session: session), meta: nil))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { chat.sessionManager.entryState == .streaming })
+        #expect(chat.connection.credentials?.deviceCredential?.deviceId == "new")
+
+        coordinator.sceneDidResignActive()
+        frames.finish(index: 0)
+        frames.finish(index: 1)
+        host.teardown()
+        connection.disconnectStream()
+        connection.disconnectAppEventStream()
+        _ = await scope.settle()
+    }
+
     /// An already-busy session is busy on its first layout, before it appears: the
     /// runtime is bound to the app's store when the chat is built, so the composer
     /// offers Stop and the timeline shows the working row from the first frame. The

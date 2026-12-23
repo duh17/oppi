@@ -1,0 +1,2 @@
+- **Client:** A new pairing is saved as soon as the server grants it, and stays. A lost connection or a restart just after pairing no longer leaves the app unpaired while the server lists this device.
+- **Client:** Pairing again with a server you know says so when this device cannot save the new pairing. It said "Connected" and kept the old one.

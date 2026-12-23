@@ -3,18 +3,13 @@ import OSLog
 
 private let pairingLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "Pairing")
 
-struct InviteBootstrapResult {
-    let effectiveCredentials: ServerCredentials
-    let sessions: [Session]
-}
-
 /// A pairing the server committed and Oppi saved.
 struct InviteEnrollment {
+    /// What the caller shows and refreshes the server by: another may become active meanwhile.
+    let serverId: String
     let name: String
     /// False when a newer pairing attempt or server pick took the selection.
     let selected: Bool
-    /// The sessions read while pairing, for the caller to show when selected.
-    let sessions: [Session]
 }
 
 /// What the person can do after pairing failed.
@@ -82,7 +77,6 @@ protocol InviteBootstrapAPI: Sendable {
     ) async throws -> PairingApprovalPoll
     func health() async throws -> Bool
     func me() async throws -> User
-    func listSessionsFromWorkspaces(recentDays: Int) async throws -> [Session]
     func revokeAuthDevice(id: String) async throws
 }
 
@@ -94,6 +88,8 @@ enum InviteBootstrapService {
         ServerCredentials.decodeInviteURL(inviteURL)
     }
 
+    /// The credentials to save. The server hands a new device's out once, so nothing is asked with them
+    /// before that.
     static func validateAndBootstrap(
         credentials: ServerCredentials,
         existingCredentials: ServerCredentials?,
@@ -110,7 +106,7 @@ enum InviteBootstrapService {
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
         /// The wait between approval polls; tests skip the real two-second interval.
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    ) async throws -> InviteBootstrapResult {
+    ) async throws -> ServerCredentials {
         // A server is saved under its signed identity. Without one Oppi cannot
         // tell which server it pairs or warn when a known one changed, so an
         // unsigned payload (QR, link, or paste) is refused before anything is sent.
@@ -143,7 +139,6 @@ enum InviteBootstrapService {
             )
         }
 
-        let api: any InviteBootstrapAPI
         if let pairingToken = credentials.pairingToken, !pairingToken.isEmpty {
             let bootstrapAPI = apiFactory(baseURL, credentials.token, credentials.normalizedTLSCertFingerprint)
             try await requireReachable(bootstrapAPI, host: displayTarget(credentials))
@@ -196,28 +191,16 @@ enum InviteBootstrapService {
             guard let deviceCredential = pairResult.deviceCredential else {
                 throw invalidResponseFailure
             }
-            let effective = credentials.withDeviceCredential(deviceCredential)
-            let pairedAPI = apiFactory(baseURL, deviceCredential.accessToken, credentials.normalizedTLSCertFingerprint)
-            let sessions: [Session]
-            do {
-                sessions = try await bootstrapSessions(using: pairedAPI)
-            } catch let error as InviteBootstrapError {
-                throw error
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // The server took the code, so another attempt needs a new one.
-                throw InviteBootstrapError(
-                    message: pairingFailure(for: error, host: displayTarget(credentials)).message,
-                    recovery: .newCode
-                )
-            }
-            return InviteBootstrapResult(effectiveCredentials: effective, sessions: sessions)
+            return credentials.withDeviceCredential(deviceCredential)
         }
 
-        api = apiFactory(baseURL, credentials.effectiveAccessToken, credentials.normalizedTLSCertFingerprint)
-        let sessions = try await bootstrapSessions(using: api)
-        return InviteBootstrapResult(effectiveCredentials: credentials, sessions: sessions)
+        // A token the invite carries is checked before it is saved: a later try still has it.
+        let api = apiFactory(baseURL, credentials.effectiveAccessToken, credentials.normalizedTLSCertFingerprint)
+        guard try await api.health() else {
+            throw InviteBootstrapError(message: "Server is not healthy", recovery: .newCode)
+        }
+        _ = try await api.me()
+        return credentials
     }
 
     static let unsignedFailure = InviteBootstrapError(
@@ -274,14 +257,6 @@ enum InviteBootstrapService {
                 )
             }
         }
-    }
-
-    private static func bootstrapSessions(using api: any InviteBootstrapAPI) async throws -> [Session] {
-        guard try await api.health() else {
-            throw InviteBootstrapError(message: "Server is not healthy", recovery: .newCode)
-        }
-        _ = try await api.me()
-        return try await api.listSessionsFromWorkspaces(recentDays: 3)
     }
 
     /// A failure while the server held the code: after `requireReachable`, so
@@ -455,7 +430,8 @@ enum InviteBootstrapService {
 
     /// Pairs through `bootstrap`, given the saved credentials for this server
     /// (by fingerprint, else host and port), then saves the result. Cancelling
-    /// the task before the save keeps the pairing out of the store.
+    /// the task before the save keeps the pairing out of the store. It asks the
+    /// server nothing after the save: the caller refreshes the server it shows.
     ///
     /// A server bound to WireGuard pairs through its tunnel; so does a new
     /// server whose address is inside one configuration's AllowedIPs, which is
@@ -467,7 +443,7 @@ enum InviteBootstrapService {
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
         confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
-        bootstrap: @MainActor (_ existing: ServerCredentials?, _ route: TunnelRoute.Snapshot?) async throws -> InviteBootstrapResult
+        bootstrap: @MainActor (_ existing: ServerCredentials?, _ route: TunnelRoute.Snapshot?) async throws -> ServerCredentials
     ) async throws -> InviteEnrollment {
         let existingServer = credentials.normalizedServerFingerprint.flatMap {
             serverStore.server(for: $0)
@@ -493,13 +469,13 @@ enum InviteBootstrapService {
             wireGuardProfileId = nil
         }
         defer { if let wireGuardProfileId { coordinator.endWireGuardPairing(profileId: wireGuardProfileId) } }
-        let result = try await bootstrap(
+        let paired = try await bootstrap(
             existingServer?.credentials,
             wireGuardProfileId.map { TunnelRoute.Snapshot.wireGuard(profileId: $0) }
         )
         if Task.isCancelled { throw PairingEnrollment.Failure.cancelled }
         guard var pairedServer = PairedServer(
-            from: result.effectiveCredentials,
+            from: paired,
             sortOrder: serverStore.servers.count
         ) else {
             throw InviteBootstrapError(message: "Missing server fingerprint", recovery: .newCode)
@@ -509,14 +485,16 @@ enum InviteBootstrapService {
         // Committed: the server enrolled this device and the wait (with its
         // Cancel) has ended. A newer attempt only takes the selection.
         let outcome = await coordinator.addEnrolledServer(pairedServer, attempt: attempt)
-        guard outcome != .failed else {
+        switch outcome {
+        case .failed:
             throw InviteBootstrapError(message: "Connection blocked by server transport policy", recovery: .serverSetup)
+        case .notSaved:
+            throw InviteBootstrapError(
+                message: "This device could not save the pairing. Request a fresh invite and try again.", recovery: .newCode
+            )
+        case .selected, .pairedWithoutSelection:
+            return InviteEnrollment(serverId: pairedServer.id, name: pairedServer.name, selected: outcome == .selected)
         }
-        return InviteEnrollment(
-            name: pairedServer.name,
-            selected: outcome == .selected,
-            sessions: result.sessions
-        )
     }
 }
 
@@ -538,7 +516,7 @@ enum E2EAppAuthBootstrap {
             coordinator: coordinator
         ) { existing, route in
             if shouldReuseExistingPairing(existing: existing, invite: credentials), let existing {
-                return InviteBootstrapResult(effectiveCredentials: existing, sessions: [])
+                return existing
             }
             return try await pairInvite(credentials: credentials, apiFactory: { baseURL, token, tlsCertFingerprint in
                 APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint, tunnelRoute: route)
@@ -574,7 +552,7 @@ enum E2EAppAuthBootstrap {
         apiFactory: (URL, String, String?) -> any InviteBootstrapAPI = { baseURL, token, tlsCertFingerprint in
             APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint)
         }
-    ) async throws -> InviteBootstrapResult {
+    ) async throws -> ServerCredentials {
         // The same signed-identity rule as `validateAndBootstrap`, before anything is sent.
         guard credentials.normalizedServerFingerprint != nil else {
             throw InviteBootstrapService.unsignedFailure
@@ -621,14 +599,7 @@ enum E2EAppAuthBootstrap {
         guard let deviceCredential = pairResult.deviceCredential else {
             throw InviteBootstrapService.invalidResponseFailure
         }
-        let effective = credentials.withDeviceCredential(deviceCredential)
-        let authed = apiFactory(
-            baseURL,
-            deviceCredential.accessToken,
-            credentials.normalizedTLSCertFingerprint
-        )
-        let sessions = try await authed.listSessionsFromWorkspaces(recentDays: 3)
-        return InviteBootstrapResult(effectiveCredentials: effective, sessions: sessions)
+        return credentials.withDeviceCredential(deviceCredential)
     }
 }
 #endif

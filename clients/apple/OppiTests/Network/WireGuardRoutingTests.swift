@@ -922,6 +922,45 @@ struct WireGuardRoutingTests {
         #expect(coordinator.connection(for: serverId)?.apiClient?.tunnelRoute.provider == .wireGuard(profileId: profile.id))
     }
 
+    /// The tunnel stops right after the server took the device, as when the app leaves the foreground.
+    @Test func aTunnelThatStopsAfterTheApprovalKeepsThePairing() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let network = host.split(separator: ".").prefix(3).joined(separator: ".") + ".0/24"
+        let profile = try makeProfile(allowedIPs: network)
+        let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        let serverId = "sha256:wg-stopped-\(UUID().uuidString)"
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+        // The first thing the new credential's setup does.
+        coordinator._initialLANEndpointForTesting = { [unowned coordinator] _ in
+            bridge.failsToStart = true
+            coordinator.wireGuardTunnels.stopAll()
+            return nil
+        }
+
+        let enrollment = try await InviteBootstrapService.enroll(
+            credentials: makeInvite(host: host, serverId: serverId),
+            serverStore: coordinator.serverStore,
+            coordinator: coordinator,
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in TunnelCheckingInviteAPI(provider: .wireGuard(profileId: profile.id)) },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+        #expect(enrollment.selected)
+        #expect(coordinator.serverStore.server(for: serverId)?.deviceCredential?.deviceId == "dev_wireguard")
+        #expect(coordinator.connection(for: serverId)?.apiClient == nil)
+
+        // The tunnel comes back, and with it the server.
+        coordinator._initialLANEndpointForTesting = { _ in nil }
+        bridge.failsToStart = false
+        await coordinator.refreshServer(serverId)
+        #expect(coordinator.connection(for: serverId)?.apiClient?.tunnelRoute.provider == .wireGuard(profileId: profile.id))
+        coordinator.connection(for: serverId)?.disconnectAppEventStream()
+    }
+
     // MARK: - Fixtures
 
     private func makeInvite(host: String, serverId: String) -> ServerCredentials {
@@ -1056,6 +1095,7 @@ private final class FakeWireGuardBridge: @unchecked Sendable {
     private var running = 0
     private var peak = 0
     private var dead: Set<UInt16> = []
+    private var refusesStart = false
 
     init(gate: WireGuardStartGate? = nil, livenessGate: WireGuardStartGate? = nil) {
         self.gate = gate
@@ -1065,6 +1105,11 @@ private final class FakeWireGuardBridge: @unchecked Sendable {
     var events: [String] { lock.withLock { recorded } }
     var proxies: [TunnelSOCKSProxy] { lock.withLock { started } }
     var maxRunning: Int { lock.withLock { peak } }
+
+    var failsToStart: Bool {
+        get { lock.withLock { refusesStart } }
+        set { lock.withLock { refusesStart = newValue } }
+    }
 
     /// The tunnel on `port` stays running but its proxy refuses connections.
     func markDead(_ port: UInt16) {
@@ -1085,6 +1130,7 @@ private final class FakeWireGuardBridge: @unchecked Sendable {
     private func start() async throws -> WireGuardTunnel {
         lock.withLock { recorded.append("begin") }
         await gate?.hold()
+        if failsToStart { throw URLError(.cannotConnectToHost) }
         return lock.withLock {
             let proxy = TunnelSOCKSProxy(host: "127.0.0.1", port: nextPort, username: "tsnet", credential: "fake")
             nextPort += 1
@@ -1197,11 +1243,6 @@ private actor TunnelCheckingInviteAPI: InviteBootstrapAPI {
     func me() async throws -> User {
         note()
         return User(user: "owner", name: "Owner")
-    }
-
-    func listSessionsFromWorkspaces(recentDays: Int) async throws -> [Session] {
-        note()
-        return []
     }
 
     func revokeAuthDevice(id: String) async throws {}

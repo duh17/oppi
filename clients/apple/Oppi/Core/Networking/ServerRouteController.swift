@@ -204,6 +204,16 @@ final class ServerRouteController {
         transportFailureDisposition == .retryable && retryableFailureIsTransient
     }
 
+    /// The last setup pass ended on an answer that waiting does not change: the policy, a certificate, a
+    /// 401 or 404. A WireGuard tunnel that is away is none.
+    var wasRefused: Bool {
+        switch transportFailureDisposition {
+        case .failClosed: true
+        case .retryable: !retryableFailureIsTransient && wireGuardFailure == nil
+        case nil: false
+        }
+    }
+
     /// A setup pass is outstanding now: the attempt it started has neither
     /// committed nor given up, so a client can appear with no boundary and no
     /// timer doing more (the first connect after launch, a rebuild).
@@ -268,6 +278,8 @@ final class ServerRouteController {
         let generation = transportConfigurationGeneration
         activeTransportConfigurationGenerations.insert(generation)
         wireGuardFailure = nil
+        // An earlier refusal is not this pass's answer; a wait the timer is in goes on if this pass is cancelled.
+        if !canRetryInitialTransportOnTimer { transportFailureDisposition = nil }
         // This pass replaces a pending retry wait; its own failure arms the next.
         rebuildRetry?.task?.cancel()
         rebuildRetry?.task = nil

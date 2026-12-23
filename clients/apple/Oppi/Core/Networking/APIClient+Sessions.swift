@@ -533,12 +533,6 @@ extension APIClient {
         ).sessionSummaries
     }
 
-    /// Bootstrap helper for flows that have an API client but no populated workspace store yet.
-    func listSessionsFromWorkspaces(recentDays: Int = 3) async throws -> [Session] {
-        let summaries = try await listRecentWorkspaceSessionSummaries(recentDays: recentDays)
-        return summaries.map(\.session)
-    }
-
     /// Create a new session in a workspace.
     ///
     /// When `prompt` is provided, the server auto-resumes the session and delivers

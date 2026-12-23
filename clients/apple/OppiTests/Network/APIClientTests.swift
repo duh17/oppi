@@ -531,29 +531,6 @@ struct APIClientTests {
         #expect(response.serverNow == 9)
     }
 
-    @Test func listSessionsFromWorkspacesUsesAggregatedEndpoint() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        MockURLProtocol.handler = { request in
-            #expect(request.url?.path == "/sessions/recent")
-            #expect(request.url?.query == "recentDays=3")
-            return self.mockResponse(json: """
-            {"sessions":[
-                {"id":"s2","workspaceId":"w2","status":"busy","createdAt":0,"lastActivity":2000,"currentTurnStartedAt":1500,"messageCount":5,"tokens":{"input":100,"output":50},"cost":0.01},
-                {"id":"s1","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":1000,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}
-            ]}
-            """)
-        }
-
-        let sessions = try await client.listSessionsFromWorkspaces()
-        #expect(sessions.count == 2)
-        #expect(sessions[0].id == "s2")
-        #expect(sessions[1].id == "s1")
-        #expect(sessions[0].status == .busy)
-        #expect(sessions[0].currentTurnStartedAt == Date(timeIntervalSince1970: 1.5))
-    }
-
     @Test func getWorkspaceSessionListUsesResourceEndpoints() async throws {
         let client = makeClient()
         defer { cleanup() }

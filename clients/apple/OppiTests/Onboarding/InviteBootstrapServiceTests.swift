@@ -11,9 +11,7 @@ struct InviteBootstrapServiceTests {
 
     @Test func trustConfirmationPrecedesHTTPSPairingMutation() async throws {
         let log = InviteBootstrapCallLog()
-        let pairingAPI = RecordingInviteBootstrapAPI(log: log, accessToken: "at_paired")
-        let authenticatedAPI = RecordingInviteBootstrapAPI(log: log)
-        var apis = [pairingAPI, authenticatedAPI]
+        var apis = [RecordingInviteBootstrapAPI(log: log, accessToken: "at_paired")]
         var factoryTokens: [String] = []
 
         let result = try await InviteBootstrapService.validateAndBootstrap(
@@ -34,20 +32,15 @@ struct InviteBootstrapServiceTests {
             "trust:Trust pairing.example.test (sha256:abcdef1234567890)",
             "health",
             "pair:one-time-token",
-            "health",
-            "me",
-            "listSessions:3",
         ])
-        #expect(factoryTokens == ["", "at_paired"])
-        #expect(result.effectiveCredentials.token.isEmpty)
-        #expect(result.effectiveCredentials.deviceCredential?.accessToken == "at_paired")
+        #expect(factoryTokens == [""], "nothing is asked with the credential before it is saved")
+        #expect(result.token.isEmpty)
+        #expect(result.deviceCredential?.accessToken == "at_paired")
     }
 
     @Test func bareIPv6InviteUsesBracketedBaseURL() async throws {
         let log = InviteBootstrapCallLog()
-        let pairingAPI = RecordingInviteBootstrapAPI(log: log, accessToken: "at_ipv6")
-        let authenticatedAPI = RecordingInviteBootstrapAPI(log: log)
-        var apis = [pairingAPI, authenticatedAPI]
+        var apis = [RecordingInviteBootstrapAPI(log: log, accessToken: "at_ipv6")]
         var capturedURLs: [URL] = []
 
         let result = try await InviteBootstrapService.validateAndBootstrap(
@@ -61,12 +54,9 @@ struct InviteBootstrapServiceTests {
             deviceKeyProvider: { InMemoryP256DeviceKey() }
         )
 
-        #expect(capturedURLs.map(\.absoluteString) == [
-            "https://[fd66::1]:443",
-            "https://[fd66::1]:443",
-        ])
-        #expect(result.effectiveCredentials.host == "fd66::1")
-        #expect(result.effectiveCredentials.baseURL?.absoluteString == "https://[fd66::1]:443")
+        #expect(capturedURLs.map(\.absoluteString) == ["https://[fd66::1]:443"])
+        #expect(result.host == "fd66::1")
+        #expect(result.baseURL?.absoluteString == "https://[fd66::1]:443")
     }
 
     @Test func incompletePairingResponseFailsClosed() async throws {
@@ -295,14 +285,12 @@ struct InviteBootstrapServiceTests {
     @Test func pairingSendsResolvedDeviceName() async throws {
         let log = InviteBootstrapCallLog()
         let pairingAPI = RecordingInviteBootstrapAPI(log: log, accessToken: "at_paired")
-        let authenticatedAPI = RecordingInviteBootstrapAPI(log: log)
-        var apis = [pairingAPI, authenticatedAPI]
 
         _ = try await InviteBootstrapService.validateAndBootstrap(
             credentials: credentials(),
             existingCredentials: nil,
             confirmTrust: { _ in true },
-            apiFactory: { _, _, _ in apis.removeFirst() },
+            apiFactory: { _, _, _ in pairingAPI },
             deviceName: "Alex iPhone",
             deviceKeyProvider: { InMemoryP256DeviceKey() }
         )
@@ -311,12 +299,10 @@ struct InviteBootstrapServiceTests {
     }
 
     /// The server enrolls the device at the approval poll's 200, so the wait (and its
-    /// Cancel) must end there, before the authenticated bootstrap and the save.
+    /// Cancel) must end there, before the save.
     @Test func approvalWaitEndsWhenTheServerEnrolls() async throws {
         let log = InviteBootstrapCallLog()
-        let pairingAPI = RecordingInviteBootstrapAPI(log: log, accessToken: "at_paired", approvalRequired: true)
-        let authenticatedAPI = RecordingInviteBootstrapAPI(log: log)
-        var apis = [pairingAPI, authenticatedAPI]
+        var apis = [RecordingInviteBootstrapAPI(log: log, accessToken: "at_paired", approvalRequired: true)]
         var events: [String] = []
 
         _ = try await InviteBootstrapService.validateAndBootstrap(
@@ -335,10 +321,9 @@ struct InviteBootstrapServiceTests {
         )
 
         #expect(await log.snapshot().contains("poll:pa_test"))
-        // The wait ends before the credential's authenticated client exists.
         #expect(events.first == "client:")
         #expect(events.contains("waiting:4102444800000"))
-        #expect(Array(events.suffix(2)) == ["waiting:ended", "client:at_paired"])
+        #expect(events.last == "waiting:ended")
     }
 
     /// Cancel lands as the poll answers enrolled: the server already enrolled this
@@ -403,6 +388,70 @@ struct InviteBootstrapServiceTests {
         #expect(await log.snapshot() == ["health", "pair:one-time-token"])
     }
 
+    /// The server hands the credential out once. It is saved before anything else is asked, and stays when
+    /// that fails, so neither a lost connection nor an end of the app there loses a pairing the server counts.
+    @Test func theCredentialIsSavedBeforeTheFirstRequestWithIt() async throws {
+        let id = "sha256:invite-saved-first"
+        let invite = credentials(serverFingerprint: id)
+        let coordinator = makeCoordinator(clearing: [invite])
+        defer { coordinator.serverStore.remove(id: id) }
+        var savedAtTheFirstRequest: [String?] = []
+        coordinator._serverInfoBootstrapForTesting = { _, _ in
+            // As a restart of the app now would find it.
+            let restarted = ServerStore()
+            restarted.load()
+            savedAtTheFirstRequest.append(restarted.server(for: id)?.deviceCredential?.accessToken)
+            throw URLError(.networkConnectionLost)
+        }
+        var apis = [RecordingInviteBootstrapAPI(log: InviteBootstrapCallLog(), accessToken: "at_saved")]
+
+        let enrollment = try await InviteBootstrapService.enroll(
+            credentials: invite,
+            serverStore: coordinator.serverStore,
+            coordinator: coordinator,
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in apis.removeFirst() },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+        #expect(savedAtTheFirstRequest.first == "at_saved")
+        #expect(enrollment.serverId == id && enrollment.selected && coordinator.activeServerId == id)
+        #expect(coordinator.serverStore.server(for: id)?.deviceCredential?.accessToken == "at_saved")
+    }
+
+    /// Pairing a known server again while the Keychain takes nothing: the old pairing stays, and the
+    /// person reads that the new one failed.
+    @Test func aPairingTheDeviceCannotSaveFailsInWords() async throws {
+        let id = "sha256:invite-not-saved"
+        let known = try #require(PairedServer(from: ServerCredentials(
+            host: host, port: 443, token: "", name: "Known", scheme: .https, serverFingerprint: id,
+            deviceCredential: DeviceCredential(
+                deviceId: "dev_old", accessToken: "at_old", expiresAt: 4_102_444_800_000, refreshChallenge: nil
+            )
+        ), sortOrder: 0))
+        let store = ServerStore(
+            loadServers: { .init(records: [known], unreadableIds: []) },
+            saveServer: { _, _ in throw KeychainError.saveFailed(errSecInteractionNotAllowed) }
+        )
+        store.load()
+        let coordinator = ConnectionCoordinator(serverStore: store)
+        coordinator._serverInfoBootstrapForTesting = { _, _ in pairingTestServerInfo() }
+
+        await #expect(throws: InviteBootstrapError(
+            message: "This device could not save the pairing. Request a fresh invite and try again.", recovery: .newCode
+        )) {
+            _ = try await InviteBootstrapService.enroll(
+                credentials: credentials(serverFingerprint: id),
+                serverStore: store,
+                coordinator: coordinator,
+                confirmTrust: { _ in true },
+                apiFactory: { _, _, _ in RecordingInviteBootstrapAPI(log: InviteBootstrapCallLog(), accessToken: "at_new") },
+                deviceKeyProvider: { InMemoryP256DeviceKey() }
+            )
+        }
+        #expect(store.server(for: id)?.deviceCredential?.accessToken == "at_old")
+        #expect(coordinator.activeServerId != id)
+    }
+
     /// An older attempt is approved after a newer attempt paired the same server:
     /// the newer device credential must stay.
     @Test func supersededPairingCannotReplaceTheNewerCredential() async throws {
@@ -420,12 +469,8 @@ struct InviteBootstrapServiceTests {
                 approvalRequired: true,
                 pollGate: approval
             ),
-            RecordingInviteBootstrapAPI(log: log),
         ]
-        var newerAPIs = [
-            RecordingInviteBootstrapAPI(log: log, accessToken: "at_newer", deviceId: "dev_newer"),
-            RecordingInviteBootstrapAPI(log: log),
-        ]
+        var newerAPIs = [RecordingInviteBootstrapAPI(log: log, accessToken: "at_newer", deviceId: "dev_newer")]
 
         let stale = Task { @MainActor in
             try await InviteBootstrapService.enroll(
@@ -475,12 +520,8 @@ struct InviteBootstrapServiceTests {
                 approvalRequired: true,
                 pollGate: approval
             ),
-            RecordingInviteBootstrapAPI(log: log),
         ]
-        var newerAPIs = [
-            RecordingInviteBootstrapAPI(log: log, accessToken: "at_newer"),
-            RecordingInviteBootstrapAPI(log: log),
-        ]
+        var newerAPIs = [RecordingInviteBootstrapAPI(log: log, accessToken: "at_newer")]
 
         let stale = Task { @MainActor in
             try await InviteBootstrapService.enroll(
@@ -995,11 +1036,6 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
         return User(user: "owner", name: "Owner")
     }
 
-    func listSessionsFromWorkspaces(recentDays: Int) async throws -> [Session] {
-        await log.append("listSessions:\(recentDays)")
-        return []
-    }
-
     func revokeAuthDevice(id: String) async throws {
         await log.append("revoke:\(id) bearer:\(bearer)")
     }
@@ -1040,6 +1076,5 @@ private actor FailingInviteBootstrapAPI: InviteBootstrapAPI {
         return true
     }
     func me() async throws -> User { throw error }
-    func listSessionsFromWorkspaces(recentDays _: Int) async throws -> [Session] { throw error }
     func revokeAuthDevice(id _: String) async throws { throw error }
 }

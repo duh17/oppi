@@ -20,8 +20,12 @@ enum PreparedServerActivation {
 
 enum ServerPairingOutcome: Equatable {
     case failed
+    /// The device could not keep the credential: what was paired before stays as it was.
+    case notSaved
     case pairedWithoutSelection
     case selected
+
+    var isPaired: Bool { self == .selected || self == .pairedWithoutSelection }
 }
 
 private struct ConnectionPreparation {
@@ -1205,22 +1209,33 @@ final class ConnectionCoordinator {
 
     // MARK: - Server Lifecycle
 
+    /// `keepsUnreached`: the server handed this credential out once, so the server stays paired unless it
+    /// refused, and is tried again (`retryUnreached`).
     @discardableResult
-    func addServerReady(_ server: PairedServer, switchTo: Bool = true) async -> ServerPairingOutcome {
+    func addServerReady(
+        _ server: PairedServer, switchTo: Bool = true, keepsUnreached: Bool = false
+    ) async -> ServerPairingOutcome {
         if switchTo { selectionRevision += 1 }
         let requestedRevision = selectionRevision
         let previous = serverStore.server(for: server.id)
-        serverStore.addOrUpdate(
-            server,
-            replacingStoredDeviceCredential: server.deviceCredential == nil && !server.token.isEmpty
-        )
+        do {
+            try serverStore.persistServer(
+                server,
+                replacingStoredDeviceCredential: server.deviceCredential == nil && !server.token.isEmpty
+            )
+        } catch {
+            logger.error("Failed to save the pairing with \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return .notSaved
+        }
         // Re-pair preserves local badge via ServerStore. Configure from
         // that canonical merged row, not the incoming automatic PairedServer.
         guard let canonical = serverStore.server(for: server.id) else { return .failed }
         let lifetime = serverLifetime(for: server.id)
+        refusedSetups.remove(server.id)
         let connection = await ensureConnectionReady(for: canonical)
         guard serverLifetimes[server.id] == lifetime else { return .failed }
-        guard connection !== disconnectedSentinel else {
+        let isReady = connection !== disconnectedSentinel
+        guard isReady || (keepsUnreached && !refusedSetups.contains(server.id)) else {
             // Transport setup failed closed. Do not leave unusable replacement
             // credentials persisted; restore the prior pairing when this was a re-pair.
             // Removal or a newer re-pair may have replaced this row while
@@ -1252,13 +1267,32 @@ final class ConnectionCoordinator {
         resumeCaches(for: server.id)
         // Its Agents and workspaces join Siri's phrases.
         AgentShortcutPhrases.shared.refresh()
+        if !isReady { retryUnreached(canonical) }
         if switchTo {
             guard selectionRevision == requestedRevision,
                   serverStore.server(for: server.id) != nil else { return .pairedWithoutSelection }
-            activatePreparedConnection(connection, server: canonical)
+            if isReady {
+                activatePreparedConnection(connection, server: canonical)
+            } else {
+                activatePairedServerShell(canonical)
+            }
             return .selected
         }
         return .pairedWithoutSelection
+    }
+
+    /// Tries a server that stays paired but was not reached. Its connection stays, since an open chat or
+    /// file holds it, but forgets an older pairing: its own retry would present the old device, where the
+    /// first-setup retry, for a connection without credentials, reads the saved one.
+    private func retryUnreached(_ server: PairedServer) {
+        guard serverStore.server(for: server.id) == server else { return }
+        let connection = stagePairedServerConnection(server)
+        if connection.credentials != nil, !connection.hasSameTransportIdentity(as: server.credentials) {
+            connection.tearDownAfterTerminalFailure()
+            connection.credentials = nil
+        }
+        if initialSetupRetries[server.id] == nil { initialSetupRetries[server.id] = InitialSetupRetry() }
+        armInitialSetupRetry(server.id)
     }
 
     /// Starts a pairing attempt. Call before contacting the server and pass the
@@ -1280,8 +1314,8 @@ final class ConnectionCoordinator {
         if let priorClaim, priorClaim > attempt { return .pairedWithoutSelection }
         savedPairingAttempt[server.id] = attempt
         let newerSaved = (savedPairingAttempt.values.max() ?? 0) > attempt
-        let outcome = await addServerReady(server, switchTo: !newerSaved)
-        if outcome == .failed, savedPairingAttempt[server.id] == attempt {
+        let outcome = await addServerReady(server, switchTo: !newerSaved, keepsUnreached: true)
+        if !outcome.isPaired, savedPairingAttempt[server.id] == attempt {
             savedPairingAttempt[server.id] = priorClaim
         }
         return outcome
@@ -1427,6 +1461,9 @@ final class ConnectionCoordinator {
     }
 
     private var initialSetupRetries: [String: InitialSetupRetry] = [:]
+    /// Servers whose last failed setup pass was refused. A first connection goes with its failed pass, so
+    /// the pass records it here for the pairing that asked (`addServerReady`).
+    private var refusedSetups: Set<String> = []
     /// Retries run only while the app's scene is active. Starts false; `OppiApp`
     /// reports each scene phase change.
     private var sceneIsActive = false
@@ -1473,8 +1510,9 @@ final class ConnectionCoordinator {
     ) {
         // A superseded pass says nothing about the server; an established
         // connection's failed pass is retried by its route (`ServerRouteController`).
-        guard isCurrentPreparation(preparationID, serverId: serverId),
-              connection.credentials == nil else { return }
+        guard isCurrentPreparation(preparationID, serverId: serverId) else { return }
+        if connection.route.wasRefused { refusedSetups.insert(serverId) } else { refusedSetups.remove(serverId) }
+        guard connection.credentials == nil else { return }
         guard connection.route.canRetryInitialTransportOnTimer else {
             endInitialSetupRetry(serverId)
             return

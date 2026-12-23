@@ -436,9 +436,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("listRecentWorkspaceSessionSummaries") {
             _ = try? await $0.listRecentWorkspaceSessionSummaries()
         },
-        APIClientEndpoint("listSessionsFromWorkspaces") {
-            _ = try? await $0.listSessionsFromWorkspaces()
-        },
         APIClientEndpoint("createWorkspaceSession") {
             _ = try? await $0.createWorkspaceSession(workspaceId: Placeholder.workspace, prompt: "hi")
         },

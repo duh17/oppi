@@ -117,35 +117,12 @@ extension AppOpener {
             // A newer selection owns the active connection; pairing still succeeded.
             guard enrollment.selected else { return }
 
-            // The pairing made the new server active; this window shows it.
-            // Reset its connection: the window could still show the previous
-            // server during deep-link handling.
-            guard let selectedServerId = coordinator.activeServerId else { return }
-            navigation.recordChosenServer(selectedServerId)
-            let selectedConnection = coordinator.connectionOrStandIn(for: selectedServerId)
-            selectedConnection.disconnectSession()
-            selectedConnection.sessionStore.sessions.removeAll()
-            selectedConnection.sessionStore.activeSessionId = nil
-
-            selectedConnection.sessionStore.markSyncStarted()
-            selectedConnection.sessionStore.applyServerSnapshot(enrollment.sessions, preserveRecentWindow: 0)
-            selectedConnection.sessionStore.markSyncSucceeded()
-            selectedConnection.syncLiveActivityState()
-            navigation.app.showOnboarding = false
-            // The reset clears focus under any on-screen chat; landing on the
-            // inbox dismisses it, so its claim release is a no-op and the
-            // re-synced list shows.
-            navigation.open(.place(.allSessions))
-            if selectedConnection.apiClient != nil {
-                await selectedConnection.refreshWorkspaceCatalog(force: true)
-            }
+            await showPaired(enrollment)
 #if DEBUG
-            if !isE2EInviteLaunch {
-                selectedConnection.extensionToast = "Connected to \(enrollment.name)"
-            }
-#else
-            selectedConnection.extensionToast = "Connected to \(enrollment.name)"
+            if isE2EInviteLaunch { return }
 #endif
+            let connection = coordinator.connectionOrStandIn(for: enrollment.serverId)
+            connection.extensionToast = connection.apiClient == nil ? "Paired with \(enrollment.name)" : "Connected to \(enrollment.name)"
         } catch is CancellationError {
             guard invitePairingGate.shouldRun(attempt) else { return }
             activeConnection.sessionStore.markSyncFailed()
@@ -168,6 +145,24 @@ extension AppOpener {
             }
             toast("Invite link failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Shows the server just paired in this window, its connection reset and its lists read anew: the
+    /// window could still show the previous server during deep-link handling. All by the server's id,
+    /// since another may become active while its lists are read.
+    func showPaired(_ enrollment: InviteEnrollment) async {
+        navigation.recordChosenServer(enrollment.serverId)
+        let connection = coordinator.connectionOrStandIn(for: enrollment.serverId)
+        connection.disconnectSession()
+        connection.sessionStore.sessions.removeAll()
+        connection.sessionStore.activeSessionId = nil
+        connection.syncLiveActivityState()
+        navigation.app.showOnboarding = false
+        // The reset clears focus under any on-screen chat; landing on the
+        // inbox dismisses it, so its claim release is a no-op and the
+        // re-synced list shows.
+        navigation.open(.place(.allSessions))
+        await coordinator.refreshServer(enrollment.serverId)
     }
 
     func enrollInvite(

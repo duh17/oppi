@@ -289,7 +289,7 @@ final class LocalServerPairingService {
             throw LocalServerPairingError.serverIdentityMissing
         }
         let outcome = await addServerReadyHandler(coordinator, pairedServer, true)
-        guard outcome != .failed else {
+        guard outcome.isPaired else {
             throw LocalServerPairingError.connectionFailed
         }
 
@@ -442,7 +442,7 @@ final class LocalServerPairingService {
                 return nil
             }
             let outcome = await addServerReadyHandler(coordinator, pairedServer, shouldSwitch)
-            guard outcome != .failed else {
+            guard outcome.isPaired else {
                 logger.warning("Local server enrolled but failed to connect over socket")
                 return nil
             }

@@ -333,6 +333,101 @@ struct ConnectionCoordinatorTests {
         #expect(coordinator.serverStore.server(for: id)?.credentials.host == "older.test")
     }
 
+    private func enrolled(_ id: String, device: String) -> PairedServer {
+        var server = makeServer(id: id, name: "Studio")
+        server.token = ""
+        server.deviceCredential = DeviceCredential(
+            deviceId: device, accessToken: "at_\(device)", expiresAt: 4_102_444_800_000, refreshChallenge: nil
+        )
+        return server
+    }
+
+    /// The server refuses the old device, so a retry that still presented it would unpair the server again.
+    @Test func anUnreachedRepairIsRetriedWithTheNewDevice() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let id = "sha256:repair-unreached"
+        let clock = ManualRetryClock()
+        coordinator.initialSetupRetrySleep = { try await clock.sleep($0) }
+        coordinator.sceneDidBecomeActive()
+        #expect(await coordinator.addEnrolledServer(enrolled(id, device: "old"), attempt: coordinator.beginPairingAttempt()) == .selected)
+        let old = try #require(coordinator.connection(for: id))
+
+        var asked: [String] = []
+        let info = successfulServerInfo()
+        coordinator._serverInfoBootstrapForTesting = { client, _ in
+            let token = await client.token
+            asked.append(token)
+            if token == "at_old" { throw DeviceAuthError.pairingRefused(code: "revoked_device") }
+            if asked.count == 1 { throw URLError(.timedOut) }
+            return info
+        }
+        #expect(await coordinator.addEnrolledServer(enrolled(id, device: "new"), attempt: coordinator.beginPairingAttempt()) == .selected)
+        #expect(coordinator.connection(for: id) === old, "an open chat or file holds it")
+        #expect(old.credentials == nil && old.apiClient == nil)
+
+        #expect(await clock.waitForSleepers(1))
+        await clock.fire()
+        #expect(await waitUntilOnMain { coordinator.connection(for: id)?.apiClient != nil })
+        #expect(asked == ["at_new", "at_new"])
+        #expect(coordinator.connection(for: id)?.credentials?.deviceCredential?.deviceId == "new")
+        coordinator.sceneDidResignActive()
+        coordinator.connection(for: id)?.disconnectAppEventStream()
+    }
+
+    /// The old device's setup is still running as the new pairing is saved. Its refusal says nothing about
+    /// the new device, whose own pass gets no answer.
+    @Test func theOldDevicesRefusalDoesNotEndTheNewPairing() async throws {
+        let (coordinator, store) = makeCoordinator()
+        let id = "sha256:repair-old-refusal"
+        try store.persistServer(enrolled(id, device: "old"))
+        let oldPass = CoordinatorPreparationGate()
+        coordinator._serverInfoBootstrapForTesting = { client, _ in
+            guard await client.token == "at_old" else { throw URLError(.timedOut) }
+            await oldPass.suspendPreparation()
+            throw DeviceAuthError.pairingRefused(code: "revoked_device")
+        }
+        let setup = Task { await coordinator.refreshServer(id) }
+        await oldPass.waitUntilStarted()
+        let pairing = Task {
+            await coordinator.addEnrolledServer(enrolled(id, device: "new"), attempt: coordinator.beginPairingAttempt())
+        }
+        #expect(await waitUntilOnMain { store.server(for: id)?.deviceCredential?.deviceId == "new" })
+        await oldPass.release()
+
+        #expect(await pairing.value == .selected)
+        #expect(store.server(for: id)?.deviceCredential?.deviceId == "new")
+        await setup.value
+    }
+
+    /// A pass that is called off gives no answer, so it repeats none of an earlier pass.
+    @Test func aCancelledSetupPassForgetsAnEarlierRefusal() async {
+        let connection = ServerConnection()
+        let credentials = makeServer(id: "sha256:cancelled-pass", name: "Studio").credentials
+        for (answer, isRefused) in [(APIError.server(status: 403, message: "Forbidden") as any Error, true), (CancellationError(), false)] {
+            #expect(await connection.route.configureForUse(credentials: credentials, serverInfoBootstrap: { _, _ in throw answer }) == false)
+            #expect(connection.route.wasRefused == isRefused)
+        }
+    }
+
+    /// The first answer to a new credential: a refusal ends the pairing, anything else keeps it.
+    @Test(arguments: [
+        (APIError.server(status: 401, message: "Unauthorized"), false),
+        (APIError.codedServer(status: 403, message: "Forbidden", code: "forbidden"), false),
+        (APIError.server(status: 429, message: "Too many requests"), true),
+        (APIError.codedServer(status: 503, message: "Starting", code: "starting"), true),
+    ])
+    func onlyARefusalEndsANewPairing(answer: APIError, keeps: Bool) async {
+        let (coordinator, store) = makeCoordinator()
+        let id = "sha256:pair-first-answer"
+        coordinator._serverInfoBootstrapForTesting = { _, _ in throw answer }
+
+        let outcome = await coordinator.addEnrolledServer(enrolled(id, device: "new"), attempt: coordinator.beginPairingAttempt())
+
+        #expect(outcome == (keeps ? .selected : .failed))
+        #expect(store.server(for: id)?.deviceCredential?.deviceId == (keeps ? "new" : nil))
+        #expect((coordinator.activeServerId == id) == keeps)
+    }
+
     @Test func removedPendingPairDoesNotResurrectAfterFailure() async {
         let (coordinator, _) = makeCoordinator()
         let paired = makeServer(id: "sha256:pair-removed", name: "Removed")

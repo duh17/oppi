@@ -53,9 +53,7 @@ struct E2EAppAuthBootstrapTests {
 
     @Test func httpPairingStoresDeviceCredentialInsteadOfAStaticToken() async throws {
         let log = E2EAppAuthBootstrapCallLog()
-        let pairingAPI = E2EAppAuthRecordingAPI(log: log, accessToken: "at_paired")
-        let authenticatedAPI = E2EAppAuthRecordingAPI(log: log)
-        var apis = [pairingAPI, authenticatedAPI]
+        var apis = [E2EAppAuthRecordingAPI(log: log, accessToken: "at_paired")]
         var factoryTokens: [String] = []
 
         let result = try await E2EAppAuthBootstrap.pairInvite(
@@ -67,12 +65,12 @@ struct E2EAppAuthBootstrapTests {
             }
         )
 
-        #expect(await log.snapshot() == ["pair:pt_e2e", "listSessions:3"])
-        #expect(factoryTokens == ["", "at_paired"])
-        #expect(result.effectiveCredentials.token.isEmpty)
-        #expect(result.effectiveCredentials.deviceCredential?.accessToken == "at_paired")
-        #expect(result.effectiveCredentials.deviceCredential?.deviceId == "dev_e2e")
-        #expect(result.effectiveCredentials.pairingToken == nil)
+        #expect(await log.snapshot() == ["pair:pt_e2e"], "nothing is asked before the credential is saved")
+        #expect(factoryTokens == [""])
+        #expect(result.token.isEmpty)
+        #expect(result.deviceCredential?.accessToken == "at_paired")
+        #expect(result.deviceCredential?.deviceId == "dev_e2e")
+        #expect(result.pairingToken == nil)
     }
 
     @Test func httpPairingRejectsAnIncompleteResponse() async throws {
@@ -185,11 +183,6 @@ private actor E2EAppAuthRecordingAPI: InviteBootstrapAPI {
     func me() async throws -> User {
         await log.append("me")
         return User(user: "owner", name: "Owner")
-    }
-
-    func listSessionsFromWorkspaces(recentDays: Int) async throws -> [Session] {
-        await log.append("listSessions:\(recentDays)")
-        return []
     }
 
     func revokeAuthDevice(id: String) async throws {

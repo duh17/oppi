@@ -1387,6 +1387,31 @@ struct AppOpenerTests {
         #expect(harness.connection("server-a").extensionToast == "Unsupported invite link format")
     }
 
+    /// Another server becomes active while the paired one's lists are read: each list keeps its own.
+    @Test func aPairedServersSessionsStayInItsOwnList() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a"), makeServer("server-b")])
+        harness.addSession("in-a", workspaceId: "w1", to: "server-a")
+        let paired = harness.connection("server-b")
+        harness.listings.withLock {
+            $0["/workspaces"] = #"{"workspaces":[{"id":"w2","name":"B","skills":[],"createdAt":0,"updatedAt":0}]}"#
+            $0["/skills"] = #"{"skills":[]}"#
+            $0["/sessions/recent"] = #"""
+            {"sessions":[{"id":"in-b","workspaceId":"w2","status":"ready","createdAt":0,"lastActivity":1000,"messageCount":1,"tokens":{"input":0,"output":0},"cost":0}]}
+            """#
+        }
+        #expect(harness.coordinator.restoreActiveServer("server-b"))
+        paired._onRefreshEventForTesting = { message, _, _ in
+            if message == "session_list.start" { #expect(harness.coordinator.restoreActiveServer("server-a")) }
+        }
+
+        await harness.opener.showPaired(.init(serverId: "server-b", name: "B", selected: true))
+
+        #expect(harness.coordinator.activeServerId == "server-a")
+        #expect(harness.connection("server-a").sessionStore.sessions.map(\.id) == ["in-a"])
+        #expect(paired.sessionStore.sessions.map(\.id) == ["in-b"])
+        #expect(harness.navigation.chosenServerId == "server-b")
+    }
+
     @Test func inviteWaitsForUnlock() async throws {
         let harness = await OpenerHarness(
             servers: [makeServer("server-a")],

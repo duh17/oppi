@@ -25,7 +25,9 @@ struct WorkspaceCreationIntakeTests {
         let serverStore = ServerStore()
         serverStore.replaceServersForPreview(servers)
         let coordinator = ConnectionCoordinator(serverStore: serverStore)
-        #expect(coordinator.restoreActiveServer(servers[0].id))
+        for server in servers.reversed() {
+            coordinator.activatePairedServerShell(server).setAPIClientForTesting(makeTestURLProtocolClient())
+        }
         return makeTestAppRoot(coordinator: coordinator)
     }
 
@@ -151,6 +153,19 @@ struct WorkspaceCreationIntakeTests {
         #expect(await waitForMainActorCondition { !root.navigation.shouldGuideWorkspaceCreation })
         #expect(recorder.started == [alpha.id])
         #expect(intake.createSheetContext == nil)
+    }
+
+    @Test("a server that was not reached yet starts no guide: its empty list says nothing")
+    func guidedCreationWaitsForAReachedServer() async throws {
+        let alpha = try server("alpha")
+        let root = makeRoot(servers: [alpha])
+        root.coordinator.connection(for: alpha.id)?.setAPIClientForTesting(nil)
+        root.navigation.shouldGuideWorkspaceCreation = true
+        let (intake, _, recorder) = makeIntake(root: root)
+        intake.update()
+
+        #expect(await waitForMainActorCondition { recorder.started == [alpha.id] })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { intake.createSheetContext == nil })
     }
 
     @Test("switching servers cancels the intake run for the old server and starts one for the new")

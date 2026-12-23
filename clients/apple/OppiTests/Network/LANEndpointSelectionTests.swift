@@ -330,6 +330,7 @@ struct ServerRouteFailureTests {
         #expect(ServerRouteFailure.mayAdvance(after: APIError.server(status: 401, message: "unauthorized")))
         #expect(ServerRouteFailure.mayAdvance(after: APIError.server(status: 404, message: "missing")))
         #expect(ServerRouteFailure.mayAdvance(after: APIError.server(status: 503, message: "unavailable")))
+        #expect(ServerRouteFailure.mayAdvance(after: APIError.server(status: 429, message: "slow down")))
     }
 
     @Test func forbiddenHTTPStatusDoesNotAdvance() {

@@ -180,6 +180,8 @@ final class WorkspaceCreationIntake {
             navigation.shouldGuideWorkspaceCreation = false
             return
         }
+        // A server that was never reached was never asked for its workspaces.
+        guard connection.apiClient != nil else { return }
 
         guidedCreateConsumed = true
         navigation.shouldGuideWorkspaceCreation = false

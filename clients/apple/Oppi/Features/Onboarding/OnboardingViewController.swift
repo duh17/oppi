@@ -273,7 +273,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         pairingSpinner.color = colors.comment
         pairingLabel.textColor = colors.fg
         connectedLabel.attributedText = Self.symbolText(
-            String(localized: "Connected"),
+            root.windowConnection?.apiClient == nil ? String(localized: "Paired") : String(localized: "Connected"),
             symbol: "checkmark.circle.fill",
             color: colors.green,
             font: .scaled(.headline, .semibold)
@@ -731,15 +731,10 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             // A newer picker selection owns navigation, even if this pairing succeeded.
             guard enrollment.selected else { return }
 
-            // The pairing made the new server active; this window shows it.
-            // Load sessions into its connection, not the one the window
-            // showed when onboarding opened.
-            guard let selectedServerId = coordinator.activeServerId else { return }
-            root.navigation.recordChosenServer(selectedServerId)
-            let selectedConnection = coordinator.connectionOrStandIn(for: selectedServerId)
-            selectedConnection.sessionStore.markSyncStarted()
-            selectedConnection.sessionStore.applyServerSnapshot(enrollment.sessions)
-            selectedConnection.sessionStore.markSyncSucceeded()
+            // This window shows the paired server, whose own connection reads
+            // its lists meanwhile.
+            root.navigation.recordChosenServer(enrollment.serverId)
+            Task { await coordinator.refreshServer(enrollment.serverId) }
 
             phase = .connected
             // Short delay then transition. Guided workspace creation still

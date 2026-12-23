@@ -253,27 +253,24 @@ enum ServerRouteCandidateKind: Hashable, Sendable {
 
 enum ServerRouteFailure {
     static func mayAdvance(after error: Error) -> Bool {
-        if APIClientAvailabilityFailure(error: error) != nil {
-            return true
-        }
-        if case APIError.server(let status, _) = error {
-            return status == 401 || status == 404 || status == 408 || status >= 500
-        }
-        return false
+        if case APIError.server(let status, _) = error, status == 401 || status == 404 { return true }
+        return isTransient(error)
     }
 
     /// A failure a later identical attempt can get past on its own: the server
-    /// was unreachable, timed out, or failed on its end. `mayAdvance` also lets
+    /// was unreachable, timed out, was asked too often, or failed on its end. `mayAdvance` also lets
     /// 401 and 404 fall through to the next route, but waiting does not change
     /// those answers.
     static func isTransient(_ error: Error) -> Bool {
         if APIClientAvailabilityFailure(error: error) != nil {
             return true
         }
-        if case APIError.server(let status, _) = error {
-            return status == 408 || status >= 500
+        switch error {
+        case APIError.server(let status, _), APIError.codedServer(let status, _, _):
+            return status == 408 || status == 429 || status >= 500
+        default:
+            return false
         }
-        return false
     }
 }
 
