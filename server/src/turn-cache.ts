@@ -7,7 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { canonicalJson } from "./canonical-json.js";
+import { canonicalJson } from "./shared/canonical-json.js";
 import type { TurnAckStage, TurnCommand } from "./types.js";
 
 export interface TurnDedupeRecord {

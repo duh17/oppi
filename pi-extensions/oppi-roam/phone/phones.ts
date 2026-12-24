@@ -24,8 +24,8 @@ export const PairedPhones = oppiMobile.registry<readonly PairedPhone[] | undefin
 export const composePhones = (table: RegistryTable<readonly PairedPhone[] | undefined>) =>
   table.length > 0 && table.every(({ value }) => value !== undefined) ? table.flatMap(({ value }) => value!) : undefined;
 
-/** What the paired phones are to hear about devices: which wait for a yes, and which were paired since alerts tell of it. */
-export type Pairings = { readonly waiting: readonly PairingApproval[]; readonly paired: readonly PairedDevice[] };
+/** What the paired phones are to hear about devices: which wait for a yes, which were paired since alerts tell of it, and which can approve. */
+export type Pairings = { readonly waiting: readonly PairingApproval[]; readonly paired: readonly PairedDevice[]; readonly approving: readonly PairedDevice[] };
 export const PairingNews = oppiMobile.registry<Pairings, Pairings | undefined>("pairing-news", { version: 1 });
 export const composePairings = (table: RegistryTable<Pairings>) => table[0]?.value;
 

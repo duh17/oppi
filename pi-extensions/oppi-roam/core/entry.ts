@@ -2,6 +2,7 @@
 // built only from its own package's files. One source, so the app gets the frames and the sign-in it gets from Oppi.
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
 export { isCredentialPath, type ProtectedRoots } from "../../../server/src/shared/credential-paths.ts";
 export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
 export { isPathWithinRoot } from "../../../server/src/shared/path-utils.ts";
@@ -13,7 +14,7 @@ export {
   renderToolCall,
   toolCallsOf,
 } from "../../../server/src/shared/durable-conversation-view.ts";
-export { DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
+export { deviceKeyThumbprint, DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
 export { MobileRendererRegistry } from "../../../server/src/shared/mobile-renderer.ts";
 export { PushSender } from "../../../server/src/shared/push/push-sender.ts";
 export { checkPushRegistration } from "../../../server/src/shared/push/registration.ts";
@@ -28,6 +29,7 @@ export {
   DeviceAuthStore,
   normalizeDeviceName,
   parseDevicePublicKey,
+  verifyDeviceSignature,
 } from "../../../server/src/shared/storage/device-auth.ts";
 
 declare const OPPI_SERVER_VERSION: string;

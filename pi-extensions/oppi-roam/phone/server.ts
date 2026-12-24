@@ -51,6 +51,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
 import { type Address, Devices, type Phone } from "./devices.ts";
 import { answerCard, cardsNow } from "../inbox/asks.ts";
+import { approvalRoutes } from "./approvals.ts";
 import { currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
 import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpload } from "./files.ts";
 import { isGone, refused } from "./follow.ts";
@@ -271,7 +272,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
       }
     };
     loadDevices();
-    const pairingsNow = (): Pairings => ({ waiting: devices?.pairing.list() ?? [], paired: devices?.newly() ?? [] });
+    const pairingsNow = (): Pairings => ({ waiting: devices?.pairing.list() ?? [], paired: devices?.newly() ?? [], approving: devices?.approving() ?? [] });
     const pairings = own.writable(pairingsNow());
     own.contribute(PairingNews, pairings);
     /** After a change of the devices that wait or are paired. The app reads its sidebar again at `features_changed`. */
@@ -614,6 +615,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
     const open = (handler: HttpRoute): HttpRouteOptions => ({ handler, public: true });
     const at = (method: string, path: string) => `${method} ${BASE}${path}`;
     const session = "/workspaces/:workspace/sessions/:session";
+    const approvals = approvalRoutes({ devices: () => devices!, device: (request) => devices!.access(tokenOf(request))?.device ?? "", kinds: screens, enrolled: () => tellPairings() });
 
     own.contribute(Http, {
       maxPayload: 16 * 1024 * 1024,
@@ -679,6 +681,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
         [at("POST", "/auth/pairing-approvals/:approval/deny")]: route(async (request) =>
           devices!.pairing.deny(request.params.approval ?? "", devices!.access(tokenOf(request))?.device ?? "") ? { ok: true } : failed(404, "unknown_approval"),
         ),
+        ...Object.fromEntries(Object.entries(approvals).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("POST", "/auth/challenge")]: open(async (request, ctx) => {
           const store = loadDevices();
           if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
@@ -758,6 +761,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
               sessionCommands: { version: 1, commands: [...SESSION_COMMANDS] },
               host: { version: 1, sandbox: false, shell: false },
               places: { version: 2 },
+              requestApprovals: { version: 1 },
               ...entries.capability,
               ...capabilities.value,
               surfaces: {

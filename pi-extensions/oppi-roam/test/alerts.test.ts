@@ -70,7 +70,7 @@ async function away(...wanted: Switch[]) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
   const phones = changing<readonly PairedPhone[] | undefined>([paired]);
-  const pairings = changing<Pairings | undefined>({ waiting: [], paired: [] });
+  const pairings = changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] });
   const shown = { inbox: false };
   const start = () => {
     const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: pi.server.host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => shown.inbox, log: () => {}, pace: PACE });
@@ -540,7 +540,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
     identity,
     host: host as never,
     phones: changing<readonly PairedPhone[] | undefined>([paired]),
-    pairings: changing<Pairings | undefined>({ waiting: [], paired: [] }),
+    pairings: changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] }),
     changed: changing<object>({}),
     inboxOpen: () => false,
     log: () => {},
@@ -561,7 +561,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
     identity,
     host: host as never,
     phones: changing<readonly PairedPhone[] | undefined>([paired]),
-    pairings: changing<Pairings | undefined>({ waiting: [], paired: [] }),
+    pairings: changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] }),
     changed: changing<object>({}),
     inboxOpen: () => false,
     log: () => {},
@@ -617,10 +617,10 @@ it("tells every paired phone of a device that waits and one that paired, at once
     phone.opens(socket());
     const at = Date.now() + 1;
     const waiting = { id: "pa_1", deviceName: "Ann's iPad", method: "invite", source: "100.64.0.7 · Code 123456", requestedAt: at, expiresAt: at + 120_000, keyThumbprint: "t" };
-    phone.pairings.set({ waiting: [waiting], paired: [{ device: "dev_0", name: "Older", at: at - 60_000 }] });
+    phone.pairings.set({ waiting: [waiting], paired: [{ device: "dev_0", name: "Older", at: at - 60_000 }], approving: [] });
     await until("the first", () => phone.relay.pushed.length === 1);
     // Paired; so was the phone itself, which is no news to it.
-    phone.pairings.set({ waiting: [], paired: [{ device: "dev_1", name: "Ann's iPhone", at }, { device: "dev_2", name: "Ann's iPad", at: at + 1 }] });
+    phone.pairings.set({ waiting: [], paired: [{ device: "dev_1", name: "Ann's iPhone", at }, { device: "dev_2", name: "Ann's iPad", at: at + 1 }], approving: [] });
     await until("the second", () => phone.relay.pushed.length === 2);
     await phone.restart();
     await wait(600);
@@ -639,9 +639,9 @@ it("asks for no yes any more once the device stopped waiting", async () => {
   try {
     phone.relay.how.status = 500;
     const at = Date.now() + 1;
-    phone.pairings.set({ waiting: [{ id: "pa_1", deviceName: "iPad", method: "invite", requestedAt: at, expiresAt: at + 120_000, keyThumbprint: "t" }], paired: [] });
+    phone.pairings.set({ waiting: [{ id: "pa_1", deviceName: "iPad", method: "invite", requestedAt: at, expiresAt: at + 120_000, keyThumbprint: "t" }], paired: [], approving: [] });
     await wait(300);
-    phone.pairings.set({ waiting: [], paired: [] });
+    phone.pairings.set({ waiting: [], paired: [], approving: [] });
     phone.relay.how.status = 200;
     await wait(1200);
     assert.equal(phone.relay.pushed.length, 0);

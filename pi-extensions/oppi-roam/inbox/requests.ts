@@ -60,7 +60,8 @@ async function sessionHere(workspace: WorkspaceId, ctx: Ctx) {
     return undefined;
   }
 }
-async function subagentOf({ session, key }: NonNullable<RequestView["conversation"]>, ctx: Ctx) {
+/** The subagent of conversation `key`, by its name; undefined for a session's main agent. */
+export async function subagentOf({ session, key }: NonNullable<RequestView["conversation"]>, ctx: Ctx) {
   try {
     return (await ctx.get(ConversationChoice, { session, conversation: key as never })).name.value ?? undefined;
   } catch {
@@ -81,16 +82,19 @@ export async function readRequest(id: string, ctx: Ctx): Promise<RequestView | u
 /** An answer in the person's words, the choice at a place of the question's, or a decline. */
 export type Reply = { readonly text: string } | { readonly choice: number } | "decline";
 
-/**
- * Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it is settled, gone, not theirs, or
- * no more what the phone showed (`print`).
- */
-export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx): Promise<void> {
+/** Request `id` as it is now, with Roam's own way to answer it; throws, in words the app shows, when it is settled, gone or not theirs. */
+export async function openRequest(id: string, ctx: Ctx) {
   const view = await readRequest(id, ctx);
   if (view === undefined) throw new Error("This request is gone.");
   if (view.outcome !== null || view.youAnswered) throw new Error("This is already answered.");
   const respond = withTicks(await ctx.get(Request, { request: id as RequestId }), "respond");
   if (!view.canAnswer || respond === undefined) throw new Error("You can't answer this any more.");
+  return { view, respond };
+}
+
+/** Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it can't be or is no more what the phone showed (`print`). */
+export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx): Promise<void> {
+  const { view, respond } = await openRequest(id, ctx);
   if (print !== undefined && print !== printOf(view)) throw new Error("This request changed. Read it again before you answer.");
   if (reply === "decline") return void (await respond.decline({}, ctx));
   const asked = questionOf(view);

@@ -35,6 +35,8 @@ export type Phone = Owner & {
   readonly signIn: SignInId;
   /** Up to when its person has seen, on this phone, which devices were paired. */
   readonly seen?: number;
+  /** The key that signs its approvals (`approvals.ts`), and since when. It goes with the pairing. */
+  readonly approval?: { readonly key: DevicePublicKey; readonly at: number };
 };
 /** A device paired lately, and when. */
 export type PairedDevice = { readonly device: string; readonly name: string; readonly at: number };
@@ -313,6 +315,20 @@ export class Devices {
   see(deviceId: string, at: number): void {
     const phone = this.phone(deviceId);
     if (phone) this.#save({ ...this.#stored, phones: { ...this.#stored.phones, [deviceId]: { ...phone, seen: at } } });
+  }
+
+  /** Phone `deviceId` signs its approvals by `key` from now on. */
+  approveBy(deviceId: string, key: DevicePublicKey): void {
+    const phone = this.phone(deviceId);
+    if (phone) this.#save({ ...this.#stored, phones: { ...this.#stored.phones, [deviceId]: { ...phone, approval: { key, at: Date.now() } } } });
+  }
+
+  /** The paired phones that can approve, and since when. */
+  approving(): PairedDevice[] {
+    return this.#devices.flatMap(({ id, name }) => {
+      const at = this.phone(id)?.approval?.at;
+      return at === undefined ? [] : [{ device: id, name, at }];
+    });
   }
 
   /**

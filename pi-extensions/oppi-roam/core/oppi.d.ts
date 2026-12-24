@@ -3,6 +3,8 @@ import type { KeyObject } from "node:crypto";
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json | undefined };
 export type JsonRecord = Record<string, unknown>;
+/** JSON with every object's keys sorted. */
+export declare function canonicalJson(value: unknown): string;
 
 export type Challenge = { nonce: string; audience: string; expiresAt: number };
 export type EnrollResult = {
@@ -42,6 +44,10 @@ export declare class DeviceAuthStore {
 }
 export declare function parseDevicePublicKey(value: unknown): DevicePublicKey | null;
 export declare function normalizeDeviceName(value: unknown): string;
+/** The RFC 7638 thumbprint of a key. */
+export declare function deviceKeyThumbprint(key: DevicePublicKey): string;
+/** Whether `signature` (raw, 64 bytes) over `data` is by `key`. */
+export declare function verifyDeviceSignature(key: DevicePublicKey, data: Buffer, signature: Buffer): boolean;
 
 /** A device that waits for a yes, as the app lists it and signs for it. */
 export type PairingApproval = {

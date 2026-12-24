@@ -12,7 +12,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - The session list, updating live.
 - Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. Archived sessions aren't found. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
-- The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it.
+- The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
@@ -49,6 +49,14 @@ A yes on a phone counts at once, and the request here stays open until its two m
 Your other devices hear of both, "wants to pair" and "was paired". With a [push relay](#alerts) that is an alert, even with every switch off, which says the device's name and a time. Without one, the app asks as soon as it is open, and lists "New Device Paired" in its sidebar until you say OK there, each device for itself. The first device has no other to tell: it stands only in your sign-ins in Pi Roam. Somebody who unpaired all your devices could pair their own that way; each of yours then says that it is no longer paired.
 
 This keeps out someone who got hold of an invite. It does not keep out a program running as your user on this computer: it can ask for an invite and also for Pi Roam's own owner link, sign in with that as you, and answer the request itself, or change this plugin's files. That includes an agent that can run shell commands on this computer. Your other devices hear of a device paired by such a yes, but not of a file changed.
+
+### Approving more than an answer
+
+An agent can ask you to make a thing for it, or to make it Admin of a place. The phone shows all that a yes does: what is made with every value in it, what that turns on or can start, or who becomes Admin where and what they could then do. Admin given here ends after an hour, but not what came of it: in that hour the agent can make itself or others Admin for good, and make invite links. What the phone can't show whole or can't explain (a kind of another plugin, session defaults), or what needs Pi Roam's own form, says so, and waits for you on the computer.
+
+The yes is signed by a key the app makes for this alone, so that iOS asks for Face ID or your passcode at each use. It counts once, for the request as it was shown: when that has changed, you see the new one. The app enrols the key once, with your face or passcode; from then on only a yes by the old key changes it, or unpairing the phone and pairing it again. With a push relay all your phones hear of a new one. If a phone says it has another key than you gave it, unpair it.
+
+This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, a phone's access also opens Pi Roam's own page, where requests need no such key.
 
 ## Alerts
 
@@ -129,6 +137,8 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Signing in: `People`, `SignIns`. For a device that waits, `Things` and `RequestOutcomeOf`.
 
 And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
+
+Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer.
 
 ## Reach it from a phone
 

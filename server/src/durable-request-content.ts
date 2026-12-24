@@ -11,7 +11,7 @@ import {
   type Harness,
   type InboxState,
 } from "@earendil-works/pi-durable";
-import { canonicalJson } from "./canonical-json.js";
+import { canonicalJson } from "./shared/canonical-json.js";
 import type { ChatAttachmentRef, MessageQueueItem, PromptContextItem } from "./types.js";
 
 /** SHA-256 of an input's content as key-sorted JSON: an identical replay, images included, matches. */

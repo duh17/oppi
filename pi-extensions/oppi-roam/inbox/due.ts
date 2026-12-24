@@ -93,8 +93,8 @@ export async function answerTo(person: string, entriesOf: Entries, ctx: Ctx): Pr
 
 /** How late a push still says that a device was paired; the app's own page says it longer (`Devices.unseen`). */
 const LATE_MS = 7 * 24 * 60 * 60_000;
-/** What every paired phone hears of other devices: one waits for a yes, one was paired. */
-export function devicesDue({ waiting, paired }: Pairings, now = Date.now()): Due[] {
+/** What every paired phone hears of devices: one waits for a yes, one was paired; and one can approve, which it hears itself too, as its key may be a stranger's. */
+export function devicesDue({ waiting, paired, approving }: Pairings, now = Date.now()): Due[] {
   const news = (key: string, at: number, push: DevicePush, about?: string): Due => ({ key, at, from: undefined, chat: undefined, security: about ? { about } : {}, words: async () => push });
   return [
     ...waiting.map(({ id, deviceName, requestedAt }) =>
@@ -103,6 +103,9 @@ export function devicesDue({ waiting, paired }: Pairings, now = Date.now()): Due
     ...paired
       .filter(({ at }) => now - at < LATE_MS)
       .map(({ device, name, at }) => news(`paired:${device}`, at, { event: "device_enrolled", deviceId: device, title: "New Device Paired", body: `${name} was paired ${timeOf(at)}.` }, device)),
+    ...approving
+      .filter(({ at }) => now - at < LATE_MS)
+      .map(({ device, name, at }) => news(`approving:${device}:${at}`, at, { event: "device_enrolled", deviceId: device, title: "Approvals Turned On", body: `${name} can approve requests for more rights since ${timeOf(at)}.` })),
   ];
 }
 
