@@ -246,7 +246,9 @@ const loaded = await call("GET", `/workspaces/${global}/sessions/${id}/attachmen
 check("my picture loads back whole", Buffer.compare(Buffer.from(loaded.bytes), png) === 0, [loaded.status, loaded.type, loaded.json]);
 const shown = await call("GET", `/sessions/${id}/attachments/${picture?.attachment?.id}`);
 check("the app's own picture address works", Buffer.compare(Buffer.from(shown.bytes), png) === 0, [shown.status, shown.type]);
-const missing = await call("GET", `/workspaces/${global}/git/status`);
+const git = await call("GET", `/workspaces/${global}/git/status`);
+check("a folder without Git says so", git.status === 200 && git.json?.isGitRepo === false, [git.status, git.json]);
+const missing = await call("GET", `/workspaces/${global}/no-such-page`);
 check("what isn't served is not found", missing.status === 404 && missing.json?.error, [missing.status, missing.type]);
 const answer = (await chat.wait((frame) => frame.entries?.some((entry: Frame) => entry.kind === "pi.assistant")))?.entries.find((entry: Frame) => entry.kind === "pi.assistant");
 check("the model saw the picture", /see your picture/.test(JSON.stringify(answer)), answer);
