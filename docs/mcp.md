@@ -78,4 +78,4 @@ Trust protects `.pi/settings.json`, `.pi/mcp.json`, `.pi/extensions`, `.pi/skill
 - An Oppi-managed worktree inherits the saved trust decision of its workspace's main checkout (trusted or untrusted), so it does not ask again once the main checkout has a decision.
 - When a session starts untrusted and skips protected project resources, the session shows a warning listing what was not loaded.
 - **Workspace Settings → Project Trust** shows the current answer. To change a remembered **Don't trust**, use Pi on the host.
-- Sign-in and live status for a workspace server need a remembered **Trust**. Without one the server shows **Needs remembered trust**.
+- Sign-in and live status for a workspace server need a remembered **Trust**. Without one the server shows **Needs remembered trust**, and the global servers listed with it are checked outside the project folder.

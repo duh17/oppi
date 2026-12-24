@@ -1,12 +1,20 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { createLogger } from "./logger.js";
 import { McpError } from "./mcp-config.js";
 import { PI_PACKAGE_ENTRY } from "./pi-private.js";
 
 const log = createLogger({ base: { component: "mcp_cli" } });
+
+/**
+ * Bun takes settings from its working directory, which Node does not: `bunfig.toml`, `.env`, and
+ * packages to install for an import it cannot find. Off, so Pi starts the same on both.
+ */
+const BUN_FLAGS = process.versions.bun
+  ? [`--config=${devNull}`, "--no-env-file", "--no-install"]
+  : [];
 
 /** Resolve the package's declared CLI, not dist/cli.js (the unbundled shim). */
 function piCliPath(): string {
@@ -77,7 +85,7 @@ export class McpCli {
     cwd: string,
     options: { phone?: boolean; onLine?: (line: string) => void; timeoutMs?: number } = {},
   ): McpCliProcess {
-    const child = spawn(process.execPath, [piCliPath(), "mcp", ...args], {
+    const child = spawn(process.execPath, [...BUN_FLAGS, piCliPath(), "mcp", ...args], {
       cwd,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],

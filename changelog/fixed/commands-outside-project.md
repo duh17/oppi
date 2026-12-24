@@ -1,0 +1,1 @@
+- **Server:** The MCP server list checks global servers outside a project without a remembered **Trust**, and on Bun it no longer loads the project's `bunfig.toml` or `.env`. npm runs from your home folder, not the folder the server was started in.

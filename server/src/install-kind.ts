@@ -114,6 +114,7 @@ export function resolveInstallKind(packageName = getPackageInfo().name): Install
   if (isManagedInstall(packageDir)) return installKind(packageName, "managed", packageDir);
   try {
     const globalRoot = execFileSync("npm", ["root", "-g"], {
+      cwd: homedir(),
       encoding: "utf-8",
       timeout: 8_000,
       stdio: ["ignore", "pipe", "ignore"],
@@ -159,7 +160,7 @@ function npmRootGlobal(signal?: AbortSignal): Promise<string> {
     const child = execFile(
       "npm",
       ["root", "-g"],
-      { encoding: "utf-8", timeout: 8_000, maxBuffer: 64 * 1024 },
+      { cwd: homedir(), encoding: "utf-8", timeout: 8_000, maxBuffer: 64 * 1024 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
     signal?.addEventListener("abort", () => child.kill(), { once: true });

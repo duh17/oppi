@@ -1,4 +1,5 @@
 import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import "./pi-package-commands.js";
 
 /**
  * Pi looks for a globally installed user package by running the `npmCommand` setting, and a

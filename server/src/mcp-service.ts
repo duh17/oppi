@@ -390,8 +390,10 @@ export class McpService {
       snapshot.errors.push("Live status is paused while a sign-in is in progress.");
     else if (live)
       try {
-        // Pi skips the project file without a remembered Trust; global servers still probe here.
-        const result = await this.cli.run(["list", "--json"], scope.cwd, {
+        // Pi skips the project file without a remembered Trust. Only global servers are left to
+        // probe then, and those start outside the project, as in the global list.
+        const cwd = cliReadsProject ? scope.cwd : this.cli.globalCwd;
+        const result = await this.cli.run(["list", "--json"], cwd, {
           timeoutMs: this.cliTimeoutMs,
         });
         const report: unknown = JSON.parse(result.stdout);

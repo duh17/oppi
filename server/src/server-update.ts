@@ -9,7 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
 import { isNpmVersionNewer, isValidNpmVersion } from "./cli/npm-version.js";
@@ -236,6 +236,7 @@ function runNpm(
   options: {
     timeoutMs: number;
     inheritStdio?: boolean;
+    /** Defaults to the home folder: npm reads settings from its folder. */
     cwd?: string;
     signal?: AbortSignal;
     env?: NodeJS.ProcessEnv;
@@ -250,7 +251,7 @@ function runNpm(
     const child = spawn("npm", args, {
       stdio: options.inheritStdio ? "inherit" : ["ignore", "pipe", "pipe"],
       timeout: options.timeoutMs,
-      cwd: options.cwd,
+      cwd: options.cwd ?? homedir(),
       env: { ...process.env, ...options.env },
       shell: process.platform === "win32",
     });

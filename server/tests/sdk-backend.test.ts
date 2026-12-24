@@ -1173,7 +1173,7 @@ describe("SdkBackend sandbox", () => {
         const runs = join(bin, "runs.log");
         const program = (name: string) => {
           const path = join(bin, name);
-          writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> "${runs}"\nexit 1\n`);
+          writeFileSync(path, `#!/bin/sh\necho "${name} $* in $(pwd -P)" >> "${runs}"\nexit 1\n`);
           chmodSync(path, 0o755);
           return path;
         };
@@ -1205,6 +1205,8 @@ describe("SdkBackend sandbox", () => {
           expect(ran).not.toMatch(/^(project-npm|git)|missing-pkg/m);
           // The user's own missing package installs as before.
           expect(ran).toContain("user-npm install user-missing ");
+          // From the home folder, not the one the server was started in.
+          expect(ran).not.toContain(` in ${realpathSync(process.cwd())}\n`);
           expect(
             backend.session.resourceLoader.getPrompts().prompts.map((prompt) => prompt.name),
           ).toContain("installed-prompt");

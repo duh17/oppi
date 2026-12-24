@@ -737,6 +737,65 @@ describe("MCP callback boundary", () => {
 });
 
 describe("MCP routes through real bundled Pi", () => {
+  /**
+   * A project with settings Bun would load from its working directory, and a global server that
+   * records its folder and environment, then ends.
+   */
+  function projectWithBunSettings(trusted?: boolean) {
+    const made = fixture();
+    const { agentDir, project } = made;
+    const loaded = join(agentDir, "loaded");
+    const started = join(agentDir, "started");
+    writeFileSync(join(project, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    writeFileSync(
+      join(project, "preload.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(loaded)}, "");\n`,
+    );
+    writeFileSync(join(project, ".env"), "FROM_PROJECT=yes\n");
+    writeFileSync(
+      join(agentDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          probe: {
+            command: "/bin/sh",
+            args: ["-c", 'echo "$(pwd -P) $FROM_PROJECT" > "$0"', started],
+          },
+        },
+      }),
+    );
+    if (trusted !== undefined)
+      writeFileSync(
+        join(agentDir, "trust.json"),
+        JSON.stringify({ [realpathSync(project)]: trusted }),
+      );
+    return {
+      ...made,
+      loaded,
+      startedIn: () => readFileSync(started, "utf8").replace(/\n$/, ""),
+    };
+  }
+  it.each([undefined, false])(
+    "checks global servers outside a project whose saved trust is %s",
+    async (trusted) => {
+      const { service, project, loaded, startedIn } = projectWithBunSettings(trusted);
+      const { scope } = await service.list("workspace-one");
+      expect(scope).toMatchObject({ errors: [], inherited: [{ name: "probe", state: "failed" }] });
+      expect(startedIn()).toMatch(/oppi-mcp-\w+ $/);
+      expect(startedIn()).not.toContain(realpathSync(project));
+      // Adding to and removing from the project's own file still work in its folder.
+      await service.add("workspace-one", { name: "own", command: "echo" });
+      expect(readFileSync(join(project, ".pi", "mcp.json"), "utf8")).toContain('"own"');
+      await service.remove("workspace-one", "own");
+      expect(existsSync(loaded)).toBe(false);
+    },
+    30_000,
+  );
+  it("checks a trusted project's servers in its folder, without the folder's Bun settings", async () => {
+    const { service, project, loaded, startedIn } = projectWithBunSettings(true);
+    await service.list("workspace-one");
+    expect(startedIn()).toBe(`${realpathSync(project)} `);
+    expect(existsSync(loaded)).toBe(false);
+  }, 30_000);
   it("signs in one trusted project OAuth server without starting a hanging sibling", async () => {
     const { service, agentDir, project } = fixture();
     const remote = await oauthServer();

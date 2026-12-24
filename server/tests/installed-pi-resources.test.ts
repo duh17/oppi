@@ -2,12 +2,21 @@
  * Lists of a folder's Pi resources, checked by effect: programs that record their runs stand in
  * for the package managers, and the lists must hold the same rows without any project-named run.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
 import { loadDurableProjectResources } from "../src/durable-project-resources.js";
+import { resolveInstallKind, resolveInstallKindAsync } from "../src/install-kind.js";
+import { fetchLatestPublishedVersion } from "../src/server-update.js";
 import type { Workspace } from "../src/types.js";
 import { makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -21,18 +30,27 @@ function write(path: string, content: string | object): void {
   writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
 }
 
-/** A program that appends its name and arguments to the run log; `body` runs after that. */
+/** A program that logs its name, arguments and folder; `body` runs after that. */
 function program(name: string, body = "exit 1"): string {
   const path = join(root, "bin", name);
-  write(path, `#!/bin/sh\necho "${name} $*" >> "${join(root, "runs.log")}"\n${body}\n`);
+  const log = (file: string, text: string) => `echo "${text}" >> "${join(root, file)}"`;
+  write(
+    path,
+    ["#!/bin/sh", log("runs.log", `${name} $*`), log("folders.log", "$(pwd -P)"), body, ""].join(
+      "\n",
+    ),
+  );
   chmodSync(path, 0o755);
   return path;
 }
 
-function runs(): string[] {
-  const log = join(root, "runs.log");
+function logged(file: string): string[] {
+  const log = join(root, file);
   return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 }
+const runs = () => logged("runs.log");
+/** The folder of each run, in the order of `runs()`. */
+const folders = () => logged("folders.log");
 
 function skill(dir: string, name: string): void {
   write(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}\n---\nBody\n`);
@@ -156,24 +174,63 @@ it("a distrusted folder's prompts stay listed, and nothing it names runs", async
   ]);
 });
 
-it("the server's own Skill list does not run a command of the folder it started in", async () => {
-  vi.spyOn(process, "cwd").mockReturnValue(project);
-  vi.resetModules();
-  const { SkillRegistry } = await import("../src/skills.js");
-  const registry = new SkillRegistry();
-  await registry.resolvePackageSkills();
-  registry.scan();
-  expect(otherRuns()).toEqual([]);
-  expect(
-    registry
-      .list()
-      .map((row) => row.name)
-      .sort(),
-  ).toEqual(["installed-skill", "own-skill", "user-skill"]);
-});
-
 it("a trusted session start still installs with the project's command", async () => {
   await loadDurableProjectResources({ hostCwd: project, agentDir, projectTrusted: true });
   expect(runs().some((run) => run.startsWith("project-npm install missing-pkg "))).toBe(true);
   expect(runs().some((run) => run.startsWith("git clone "))).toBe(true);
+});
+
+describe("a server started in a project folder", () => {
+  const testFolder = process.cwd();
+  let home: string;
+  beforeEach(() => {
+    home = realpathSync(join(root, "home"));
+    process.chdir(project);
+  });
+  afterEach(() => process.chdir(testFolder));
+
+  it("the server's own Skill list holds the folder's Skills and runs none of its commands", async () => {
+    vi.resetModules();
+    const { SkillRegistry } = await import("../src/skills.js");
+    const registry = new SkillRegistry();
+    await registry.resolvePackageSkills();
+    registry.scan();
+    expect(otherRuns()).toEqual([]);
+    expect(
+      registry
+        .list()
+        .map((row) => row.name)
+        .sort(),
+    ).toEqual(["installed-skill", "own-skill", "user-skill"]);
+  });
+
+  it.each(["host", "sandbox"] as const)(
+    "runs npm from home for the lists of a %s",
+    async (kind) => {
+      await get(kind, "/workspaces/w1/quick-actions");
+      await get(kind, "/skills?workspaceId=w1");
+      await get(kind, "/extensions?workspaceId=w1");
+      expect(folders()).toEqual([home, home, home]);
+      expect(process.cwd()).toBe(realpathSync(project));
+    },
+  );
+
+  it("installs from home at a session start, and a clone's packages in the clone", async () => {
+    program("git", `mkdir -p "$3" && echo '{}' > "$3/package.json"`);
+    program("project-npm", "exit 0");
+    await loadDurableProjectResources({ hostCwd: project, agentDir, projectTrusted: true });
+    const clone = realpathSync(join(project, ".pi", "git", "example.invalid", "a", "missing"));
+    const inClone = runs().filter((_run, index) => folders()[index] === clone);
+    expect(inClone).toEqual(["project-npm install"]);
+    expect(new Set(folders())).toEqual(new Set([home, clone]));
+    expect(process.cwd()).toBe(realpathSync(project));
+  });
+
+  it("runs the npm of its own update check from home", async () => {
+    resolveInstallKind("oppi-server");
+    await resolveInstallKindAsync("oppi-server", root);
+    await fetchLatestPublishedVersion("oppi-server");
+    expect(runs()).toEqual(["npm root -g", "npm root -g", "npm view oppi-server version"]);
+    expect(folders()).toEqual([home, home, home]);
+  });
 });
