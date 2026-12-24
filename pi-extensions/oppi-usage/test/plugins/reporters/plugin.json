@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "oppi.usage-reporters", "version": "1.0.0", "title": "Made-up usage", "description": "Development only: usage reporters that say whatever a test says." }

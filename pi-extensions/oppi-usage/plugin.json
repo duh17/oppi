@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "oppi.usage",
+  "version": "0.1.0",
+  "title": "Usage",
+  "description": "Shows what is left of each model provider's usage limits, and when they reset.",
+  "icon": "monitoring"
+}

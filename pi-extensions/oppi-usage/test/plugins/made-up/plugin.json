@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "oppi.usage-made-up", "version": "1.0.0", "title": "Made-up providers", "description": "Development only: model providers that are whatever a test says, and offer no models." }

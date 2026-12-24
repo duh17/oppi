@@ -1,0 +1,1 @@
+{ "type": "module", "chord": { "plugins": ["made-up", "reporters"] } }

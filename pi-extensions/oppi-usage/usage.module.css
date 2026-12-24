@@ -1,0 +1,111 @@
+/* The plugin's page and sidebar row, on Elanor's tokens only. The page's column and head are Roam's own (`TitledPage`). */
+
+.page {
+  block-size: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: var(--semantic-dimension-space-padding-large);
+}
+
+.providers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-medium);
+  padding: var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-small);
+  border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.name {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.limit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--semantic-dimension-space-gap-medium);
+  overflow-wrap: anywhere;
+}
+
+.bar {
+  position: relative;
+}
+
+/* A border, not a fill: it stays in forced colours. */
+.even {
+  position: absolute;
+  inset-block: calc(-1 * var(--semantic-dimension-border-width-medium));
+  border-inline-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-text-primary);
+  transform: translateX(-50%);
+}
+
+.line,
+.said,
+.legend {
+  margin: 0;
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  overflow-wrap: anywhere;
+}
+
+.line,
+.said {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.line svg,
+.said svg {
+  flex: none;
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+}
+
+.fact {
+  margin: 0;
+  font: var(--semantic-typography-ui-primary);
+}
+
+.legend {
+  padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+}
+
+.row {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: var(--semantic-dimension-space-gap-small);
+  min-inline-size: 0;
+}
+
+.rowName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowLeft {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
