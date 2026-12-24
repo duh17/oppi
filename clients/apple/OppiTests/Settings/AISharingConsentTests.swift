@@ -803,6 +803,11 @@ struct AISharingConsentGateTests {
             timeout: nil
         )
         fixture.connection.askRequestStore.set(ask, for: fixture.sessionId)
+        // Until the question is there the field holds the message draft.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            fixture.window.window.layoutIfNeeded()
+            return fixture.chat.composer.bar.askClearing.fieldRequestID == ask.id
+        })
         input.text = "the release branch"
         input.delegate?.textViewDidChange?(input)
         try #require(await fixture.window.view(UIButton.self, "chat.send")).sendActions(for: .touchUpInside)

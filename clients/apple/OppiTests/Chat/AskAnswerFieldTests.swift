@@ -216,6 +216,20 @@ struct AskAnswerFieldTests {
         #expect(mounted.screen.submitted == ["seeds": .custom("only leeks")])
     }
 
+    @Test("Send without an answer never declines the question, whether the field is its own yet or not")
+    func sendNeverDeclines() async throws {
+        let draft = ChatComposerDraftController(initialText: "Also water the fern")
+        let mounted = Self.mount(draft: draft, store: Self.asked())
+        defer { mounted.close() }
+        // The question just arrived under a Return meant for the message.
+        mounted.bar.handleSend()
+        #expect(await Self.ready(mounted))
+        mounted.bar.handleSend()
+        #expect(!mounted.screen.declined && mounted.screen.submitted == nil)
+        #expect(mounted.screen.ask != nil)
+        #expect(draft.messageText == "Also water the fern")
+    }
+
     @Test("Going on, answering and declining leave the message draft as it was", arguments: [false, true])
     func settlingReturnsTheDraft(declines: Bool) async throws {
         let draft = ChatComposerDraftController(initialText: "Also water the fern")

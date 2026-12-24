@@ -86,10 +86,9 @@ extension ComposerBarController {
         if handleAskComposerSendIfNeeded() {
             return
         }
-        if let askRequest = host?.content.askRequest {
-            submitAskResponse(request: askRequest, answers: nil)
-            return
-        }
+        // Send never declines: Return, or a take that ends as a question arrives, has no answer to
+        // give. The message draft waits.
+        guard host?.content.askRequest == nil else { return }
         if host?.content.isBusy == true {
             FeatureEducationTips.markBusySendModeUsed()
         }
