@@ -78,7 +78,7 @@ it("shows on a place's page what its sessions start with and where that is set, 
   const phone = await pi.phone(ann);
   const page = phone.watch(PAGE, garden);
   const row = async (subtitle: string) => rowOf(await page.until((value) => rowOf(value, "defaults")?.subtitle === subtitle), "defaults");
-  const first = await row("From Global · First model offered");
+  const first = await row("Nothing set · First model offered");
   assert.deepEqual([first?.title, first?.push], ["faux-1", `${garden}/defaults`]);
   // The first model offered is nobody's choice yet, so it too can be chosen.
   const models = await phone.watch(PAGE, `${garden}/defaults/model`).until((value) => rowOf(value, "faux/faux-1"));
@@ -145,6 +145,31 @@ it("lets a project take over the model from above, since its own defaults stay w
   await page.until((value) => rowOf(value, "thinking")?.value === "low" && !rowOf(value, "inherit"));
   assert.deepEqual([(await stored(shop))?.model, (await stored(shop))?.location], [choice("faux-thinking", "low"), location]);
   assert.match(String((await page.act("inherit", "inherit")).message), /nothing to go back/);
+});
+
+it("names what a new session gets in a project that chose no model, and where that is set, and follows it", async () => {
+  await ask(ann, PUT, { place: global, body: { model: "faux/faux-thinking", thinking: "high" } });
+  // As one made before Global had a default: a new one takes Global's as its own.
+  const mill = (await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Mill", input: { folder: pi.server.home, model: null } }, ctx))).workspace;
+  const phone = await pi.phone(ann);
+  const line = phone.watch(PAGE, mill);
+  const says = async (title: string, subtitle: string) =>
+    void (await line.until((value) => rowOf(value, "defaults")?.title === title && rowOf(value, "defaults")?.subtitle === subtitle));
+  await says("faux-thinking · High", "From Global");
+  const page = phone.watch(PAGE, `${mill}/defaults`);
+  const full = await page.until(({ sections }) => sections);
+  // The folder is the project's own; no word that Global's changes don't reach it, for they do.
+  assert.deepEqual([full.sections.map(({ id }: Section) => id), full.sections[0].header], [["start"], "Set in Mill"]);
+  assert.deepEqual([rowOf(full, "model")?.subtitle, rowOf(full, "thinking")?.value], ["faux-thinking · From Global", "high"]);
+  const models = await phone.watch(PAGE, `${mill}/defaults/model`).until((value) => rowOf(value, "faux/faux-1"));
+  assert.deepEqual([rowOf(models, "faux/faux-thinking")?.status !== undefined, rowOf(models, "faux/faux-1")?.status], [true, undefined]);
+
+  await ask(ann, PUT, { place: global, body: { thinking: "low" } });
+  await says("faux-thinking · Low", "From Global");
+  // A level changed here is the project's own from then on, with the model it had.
+  assert.equal((await page.act("thinking", "thinking", { thinking: "max" })).ok, true);
+  await says("faux-thinking · Max", "Set here");
+  assert.deepEqual((await stored(mill))?.model, choice("faux-thinking", "max"));
 });
 
 it("moves where new sessions work, and refuses a folder or a computer that isn't there", async () => {

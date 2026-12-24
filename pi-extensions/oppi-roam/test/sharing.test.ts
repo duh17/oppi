@@ -328,15 +328,18 @@ it("asks once about a project's own default, by Quick Session's chat, and keeps 
   }
 });
 
-it("shows, checks and asks one and the same model in a project, whether it or a place above chose it", async () => {
+it("names, shows, checks and asks one and the same model in a project, whether it or a place above chose it", async () => {
   const [pear, clover] = [await model("pear"), await model("clover")];
   await setDefault(farm, null);
+  const page = (await pi.phone(ann)).watch("oppi.place.page", farm);
   try {
     let count = 0;
     for (const [at, chosen, other] of [[global, pear, clover], [global, clover, pear], [farm, pear, clover]] as const) {
       assert.equal((await call(phone, "PUT", `/workspaces/${at}/session-defaults`, { model: chosen.id, thinking: "medium" })).status, 200);
       const { models: offered, defaults } = (await call(phone, "GET", `/models?place=${farm}`)).json;
       assert.deepEqual([defaults.model, defaults.thinking, (offered as Listed[]).find(({ isDefault }) => isDefault)?.id], [chosen.id, "medium", chosen.id]);
+      const from = at === farm ? "Set here" : "From Global";
+      await page.until(({ sections }) => (sections as { rows: { id: string; title?: string; subtitle?: string }[] }[] | undefined)?.some(({ rows }) => rows.some(({ id, title, subtitle }) => id === "defaults" && title?.split(" · ")[0] === chosen.name && subtitle === from)));
       // As the app makes it, by the model it shows, and as one that names none.
       for (const named of [{ model: defaults.model }, {}]) {
         const words = `Rake row ${(count += 1)}.`;

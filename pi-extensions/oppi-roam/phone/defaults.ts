@@ -30,7 +30,7 @@ import type { Act, Acted } from "./part-pages.ts";
 import { openPlaces, placesOf, placeRows } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";
-import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn, startingModel } from "./session.ts";
+import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn } from "./session.ts";
 
 /** Roam's thinking levels, in the app's words. */
 const LEVELS: Readonly<Record<string, string>> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -116,7 +116,8 @@ async function change({ own, at, canSet, values }: Held, fields: Partial<Session
 async function choose(held: Held, models: readonly Model[], { model, thinking }: { model?: unknown; thinking?: unknown }, ctx: Ctx): Promise<void> {
   if (model === undefined && thinking === undefined) throw new Error("Name a model or a thinking level.");
   // Never the first model offered in its place: a changed level would make that the choice for good.
-  const now = held.values().model;
+  const start = held.start(models);
+  const now = start?.isSet ? start.choice : null;
   const picked = models.find(({ id }) => id === model);
   if (model !== undefined && picked === undefined) throw new Error("This model isn't offered here any more. Choose another.");
   const choice = picked ? { provider: picked.thing, model: picked.model } : now;
@@ -128,14 +129,14 @@ async function choose(held: Held, models: readonly Model[], { model, thinking }:
 
 /**
  * How a place goes back to what applies above it. Its own defaults go; but a project's are a fixed part of it, so it can
- * only take over the model from above, which `copies` says.
+ * only take over the model from above, which `copies` says. One that chose no model has the one above already.
  */
 function wayBack({ own, above, at, canSet }: Held): { readonly copies: boolean } | undefined {
   if (!own || !above) return undefined;
   if (!own.row.fixed && own.row.kept === null && own.row.places && withTicks(at, "move")) return { copies: false };
   const [mine, theirs] = [own.defaults.value.model, above.defaults.value.model];
   const same = mine?.provider === theirs?.provider && mine?.model === theirs?.model && mine?.thinking === theirs?.thinking;
-  return canSet() && !same ? { copies: true } : undefined;
+  return canSet() && mine !== null && !same ? { copies: true } : undefined;
 }
 
 /** The computers where the person and new sessions here may work, and This device's id. */
@@ -158,16 +159,18 @@ function folderWords(location: SessionDefaults["location"], { machines, device }
   return `${location?.kind === "folder" ? location.location.folder : "Scratch folder"} · ${name}`;
 }
 
-/** What a new session starts with, in words. */
+/** What a new session starts with, in words, and the place above that sets it, if one does. */
 function modelWords(held: Held, models: readonly Model[]) {
-  const chosen = held.values().model;
-  const start = startingModel(chosen, models);
-  if (start === undefined) return { name: "No model", level: undefined, note: undefined };
+  const start = held.start(models);
+  if (start === undefined) return { name: "No model", level: undefined, note: undefined, isSet: false, from: undefined };
+  const { isSet, from } = start;
   return {
     name: start.model?.name ?? start.choice.model,
-    // A model that can't think has no level.
-    level: start.model?.reasoning === false ? undefined : start.choice.thinking,
-    note: chosen === null ? "First model offered" : start.model ? undefined : "Not offered here any more",
+    // A model that can't think has no level, and one nobody chose none that is set.
+    level: !isSet || start.model?.reasoning === false ? undefined : start.choice.thinking,
+    note: !isSet ? "First model offered" : start.model ? undefined : "Not offered here any more",
+    isSet,
+    from,
   };
 }
 
@@ -202,8 +205,8 @@ const withDefaults =
       if (shown && !over) tell(section ? { ...shown, sections: [...(shown.sections as JsonRecord[]), section] } : shown);
     };
     const defaults = page(id, asServer, nothing, (held, models) => {
-      const { name, level, note } = modelWords(held, models);
-      const from = held.own ? "Set here" : held.above ? `From ${held.from()}` : "Nothing set";
+      const { name, level, note, isSet, from: place } = modelWords(held, models);
+      const from = place ? `From ${place}` : isSet ? "Set here" : "Nothing set";
       return {
         id: "defaults",
         header: "Session defaults",
@@ -242,10 +245,12 @@ const withDefaults =
 
 /** The defaults of a place, each to change where the person may. */
 const defaultsPage: Draw<Computers> = (held, models, places) => {
-  const { name, level, note } = modelWords(held, models);
+  const { name, level, note, from: modelFrom } = modelWords(held, models);
   const [title, from, may, back] = [held.title(), held.from(), held.canSet(), wayBack(held)];
   const row = (id: string, label: string, value: string) =>
     may ? { kind: "item", id, title: label, subtitle: value, push: `${held.id}/defaults/${id}` } : { kind: "value", id, label, value };
+  // The header says where the defaults are set; the model may come from further up.
+  const model = [name, modelFrom && modelFrom !== (held.own ? undefined : from) ? `From ${modelFrom}` : undefined, note].filter(Boolean).join(" · ");
   const options = Object.entries(LEVELS).map(([value, title]) => ({ value, title }));
   const thinking = { id: "thinking", label: "Thinking", ...(may ? { kind: "choice", value: level, options, action: "thinking" } : { kind: "value", value: LEVELS[level ?? ""] }) };
   const footer = !may ? "Your role here doesn't let you change them." : held.own ? undefined : `A change here is for ${title} alone.`;
@@ -256,7 +261,7 @@ const defaultsPage: Draw<Computers> = (held, models, places) => {
       {
         id: "start",
         header: held.own ? `Set in ${title}` : from ? `From ${from}` : "Nothing set",
-        rows: [row("model", "Model", note ? `${name} · ${note}` : name), ...(level && held.values().model ? [thinking] : []), row("folder", "Folder", folderWords(held.values().location, places))],
+        rows: [row("model", "Model", model), ...(level ? [thinking] : []), row("folder", "Folder", folderWords(held.values().location, places))],
         ...(footer ? { footer } : {}),
       },
       ...(back?.copies
@@ -291,9 +296,9 @@ const defaultsPage: Draw<Computers> = (held, models, places) => {
 
 /** The models to choose from, by provider, the nearest first. */
 const modelPage: Draw = (held, models) => {
-  const chosen = held.values().model;
   // The first model offered is nobody's choice: it can still be chosen.
-  const now = chosen && startingModel(chosen, models)?.model?.id;
+  const start = held.start(models);
+  const now = start?.isSet ? start.model?.id : undefined;
   const names = new Map(held.offers.listed.value.rows.map(({ provider, name }) => [provider as string, name]));
   const byProvider = Map.groupBy(models, ({ thing }) => thing);
   return {
