@@ -29,15 +29,24 @@
  * inside the mount's real path, with no `commondir` redirect and every object
  * alternate inside the mount. Anything else, including a redirect file that
  * cannot be read in full, is treated as not a git repo.
+ *
+ * What the server opens in a sandbox repository itself (gitfile, alternates,
+ * `HEAD`, `config`) it opens only through `readRepoFile`; git, a child process
+ * with a time limit, reads the rest.
  */
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -290,10 +299,36 @@ function realpathOrNull(path: string): string | null {
   }
 }
 
-function readSmallFile(path: string, maxBytes = 64 * 1024): string | null {
+const MAX_REDIRECT_BYTES = 64 * 1024;
+const MAX_HEAD_BYTES = 4096;
+const MAX_CONFIG_BYTES = 1024 * 1024;
+
+/**
+ * Text of a regular file in a sandbox repository, or null when it is anything else, is larger
+ * than `maxBytes`, or cannot be read. These reads block the server's one thread, so the open
+ * never waits, and type and size are the opened descriptor's: the path may change at any moment.
+ */
+function readRepoFile(
+  path: string,
+  maxBytes: number,
+  { followLink = false }: { followLink?: boolean } = {},
+): string | null {
   try {
-    const content = readFileSync(path, "utf8");
-    return content.length > maxBytes ? null : content;
+    const descriptor = openSync(
+      path,
+      constants.O_RDONLY |
+        constants.O_NONBLOCK |
+        constants.O_NOCTTY |
+        (followLink ? 0 : constants.O_NOFOLLOW),
+    );
+    try {
+      const stat = fstatSync(descriptor);
+      if (!stat.isFile() || stat.size > maxBytes) return null;
+      const bytes = Buffer.allocUnsafe(stat.size);
+      return bytes.toString("utf8", 0, readSync(descriptor, bytes, 0, stat.size, 0));
+    } finally {
+      closeSync(descriptor);
+    }
   } catch {
     return null;
   }
@@ -310,9 +345,8 @@ function confinedGitDir(dir: string, mountRoot: string): string | null {
     const real = realpathOrNull(dotGit);
     return real && isPathWithinRoot(real, mountRoot) ? real : null;
   }
-  if (!stat.isFile()) return null;
 
-  const match = /^gitdir:\s*(.+?)\s*$/m.exec(readSmallFile(dotGit) ?? "");
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(readRepoFile(dotGit, MAX_REDIRECT_BYTES) ?? "");
   if (!match?.[1]) return null;
   const real = realpathOrNull(isAbsolute(match[1]) ? match[1] : resolve(dir, match[1]));
   return real && isPathWithinRoot(real, mountRoot) ? real : null;
@@ -335,10 +369,8 @@ function gitDirConfined(gitDir: string, mountRoot: string): boolean {
   }
 
   const alternatesPath = join(gitDir, "objects", "info", "alternates");
-  const alternatesStat = lstatOrNull(alternatesPath);
-  if (alternatesStat) {
-    if (!alternatesStat.isFile()) return false;
-    const alternates = readSmallFile(alternatesPath);
+  if (lstatOrNull(alternatesPath)) {
+    const alternates = readRepoFile(alternatesPath, MAX_REDIRECT_BYTES);
     if (alternates === null) return false;
     for (const line of alternates.split("\n")) {
       const entry = line.trim();
@@ -447,24 +479,35 @@ interface CachedConfig {
 }
 const shadowConfigCache = new Map<string, CachedConfig>();
 
-/** Shadow config text for `<gitDir>/config`, re-derived when the file changes. */
+/**
+ * Shadow config text for `<gitDir>/config`, re-derived when the file changes. A missing or
+ * linked config gives the defaults; one that is there but not readable as a plain file refuses.
+ */
 function readShadowConfig(gitDir: string): Promise<string> {
   const path = join(gitDir, "config");
   const stat = lstatOrNull(path);
-  if (!stat || !stat.isFile()) return Promise.resolve(shadowConfigText(""));
+  if (!stat || stat.isSymbolicLink()) return Promise.resolve(shadowConfigText(""));
 
   const signature = `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
   const cached = shadowConfigCache.get(path);
   if (cached?.signature === signature) return cached.text;
 
-  // `git config --file --list` parses; it executes nothing and follows no includes.
+  const content = readRepoFile(path, MAX_CONFIG_BYTES);
+  if (content === null) {
+    return Promise.reject(new SandboxGitRefusedError("config is not a plain file of normal size"));
+  }
+
+  // `git config --list` parses; it executes nothing. From stdin it follows includes unless told not to.
   const text = new Promise<string>((resolvePromise) => {
-    execFile(
+    const { stdin } = execFile(
       "git",
-      ["config", "--file", path, "--list", "-z"],
+      ["config", "--file", "-", "--no-includes", "--list", "-z"],
       { env: configListingEnv(), cwd: tmpdir(), encoding: "utf8", timeout: 5000 },
       (error, stdout) => resolvePromise(shadowConfigText(error ? "" : stdout)),
     );
+    // Git may exit before it has read everything; the callback above reports the outcome.
+    stdin?.on("error", () => {});
+    stdin?.end(content);
   });
   shadowConfigCache.set(path, { signature, text });
   if (shadowConfigCache.size > 256) {
@@ -529,7 +572,7 @@ const HEAD_PATTERN = /^(?:ref: refs\/[A-Za-z0-9_./@+-]+|[0-9a-f]{40}|[0-9a-f]{64
 async function prepareShadowGitDir(
   repo: SandboxRepo,
 ): Promise<{ dir: string; objectFormat: "sha1" | "sha256" }> {
-  const head = readSmallFile(join(repo.gitDir, "HEAD"), 4096);
+  const head = readRepoFile(join(repo.gitDir, "HEAD"), MAX_HEAD_BYTES, { followLink: true });
   if (head === null || !HEAD_PATTERN.test(head)) {
     throw new SandboxGitRefusedError("HEAD is not a plain ref or object id");
   }
