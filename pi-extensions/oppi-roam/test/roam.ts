@@ -40,21 +40,30 @@ export function changing<T>(value: T) {
 type Switch = ReturnType<typeof changing<boolean>>;
 
 /** `plugins`: the made-up ones by name, others by their path. */
-export const roam = (...plugins: string[]) => start(plugins);
-async function start(plugins: readonly string[]) {
+export const roam = (...plugins: string[]) => start(plugins, false);
+/** The same, but this plugin can be switched off, as an owner may: one under test is required. Its files are in `shared/oppi`. */
+export const switchable = (...plugins: string[]) => start(plugins, true);
+async function start(plugins: readonly string[], shared: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-roam-test-"));
   // Copies: Pi Roam refuses a plugin folder it lies in itself, and a test changes them.
-  cpSync(ROOT, join(dir, "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
+  cpSync(ROOT, join(dir, shared ? "shared/oppi" : "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
   for (const name of plugins) if (!isAbsolute(name)) cpSync(join(ROOT, "test/plugins", name), join(dir, name), { recursive: true });
-  const server = await testServer({ plugins: ["oppi", ...plugins].map((name) => resolve(dir, name)) }, context);
+  let server = await testServer({ plugins: [...(shared ? [] : ["oppi"]), ...plugins].map((name) => resolve(dir, name)), ...(shared ? { sharedRoot: join(dir, "shared") } : {}) }, context);
   const kinds = { kinds: server.host.usableRegistry(ThingKinds), displays: server.host.usableRegistry(Displays) } as Kinds;
   const as = <T>(principal: PiRoamPrincipal, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, { principal });
   const phones: Awaited<ReturnType<typeof phone>>[] = [];
   return {
-    server,
+    get server() {
+      return server;
+    },
     kinds,
     dir,
     as,
+    /** The same Pi in a new process, as far as it can tell. Its phones are gone. */
+    restart: async () => {
+      await Promise.all(phones.splice(0).map((each) => each.close()));
+      server = await server.restart(context);
+    },
     /** `displays` stand in for what plugins contribute. */
     phone: async (principal: PiRoamPrincipal, { displays = [], ...options }: { webPages?: Switch; displays?: Display[] } = {}) => {
       const stand = {

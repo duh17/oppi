@@ -3,7 +3,6 @@
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
-export { isCredentialPath, type ProtectedRoots } from "../../../server/src/shared/credential-paths.ts";
 export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
 export { isPathWithinRoot } from "../../../server/src/shared/path-utils.ts";
 export {

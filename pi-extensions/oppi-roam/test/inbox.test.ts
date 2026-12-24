@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
@@ -103,6 +104,28 @@ it("answers more choices and free text on a page of their own", async () => {
   await code.until(({ state }) => state?.title === "You answered");
 });
 
+it("shows a plugin's question as it is written, not as Markdown", async () => {
+  const raise = (question: string, choices: string[]) =>
+    pi.server.host.root(async (root) => {
+      const input = { question, choices };
+      await raiseAsServer(await root.get(Things, {}), Question, { workspace: shop as never, input, why: "", by: { kind: "plugin", plugin: "oppi.mobile" as never, name: "Oppi" }, to: [ann.person] }, root);
+    }, context);
+  const phone = await pi.phone(ann);
+  const list = phone.watch("oppi.inbox", "list");
+  const short = "Delete build/*.tmp and dist/*.map nightly?";
+  const long = "Set up *Night watch*?\nDelete build/*.tmp and dist/*.map, ~~x~~ too.\n- every day at 3:00";
+  await raise(short, ["Set it up", "Not now"]);
+  await raise(long, ["Set it up", "Later", "Not now"]);
+  const page = await list.until((value) => sectionOf(value, short) && sectionOf(value, long));
+  assert.deepEqual(sectionOf(page, short)?.rows.map(({ kind, title }) => [kind, title]), [["item", short], ["button", "Set it up"], ["button", "Not now"]]);
+  const [, open] = sectionOf(page, long)?.rows ?? [];
+  const own = phone.watch("oppi.inbox", open?.push ?? "");
+  const drawn = await own.until(({ sections }) => sections?.length === 2);
+  assert.deepEqual(drawn.sections[0].rows, [{ kind: "text", id: "question", text: long, selectable: true }]);
+  assert.equal((await own.act("answer", drawn.sections[1].rows[2].id)).ok, true);
+  await list.until((value) => past(value, long));
+});
+
 it("takes no answer to what the phone no longer shows", async () => {
   const request = await ask("Close early?", ["Yes", "No"]);
   await pi.as(ann, async (ctx) => {
@@ -125,6 +148,9 @@ it("sends another plugin's request to the computer, or declines it", async () =>
   await list.until((value) => past(value, "Water: Water the fern")?.status?.text === "You declined");
 });
 
+/** What the app's card sends when its one question is answered. */
+const said = (answer: string) => JSON.stringify({ q0: answer });
+
 it("shows a session's question in its chat until it is answered, there or elsewhere", async () => {
   const session = await working("Fix login", asks({ question: "Delete the old table?", choices: ["Keep", "Delete"], why: "It is empty." }), "I asked.");
   await pi.as(ann, async (ctx) => {
@@ -135,7 +161,8 @@ it("shows a session's question in its chat until it is answered, there or elsewh
     };
     await until(() => frames.length === 1);
     const [{ id, ...card } = {}] = frames;
-    assert.deepEqual(card, { type: "extension_ui_request", title: "Delete the old table?", message: "It is empty.", method: "select", options: ["Keep", "Delete"] });
+    const options = ["Keep", "Delete"].map((label) => ({ value: label, label }));
+    assert.deepEqual(card, { type: "extension_ui_request", method: "ask", allowCustom: false, questions: [{ id: "q0", question: "Delete the old table?", context: "It is empty.", options }] });
     assert.equal((await sessionNow(ctx, session)).mark, "needs_you");
     const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
     const section = sectionOf(await list.until((value) => sectionOf(value, "Delete the old table?")), "Delete the old table?");
@@ -144,12 +171,12 @@ it("shows a session's question in its chat until it is answered, there or elsewh
     await until(() => frames.length === 2);
     const other = await working("Other", "Hello.");
     assert.deepEqual(await cardsNow(other, ctx), []);
-    await assert.rejects(answerCard(other, { id, value: "Keep" }, ctx), /no longer/);
-    await assert.rejects(answerCard(session, { id, value: "Burn it" }, ctx), /offered/);
-    await answerCard(session, { id, value: "Keep" }, ctx);
+    await assert.rejects(answerCard(other, { id, value: said("Keep") }, ctx), /no longer/);
+    await assert.rejects(answerCard(session, { id, value: said("Burn it") }, ctx), /offered/);
+    await answerCard(session, { id, value: said("Keep") }, ctx);
     await until(() => frames.at(-1)?.type === "extension_ui_settled");
     assert.equal(frames.at(-1)?.id, id);
-    await assert.rejects(answerCard(session, { id, value: "Keep" }, ctx), /no longer/);
+    await assert.rejects(answerCard(session, { id, value: said("Keep") }, ctx), /no longer/);
     cards.stop();
   });
 });
@@ -268,7 +295,8 @@ it("tells the app of a question in a chat it never opened, until it is settled a
     const first = await connect(ctx);
     const session = await working("Never opened", asks({ question: "Which door?", choices: ["Left", "Right"] }), "Asked.", "Left, then.");
     const request = await first.until("extension_ui_request", session);
-    assert.deepEqual([request.method, request.title, request.options, request.workspaceId], ["select", "Which door?", ["Left", "Right"], shop]);
+    const [question] = request.questions as JsonRecord[];
+    assert.deepEqual([request.method, question?.question, (question?.options as JsonRecord[]).map(({ value }) => value), request.workspaceId], ["ask", "Which door?", ["Left", "Right"], shop]);
     // Builds from before `mark` count what waits on a row.
     assert.equal((await sessionsNow(ctx, shop)).find(({ id }) => id === session)?.pendingAskCount, 1);
     const [late, away] = [await connect(ctx), await connect(ctx)];
@@ -296,7 +324,7 @@ it("shows an answered question in its chat as a card with both, never as the age
         if (Date.now() > end) throw new Error("No question came");
       }
     };
-    await answerCard(session, { id: (await cards())[0]?.id, value: "The left one" }, ctx);
+    await answerCard(session, { id: (await cards())[0]?.id, value: said("The left one") }, ctx);
     const { feed } = await openSession(ctx, session);
     const { view } = withTicks(feed, "read")!;
     const settled = new Settled();

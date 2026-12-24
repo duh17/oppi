@@ -30,10 +30,9 @@ import { AgentKind, SessionDefaultsKind, SessionWorkspace } from "@earendil-work
 import {
   compareDirEntryNames,
   fileType,
-  isCredentialPath,
   type JsonRecord,
-  type ProtectedRoots,
 } from "../core/oppi.js";
+import { isCredentialPath, isPrivateKey, KEY_FILE_MAX, type ProtectedRoots } from "./credentials.ts";
 import { isGone, refused } from "./follow.ts";
 import { parseChatId, sessionAt } from "./session.ts";
 
@@ -47,9 +46,6 @@ const SYMLINK_BATCH = 32;
 export const MAX_PARALLEL_FILE_READS = 8;
 
 const CREDENTIAL_REFUSED = "This file holds credentials, so it isn't shown here.";
-/** A private key under any name says so in its first line. Key files are small: only those are looked into. */
-const PRIVATE_KEY = /^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
-const KEY_FILE_MAX = 64 * 1024;
 const NO_FOLDER_CODE = "no_folder";
 const TIMED_TEXT_EXTENSIONS = "vtt|srt|ass|ssa|lrc";
 const ALLOWED_CURRENT_QUERY_KEYS = new Set(["origin", "workspaceId", "worktreeId", "sessionId", "path"]);
@@ -120,7 +116,7 @@ export class FileReadLimiter {
   }
 }
 
-function phoneKeyOf(ctx: Ctx): string {
+export function phoneKeyOf(ctx: Ctx): string {
   const principal = ctx.principal as { signIn?: string; person?: string } | undefined;
   return principal?.signIn ?? principal?.person ?? "anonymous";
 }
@@ -132,7 +128,7 @@ type ResolvedRoot = {
   readonly folder: string;
 };
 
-class BrowseFailure extends Error {
+export class BrowseFailure extends Error {
   readonly status: number;
   readonly code?: string;
   constructor(status: number, message: string, code?: string) {
@@ -142,7 +138,7 @@ class BrowseFailure extends Error {
   }
 }
 
-const errorResponse = (status: number, error: string, code?: string): HttpResponse => ({
+export const errorResponse = (status: number, error: string, code?: string): HttpResponse => ({
   kind: "json",
   status,
   value: (code ? { error, code } : { error }) as never,
@@ -335,9 +331,9 @@ async function resolveProjectRoot(ctx: Ctx, placeId: WorkspaceId): Promise<Resol
 
 /**
  * The machine and folder where a session (or subagent `<session>.<conversation>`) works now, as the signed-in person;
- * null while none is chosen.
+ * null while none is chosen. `mainToo`: the id may also name the session's main conversation by its key.
  */
-export async function workplaceOf(ctx: Ctx, chatId: string) {
+export async function workplaceOf(ctx: Ctx, chatId: string, { mainToo = false } = {}) {
   const target = parseChatId(chatId);
   const held = await sessionAt(ctx, target.session);
   held.release();
@@ -359,7 +355,7 @@ export async function workplaceOf(ctx: Ctx, chatId: string) {
       until(agent.main, (key) => key !== null, ctx),
     ]);
     if (main === null) throw new BrowseFailure(404, "This session doesn't have a folder yet.", NO_FOLDER_CODE);
-    if (target.kind === "subagent") {
+    if (target.kind === "subagent" && !(mainToo && target.conversation === main)) {
       if (target.conversation === main) throw new BrowseFailure(404, "Not found");
       const setting = settings.rows.find((each) => each.conversation === target.conversation && each.name !== undefined);
       if (setting?.name === undefined) throw new BrowseFailure(404, "Not found");
@@ -381,7 +377,7 @@ async function resolveSessionRoot(ctx: Ctx, chatId: string): Promise<ResolvedRoo
   return { kind: "session", workspace: session, machine: at.machine, folder: at.folder };
 }
 
-type OpenedRoot = {
+export type OpenedRoot = {
   readonly root: ResolvedRoot;
   readonly files: Reference<typeof Files>;
   readonly placedRoot: string;
@@ -390,7 +386,7 @@ type OpenedRoot = {
 };
 
 /** Opens `Files` for `root`, places its root folder through Roam, and anchors Oppi's credential/protected-folder rule. */
-async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine): Promise<OpenedRoot> {
+export async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine): Promise<OpenedRoot> {
   let files: Reference<typeof Files>;
   try {
     files = await ctx.get(Files, { workspace: root.workspace, machine: root.machine });
@@ -435,7 +431,7 @@ async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine): Prom
 }
 
 /** Resolves a relative path inside `opened`, verifying confinement and credential rules before AND after symlinks. */
-async function resolveTarget(
+export async function resolveTarget(
   opened: OpenedRoot,
   relativePath: string,
   expectKind: "file" | "directory",
@@ -718,7 +714,7 @@ export async function currentFile(
       });
       if (file.kind === "bytes" && info.size <= KEY_FILE_MAX) {
         const start = await file.read(0, Math.min(info.size, 128), ctx);
-        if (PRIVATE_KEY.test(Buffer.from(start).toString("latin1"))) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+        if (isPrivateKey(start)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
       }
       return file;
     } catch (error) {

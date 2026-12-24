@@ -50,6 +50,15 @@ writeFileSync(
 const url = process.env.OPPI_ROAM_DEV_URL;
 writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify({ port: gatePort, pages: true, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
 
+/** OPPI_ROAM_DEV_SCRIPT: a JSON file, read at each request, of what the model does when it is told those words. */
+type Scripted = { readonly code?: string; readonly answer: string };
+const scripted = (said: string): Scripted | undefined => {
+  const file = process.env.OPPI_ROAM_DEV_SCRIPT;
+  const script = file ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, Scripted>) : {};
+  return script[Object.keys(script).find((words) => said.includes(words)) ?? ""];
+};
+const textOf = (content: unknown) => (Array.isArray(content) ? content.map((part: { text?: string }) => part.text ?? "").join("") : String(content ?? "")).trim();
+
 /** Answers slowly, says whether it saw a picture, calls `bash` once when asked to "run", and asks what follows "ask". */
 Bun.serve({
   port: modelPort,
@@ -61,18 +70,19 @@ Bun.serve({
     const last = messages.at(-1);
     const words = JSON.stringify(last?.content ?? "");
     const seen = /data:image\//.test(words) ? "I can see your picture. " : "";
-    const said = Array.isArray(last?.content) ? last.content.map((part: { text?: string }) => part.text ?? "").join("") : String(last?.content ?? "");
+    const said = textOf(last?.content);
+    const script = scripted(textOf(messages.findLast(({ role }) => role === "user")?.content));
     const question = last?.role === "user" ? /\bask (\{.*\})/.exec(said)?.[1] : undefined;
+    const code = last?.role !== "user" ? undefined : (script?.code ?? (question && `return await tools.pi__things__workspace__ask(${question})`));
     const runs = last?.role === "user" && /\brun\b/i.test(words);
-    const answer = `${seen}Here is a slow answer so you can watch it arrive, one word at a time. `.repeat(/\blong\b/i.test(words) ? 12 : 2).split(" ");
+    const answer = (script?.answer ?? `${seen}Here is a slow answer so you can watch it arrive, one word at a time. `.repeat(/\blong\b/i.test(words) ? 12 : 2)).split(" ");
     const encoder = new TextEncoder();
     let gone = false;
     const body = new ReadableStream({
       async start(controller) {
         const chunk = (delta: object, finish: string | null = null) =>
           !gone && controller.enqueue(encoder.encode(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "slow", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`));
-        if (question) {
-          const code = `return await tools.pi__things__workspace__ask(${question})`;
+        if (code) {
           chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: "codemode", arguments: JSON.stringify({ code }) } }] });
           chunk({}, "tool_calls");
         } else if (runs) {

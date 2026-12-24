@@ -5,6 +5,8 @@
 import type { RequestView } from "@earendil-works/pi-roam/v1";
 import { drawnInput, type InputAuthor, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type ChatData, ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
+import { type AskAnswer, answerWords } from "../ask/contract.ts";
+import { askOf } from "../ask/phone.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
 
 export type Card = { readonly title: string; readonly body?: string; readonly status?: string; readonly accent?: "error"; readonly at: number };
@@ -47,6 +49,12 @@ function settled(entry: Entry, about: About): Omit<Card, "at"> {
   const { request, status, answer } = record(entry.data);
   const view = about(String(request));
   const end = settlementOf(status);
+  const ask = view && askOf(view);
+  if (view && ask) {
+    // Its notice says only that it is settled: the answer is read with the question.
+    const answer = view.outcome?.kind === "resolved" ? (view.outcome.result as AskAnswer | undefined) : undefined;
+    return { title: view.description, status: byWhom(view) ?? QUESTION[end], ...(answer ? { body: answerWords(ask, answer) } : {}) };
+  }
   if (entry.kind === "pi.things.request-status") return view ? { title: view.description, status: REQUEST[end] } : { title: REQUEST[end] };
   const question = words(record(view?.input).question);
   const said = end === "resolved" ? words(record(answer).text) : "";

@@ -8,11 +8,13 @@ import { type JsonRecord, parseConversationStreamAttach, parseConversationStream
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
+import { knownTo } from "../inbox/known.ts";
 import { holds, letGo } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type ExtractedFileMention, splitFileMentions } from "./entries.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
+import { answers } from "./phones.ts";
 import { openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
@@ -108,13 +110,28 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
   let places = placesOf(tree.value.rows);
   /** The questions the app was told of: what a chat it never opened asks shows in its lists by these. */
   let asked = new Map<string, string>();
-  const tellAsked = async () => {
+  const phone = knownTo(ctx);
+  let [due, told] = [false, false];
+  const compareAsked = async () => {
+    due = false;
+    if (socket.readyState !== socket.OPEN) return;
     const now = await askedNow(inbox, ctx);
     const open = new Map(now.map(({ session, card }) => [String(card.id), session]));
     const at = (sessionId: string) => ({ emittedAt: Date.now(), sessionId, workspaceId: known.get(sessionId)?.parent });
     for (const [id, session] of asked) if (!open.has(id)) send({ type: "extension_ui_settled", id, ...at(session) });
-    for (const { session, card } of now) if (!asked.has(String(card.id))) send({ type: "extension_ui_request", ...card, ...at(session) });
+    const fresh = now.filter(({ card }) => !asked.has(String(card.id)));
+    for (const { session, card } of fresh) send({ type: "extension_ui_request", ...card, ...at(session) });
+    const first = !told;
+    told = true;
     asked = open;
+    // The app has them once it answers what comes after them: a phone that is asleep has a stream open for minutes.
+    if ((first || fresh.length > 0) && (await answers(socket))) phone.learn(open.keys());
+  };
+  /** Those that come while one waits are in it. */
+  const tellAsked = async () => {
+    if (due) return;
+    due = true;
+    await phone.next(compareAsked);
   };
   sessions.start(async (call) => {
     if (call.kind !== "value") return;
@@ -143,7 +160,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     for (const [sessionId, row] of known)
       if (before.has(sessionId) !== needing.has(sessionId))
         send({ type: "session_summary", sessionId, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
-    await tellAsked().catch(() => {});
+    void tellAsked().catch(() => {});
   });
   tree.start(async (call) => {
     if (call.kind !== "value") return;
@@ -191,12 +208,13 @@ export async function sessionSocket(
     const failed = (error: unknown) => send({ type: "error", error: text(error) });
     try {
       const frame = JSON.parse(String(raw)) as JsonRecord;
-      const run = async () => {
+      const run = async (passOn?: () => void) => {
         const chat = await opening;
-        if (!closed()) await chat.command(frame, arrivedAt);
+        if (!closed()) await chat.command(frame, arrivedAt, passOn);
       };
       if (BESIDE.has(frame.type)) void run().catch(failed);
-      else line = line.then(run).catch(failed);
+      // The next one waits until this one is done, or says that it needn't.
+      else line = line.then(() => new Promise((next) => void run(next).catch(failed).finally(next)));
     } catch (error) {
       failed(error);
     }
@@ -441,7 +459,8 @@ class Chat {
     }
   }
 
-  async command(frame: JsonRecord, arrivedAt = Date.now()): Promise<void> {
+  /** `passOn`: called by a command that goes on beside those after it. */
+  async command(frame: JsonRecord, arrivedAt = Date.now(), passOn?: () => void): Promise<void> {
     const command = String(frame.type);
     const requestId = typeof frame.requestId === "string" ? frame.requestId : undefined;
     const isStream = command === "attach" || command === "detach" || command === "older";
@@ -450,14 +469,14 @@ class Chat {
         this.#send({ type: "command_result", command, ...(requestId ? { requestId } : {}), ...result });
     };
     try {
-      const data = await this.#run(command, frame, arrivedAt);
+      const data = await this.#run(command, frame, arrivedAt, passOn);
       answer({ success: true, ...(data === undefined ? {} : { data }) });
     } catch (error) {
       answer({ success: false, error: text(error) });
     }
   }
 
-  async #run(command: string, frame: JsonRecord, arrivedAt: number): Promise<JsonRecord | undefined> {
+  async #run(command: string, frame: JsonRecord, arrivedAt: number, passOn?: () => void): Promise<JsonRecord | undefined> {
     const ctx = this.#ctx;
     switch (command) {
       case "attach": {
@@ -526,7 +545,7 @@ class Chat {
         return undefined;
       case "extension_ui_response":
         try {
-          await answerCard(this.#open.id, frame, ctx);
+          await answerCard(this.#open.id, frame, ctx, passOn);
         } finally {
           this.cards?.again();
         }

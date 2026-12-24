@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, type RequestView, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
+import { type AskAnswer, AskedFiles } from "../ask/contract.ts";
 import { refused } from "../phone/follow.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { allowed, sessionAt } from "../phone/session.ts";
@@ -79,8 +80,8 @@ export async function readRequest(id: string, ctx: Ctx): Promise<RequestView | u
   }
 }
 
-/** An answer in the person's words, the choice at a place of the question's, or a decline. */
-export type Reply = { readonly text: string } | { readonly choice: number } | "decline";
+/** An answer in the person's words, the choice at a place of the question's, one to a question of our kind (`ask/`), or a decline. */
+export type Reply = { readonly text: string } | { readonly choice: number } | AskAnswer | "decline";
 
 /** Request `id` as it is now, with Roam's own way to answer it; throws, in words the app shows, when it is settled, gone or not theirs. */
 export async function openRequest(id: string, ctx: Ctx) {
@@ -97,6 +98,11 @@ export async function answer(id: string, print: string | undefined, reply: Reply
   const { view, respond } = await openRequest(id, ctx);
   if (print !== undefined && print !== printOf(view)) throw new Error("This request changed. Read it again before you answer.");
   if (reply === "decline") return void (await respond.decline({}, ctx));
+  if (typeof reply === "object" && "answers" in reply) {
+    const trouble = await (await ctx.get(AskedFiles, { request: view.request })).trouble(reply, ctx);
+    if (trouble !== null) throw new Error(trouble);
+    return void (await respond.answer({ answer: reply }, ctx));
+  }
   const asked = questionOf(view);
   if (asked === undefined) throw new Error("Answer this in Pi Roam on your computer.");
   const text = "choice" in reply ? asked.choices?.[reply.choice] : reply.text;

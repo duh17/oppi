@@ -5,6 +5,7 @@
 import { type Ctx, type SelectionRow } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { ReadAt, type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
+import { askOf } from "../ask/phone.ts";
 import type { DevicePush, Entry, JsonRecord, PushNotification, SessionPush } from "../core/oppi.js";
 import { refused } from "../phone/follow.ts";
 import { timeOf } from "../phone/new-devices.ts";
@@ -127,7 +128,7 @@ export async function dueNow({ person, wants, inbox, sessions, failedAt }: Sourc
     for (const view of await waitingNow(inbox, ctx)) {
       const session = askedIn(view);
       if (session) asking.add(session);
-      const asked = questionOf(view);
+      const asked = questionOf(view) ?? (askOf(view) && { question: view.description });
       // Not what they asked themselves.
       if (view.raisedAt <= wants.requests.since || view.canWithdraw) continue;
       due.push({

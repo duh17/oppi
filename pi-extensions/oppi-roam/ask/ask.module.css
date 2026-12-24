@@ -1,0 +1,196 @@
+/* The question form, on Elanor's tokens only. */
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-medium);
+  min-inline-size: 0;
+}
+
+.part + .part {
+  padding-block-start: var(--semantic-dimension-space-padding-large);
+  border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.question {
+  font: var(--semantic-typography-ui-label);
+  overflow-wrap: anywhere;
+}
+
+/* The agent's words, apart from Roam's and ours. */
+.told {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--semantic-dimension-space-padding-medium);
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+  border-radius: var(--semantic-dimension-radius-medium);
+  overflow-wrap: anywhere;
+}
+
+.told figcaption {
+  margin-block-end: var(--semantic-dimension-space-gap-small);
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.option,
+.tile {
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+  border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.option[data-picked],
+.tile[data-picked] {
+  border-color: var(--semantic-color-border-primary);
+  background: var(--semantic-color-background-fill-secondary);
+}
+
+.choice {
+  box-sizing: border-box;
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  padding: var(--semantic-dimension-space-padding-medium);
+}
+
+.choice .label,
+.choice .why {
+  display: block;
+}
+
+.label {
+  overflow-wrap: anywhere;
+}
+
+.why {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  color: var(--semantic-color-text-primary);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+
+.tile .choice {
+  flex: none;
+  inline-size: 100%;
+  padding: var(--semantic-dimension-space-padding-small);
+}
+
+.below {
+  margin-block-start: auto;
+  padding: 0 var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-small);
+  color: var(--semantic-color-text-primary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.picture {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  background: var(--semantic-color-background-fill-secondary);
+  text-align: center;
+}
+
+button.picture {
+  cursor: zoom-in;
+}
+
+.picture img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+.picture:focus-visible,
+.link:focus-visible {
+  outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+  outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.small {
+  flex: none;
+  inline-size: 5rem;
+  border-radius: var(--semantic-dimension-radius-medium);
+  overflow: clip;
+}
+
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* Its name stands under the option's label, not under the control before that. */
+.option .file {
+  flex: 1 1 100%;
+  padding: 0 var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-medium);
+  padding-inline-start: calc(var(--semantic-dimension-space-padding-medium) + var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-small));
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--semantic-color-text-primary);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.caption {
+  margin-inline-end: var(--semantic-dimension-space-gap-small);
+  font: var(--semantic-typography-ui-primary);
+}
+
+.given {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.pick {
+  font: var(--semantic-typography-ui-label);
+  overflow-wrap: anywhere;
+}
+
+.words {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  justify-content: flex-end;
+}

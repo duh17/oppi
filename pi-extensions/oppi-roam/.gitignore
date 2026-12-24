@@ -1,3 +1,2 @@
 node_modules/
-core/oppi.js
-core/child.js
+core/*.js

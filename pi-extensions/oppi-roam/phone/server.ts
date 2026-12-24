@@ -41,7 +41,6 @@ import {
   RequestOutcomeOf,
   ServerCommands,
   ServerRuntime,
-  serveRequestTypes,
   serveSelections,
   ThingKinds,
   Things,
@@ -53,9 +52,11 @@ import { askedAbout, holdFirst, tellDefault } from "./consent.ts";
 import { type Address, Devices, type Phone } from "./devices.ts";
 import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
-import { answerCard, cardsNow } from "../inbox/asks.ts";
+import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts";
+import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
+import { knownTo } from "../inbox/known.ts";
 import { approvalRoutes } from "./approvals.ts";
-import { currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
+import { currentFile, currentFileMediaInfo, currentFileSidecars, type FileReadLimiter, listContents } from "./browse.ts";
 import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpload } from "./files.ts";
 import { isGone, refused } from "./follow.ts";
 import { Folders } from "./folders.ts";
@@ -97,7 +98,10 @@ const MARK = "x-forwarded-oppi-gate";
 /** The gate as Roam names it in the provenance of a request so marked. */
 const GATE_RELAY = oppiMobile.id("gate");
 
-/** `oppi.mobile.json`: where phones reach this plugin, the loopback port that address leads to, and Roam's own pages. */
+/**
+ * `oppi.mobile.json`: where phones reach this plugin, the loopback port that address leads to, Roam's own pages, and
+ * whether agents have the tools of `ask/`.
+ */
 export const AddressFile = defineConfigFile({
   name: "oppi.mobile.json",
   format: "jsonc",
@@ -106,8 +110,9 @@ export const AddressFile = defineConfigFile({
     tlsCertFingerprint: opt(str({ min: 1, max: 200 })),
     port: opt(int({ min: 1024, max: 65_535 })),
     pages: opt(bool()),
+    questions: opt(bool()),
   }),
-  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value" },
+  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value", "/questions": "value" },
   reporters: [REPORTER],
 });
 type FileValue = {
@@ -115,9 +120,10 @@ type FileValue = {
   tlsCertFingerprint?: string | undefined;
   port?: number | undefined;
   pages?: boolean | undefined;
+  questions?: boolean | undefined;
 };
 
-function valueOf(state: ConfigState<FileValue, FileValue>): FileValue | undefined {
+export function valueOf(state: ConfigState<FileValue, FileValue>): FileValue | undefined {
   const layer = state.layers.pi;
   return layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined;
 }
@@ -203,8 +209,8 @@ export function closeSocket(
   handle.once("close", () => clearTimeout(force));
 }
 
-/** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. */
-export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
+/** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. `fileReads`: how many files one phone may read at a time. */
+export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileReads: FileReadLimiter): void {
   serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
@@ -213,7 +219,6 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
   host.serve(PhoneRoutes, { compose: composeRoutes });
   host.serve(PairingNews, { compose: composePairings });
-  serveRequestTypes(self, [PairDevice]);
   const running: { news?: News } = {};
   contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
   contribute(host, oppiMobile.id("subagents"), (own) => own.contribute(PhoneEntries, subagentsEntry()));
@@ -586,7 +591,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
 
     const pairTries = new SourceRateLimiter(MINUTE_MS, PAIRS_A_MINUTE);
     const pairGlobalTries = new SourceRateLimiter(MINUTE_MS, PAIRS_GLOBAL_A_MINUTE);
-    const fileReads = new FileReadLimiter();
+    const askedReads = new AskedReads(fileReads);
     const localMachine = () => ({ home: runtime.value.home, dataDir: runtime.value.dataDir, stateDir: runtime.value.stateDir });
     const challengeTries = new SourceRateLimiter(MINUTE_MS, CHALLENGES_A_MINUTE);
     const fromOf = (request: HttpRequest) => request.headers.get(FROM) ?? "";
@@ -835,26 +840,26 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
           serverNow: Date.now(),
           buckets: [],
         })),
-        [at("GET", "/workspaces/:workspace/attention")]: route(async (request) => ({
+        [at("GET", "/workspaces/:workspace/attention")]: route(async (request, ctx) => ({
           workspaceId: request.params.workspace,
           serverNow: Date.now(),
-          attention: { asks: [] },
+          attention: { asks: (await cardsIn(placeIn(request), ctx)).map((card) => ({ ...card, workspaceId: request.params.workspace })) },
         })),
         [at("GET", "/workspaces/:workspace/worktrees")]: route(async () => ({ worktrees: [] })),
-        [at("GET", "/workspaces/:workspace/contents/*")]: route((request, ctx) =>
-          listContents(request, ctx, placeIn(request), localMachine()),
+        [at("GET", "/workspaces/:workspace/contents/*")]: route(async (request, ctx) =>
+          (await askedFolder(request, { local: localMachine(), port: port() }, ctx)) ?? listContents(request, ctx, placeIn(request), localMachine()),
         ),
-        [at("GET", "/files/current")]: route((request, ctx) =>
-          currentFile(request, port(), ctx, localMachine(), fileReads),
+        [at("GET", "/files/current")]: route(async (request, ctx) =>
+          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
-        [at("HEAD", "/files/current")]: route((request, ctx) =>
-          currentFile(request, port(), ctx, localMachine(), fileReads),
+        [at("HEAD", "/files/current")]: route(async (request, ctx) =>
+          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
-        [at("GET", "/files/current/sidecars")]: route((request, ctx) =>
-          currentFileSidecars(request, ctx, localMachine()),
+        [at("GET", "/files/current/sidecars")]: route(async (request, ctx) =>
+          namesAsked(request) ? { names: [], truncated: false } : currentFileSidecars(request, ctx, localMachine()),
         ),
-        [at("GET", "/files/current/media-info")]: route((request, ctx) =>
-          currentFileMediaInfo(request, ctx, localMachine()),
+        [at("GET", "/files/current/media-info")]: route(async (request, ctx) =>
+          namesAsked(request) ? {} : currentFileMediaInfo(request, ctx, localMachine()),
         ),
         [at("GET", "/skills")]: route(async () => ({ skills: [] })),
         [at("GET", "/server/provider-quotas")]: route(async () => ({ providers: [], fetchedAt: Date.now() })),
@@ -947,7 +952,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
               throw error;
             },
           );
-          return { dialogs: archived ? [] : await cardsNow(id, ctx), serverNow: Date.now() };
+          const dialogs = archived ? [] : await cardsNow(id, ctx);
+          knownTo(ctx).add(dialogs.map((card) => String(card.id)));
+          return { dialogs, serverNow: Date.now() };
         }),
         // A command to a chat whose stream isn't open (Ask card answer, or renaming from a session list).
         ...Object.fromEntries(

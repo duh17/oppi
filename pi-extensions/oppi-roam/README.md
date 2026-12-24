@@ -13,6 +13,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. [Archived chats](#archived-chats) come after the open ones. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
+- [Questions with more to them](#questions-from-agents): formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
@@ -70,6 +71,23 @@ An agent can ask you to make a thing for it, or to make it Admin of a place. The
 The yes is signed by a key the app makes for this alone, so that iOS asks for Face ID or your passcode at each use. It counts once, for the request as it was shown: when that has changed, you see the new one. The app enrols the key once, with your face or passcode; from then on only a yes by the old key changes it, or unpairing the phone and pairing it again. With a push relay all your phones hear of a new one. If a phone says it has another key than you gave it, unpair it.
 
 This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, a phone's access also opens Pi Roam's own page, where requests need no such key.
+
+## Questions from agents
+
+Pi Roam's agents can ask you a plain question. With this plugin they can also ask one with formatted text, answers that each say why, one they recommend, and files to choose from, up to four questions at a time. You always may write your own answer, or a remark on the one you picked; skip a question; or decline all. The agent then reads exactly what you picked and wrote. Nothing happens by itself after an answer: it is only words for the agent, and stands in the conversation for everyone who can read that.
+
+| Where | What you see |
+| --- | --- |
+| Pi Roam on your computer | All of it: pictures side by side, large at a press. A tap marks, Send answer sends; Clear my pick takes the mark away and keeps your words |
+| The chat in the app | The question's card. An option's picture or file is behind View details. Words you type there replace your picks: to say more about a pick, answer in the Inbox or on your computer |
+| The app's Inbox | A short question with its answers: one tap sends. Any other opens on its own page, with buttons for a pick of two or three and else a form. For pictures and files it leads to the chat |
+
+- **Files** are in the folder the agent works in, at most 20 MB each and 50 MB in one card. You see one only while it is, byte for byte, the one the agent asked about; else it says that it changed or is gone. Pick that one, and the answer isn't taken: the card comes again and says why. Another option you can still pick. One exception: a file you open in Pi Roam's own viewer is checked as you press it, and then read again by that viewer. Files that hold credentials are refused. Drawings (SVG) can hold scripts, so they open like a document and are never shown in the card.
+- **The text is the agent's.** Pictures from the internet show as links, links that open parts of the app show as plain text, and a link to a website names the site, in its plain spelling (`xn--…`) when it is written with other than the plain letters, which can pass for another site's. Pi Roam's own questions come as the agent wrote them.
+- A session can have five such questions open. Each ends after 7 days.
+- **Plugin off or removed while one is open:** the agent isn't held up, as it never waits. Nobody can answer or decline the question then, and it isn't in your Inbox. Turn the plugin on again and you can. If you don't, it ends after its 7 days, and Pi Roam tells the agent so.
+
+To keep agents to Pi Roam's own questions, write `"questions": false` in `oppi.mobile.json`. Questions already asked can still be answered.
 
 ## Alerts
 
@@ -149,7 +167,7 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Files, and a new project's folder: `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
 
-And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
+And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
 
 Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer.
 
@@ -167,7 +185,7 @@ Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` ther
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
+`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
 
 ## Develop
 

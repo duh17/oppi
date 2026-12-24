@@ -2,12 +2,15 @@
 // question's page when its answers don't fit its row; and which alerts they want.
 
 import type { Ctx, PiRoamPrincipal, RequestView } from "@earendil-works/pi-roam/v1";
+import { type AskAnswer, answerWords } from "../ask/contract.ts";
+import { askPage, drafted, fitsList, FORM, listRows, tapped } from "../ask/pages.ts";
+import { askOf, questionRows, textRow, titleOf } from "../ask/phone.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { keep, type Page } from "../phone/follow.ts";
 import type { Act, Acted, PhoneEntry } from "../phone/part-pages.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import type { Alerts } from "./alerts.ts";
-import { answer, openInbox, printOf, questionOf, readRequest, type Source, sourceOf } from "./requests.ts";
+import { answer, type Asked, askedIn, openInbox, printOf, questionOf, readRequest, type Source, sourceOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
 export const INBOX = "oppi.inbox";
@@ -30,33 +33,36 @@ const shows = ({ type }: RequestView) => type !== PairDevice.name;
 const chatOf = ({ session }: Source) => (session ? { link: `oppi://session/${session}` } : {});
 const headerOf = ({ who, place }: Source) => `${who} · ${place}`;
 
+/** Roam's question for a title. Only a session's agent writes Markdown: a plugin's words, as of a schedule, stand as they are. */
+const titled = (view: RequestView, { question }: Asked): { readonly title: string; readonly rest?: string } => (askedIn(view) ? titleOf(question) : { title: question });
 /** One waiting request: a section of its own, so its answers stand under its words. */
 function waiting(view: RequestView, source: Source): JsonRecord {
   const asked = questionOf(view);
+  const ask = askOf(view);
+  const { title, rest } = asked ? titled(view, asked) : { title: view.description };
   const words = {
     kind: "item",
     id: idOf(view),
-    title: asked?.question ?? view.description,
+    title,
     ...(view.why ? { subtitle: view.why } : {}),
-    symbol: asked ? "questionmark.circle" : "shield",
-    since: view.raisedAt,
+    symbol: asked || ask ? "questionmark.circle" : "shield",
+    at: view.raisedAt,
     actions: [decline],
     ...chatOf(source),
   };
+  const page = `answer:${idOf(view)}`;
+  if (ask) return { id: view.request, header: headerOf(source), rows: [words, ...listRows(ask, (what) => idOf(view, what), page)] };
   const choices = asked?.choices ?? [];
+  const whole = fitsList(title, rest);
   const answers = !asked
     ? [{ kind: "text", id: idOf(view, "elsewhere"), text: ELSEWHERE, style: "footnote", tone: "secondary" }]
     : choices.length === 2
-      ? choices.map((title, at) => ({ kind: "button", id: idOf(view, at), title, action: "answer" }))
-      : [
-          {
-            kind: "item",
-            id: idOf(view, "more"),
-            title: choices.length ? `Choose one of ${choices.length}…` : "Write an answer…",
-            push: `answer:${idOf(view)}`,
-          },
-        ];
-  return { id: view.request, header: headerOf(source), rows: [words, ...answers] };
+      ? [
+          ...(whole ? [] : [{ kind: "item", id: idOf(view, "more"), title: "Read all of it…", push: page }]),
+          ...choices.map((title, at) => ({ kind: "button", id: idOf(view, at), title, action: "answer" })),
+        ]
+      : [{ kind: "item", id: idOf(view, "more"), title: choices.length ? `Choose one of ${choices.length}…` : "Write an answer…", push: page }];
+  return { id: view.request, header: headerOf(source), rows: [words, ...(rest && whole ? [textRow(idOf(view, "context"), rest)] : []), ...answers] };
 }
 
 /** How a request ended, in Roam's Inbox's words. */
@@ -77,12 +83,17 @@ function outcomeOf({ outcome, youAnswered, youDeclined }: RequestView): JsonReco
 
 function past(view: RequestView, source: Source): JsonRecord {
   const { text } = (questionOf(view) && (view.yourAnswer as { text?: unknown } | null | undefined)) || {};
+  const ask = askOf(view);
+  const answered = ask && view.yourAnswer ? answerWords(ask, view.yourAnswer as AskAnswer) : text;
+  const asked = questionOf(view);
   return {
     kind: "item",
     id: `past:${view.request}`,
-    title: questionOf(view)?.question ?? view.description,
-    subtitle: [...(typeof text === "string" ? [`Your answer: ${text}`] : []), headerOf(source)].join("\n"),
+    title: asked ? titled(view, asked).title : view.description,
+    // Several answers each stand after their question.
+    subtitle: [...(typeof answered === "string" ? [ask && ask.questions.length > 1 ? answered : `Your answer: ${answered}`] : []), headerOf(source)].join("\n"),
     status: outcomeOf(view),
+    ...(view.outcome ? { at: view.outcome.at } : {}),
     ...chatOf(source),
   };
 }
@@ -128,24 +139,35 @@ const listPage =
     }
   };
 
-/** A question with its answers: a button for each choice, or a field. */
+/** A question with its answers: a button for each choice, a field, or the form of one of our kind. */
 const answerPage =
   (id: string): Page =>
   async (ctx, tell) => {
-    const { request, print } = parse(id);
+    const { request, print, what } = parse(id);
     const inbox = await openInbox(ctx);
     await keep([inbox.revision], ctx, async () => {
       const view = await readRequest(request, ctx);
-      const asked = view && questionOf(view);
+      const asked = view && (questionOf(view) ?? askOf(view));
       if (!view || !asked || !view.canAnswer || view.youAnswered || print !== printOf(view)) {
         const title = view && !view.canAnswer ? outcomeOf(view).text : "This question is gone";
         return { title: "Question", state: { kind: "empty", title, message: "It no longer waits for you." }, sections: [] };
       }
       const source = await sourceOf(view, ctx);
+      if ("questions" in asked) {
+        const { sections, submit } = askPage(asked, headerOf(source), chatOf(source), (what) => idOf(view, what), `answer:${idOf(view)}`, what === FORM);
+        return {
+          title: "Question",
+          sections: [
+            ...sections,
+            { id: "decline", rows: [{ kind: "button", id: idOf(view, "decline"), title: decline.title, role: decline.role, action: decline.id, confirm: decline.confirm }] },
+          ],
+          ...(submit ? { submit } : {}),
+        };
+      }
       const question = {
         id: "question",
         header: headerOf(source),
-        rows: [{ kind: "text", id: "question", text: asked.question, selectable: true }],
+        rows: askedIn(view) ? questionRows(asked.question) : [{ kind: "text", id: "question", text: asked.question, selectable: true }],
         ...(view.why ? { footer: view.why } : {}),
       };
       if (asked.choices)
@@ -213,7 +235,11 @@ export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) 
       return undefined;
     }
     const { request, print, what } = parse(action === "submit" ? page.slice("answer:".length) : row);
-    if (action === "decline") await answer(request, print, "decline", ctx);
+    const view = action === "submit" || action === "answer" ? await readRequest(request, ctx) : undefined;
+    const ask = view && askOf(view);
+    if (ask && action === "submit") await answer(request, print, drafted(ask, values), ctx);
+    else if (ask && /^\d+$/.test(what)) await answer(request, print, tapped(ask, Number(what)), ctx);
+    else if (action === "decline") await answer(request, print, "decline", ctx);
     else if (action === "submit") await answer(request, print, { text: String(values.answer ?? "") }, ctx);
     else if (action === "answer" && /^\d+$/.test(what)) await answer(request, print, { choice: Number(what) }, ctx);
     else throw new Error("There is no such button.");

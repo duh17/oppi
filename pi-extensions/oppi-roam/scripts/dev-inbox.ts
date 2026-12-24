@@ -125,7 +125,7 @@ check("a session's question waits, with its answers", beans?.header === `Plan th
 const chat = await open(`/workspaces/${place}/sessions/${asked}/stream`);
 const card = await until(() => chat.frames.find(({ type }) => type === "extension_ui_request"));
 console.log(JSON.stringify(card));
-check("and in its chat, as the app's own card", card?.method === "select" && card.options.join() === "Now,Later" && card.sessionId === asked, card);
+check("and in its chat, as the app's own card", card?.method === "ask" && card.questions[0].options.map(({ label }: Frame) => label).join() === "Now,Later" && card.sessionId === asked, card);
 check("and to an app that asks for it", (await call("GET", `/sessions/${asked}/dialogs`)).json.dialogs[0]?.id === card?.id);
 await Bun.sleep(7000);
 check("no alert while the app is open", relay.pushed.length === 0, relay.pushed);

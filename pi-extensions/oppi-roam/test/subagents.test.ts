@@ -480,7 +480,7 @@ describe("oppi.subagents in Pi Roam", () => {
       await pi.as(ann, async (ctx) => {
         const cards = await cardsNow(session, ctx as Ctx);
         assert.equal(cards.length, 1);
-        await answerCard(session, { id: cards[0]!.id, value: "Yes, keep it." }, ctx as Ctx);
+        await answerCard(session, { id: cards[0]!.id, value: JSON.stringify({ q0: "Yes, keep it." }) }, ctx as Ctx);
       });
       held.release();
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Bundles what the plugin takes from the Oppi server: `core/entry.ts` into `core/oppi.js`.
+// Bundles what the plugin takes from the Oppi server: `core/entry.ts` into `core/oppi.js`, and
+// `core/credentials-entry.ts`, which a session's worker takes too, into `core/credentials.js`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,7 +12,7 @@ const { formats } = JSON.parse(readFileSync(join(root, "..", "..", "protocol", "
 const fileTypes = Object.fromEntries(formats.flatMap(({ extensions, mime }) => (mime ? extensions.map((each) => [each, mime]) : [])));
 const esbuild = await import(pathToFileURL(join(serverModules, "esbuild", "lib", "main.js")).href);
 await esbuild.build({
-  entryPoints: { "core/oppi": join(root, "core", "entry.ts") },
+  entryPoints: { "core/oppi": join(root, "core", "entry.ts"), "core/credentials": join(root, "core", "credentials-entry.ts") },
   outdir: root,
   bundle: true,
   format: "esm",

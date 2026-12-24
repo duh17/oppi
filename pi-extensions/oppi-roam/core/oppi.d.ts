@@ -223,14 +223,6 @@ export declare function checkPushRegistration(input: {
   | { ok: false; status: 400 | 401 | 409; error: string };
 export declare function parseRelayOrigin(raw: unknown): { ok: true; value: string } | { ok: false; error: string };
 
-export type ProtectedRoots = {
-  home: string;
-  dataDir: string | null;
-  agentDir: string | null;
-  credentialDirs?: readonly string[];
-  roamDataDirs?: readonly string[];
-};
-export declare function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean;
 export declare function isPathWithinRoot(candidate: string, root: string): boolean;
 export declare function compareDirEntryNames(a: string, b: string): number;
 
