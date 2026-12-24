@@ -236,9 +236,11 @@ it("shows a person without the right the values alone, and one who isn't let in 
     assert.equal((await page.act(action, row, values)).ok, false, action);
   assert.equal((await ask(vic, "GET /models", { place: club })).defaults.canSet, false);
   await assert.rejects(ask(vic, PUT, { place: club, body: { thinking: "low" } }), /Your role here doesn't let you change Session defaults/);
-  // Global's own defaults aren't theirs to see; what an app from before asks without a place is answered as ever.
+  // Global's own defaults aren't theirs to see; what an app from before asks without a place is answered, without the hosts.
   for (const name of ["GET /models", "GET /provider-auth/status"]) await assert.rejects(ask(vic, name, { place: global }), isGone);
-  assert.deepEqual((await ask(vic, "GET /models")).models, (await ask(ann, "GET /models")).models);
+  const all = (await ask(ann, "GET /models")).models as { endpointHost?: string }[];
+  assert.ok(all.every(({ endpointHost }) => endpointHost !== undefined));
+  assert.deepEqual((await ask(vic, "GET /models")).models, all.map(({ endpointHost: _, ...model }) => model));
   assert.deepEqual(await ask(vic, "GET /provider-auth/status"), await ask(ann, "GET /provider-auth/status"));
 
   const outside = await pi.phone(eve);

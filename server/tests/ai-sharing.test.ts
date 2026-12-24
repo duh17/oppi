@@ -13,7 +13,7 @@ import {
   sharingCovers,
   voiceRecipient,
   type RequestModels,
-} from "../src/ai-sharing.js";
+} from "../src/shared/ai-sharing.js";
 import { DictationManager } from "../src/dictation-manager.js";
 import type { DictationServerMessage } from "../src/dictation-types.js";
 import { SessionInputCoordinator } from "../src/session-input.js";

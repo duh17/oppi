@@ -1,10 +1,31 @@
 // The shape of `oppi.js` (`entry.ts`), as far as the plugin uses it.
 import type { KeyObject } from "node:crypto";
+import type { Api, Model } from "@earendil-works/pi-roam/v1";
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json | undefined };
 export type JsonRecord = Record<string, unknown>;
 /** JSON with every object's keys sorted. */
 export declare function canonicalJson(value: unknown): string;
+
+/** What a phone's person allowed (`server/src/shared/types/protocol.ts`): model providers, each with its hosts or at any. */
+export type AiSharing = { providers: { id: string; hosts?: string[] }[] };
+/** A request's `sharing`; undefined when it has none. A malformed one throws. */
+export declare function readAiSharing(value: unknown): AiSharing | undefined;
+/** Who would get it: `provider` as a permission names it. */
+export type ModelRecipient = { provider: string; name: string; host?: string | undefined; destination: unknown };
+/** Where `models` would send a request of `model` to now. It throws when a sign-in that alone says it takes over 3 seconds. */
+export declare function modelRecipient(
+  models: {
+    /** Whether the provider's sign-in can name an address of its own. */
+    isUsingOAuth(provider: string): boolean;
+    getAuth(model: Model<Api>, options: { signal: AbortSignal }): Promise<{ auth: { baseUrl?: string | undefined }; env?: Record<string, string> | undefined } | undefined>;
+  },
+  model: Model<Api>,
+): Promise<ModelRecipient>;
+/** Refuses a `recipient` that isn't allowed. */
+export declare function requireSharing(sharing: AiSharing | undefined, recipient: ModelRecipient | undefined): void;
+export declare class AiSharingRequiredError extends Error {}
+export declare function sharingRefusal(error: AiSharingRequiredError): { error: string; code: string; sharingRequired: ModelRecipient };
 
 export type Challenge = { nonce: string; audience: string; expiresAt: number };
 export type EnrollResult = {

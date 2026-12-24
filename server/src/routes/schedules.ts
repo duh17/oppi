@@ -27,7 +27,7 @@ import {
   readAiSharing,
   requireSharing,
   sharingRefusal,
-} from "../ai-sharing.js";
+} from "../shared/ai-sharing.js";
 import type { AiSharing } from "../shared/types/protocol.js";
 import { recordScheduleRun } from "../schedule-run-metrics.js";
 import { featureOn } from "../server-features.js";

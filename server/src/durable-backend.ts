@@ -83,7 +83,7 @@ import { durableCacheMissHistory, readDurableHistoryEntries } from "./cache-miss
 import { isRecoveredPartial, readCacheMissSeed } from "./durable-history-rules.js";
 import { readDurableSessionEntries } from "./durable-history.js";
 import { seedModel } from "./durable-seed-model.js";
-import { modelRecipient } from "./ai-sharing.js";
+import { modelRecipient } from "./shared/ai-sharing.js";
 import { modelProviderRequired } from "./model-resolution.js";
 import type { AiSharingRecipient } from "./shared/types/protocol.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";

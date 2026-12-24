@@ -28,7 +28,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; a plugin's message, comments sent from a page.
 - What another session's agent or a subagent sends shows as in a chat of an Oppi server: a card with the sender's name, whether it is a message, a task or a report, and how that ended. A tap on the name opens the sender's chat, if you may see it. The name is the one the message was sent under.
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
-- New sessions, renaming, model and thinking level, compacting. A new session in a project that chose no model starts with the nearest one chosen above it, as the app shows it. Its first message goes only to a model provider the app asked about: where a project has another one than Global, it waits in the chat for a second tap on Send, which asks. Deleting a session in Oppi archives it in Pi Roam.
+- New sessions, renaming, model and thinking level, compacting. A new session in a project that chose no model starts with the nearest one chosen above it, as the app shows it. A message goes only to a model provider, and a host, that you allowed on that phone: else nothing of it is kept, and the app asks and then sends it ([what is checked](../../docs/privacy.md#ai-sharing-consent)). With an app from before that check, a new session's first message waits in the chat for a second tap on Send where a project has another provider than Global. Deleting a session in Oppi archives it in Pi Roam.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
@@ -234,7 +234,7 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-three objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-four objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`, `ShareList`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
@@ -245,6 +245,8 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
 
 For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
+
+Where a message goes is the `baseUrl` of `SessionModels`' definition of its model, unless a sign-in names another: `authorize` of the provider's kind says so. Of pi-ai's own providers only GitHub Copilot's does, which `phone/sharing.ts` names and `test/sharing.test.ts` checks, and Azure's settings. A provider with settings answers it only for a model and its revision, which a session's worker reads from `WorkerDefinitions`. Pi Roam doesn't export that either: `phone/sharing.ts` declares it again, to the letter, and the same test notices.
 
 And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 

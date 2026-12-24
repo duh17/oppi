@@ -22,7 +22,7 @@ import {
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
-import { sharedModels } from "./ai-sharing.js";
+import { sharedModels } from "./shared/ai-sharing.js";
 import { entrySharing } from "./shared/prompt-context.js";
 import { deviceHostForPlugins } from "./invite.js";
 import type { DurableHarness, DurableLiveStreams, SessionHost } from "./durable-harness.js";

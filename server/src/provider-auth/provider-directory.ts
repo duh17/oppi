@@ -3,7 +3,7 @@
 // server's own machine.
 import { resolveAsrProvider } from "../dictation-types.js";
 import { FISH_REALTIME_LABEL } from "../grok-live-voice.js";
-import { isLoopbackBaseUrl } from "../provider-destination.js";
+import { isLoopbackBaseUrl } from "../shared/provider-destination.js";
 import { resolveTtsProvider } from "../speech-synthesis.js";
 import type { ServerConfig } from "../types.js";
 import type { VoiceBackendHealthEntry, VoiceBackendState } from "../voice-backend-health.js";

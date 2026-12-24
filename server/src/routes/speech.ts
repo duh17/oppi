@@ -4,7 +4,7 @@ import {
   requireSharing,
   sharingRefusal,
   voiceRecipient,
-} from "../ai-sharing.js";
+} from "../shared/ai-sharing.js";
 import { createLogger } from "../logger.js";
 import type { AiSharing } from "../shared/types/protocol.js";
 import { SpeechError, startSpeech } from "../speech-synthesis.js";

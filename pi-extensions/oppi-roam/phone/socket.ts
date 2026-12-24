@@ -6,12 +6,12 @@ import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-work
 import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
 import type { LocalMachine } from "./browse.ts";
 import { chatFolders, messageParts, slashCommands } from "./composer.ts";
-import { type JsonRecord, parseConversationStreamAttach, readPromptContext } from "../core/oppi.js";
+import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readAiSharing, readPromptContext, sharingRefusal } from "../core/oppi.js";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
-import { holds, letGo } from "./consent.ts";
+import { holds, letGo, markSent, sentBefore } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type ExtractedFileMention, type Folder, splitFileMentions } from "./entries.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
@@ -22,7 +22,8 @@ import { opened, tellOpened } from "./opened.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
-import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
+import { checkLimit, inTime, requireAllowed, requireAnswerAllowed } from "./sharing.ts";
+import { allowed, answeringModels, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
 
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
@@ -38,6 +39,8 @@ export const SESSION_COMMANDS = [
  * prompt/queue/stop serialized in `line` preserves their relative order while never stalling behind `compact`.
  */
 const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section", "get_commands", "compact"]);
+/** Roam keeps no session process to end: each of these stops the turn. */
+const STOPS: ReadonlySet<unknown> = new Set(["stop", "abort", "stop_session"]);
 /** How long a session's worker may take to say what fills its context. The app itself waits 8 seconds. */
 const PARTS_MS = 3000;
 /** How long `remove_queued_message` may wait before starting (app timeout is 8 s). */
@@ -206,6 +209,8 @@ export async function sessionSocket(
     ready = resolve;
   });
   let line: Promise<void> = Promise.resolve();
+  /** Aborted as a stop comes in: what came before it and is still being checked isn't sent, and the stop waits for no check. */
+  let stops = new AbortController();
   socket.on("message", (raw: unknown) => {
     // A closed socket still delivers what its phone sends until the phone answers the close: none of it counts.
     const closed = () => socket.readyState !== socket.OPEN;
@@ -214,9 +219,14 @@ export async function sessionSocket(
     const failed = (error: unknown) => send({ type: "error", error: text(error) });
     try {
       const frame = JSON.parse(String(raw)) as JsonRecord;
+      if (STOPS.has(frame.type)) {
+        stops.abort();
+        stops = new AbortController();
+      }
+      const stopped = stops.signal;
       const run = async (passOn?: () => void) => {
         const chat = await opening;
-        if (!closed()) await chat.command(frame, arrivedAt, passOn);
+        if (!closed()) await chat.command(frame, arrivedAt, passOn, stopped);
       };
       if (BESIDE.has(frame.type)) void run().catch(failed);
       // The next one waits until this one is done, or says that it needn't.
@@ -502,7 +512,7 @@ class Chat {
   }
 
   /** `passOn`: called by a command that goes on beside those after it. */
-  async command(frame: JsonRecord, arrivedAt = Date.now(), passOn?: () => void): Promise<void> {
+  async command(frame: JsonRecord, arrivedAt = Date.now(), passOn?: () => void, stopped?: AbortSignal): Promise<void> {
     const command = String(frame.type);
     const requestId = typeof frame.requestId === "string" ? frame.requestId : undefined;
     const isStream = command === "attach" || command === "detach" || command === "older" || command === "newer";
@@ -511,14 +521,14 @@ class Chat {
         this.#send({ type: "command_result", command, ...(requestId ? { requestId } : {}), ...result });
     };
     try {
-      const data = await this.#run(command, frame, arrivedAt, passOn);
+      const data = await this.#run(command, frame, arrivedAt, passOn, stopped);
       answer({ success: true, ...(data === undefined ? {} : { data }) });
     } catch (error) {
-      answer({ success: false, error: text(error) });
+      answer({ success: false, ...(error instanceof AiSharingRequiredError ? sharingRefusal(error) : { error: text(error) }) });
     }
   }
 
-  async #run(command: string, frame: JsonRecord, arrivedAt: number, passOn?: () => void): Promise<JsonRecord | undefined> {
+  async #run(command: string, frame: JsonRecord, arrivedAt: number, passOn?: () => void, stopped?: AbortSignal): Promise<JsonRecord | undefined> {
     const ctx = this.#ctx;
     switch (command) {
       case "attach": {
@@ -538,7 +548,7 @@ class Chat {
       case "prompt":
       case "steer":
       case "follow_up":
-        return this.#prompt(command, frame);
+        return this.#prompt(command, frame, stopped);
       // Roam keeps no session process to end: stopping a session stops its turn.
       case "stop":
       case "abort":
@@ -589,20 +599,32 @@ class Chat {
         return undefined;
       case "extension_ui_response":
         try {
+          await requireAnswerAllowed(this.#asServer, this.#open.id, frame, ctx, stopped);
           await answerCard(this.#open.id, frame, ctx, passOn);
         } finally {
           this.cards?.again();
         }
         return undefined;
-      case "compact":
-        await allowed(withTicks(this.#open.feed, "configure"), "compact it").compact(
+      case "compact": {
+        const configure = allowed(withTicks(this.#open.feed, "configure"), "compact it");
+        // The whole conversation goes to its model.
+        await this.#check(readAiSharing(frame.sharing), checkLimit(stopped));
+        await configure.compact(
           typeof frame.customInstructions === "string" && frame.customInstructions ? { instructions: frame.customInstructions } : {},
           ctx,
         );
         return undefined;
+      }
       default:
         throw new Error("Pi Roam sessions don't support this yet.");
     }
+  }
+
+  /** Refuses what the phone hasn't allowed to go to the model that answers here, or to `choice`, the default it is about to get. */
+  async #check(sharing: AiSharing | undefined, limit: AbortSignal, choice?: ModelChoice): Promise<void> {
+    if (!sharing) return;
+    const { session, agent, conversation } = this.#open;
+    await requireAllowed(this.#asServer, sharing, { workspace: session, agents: "own" }, () => (choice ? [choice] : answeringModels(agent, conversation, this.#ctx)), this.#ctx, limit);
   }
 
   #restagedAttachments(itemId: number, files: readonly ExtractedFileMention[]): JsonRecord[] {
@@ -672,7 +694,7 @@ class Chat {
     return undefined;
   }
 
-  async #prompt(command: string, frame: JsonRecord): Promise<undefined> {
+  async #prompt(command: string, frame: JsonRecord, stopped?: AbortSignal): Promise<undefined> {
     // First of all: nobody who may not send has the Pi read their text.
     const send = allowed(withTicks(this.#open.feed, "send"), "send to it");
     const message = typeof frame.message === "string" ? frame.message : "";
@@ -680,23 +702,35 @@ class Chat {
     const comments = readPromptContext(frame.context);
     if (message.trim() === "" && attachments.length === 0 && comments === undefined) throw new Error("The message is empty.");
     const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
-    if (holds(this.#ctx, this.#open.id, turn)) {
+    const sharing = readAiSharing(frame.sharing);
+    if (sharing) letGo(this.#ctx, this.#open.id);
+    else if (holds(this.#ctx, this.#open.id, turn)) {
       const session = await this.session();
       this.#send({ type: "state", session });
       throw new Error(`Nothing was sent yet. This chat uses ${session.model ?? "another model"}, not the model shown before. Send again to use it.`);
     }
+    const unchecked = sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn) ? undefined : sharing;
+    const limit = checkLimit(stopped);
     // Roam would keep it unanswered and say why only on its own page. Before pi.agent records a model,
     // resolve the conversation's choice (or nearest default) and require it to match what was last reported
     // to the phone so AI sharing consent always names the actual provider.
     const { model } = this.#view.docs["pi.agent"] ?? {};
     if (!model) {
-      this.#models = await this.#asServer((root) => modelsIn(root, this.#open.session, "own", this.#modelsWaitMs));
-      const resolved = await this.#resolvedChoice(this.#models);
+      const resolve = async () => {
+        const known = sharing && (await this.#resolvedChoice(this.#models));
+        // A message that is checked waits for no other provider once its own is listed; the check reads that one anew.
+        if (known && this.#models.some(({ id }) => id === known.id)) return known;
+        this.#models = await this.#asServer((root) => modelsIn(root, this.#open.session, "own", this.#modelsWaitMs));
+        return this.#resolvedChoice(this.#models);
+      };
+      const resolved = await (sharing ? inTime(limit, resolve(), this.#ctx) : resolve());
       if (!resolved) throw new Error("Choose a model first.");
       if (this.#reportedModel !== resolved.id) {
         this.#send({ type: "state", session: await this.session() });
-        throw new Error("This session's model changed. Send again to use the new model.");
+        if (!sharing) throw new Error("This session's model changed. Send again to use the new model.");
       }
+      // Before anything is stored, the model included.
+      await this.#check(unchecked, limit, resolved.fromAgent ? undefined : resolved.choice);
       if (!resolved.fromAgent) {
         await allowed(withTicks(this.#open.agent, "configure"), "change its model").setModel(
           { conversation: this.#open.conversation, model: resolved.choice as never },
@@ -712,7 +746,7 @@ class Chat {
           },
         });
       }
-    }
+    } else await this.#check(unchecked, limit);
     const parts = await messageParts(this.#ctx, this.#open, { message, comments, uploads: mentionsOf(this.#open.id, attachments) }, this.#local);
     const ack = (stage: string) => {
       if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
@@ -721,6 +755,7 @@ class Chat {
     const whenBusy: WhenBusy = steers ? "steer" : "followUp";
     ack("accepted");
     await send.submit({ parts, whenBusy, requestId: turn ?? uuidv7() }, this.#ctx);
+    if (turn) markSent(this.#ctx, this.#open.id, this.#open.conversation, turn);
     consumeUploads(attachments);
     ack("dispatched");
     return undefined;

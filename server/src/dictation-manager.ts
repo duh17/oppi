@@ -19,7 +19,7 @@ import {
 import { SttSessionCreateError, type SttProvider } from "./stt-provider.js";
 import type { EventTags } from "./telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
-import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./ai-sharing.js";
+import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./shared/ai-sharing.js";
 import { createLogger } from "./logger.js";
 import type { AiSharing } from "./shared/types/protocol.js";
 

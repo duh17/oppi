@@ -2,6 +2,9 @@
 // says nothing of it here: before it starts a session without a chosen model it asks about the default `GET /models`
 // marks, and it sends what Quick Session took by itself as the chat opens, without asking again. So a session on another
 // provider holds that message once: the app keeps it in the chat, and a tap on Send asks about the chat's own model.
+//
+// All of this but `sentBefore` is for an app that sends no `sharing`: a request with it is checked by `sharing.ts` instead,
+// and never held.
 
 import type { Ctx } from "@earendil-works/pi-roam/v1";
 import type { Model, ModelChoice } from "./session.ts";
@@ -40,6 +43,13 @@ export function askedAbout(ctx: Ctx, choice: ModelChoice, model?: Model): boolea
 
 export const holdFirst = (ctx: Ctx, session: string): void => remember(held, chatOf(ctx, session), { turn: undefined, tries: 0 });
 export const letGo = (ctx: Ctx, session: string): boolean => held.delete(chatOf(ctx, session));
+
+/** The newest turns phones sent. One sent again, as its answer was lost, is taken once by Roam: there is nothing to refuse. */
+const sent = new Map<string, true>();
+/** With the conversation: a session's main one can change, and Roam takes a turn once in each. */
+const turnOf = (ctx: Ctx, session: string, conversation: string, turn: string) => `${chatOf(ctx, session)} ${conversation} ${turn}`;
+export const markSent = (ctx: Ctx, session: string, conversation: string, turn: string): void => remember(sent, turnOf(ctx, session, conversation, turn), true);
+export const sentBefore = (ctx: Ctx, session: string, conversation: string, turn: string | undefined): boolean => turn !== undefined && sent.has(turnOf(ctx, session, conversation, turn));
 
 /** Whether this message, the app's `turn`, is one it sent by itself: the first, and the same once more when its answer was lost. */
 export function holds(ctx: Ctx, session: string, turn: string | undefined): boolean {

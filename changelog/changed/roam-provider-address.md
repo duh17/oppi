@@ -1,0 +1,1 @@
+- **Server:** On Pi Roam, a chat in a project with another model provider than Global asks once and sends your first message by itself; the second tap on **Send** is gone. A provider that moves to another host is asked about again, as on an Oppi server.

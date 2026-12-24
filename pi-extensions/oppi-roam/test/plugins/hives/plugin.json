@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.hives",
+  "version": "0.1.0",
+  "title": "Hives",
+  "description": "A made-up plugin for Oppi's tests: model providers whose sign-in does what the test says."
+}

@@ -160,7 +160,7 @@ import {
   type GondolinVm,
 } from "./gondolin-ops.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
-import { answerSideModelAsks, modelRecipient } from "./ai-sharing.js";
+import { answerSideModelAsks, modelRecipient } from "./shared/ai-sharing.js";
 import type { PromptContextItem, ServerConfig, Session, Workspace } from "./types.js";
 import { callerSessionIdentityShellPrefix } from "./session-caller-identity.js";
 import {

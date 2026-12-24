@@ -157,7 +157,7 @@ SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents ima
 
 `AISharingConsent` (`Shared/AIConsent`, also in the Share extension) alone owns this device's permission to send content to an AI service (App Review 5.1.2(i)). Send paths ask `decide(_:serverId:canAsk:)` first; Siri and Share pass `canAsk: false`. In-app sends ask through `AISharingConsentPrompt.requestModelSharing`, which also asks once about `sideModels`.
 
-The server decides: each send carries the permissions (`AISharing`), and a refusal (`ai_sharing_required`, `server/src/ai-sharing.ts`) asks and resends through `AISharingGate`. Never decide from a cached model list alone.
+The server decides: each send carries the permissions (`AISharing`), and a refusal (`ai_sharing_required`, `server/src/shared/ai-sharing.ts`) asks and resends through `AISharingGate`. Never decide from a cached model list alone.
 
 ## Document editing
 

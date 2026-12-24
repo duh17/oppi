@@ -20,7 +20,7 @@ import {
 } from "./session-runtime-capabilities.js";
 
 import type { AgentBackend } from "./agent-backend.js";
-import { requireSharing } from "./ai-sharing.js";
+import { requireSharing } from "./shared/ai-sharing.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import type { AgentMessageData } from "./shared/agent-message.js";
 

@@ -4,7 +4,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
 import { isLoopbackHostname } from "../shared/loopback-host.js";
-import { destinationForProvider, prettifyProviderName } from "../provider-destination.js";
+import { destinationForProvider, prettifyProviderName } from "../shared/provider-destination.js";
 import { ProviderAuthFlowStore, createDeferred, type Deferred } from "./flow-store.js";
 import { SIGN_IN_AGENT_NAME, signInPresentationForProvider } from "./sign-in-presentation.js";
 import {

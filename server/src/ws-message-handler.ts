@@ -16,7 +16,7 @@ import {
   modelUnavailableMessage,
   resolveModelRequest,
 } from "./model-resolution.js";
-import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./ai-sharing.js";
+import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./shared/ai-sharing.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import { runtimeLogTag } from "./session-runtime-capabilities.js";
 import { composeModelId } from "./session-state.js";

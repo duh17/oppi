@@ -2,7 +2,7 @@ import type { ShareSessionAction, ShareSessionRedactionPolicyInput } from "./ses
 import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 import { readOptionalRequestId } from "./shared/conversation-stream-parse.js";
 import type { ClientMessage } from "./types.js";
-import { readAiSharing } from "./ai-sharing.js";
+import { readAiSharing } from "./shared/ai-sharing.js";
 import { asRecord } from "./shared/json-shape.js";
 import { readPromptContext } from "./shared/prompt-context.js";
 

@@ -29,7 +29,8 @@ import { Gone, isGone, keep, type Page, refused } from "./follow.ts";
 import type { Act, Acted } from "./part-pages.ts";
 import { openPlaces, placesOf, placeRows } from "./places.ts";
 import type { Screens } from "./screens.ts";
-import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, providersIn, startingModel } from "./session.ts";
+import { endpointHosts } from "./sharing.ts";
+import { allowed, type AsServer, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn, startingModel } from "./session.ts";
 
 /** Roam's thinking levels, in the app's words. */
 const LEVELS: Readonly<Record<string, string>> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -414,6 +415,9 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
     const models = await (held ? held.models(asServer(ctx)) : asServer(ctx)((root) => modelsIn(root, PI_WORKSPACE, "new")));
     const start = held ? startingModel(held.values().model, models) : await asServer(ctx)((root) => defaultModelIn(root, PI_WORKSPACE, models));
     tellDefault(ctx, start?.model);
+    // Roam shows a provider's address to those who configure it; here it is for whoever may send there too.
+    const workspace = held?.workspace ?? PI_WORKSPACE;
+    const hosts = (await mayStartIn(ctx, workspace)) ? await asServer(ctx)((root) => endpointHosts(root, { workspace, agents: "new" }, models)) : new Map<string, string>();
     const from = held?.own ? undefined : held?.from();
     return {
       // A model that can't think offers no levels: without a word of it, the app offers all.
@@ -421,6 +425,7 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
         id, name, provider, contextWindow,
         ...(reasoning ? {} : { thinkingLevels: ["off"] }),
         ...(id === start?.model?.id ? { isDefault: true } : {}),
+        ...(hosts.has(id) ? { endpointHost: hosts.get(id) } : {}),
       })),
       ...(held
         ? {

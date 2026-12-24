@@ -49,7 +49,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
+import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, readAiSharing, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
 import { askedAbout, holdFirst } from "./consent.ts";
 import { defaultsRoutes } from "./defaults.ts";
 import { type Address, Devices, type Phone } from "./devices.ts";
@@ -82,7 +82,8 @@ import { answers, AppStreams, composeCapabilities, composePairings, composePhone
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, archive, type AsServer, createSession, type Model, type ModelChoice, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
+import { allowed, answeringModels, archive, type AsServer, createSession, type Model, type ModelChoice, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
+import { requireAllowed, requireAnswerAllowed, serveRecipients } from "./sharing.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsEntry } from "./subagents.ts";
 import { mended } from "./text.ts";
@@ -231,6 +232,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PhoneRoutes, { compose: composeRoutes });
   host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
+  serveRecipients(host);
   const running: { news?: News } = {};
   contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
   contribute(host, oppiMobile.id("subagents"), (own) => own.contribute(PhoneEntries, subagentsEntry()));
@@ -455,6 +457,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           if (value === undefined) return failed(404, "Not found");
           return whole(typeof value.kind === "string" ? (value as HttpResponse) : json(value));
         } catch (error) {
+          if (error instanceof AiSharingRequiredError) return json(sharingRefusal(error), 409);
           if (!isGone(error) && !refused(error)) return whole(failed(400, said(error)));
           // What would change an archived chat says why it can't.
           const words = request.method === "GET" || !request.params.session ? undefined : await refusal(ctx, request.params.session);
@@ -930,6 +933,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
         [at("POST", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
           const body = await bodyOf(request);
+          const sharing = readAiSharing(body.sharing);
           const place = placeIn(request);
           // Check as the person before any server-privileged read of the place's models or defaults.
           await placeForNewSession(ctx, place);
@@ -946,11 +950,19 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
             const start = model ? { provider: model.thing, model: model.model, thinking: thinking ?? "medium" } : fallback?.choice;
             const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
+            // Before a session is made for it: a refused message leaves nothing behind.
+            if (sharing && prompt.trim()) {
+              if (kept.made) {
+                // One a try that failed left: by the model it has now.
+                const { session, agent, conversation } = await openSession(ctx, kept.made.id);
+                await requireAllowed(asServer(ctx), sharing, { workspace: session, agents: "own" }, () => answeringModels(agent, conversation, ctx), ctx);
+              } else if (start) await requireAllowed(asServer(ctx), sharing, { workspace: place, agents: "new" }, () => [start], ctx);
+            }
             kept.made ??= { id: await createSession(ctx, place, { name, model: start }), choice: start, chosenModel: model ?? fallback?.model };
             const { id, choice, chosenModel } = kept.made;
-            // Without a model in the request, the person was asked about the default /models marked: a message for another
-            // provider waits in the chat, where the app asks about that one.
-            const sends = prompt.trim() !== "" && (model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
+            // Without a model or `sharing` in the request, the person was asked about the default /models marked: a message for
+            // another provider waits in the chat, where the app asks about that one.
+            const sends = prompt.trim() !== "" && (sharing !== undefined || model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
             // Quick Session's comes by the chat, as it opens and without asking again.
             if (!prompt.trim() && !model && choice && !askedAbout(ctx, choice, chosenModel)) holdFirst(ctx, id);
             if (sends) {
@@ -1010,15 +1022,22 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             route(async (request, ctx) => {
               const frame = await bodyOf(request);
               const id = request.params.session ?? "";
+              const answered = (result: JsonRecord) => ({ messages: [{ type: "command_result", command: frame.type, ...result, ...(frame.requestId ? { requestId: frame.requestId } : {}) }] });
               if (frame.type === "extension_ui_response") {
                 await openSession(ctx, id);
+                try {
+                  await requireAnswerAllowed(asServer(ctx), id, frame, ctx);
+                } catch (error) {
+                  if (error instanceof AiSharingRequiredError) return answered({ success: false, ...sharingRefusal(error) });
+                  throw error;
+                }
                 await answerCard(id, frame, ctx);
               } else if (frame.type === "set_session_name") {
                 await rename(ctx, id, String(frame.name ?? ""));
               } else {
                 return undefined;
               }
-              return { messages: [{ type: "command_result", command: frame.type, success: true, ...(frame.requestId ? { requestId: frame.requestId } : {}) }] };
+              return answered({ success: true });
             }),
           ]),
         ),

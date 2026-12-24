@@ -21,7 +21,7 @@ import {
   readAiSharing,
   requireSharing,
   sharingRefusal,
-} from "../ai-sharing.js";
+} from "../shared/ai-sharing.js";
 import type { AiSharing } from "../shared/types/protocol.js";
 import { createLogger } from "../logger.js";
 import { answerStatusError } from "./http.js";

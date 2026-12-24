@@ -32,7 +32,7 @@ import type {
   Workspace,
   ServerConfig,
 } from "./types.js";
-import { requireSharing } from "./ai-sharing.js";
+import { requireSharing } from "./shared/ai-sharing.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import type { Storage } from "./storage.js";
 import { recordOwnerStop } from "./durable-ui.js";

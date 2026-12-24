@@ -5,7 +5,7 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parseModelId, readConfig } from "../plugins/auto-name/core.js";
 import { CONFIG_FILE as SUGGESTIONS_FILE } from "../plugins/composer-suggestions/contract.js";
-import { modelRecipient } from "./ai-sharing.js";
+import { modelRecipient } from "./shared/ai-sharing.js";
 import type { PluginListing } from "./plugin-host.js";
 import type { SideModel } from "./shared/types/protocol.js";
 

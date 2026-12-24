@@ -63,6 +63,37 @@ export async function agentOf(ctx: Ctx, id: string) {
   return { session, name: held.info.value.name, agent, main };
 }
 
+/** How long a conversation may take to have the model chosen for it: a running one hears of it a moment later. */
+const TAKES_UP_MS = 1_000;
+const isSame = (one: ModelChoice, other: ModelChoice) => one.provider === other.provider && one.model === other.model;
+
+/**
+ * Every model that may answer the next message of conversation `conversation`: the one it has once that is the one chosen
+ * for it. Until then either may, as also when Roam can't offer the chosen one, so both are given when it takes too long.
+ */
+export async function answeringModels(agent: OpenSession["agent"], conversation: string, ctx: Ctx): Promise<ModelChoice[]> {
+  const modelIn = ({ rows }: { readonly rows: readonly { readonly conversation: string; readonly model?: ModelChoice | null }[] }) => rows.find((row) => row.conversation === conversation)?.model ?? undefined;
+  const [settings, conversations, main, model] = await Promise.all([
+    until(agent.settings, () => true, ctx),
+    until(agent.conversations, () => true, ctx),
+    until(agent.main, (key) => key !== null, ctx),
+    until(agent.model, () => true, ctx),
+  ]);
+  const has = modelIn(conversations);
+  // The session's own model is for a main conversation that has none yet.
+  const chosen = modelIn(settings) ?? (has === undefined && conversation === main ? (model ?? undefined) : undefined);
+  if (chosen === undefined) return has ? [has] : [];
+  const late = AbortSignal.timeout(TAKES_UP_MS);
+  try {
+    await until(agent.conversations, (now) => isSame(modelIn(now) ?? { provider: "", model: "", thinking: "" }, chosen), withAbortSignal(late, ctx));
+    return [chosen];
+  } catch (error) {
+    if (!late.aborted || ctx.abortSignal?.aborted) throw error;
+    const now = modelIn(await until(agent.conversations, () => true, ctx));
+    return now && !isSame(now, chosen) ? [chosen, now] : [chosen];
+  }
+}
+
 /** The name of subagent `conversation`; throws `Gone` for one that is none of this agent's. */
 export async function subagentName({ agent, main }: Awaited<ReturnType<typeof agentOf>>, conversation: ConversationKey, ctx: Ctx): Promise<string> {
   if (conversation === main) throw new Gone("This is not a subagent.");
@@ -106,6 +137,12 @@ export async function placeForNewSession(ctx: Ctx, place: string) {
   });
   return allowed(held.makeWorkspace, "start a session here");
 }
+/** Whether `placeForNewSession` lets them. */
+export const mayStartIn = (ctx: Ctx, place: string): Promise<boolean> =>
+  placeForNewSession(ctx, place).then(
+    () => true,
+    () => false,
+  );
 
 export async function createSession(
   ctx: Ctx,
@@ -169,7 +206,8 @@ type ProviderRow = {
   readonly models: readonly { readonly model: unknown; readonly name: string; readonly contextWindow: number; readonly reasoning: boolean }[];
 };
 
-function namedProviders<T extends { readonly providerName: string }>(rows: readonly T[]) {
+/** `rows` with the plain name the app knows each provider by. */
+export function namedProviders<T extends { readonly providerName: string }>(rows: readonly T[]) {
   const ids = new Set<string>();
   // Nearest last in Roam's list, and the nearest login of a provider keeps its plain name.
   return rows.toReversed().map((row) => {
@@ -243,7 +281,13 @@ export async function modelForNew(ctx: Ctx, workspace: WorkspaceId, models: read
   return defaultModelIn(ctx, workspace, models, thinking);
 }
 
-async function readProviders(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs: number, onIncomplete?: () => void) {
+/**
+ * The model providers agents in `workspace` may use, with their models: a session's own agents, or a new session's. `id`
+ * is the plain name the app knows a provider by. Read as the server (`ctx`): Roam gives people the same list only in
+ * pieces. Call it only for a workspace the person was let in to. Calls `onIncomplete` if providers had not finished loading
+ * within `waitMs`.
+ */
+export async function providersIn(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs = MODELS_WAIT_MS, onIncomplete?: () => void) {
   const models = await ctx.get(SessionModels, { workspace, agents });
   const worker = allowed(withTicks(models, "worker"), "list models");
   const limit = AbortSignal.timeout(waitMs);
@@ -256,16 +300,7 @@ async function readProviders(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "
   return namedProviders(await worker.list({}, ctx));
 }
 
-/**
- * The model providers agents in `workspace` may use, with their models: a session's own agents, or a new session's. `id`
- * is the plain name the app knows a provider by. Read as the server (`ctx`): Roam gives people the same list only in
- * pieces. Call it only for a workspace the person was let in to.
- */
-export async function providersIn(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs = MODELS_WAIT_MS) {
-  return readProviders(ctx, workspace, agents, waitMs);
-}
-
-/** The models of `providersIn`, one list. Calls `onIncomplete` if providers had not finished loading within `waitMs`. */
+/** The models of `providersIn`, one list. */
 export async function modelsIn(
   ctx: Ctx,
   workspace: WorkspaceId,
@@ -273,7 +308,7 @@ export async function modelsIn(
   waitMs = MODELS_WAIT_MS,
   onIncomplete?: () => void,
 ): Promise<Model[]> {
-  return flattenModels(await readProviders(ctx, workspace, agents, waitMs, onIncomplete));
+  return flattenModels(await providersIn(ctx, workspace, agents, waitMs, onIncomplete));
 }
 
 /** Waits for every model provider in `workspace` to finish loading and returns the complete model list. */

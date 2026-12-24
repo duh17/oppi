@@ -15,8 +15,8 @@ import type { Session } from "./types.js";
 import type { ModelInfo } from "./shared/types/protocol.js";
 import { createLogger } from "./logger.js";
 import { modelCandidatesFromRegistry, type ModelResolutionCandidate } from "./model-resolution.js";
-import { addressNeedsAuth, modelRecipient, type RequestModels } from "./ai-sharing.js";
-import { destinationForProvider, endpointHost } from "./provider-destination.js";
+import { addressNeedsAuth, modelRecipient, type RequestModels } from "./shared/ai-sharing.js";
+import { destinationForProvider, endpointHost } from "./shared/provider-destination.js";
 
 // ─── Types ───
 

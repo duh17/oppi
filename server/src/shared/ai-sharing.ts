@@ -12,21 +12,20 @@
  */
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { resolveAzureBaseUrl } from "@earendil-works/pi-ai/api/azure-openai-config";
-import type { EventBus, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   destinationForProvider,
   endpointHost,
   isLoopbackBaseUrl,
   prettifyProviderName,
 } from "./provider-destination.js";
-import { asRecord } from "./shared/json-shape.js";
+import { asRecord } from "./json-shape.js";
 import type {
   AiSharing,
   AiSharingRecipient,
   AiVoiceFeature,
   ModelRecipient,
   VoiceRecipient,
-} from "./shared/types/protocol.js";
+} from "./types/protocol.js";
 
 /** `command_result.code` of a send this device has not allowed. */
 export const AI_SHARING_REQUIRED = "ai_sharing_required";
@@ -93,9 +92,13 @@ export function readAiSharing(value: unknown): AiSharing | undefined {
 
 // ─── Where a model's requests go ───
 
-/** What of Pi's model runtime says where a request goes. */
-export type RequestModels = Pick<ModelRuntime, "getAuth" | "isUsingOAuth">;
-type RequestAuth = Awaited<ReturnType<ModelRuntime["getAuth"]>>;
+type RequestAuth = { auth: { baseUrl?: string }; env?: Record<string, string> } | undefined;
+/** What says where a request goes: Pi's model runtime, or a Pi Roam's providers. */
+export type RequestModels = {
+  /** Whether the provider's sign-in can name an address of its own. */
+  isUsingOAuth(provider: string): boolean;
+  getAuth(model: Model<Api>, options: { signal: AbortSignal }): Promise<RequestAuth>;
+};
 
 const isAzure = (model: Model<Api>): boolean =>
   model.provider === "azure" || model.api.startsWith("azure-");
@@ -217,7 +220,7 @@ const SIDE_MODEL_CHANNEL = "oppi:side-model";
 
 /** Answers those asks for the newest message, whose sender's permissions `newest` reads. */
 export function answerSideModelAsks(
-  events: EventBus,
+  events: { on(channel: string, handler: (ask: unknown) => void): unknown },
   newest: () => { sharing?: AiSharing; models?: RequestModels },
 ): void {
   events.on(SIDE_MODEL_CHANNEL, (ask) => {

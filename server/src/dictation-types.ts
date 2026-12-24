@@ -4,7 +4,7 @@
  * Defines the WS protocol messages (client/server) and server-side
  * configuration for dictation routed through the server ASR stream.
  */
-import { readAiSharing } from "./ai-sharing.js";
+import { readAiSharing } from "./shared/ai-sharing.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 
 // ─── Config ───

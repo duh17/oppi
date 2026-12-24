@@ -31,7 +31,7 @@ import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request
 import { RouteHandler } from "./routes/index.js";
 import type { ServerMetricsControl } from "./routes/types.js";
 import { resolveSessionSeedModel, SdkBackend } from "./sdk-backend.js";
-import { modelRecipient } from "./ai-sharing.js";
+import { modelRecipient } from "./shared/ai-sharing.js";
 import { seedModel } from "./durable-seed-model.js";
 import { listSideModels } from "./side-models.js";
 import type { AgentScheduleAction } from "./agent-schedules.js";
