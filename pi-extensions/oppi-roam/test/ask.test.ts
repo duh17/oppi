@@ -644,6 +644,70 @@ it("answers a long question by a tap on its Inbox page, and in own words on a fo
   assert.deepEqual(await readAs(second, own.id), { status: "answered", answers: [{ picked: [], remark: "Only the leeks" }] });
 });
 
+it("shows an app that draws cards every option with its picture, and Send and Decline in reach", async () => {
+  const phone = await pi.phone(ann);
+  const session = await working(asks({ ...icons, context: "At 29 px." }), "Asked.", "Noted.");
+  const { id } = await card(session);
+  const open = rowsOf(await phone.watch("oppi.inbox", "list", ["cards"]).until((page) => rowsOf(page, id).length > 0), id)[1];
+  const page = phone.watch("oppi.inbox", open?.push ?? "", ["cards"]);
+  const drawn = await page.until(({ submit }) => submit);
+  assert.deepEqual(drawn.sections.map(({ id }: JsonRecord) => id), ["q0", "q0context", "q0answer", "q0own", "decline"]);
+  assert.deepEqual([drawn.foot, drawn.submit.title], [[drawn.sections.at(-1).rows[0].id], "Send answer"]);
+  const [pick] = rowsOf(drawn, "q0answer") as unknown as (JsonRecord & { options: JsonRecord[] })[];
+  assert.deepEqual([pick?.open, pick?.options.map(({ value, title }) => [value, title])], [true, [["", "None"], ["0", "Leaf"], ["1", "Glass house"]]]);
+  const file = pick?.options[1]?.file as JsonRecord;
+  assert.deepEqual([file.session, file.name, file.kind, String(file.file).startsWith(".oppi-asked/")], [session, "leaf.png", "picture", true]);
+  assert.equal((await page.act("submit", undefined, { q0pick: "1", q0words: "Darker" })).ok, true);
+  assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Glass house"], remark: "Darker" }] });
+});
+
+it("keeps the formatting of Roam's own question where no line of it can lead", async () => {
+  const phone = await pi.phone(ann);
+  const long = `Should I delete the **old** table and every backup of it that is older than ${"a very long ".repeat(8)}while?\n\n- *orders*\n- *beds*`;
+  const session = await working(callAnswer("codemode", { code: `return await tools.pi__things__workspace__ask(${JSON.stringify({ question: long, choices: ["Keep", "Delete"] })})` }), "Asked.", "Fine.");
+  const { id } = await card(session);
+  const rows = rowsOf(await phone.watch("oppi.inbox", "list", ["cards"]).until((page) => rowsOf(page, id).length > 0), id);
+  assert.deepEqual([rows[0]?.title?.startsWith("Should I delete the old table"), rows[0]?.title?.length, rows[1]?.title], [true, 120, "Read all of it…"]);
+  const drawn = (await phone.watch("oppi.inbox", rows[1]?.push ?? "", ["cards"]).until(({ sections }) => sections?.length)).sections[0].rows as Row[];
+  assert.deepEqual(drawn.map(({ kind }) => kind), ["item", "markdown", "button", "button"]);
+  assert.match(String(drawn[1]?.markdown), /<strong>old<\/strong>[^]*- <em>orders<\/em>/);
+});
+
+it("keeps Decline on the card of the answers it goes against", async () => {
+  const phone = await pi.phone(ann);
+  const session = await working(asks({ ...water, context: "x ".repeat(150) }), "Asked.", "Noted.");
+  const { id } = await card(session);
+  const open = rowsOf(await phone.watch("oppi.inbox", "list", ["cards"]).until((page) => rowsOf(page, id).length > 0), id)[1];
+  const { sections } = await phone.watch("oppi.inbox", open?.push ?? "", ["cards"]).until(({ sections }) => sections?.length);
+  assert.deepEqual(sections.map(({ card, rows }: { card: boolean; rows: Row[] }) => [card, rows.filter(({ kind }) => kind === "button").map(({ title }) => title)]), [[true, ["Yes, 10 minutes", "No, wait for tomorrow", "Decline"]]]);
+});
+
+it("shows an app that draws cards several picks with a box each, and takes them as it takes switches", async () => {
+  const phone = await pi.phone(ann);
+  const session = await working(asks(seeds, day), "Asked.", "Noted.");
+  const { id } = await card(session);
+  const open = rowsOf(await phone.watch("oppi.inbox", "list", ["cards"]).until((page) => rowsOf(page, id).length > 0), id)[1];
+  const page = phone.watch("oppi.inbox", open?.push ?? "", ["cards"]);
+  const drawn = await page.until(({ submit }) => submit);
+  const [picks] = rowsOf(drawn, "q0answer") as unknown as (JsonRecord & { options: JsonRecord[] })[];
+  assert.deepEqual([picks?.several, picks?.value, picks?.options.map(({ value }) => value)], [true, [], ["q0o0", "q0o1", "q0o2"]]);
+  assert.equal(rowsOf(drawn, "q0")[0]?.subtitle, "1 of 2 · Pick any number");
+  assert.equal((await page.act("submit", undefined, { q0o0: true, q0o1: false, q0o2: true, q0words: "Half each", q1words: "" })).ok, true);
+  assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Leeks", "Winter lettuce"], remark: "Half each" }, { picked: [] }] });
+});
+
+it("answers a long question from its card, which never cuts its headline", async () => {
+  const phone = await pi.phone(ann);
+  const list = phone.watch("oppi.inbox", "list", ["cards"]);
+  const headline = "Should I water the seedlings in the north bed tonight?";
+  const session = await working(asks({ ...water, headline }), "Asked.", "Noted.");
+  const { id } = await card(session);
+  const rows = rowsOf(await list.until((page) => rowsOf(page, id).length > 0), id);
+  assert.deepEqual(saidBy(rows).map(([kind]) => kind), ["item", "markdown", "button", "text", "button", "text", "item"]);
+  assert.equal((await list.act("answer", rows[2]?.id)).ok, true);
+  assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Yes, 10 minutes"] }] });
+});
+
 it("says in the list what opens a question's page", () => {
   const withFiles = { ...icons, options: icons.options.map((option) => ({ ...option, file: { path: option.file, size: 1, sha256: "0".repeat(64) } })) };
   const titles = [withFiles, seeds, { headline: "Why?", options: [] }].map((question) => listRows({ questions: [question] }, String, "p").map(({ title }) => title));

@@ -34,6 +34,10 @@ export const SCREEN_PAGE_MAX_DEPTH = 3;
 const BAR_MAX_ITEMS = 2;
 /** An item's swipe actions: as many as a phone's row shows in one swipe. */
 export const SCREEN_ITEM_MAX_ACTIONS = 3;
+/** An item's previews (`artifacts`). */
+export const SCREEN_ITEM_MAX_ARTIFACTS = 6;
+/** The buttons that float over a page's end, a form's submit included. */
+export const SCREEN_FOOT_MAX = 2;
 /** A `counts` row's counts, and the rows one shows in place before **Show all**. */
 export const SCREEN_COUNTS_MAX = 5;
 export const SCREEN_COUNT_MAX_ROWS = 8;
@@ -96,6 +100,8 @@ function checkScreenVocabulary(value: unknown): string | undefined {
   if (value.fallback !== undefined && !isString(value.fallback))
     return "the page's fallback is not text";
   if (value.note !== undefined && !isText(value.note)) return "the page's note is not text";
+  if (value.noteCount !== undefined && !isCount(value.noteCount))
+    return "the page's noteCount is not a number of things";
   if (value.summary !== undefined && !isSummary(value.summary))
     return "the page's summary needs a title, and its other fields as an item has them";
   if (value.state !== undefined) {
@@ -120,6 +126,7 @@ function checkScreenVocabulary(value: unknown): string | undefined {
       if (!isObject(item) || !isText(item.title)) return "a bar item has no title";
       if (item.symbol !== undefined && !isIcon(item.symbol))
         return `bar symbol ${JSON.stringify(item.symbol)} is not allowed`;
+      if (item.as !== undefined && !isText(item.as)) return "a bar item's as is not a word";
       if (
         [item.action, item.push, item.present].filter((target) => target !== undefined).length !== 1
       )
@@ -144,6 +151,8 @@ function checkScreenVocabulary(value: unknown): string | undefined {
     const submit = value.submit as Record<string, unknown>;
     if (!isObject(submit) || !isText(submit.title) || !isText(submit.action))
       return "submit needs a title and an action";
+    if (submit.symbol !== undefined && !isIcon(submit.symbol))
+      return `submit's symbol ${JSON.stringify(submit.symbol)} is not allowed`;
     if (
       submit.requires !== undefined &&
       (!Array.isArray(submit.requires) || !submit.requires.every(isText))
@@ -190,7 +199,27 @@ function checkScreenVocabulary(value: unknown): string | undefined {
       const rowProblem = checkRow(row, unique, false);
       if (rowProblem) return rowProblem;
     }
+    if (section.card !== undefined) {
+      if (section.card !== true || section.layout !== undefined || section.rows.length === 0)
+        return `section ${JSON.stringify(section.id)} is a card only with rows and without a layout`;
+    }
   }
+  return footProblem(value);
+}
+
+/** Why the page's `foot` is wrong, or undefined: it names buttons of the page, each once. */
+function footProblem({ foot, sections, submit }: Record<string, unknown>): string | undefined {
+  if (foot === undefined) return undefined;
+  if (!Array.isArray(foot) || foot.length + (submit === undefined ? 0 : 1) > SCREEN_FOOT_MAX)
+    return `the foot holds at most ${SCREEN_FOOT_MAX} buttons, the submit among them`;
+  const buttons = new Set(
+    (sections as { rows: Record<string, unknown>[] }[])
+      .flatMap(({ rows }) => rows)
+      .filter(({ kind }) => kind === "button")
+      .map((row) => row.id),
+  );
+  if (new Set(foot).size !== foot.length || !foot.every((each) => buttons.has(each)))
+    return "the foot names something other than buttons of the page, each once";
   return undefined;
 }
 
@@ -293,6 +322,16 @@ const ROW_KINDS: RowKinds = {
       itemActionValuesProblem(row) ??
       (row.menu === undefined ? undefined : menuProblem(row.menu, "an item's menu")) ??
       optional("tallies", isTallies) ??
+      optional("state", isText) ??
+      optional("from", isFrom) ??
+      optional(
+        "artifacts",
+        (artifacts) =>
+          Array.isArray(artifacts) &&
+          artifacts.length > 0 &&
+          artifacts.length <= SCREEN_ITEM_MAX_ARTIFACTS &&
+          artifacts.every(isArtifact),
+      ) ??
       rows("detail"),
     // One line: the title, the subtitle's lines, the status's word, how far it is.
     floor: (row) =>
@@ -361,9 +400,9 @@ const ROW_KINDS: RowKinds = {
     floor: (row) => `${row.label}: ${row.value ? "On" : "Off"}`,
   },
   choice: {
-    check: ({ need, optional }) =>
+    check: ({ need, optional, row }) =>
       need("label", isText) ??
-      need("value", isString) ??
+      need("value", row.several === undefined ? isString : isTexts) ??
       need(
         "options",
         (options) =>
@@ -374,18 +413,31 @@ const ROW_KINDS: RowKinds = {
               isObject(option) &&
               isString(option.value) &&
               isText(option.title) &&
-              (option.footer === undefined || isString(option.footer)),
+              (option.footer === undefined || isString(option.footer)) &&
+              (option.why === undefined || isString(option.why)) &&
+              (option.recommended === undefined || option.recommended === true) &&
+              (option.file === undefined || isArtifact(option.file)),
           ),
       ) ??
+      optional("open", isTrue) ??
+      optional("several", isTrue) ??
+      severalProblem(row) ??
       optional("action", isText) ??
       optional("disabled", isBool),
-    // The chosen option by its title, as the app shows it.
-    floor: (row) =>
-      `${row.label}: ${row.options.find((option) => option.value === row.value)?.title ?? row.value}`,
+    // The chosen options by their titles, as the app shows them.
+    floor: (row) => {
+      const picked = [row.value].flat();
+      const title = (value: string): string =>
+        row.options.find((option) => option.value === value)?.title ?? value;
+      return `${row.label}: ${picked.map(title).join(", ")}`;
+    },
   },
   button: {
     check: ({ need, optional, row }) =>
       need("title", isText) ??
+      optional("as", isText) ??
+      optional("symbol", isIcon) ??
+      optional("undo", isTrue) ??
       optional("role", (role) => role === "destructive") ??
       optional("action", isText) ??
       optional("url", isUrl) ??
@@ -424,6 +476,23 @@ const ROW_KINDS: RowKinds = {
     floor: (row) => row.markdown.replace(FRONT_MATTER, "").trimStart(),
   },
 };
+
+/** Why a choice of several is wrong, or undefined: it needs `open`, and lists options that are there. */
+function severalProblem({
+  several,
+  open,
+  value,
+  options,
+}: Record<string, unknown>): string | undefined {
+  if (several === undefined) return undefined;
+  if (open !== true) return "a choice of several needs open";
+  const values = (options as { value: string }[]).map((option) => option.value);
+  if (values.includes("") || new Set(values).size !== values.length)
+    return "a choice of several gives each option a value of its own";
+  return (value as string[]).every((each) => values.includes(each))
+    ? undefined
+    : "a choice of several has picked an option it does not have";
+}
 
 /** Why the insides of a `counts` row's counts are wrong, or undefined. */
 function countsProblem(row: Record<string, unknown>, rows: RowFields["rows"]): string | undefined {
@@ -564,10 +633,13 @@ function checkRow(row: unknown, unique: UniqueId, nested: boolean): string | und
       return undefined;
     },
   };
+  const switches = row.kind === "choice" && row.several === true ? row.options : [];
   return (
     ROW_KINDS[kind as ScreenRowKind].check(fields) ??
     fields.optional("fallback", isString) ??
-    unique(row.id, "row")
+    unique(row.id, "row") ??
+    // Each option of a choice of several is a switch, by its value.
+    (switches as { value: string }[]).map(({ value }) => unique(value, "row")).find(Boolean)
   );
 }
 
@@ -617,7 +689,7 @@ export function screenPageText(page: ScreenPage): string {
   if (page.state) blocks.push(lines([page.state.title, page.state.message]) || page.state.kind);
   const values = new Map<string, string>();
   for (const row of page.sections.flatMap((section) => section.rows))
-    if ((row.kind === "choice" || row.kind === "field") && row.value !== undefined)
+    if ((row.kind === "choice" || row.kind === "field") && typeof row.value === "string")
       values.set(row.id, row.value);
   for (const section of page.sections) {
     if (section.when && values.get(section.when.field) !== section.when.is) continue;
@@ -685,6 +757,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isString = (value: unknown): value is string => typeof value === "string";
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isBool = (value: unknown): value is boolean => typeof value === "boolean";
+const isTexts = (value: unknown): boolean => Array.isArray(value) && value.every(isText);
+const isTrue = (value: unknown): boolean => value === true;
+const isCount = (value: unknown): boolean => Number.isInteger(value) && (value as number) >= 0;
 const isTone = (value: unknown): boolean => TONES.has(value as string);
 const isIcon = (value: unknown): boolean => ICONS.has(value as string);
 /** An icon the person chose, as a saved Agent's is stored: `validateIconChoice` accepts it. */
@@ -698,6 +773,26 @@ const isIconChoice = (value: unknown): boolean => {
 };
 const isHostPath = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith("/") && !value.includes("\0");
+const isFrom = (from: unknown): boolean =>
+  isObject(from) &&
+  isText(from.title) &&
+  (from.symbol === undefined || isIcon(from.symbol)) &&
+  (from.place === undefined || isText(from.place)) &&
+  (from.placeIcon === undefined || isIconChoice(from.placeIcon));
+/** A path of the host's, or with `session` one that stays in that chat's folder. */
+const isArtifact = (artifact: unknown): boolean =>
+  isObject(artifact) &&
+  isText(artifact.name) &&
+  (artifact.session === undefined
+    ? isHostPath(artifact.file)
+    : isText(artifact.session) && isPathBelow(artifact.file)) &&
+  (artifact.size === undefined || isCount(artifact.size)) &&
+  (artifact.kind === undefined || isText(artifact.kind)) &&
+  (artifact.rev === undefined || isString(artifact.rev));
+const isPathBelow = (value: unknown): boolean =>
+  isText(value) &&
+  !/^~|[\0\\]/.test(value) &&
+  value.split("/").every((step) => step !== "" && step !== "." && step !== "..");
 const isStatus = (status: unknown): boolean =>
   isObject(status) &&
   isText(status.text) &&
@@ -706,8 +801,7 @@ const isStatus = (status: unknown): boolean =>
 const isTally = (tally: unknown): boolean =>
   isObject(tally) &&
   isText(tally.title) &&
-  Number.isInteger(tally.value) &&
-  (tally.value as number) >= 0 &&
+  isCount(tally.value) &&
   (tally.tone === undefined || isTone(tally.tone));
 const isTallies = (tallies: unknown): boolean =>
   Array.isArray(tallies) && tallies.length <= SCREEN_COUNTS_MAX && tallies.every(isTally);
@@ -725,6 +819,8 @@ const isItemAction = (action: unknown): boolean =>
   isObject(action) &&
   isText(action.id) &&
   isText(action.title) &&
+  (action.as === undefined || isText(action.as)) &&
+  (action.undo === undefined || action.undo === true) &&
   (action.values === undefined ||
     (isObject(action.values) &&
       Object.values(action.values).every((value) => isString(value) || isBool(value)))) &&

@@ -134,6 +134,40 @@ struct PluginScreenProtocolTests {
         #expect(items.contains { $0.file?.hasPrefix("/") == true })
     }
 
+    @Test func theCardsPageDecodesItsFields() throws {
+        let page = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["cards"]))
+        #expect(page.noteCount == 3 && page.sections.map(\.card) == [true, true, true])
+        let failed = try #require(page.sections.first?.head)
+        #expect(failed.state == "failed" && failed.at != nil && failed.detailRows.count == 2)
+        #expect(failed.from == .init(title: "Schedules", symbol: "calendar.badge.clock", place: "Website", placeIcon: .symbol("globe")))
+        #expect(failed.itemActions?.map(\.meaning) == ["careful"] && failed.itemActions?.map(\.undo) == [true])
+        let again = try #require(page.sections.first?.rows.first { $0.id == "links.again" })
+        #expect(again.meaning == "main" && again.symbol == "arrow.clockwise" && again.undo == true)
+        let files = try #require(page.sections.last?.head?.artifacts)
+        #expect(files.map(\.session) == ["8a7f2c31", nil] && files.map(\.kind) == ["picture", nil])
+
+        let question = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["cardQuestion"]))
+        #expect(question.foot == ["decline"] && question.submit?.symbol == "arrow.up")
+        let several = try #require(question.sections.flatMap(\.rows).first { $0.several == true })
+        #expect(several.drawsAsItself && several.pickedValues == ["beds.leeks"] && several.stringValue == nil)
+        let pick = try #require(question.sections.flatMap(\.rows).first { $0.kind == "choice" })
+        #expect(pick.open == true && pick.options?.map(\.recommended) == [nil, true, nil])
+        #expect(pick.options?.last?.file?.file == "icons/house.png")
+    }
+
+    @Test func aNewerShapeOfWhatOnlyAdornsLeavesTheRow() throws {
+        let row = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("item"), "id": .string("a"), "title": .string("A"),
+            "from": .object(["title": .string("B"), "placeIcon": .object(["kind": .string("hologram")])]), "state": .number(1),
+        ]))
+        #expect(row.drawsAsItself && row.state == nil && row.from == .init(title: "B"))
+        // An answer that could be taken back is never sent at once instead.
+        let button = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("button"), "id": .string("a"), "title": .string("A"), "action": .string("a"), "undo": .string("5s"),
+        ]))
+        #expect(!button.drawsAsItself)
+    }
+
     @Test func theRunningWorkPageDecodesEveryNewField() throws {
         let page = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["runningWork"]))
         let summary = try #require(page.summary)
@@ -458,6 +492,7 @@ struct PluginScreenProtocolTests {
                 PluginScreenValue(field: "answer", value: .string("The left bed")),
             ], sharing: sharing),
             .unwatch(watch: "w1"),
+            .watch(watch: "w7", entry: "oppi.usage", scope: "server", page: "list", draws: PluginScreens.draws),
         ]
         let encoded = try sent.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }
         #expect(encoded == (try Self.fixture().client))

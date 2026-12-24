@@ -102,6 +102,11 @@ extension PluginScreenViewController {
         if draft.isEmpty, let kept = keptForm?.take() { draft = kept }
         for row in page.sections.flatMap(\.rows) where draft[row.id] == nil {
             switch row.kind {
+            case "choice" where row.several == true:
+                // A switch for each option, as the server gets them.
+                for option in row.options ?? [] where draft[option.value] == nil {
+                    draft[option.value] = .bool(row.pickedValues?.contains(option.value) == true)
+                }
             case "toggle", "choice", "field": draft[row.id] = row.value ?? (row.kind == "field" ? .string("") : nil)
             default: break
             }

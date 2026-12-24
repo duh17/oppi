@@ -10,7 +10,9 @@ import { serverOf } from "../phone/defaults.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { PairedPhones, PairingNews, PhoneCapabilities } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
+import { Chosen } from "../icons/chosen.ts";
 import { Alerts, PACE } from "./alerts.ts";
+import { askers, AskersOf, composeAskers } from "./askers.ts";
 import { inboxEntry } from "./pages.ts";
 import { markReading } from "./reading.ts";
 import { AlertStore } from "./store.ts";
@@ -47,7 +49,14 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
   const running: { alerts?: Alerts } = {};
   const opened = new Map<SignInId, number>();
 
+  host.serve(AskersOf, { compose: composeAskers });
+  contribute(host, oppiMobile.id("askers-now"), (own) => {
+    const told = own.registry(AskersOf);
+    askers.now = (request) => told.value(request);
+  });
+
   contribute(host, oppiMobile.id("inbox"), (own) => {
+    const icons = own.registry(Chosen);
     const runtime = own.registry(ServerRuntime);
     const seen = (ctx: Ctx) => {
       const signIn = signInOf(ctx);
@@ -59,7 +68,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         else opened.delete(signIn);
       };
     };
-    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, seen, (ctx) => serverOf(runtime.value)(ctx)));
+    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, () => icons.value, seen, (ctx) => serverOf(runtime.value)(ctx)));
   });
 
   contribute(host, oppiMobile.id("reading"), (own) => {

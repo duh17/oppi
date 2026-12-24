@@ -1,24 +1,24 @@
 import UIKit
 
-/// One schedule: what it does, what it runs with, Run Now, the Enabled
-/// switch (or Restore), and its recent runs. Edit opens the native editor;
-/// the actions menu offers Archive; the compact Oppi bar describes a change.
-/// Changes go back to the list through `onChanged`.
+/// One schedule: how its last run went, when and what it runs with, the Enabled
+/// switch, what each run is told, and its recent runs. Edit and Run Now (or
+/// Restore) float over the end of the page (`PageFootView`), above the compact
+/// Oppi bar that describes a change; they step back while that is typed in, and
+/// stand in the page at the accessibility text sizes. The actions menu offers
+/// Archive. Changes go back to the list through `onChanged`.
 ///
 /// A `ListScreenController`: the base owns the list, the snapshot, the section
 /// headings, and the load on appearance and pull to refresh. This page keeps
 /// its rows, its bar items, the composer, and the sheets it opens.
 @MainActor
 final class ScheduleDetailViewController: ListScreenController<ScheduleDetailViewController.Section, ScheduleDetailViewController.Item> {
-    enum Section: Hashable, Sendable { case summary, status, instructions, runWith, actions, history }
+    enum Section: Hashable, Sendable { case summary, status, facts, instructions, history }
     enum Item: Hashable, Sendable {
         case summary
-        case prompt
+        case when
         case detail(title: String, value: String)
-        case caption(String)
-        case runNow
-        case restore
         case enabled
+        case prompt
         case noRuns
         case run(String)
     }
@@ -26,12 +26,14 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     private let root: AppRootEnvironment
     private let scheduleId: String
     private let onChanged: (AgentScheduleSummary) -> Void
-    private let editItem = UIBarButtonItem()
     private let actionsItem = UIBarButtonItem()
 
     private let nativeEditor = RouterModalPresenter()
     private let promptReader = RouterModalPresenter()
     private let composer: GuidedControlComposerController
+    /// Edit and Run Now, or Restore, over the end of the page.
+    private let foot = PageFootView()
+    private var footKey: AnyHashable?
 
     private var schedule: AgentSchedule? {
         didSet { setNeedsUpdateProperties() }
@@ -82,20 +84,13 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         )
         super.init(
             title: "Schedule", listIdentifier: "schedule.detail.list",
-            headers: true,
+            headers: true, footers: true,
             dismissesKeyboardOnDrag: true
         )
         traitOverrides.appRootEnvironment = root
-        editItem.title = "Edit"
-        editItem.image = UIImage(systemName: "pencil")
-        editItem.accessibilityIdentifier = "schedule.detail.nativeEdit"
-        editItem.primaryAction = UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { [weak self] _ in
-            self?.showNativeEdit = true
-        }
         actionsItem.image = UIImage(systemName: "ellipsis.circle")
         actionsItem.accessibilityLabel = "Schedule actions"
         actionsItem.accessibilityIdentifier = "schedule.detail.actions"
-        SystemVerticalBar.prefersRail(editItem)
         SystemVerticalBar.prefersRail(actionsItem)
     }
 
@@ -110,6 +105,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     override func viewDidLoad() {
         super.viewDidLoad()
         composer.install(in: self)
+        foot.install(in: view, over: collectionView)
         for presenter in [nativeEditor, promptReader] { presenter.anchor = self }
     }
 
@@ -134,8 +130,19 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        composer.insetContent(of: collectionView)
+        // The bar grows with what is typed, and the keyboard stands under it: the buttons leave it the room.
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let isTyping = keyboardTop < view.bounds.maxY - view.safeAreaInsets.bottom - 1
+        if isTyping != stepsBackForTyping {
+            stepsBackForTyping = isTyping
+            setNeedsUpdateProperties()
+        }
+        foot.rest(on: composer.view.isHidden ? nil : composer.view)
+        if foot.isHidden { composer.insetContent(of: collectionView) } else { foot.insetContent() }
     }
+
+    /// The keyboard is up for the Oppi bar.
+    private var stepsBackForTyping = false
 
     override func updateProperties() {
         let open = openSessions
@@ -153,6 +160,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         title = schedule?.name ?? "Schedule"
         updateBarItems()
         updateComposer()
+        updateFoot()
         updateModals()
         // OK clears only the error the person read, never a newer one. A failed
         // load is the base's row, not this alert.
@@ -177,8 +185,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             ListScreen.setBarItems(trailing: [], leading: [], on: navigationItem)
             return
         }
-        editItem.isEnabled = !isMutating
-        // An archived schedule has only Restore (a row) and the Oppi bar.
+        // An archived schedule has only Restore and the Oppi bar.
         guard schedule.status != .archived else {
             ListScreen.setBarItems(trailing: [], leading: [], on: navigationItem)
             return
@@ -192,8 +199,46 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         }
         archive.accessibilityIdentifier = "schedule.detail.archive"
         actionsItem.menu = UIMenu(children: [archive])
-        // Native Edit beside the actions menu, as on an Agent's detail.
-        ListScreen.setBarItems(trailing: [actionsItem, editItem], leading: [], on: navigationItem)
+        ListScreen.setBarItems(trailing: [actionsItem], leading: [], on: navigationItem)
+    }
+
+    // MARK: - Buttons
+
+    /// An accessibility text size: the buttons stand in the page, where floating ones would hide what is read.
+    private var isLarge: Bool { traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
+
+    /// Run Now and Edit; an archived schedule has Restore alone.
+    private func pageButtons() -> [PageButton] {
+        guard let schedule else { return [] }
+        if schedule.status == .archived {
+            return [PageButton(
+                title: "Restore and Activate", image: .icon(.actionUndo), meaning: .main, isEnabled: !isMutating,
+                identifier: "schedule.detail.restore"
+            ) { [weak self] in self?.mutate(.restore) }]
+        }
+        return [
+            PageButton(
+                title: "Run Now", image: UIImage(systemName: "play.fill"), meaning: .main, isEnabled: !isMutating, identifier: "schedule.detail.run"
+            ) { [weak self] in self?.runNow() },
+            PageButton(
+                title: "Edit", image: .icon(.actionEdit), meaning: .normal, isEnabled: !isMutating, identifier: "schedule.detail.nativeEdit"
+            ) { [weak self] in self?.showNativeEdit = true },
+        ]
+    }
+
+    private func updateFoot() {
+        let shows = schedule != nil && !isLarge && !stepsBackForTyping
+        let key = AnyHashable([
+            AnyHashable(shows), AnyHashable(schedule?.status.rawValue), AnyHashable(isMutating),
+            AnyHashable(root.themeStore.activeThemeID), AnyHashable(view.bounds.width),
+            AnyHashable(traitCollection.preferredContentSizeCategory),
+        ])
+        guard key != footKey else { return }
+        footKey = key
+        foot.show(shows ? PageButtonsView(
+            pageButtons(), on: .floating, width: collectionView.bounds.width - PageFootView.margin * 2, isLarge: false
+        ) : nil)
+        view.setNeedsLayout()
     }
 
     // MARK: - List
@@ -307,14 +352,9 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         return [
             ListSection(.summary, items: [.summary]),
             ListSection(.status, items: []),
-            ListSection(.instructions, header: "Instructions", items: [.prompt]),
-            ListSection(
-                .runWith,
-                header: SchedulePresentation.runWithSectionTitle(schedule.action),
-                items: runWithItems(schedule.action)
-            ),
-            ListSection(.actions, items: [.runNow, schedule.status == .archived ? .restore : .enabled]),
-            ListSection(.history, header: "Run History", items: runs.isEmpty ? [.noRuns] : runItems),
+            ListSection(.facts, footer: factsCaption(schedule.action), items: [.when] + runWithItems(schedule.action) + (schedule.status == .archived ? [] : [.enabled])),
+            ListSection(.instructions, header: "What each run is told", items: [.prompt]),
+            ListSection(.history, header: "Runs", items: runs.isEmpty ? [.noRuns] : runItems),
         ]
     }
 
@@ -327,12 +367,12 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     /// installs an API client again after a rebuild.
     override func loadConnection() -> ServerConnection? { connection }
 
-    /// The summary and the actions carry no heading.
+    /// The last run and the facts carry no heading.
     override func showsHeader(for section: Section) -> Bool {
-        section == .instructions || section == .runWith || section == .history
+        section == .instructions || section == .history
     }
 
-    /// Run History's heading carries how many runs it lists.
+    /// The runs' heading carries how many runs it lists.
     override func decorate(header content: inout UIListContentConfiguration, section: Section) {
         guard section == .history, !runs.isEmpty else { return }
         content.secondaryText = "\(runs.count) recent"
@@ -353,12 +393,14 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         switch item {
         case .summary:
             guard let schedule else { return AnyHashable(0) }
+            let last = lastRun
             return AnyHashable([
-                AnyHashable(schedule.name), AnyHashable(schedule.status.rawValue),
-                AnyHashable(schedule.trigger.detailTimingSummary()),
+                AnyHashable(schedule.name), AnyHashable(schedule.status.rawValue), AnyHashable(last?.id),
+                AnyHashable(last.map(standing(of:))), AnyHashable(last.map { ago($0.createdAt) }),
+                AnyHashable(isMutating), AnyHashable(collectionView.bounds.width), AnyHashable(isLarge),
             ])
-        case .runNow, .restore:
-            return AnyHashable([AnyHashable(isMutating), AnyHashable(schedule?.status.rawValue)])
+        case .when:
+            return AnyHashable(schedule?.trigger.detailTimingSummary())
         case .enabled:
             return AnyHashable([AnyHashable(schedule?.status.rawValue), AnyHashable(isMutating)])
         case .run(let id):
@@ -367,6 +409,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                 AnyHashable(run.status.rawValue), AnyHashable(run.createdAt), AnyHashable(run.kind),
                 AnyHashable(run.sessionId), AnyHashable(SchedulePresentation.runErrorSummary(run.error)),
                 AnyHashable(runStates[id]), AnyHashable(run.archivedSessionId), AnyHashable(openingRun == id),
+                AnyHashable(cost(of: run)),
             ])
         case .prompt:
             // The row draws the schedule's prompt: a native edit or a guided
@@ -399,6 +442,8 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             }
             if let model, !model.isEmpty {
                 items.append(.detail(title: "Model", value: SessionFormatting.shortModelName(model) ?? model))
+            } else if connection.hasPlaces, agentId == nil {
+                items.append(.detail(title: "Model", value: String(localized: "The project\u{2019}s own")))
             }
             if let thinkingLevel {
                 items.append(.detail(title: "Thinking", value: thinkingLevel.displayTitle))
@@ -406,7 +451,6 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             if let name, !name.isEmpty {
                 items.append(.detail(title: "Session title", value: name))
             }
-            items.append(.caption("Starts a new session each run"))
             return items
         case .existingSession(let workspaceId, let sessionId, _, let streamingBehavior):
             return [
@@ -416,9 +460,67 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                     title: "Delivery",
                     value: streamingBehavior.map { $0 == .steer ? "Steers a busy session" : "Follow-up if busy" } ?? "Automatic: follow-up if busy"
                 ),
-                .caption("Sends into an existing session"),
             ]
         }
+    }
+
+    private func factsCaption(_ action: AgentScheduleAction) -> String {
+        switch action {
+        case .newSession: "Starts a new session each run"
+        case .existingSession: "Sends into an existing session"
+        }
+    }
+
+    // MARK: - Last run
+
+    /// How a run stands, in the calendar's words where they are known: else how its dispatch went.
+    private struct Standing: Hashable {
+        var outcome: ScheduleCalendarOutcome?
+        var word: String
+        var spoken: String
+        var reason: String?
+        var status: AgentScheduleRunStatus
+    }
+
+    private func standing(of run: AgentScheduleRunSummary) -> Standing {
+        let state = runStates[run.id]
+        let word = state?.outcome.label ?? SchedulePresentation.runStatusLabel(run.status)
+        return Standing(
+            outcome: state?.outcome, word: word, spoken: state?.outcome.spokenLabel ?? word,
+            reason: state?.message ?? SchedulePresentation.runErrorSummary(run.error), status: run.status
+        )
+    }
+
+    /// The run the page leads with, by the list's own rule (`ScheduleListOverview`): the latest, but one that
+    /// has not ended stands over those skipped after it, often because of it.
+    private var lastRun: AgentScheduleRunSummary? {
+        func isOpen(_ run: AgentScheduleRunSummary) -> Bool {
+            runStates[run.id]?.outcome.isOpen ?? (run.status != .completed && run.status != .failed)
+        }
+        return runs.sorted { $0.createdAt < $1.createdAt }.reduce(nil) { last, run in
+            run.skipped && last.map(isOpen) == true ? last : run
+        }
+    }
+
+    private func headline(_ standing: Standing) -> String {
+        switch standing.outcome {
+        case .failed: String(localized: "Last run failed")
+        case .didNotStart: String(localized: "Last run didn\u{2019}t start")
+        case .skipped: String(localized: "Last run was skipped")
+        case .done: String(localized: "Last run is done")
+        case .sent: String(localized: "Last run was sent")
+        case .starting, .running, .needsYou: standing.word
+        case .upcoming, .other, nil:
+            standing.status == .failed ? String(localized: "Last run didn\u{2019}t start")
+                : standing.status == .completed ? String(localized: "Last run completed") : standing.word
+        }
+    }
+
+    private func ago(_ date: Date) -> String { ScheduleCalendarText.past(date, now: Date(), calendar: .current) }
+
+    /// What a run cost, once the server says.
+    private func cost(of run: AgentScheduleRunSummary) -> String? {
+        calendarRuns[run.id]?.session?.cost.map(SessionFormatting.costString)
     }
 
     override func configureCard(_ cell: SidebarListCell, item: Item) {
@@ -427,8 +529,25 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         case .summary:
             ListScreen.staticRow(cell)
             guard let schedule else { return }
-            cell.contentConfiguration = ControlViewContent { [palette] in
-                Self.summaryView(schedule, palette: palette)
+            let last = lastRun
+            let standing = last.map(standing(of:))
+            let buttons = isLarge ? PageButtonsView(
+                pageButtons(), on: .content, width: collectionView.bounds.width - 64, isLarge: true
+            ) : nil
+            cell.contentConfiguration = ControlViewContent(insets: PageCardView.insets) { [self, palette] in
+                summaryView(schedule, last: last, standing: standing, buttons: buttons, palette: palette)
+            }
+        case .when:
+            guard let schedule else { return }
+            ListScreen.staticRow(cell)
+            let timing = schedule.trigger.detailTimingSummary()
+            cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) { [palette] in
+                let row = ControlRowViews.valueRow("When", timing, palette: palette)
+                row.accessibilityLabel = timing
+                row.accessibilityValue = nil
+                row.accessibilityTraits = .staticText
+                row.accessibilityIdentifier = "schedule.detail.when"
+                return row
             }
         case .prompt:
             guard let schedule else { return }
@@ -436,44 +555,21 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             ListScreen.buttonRow(
                 cell,
                 identifier: "schedule.detail.prompt",
-                label: "What it does. \(prompt). Show full schedule instructions",
+                label: "What each run is told. \(prompt). Show full schedule instructions",
                 hint: "Opens the prompt as full-screen Markdown"
             ) { [weak self] in
                 self?.showPromptReader = true
             }
             cell.contentConfiguration = ControlViewContent { [palette] in
-                let heading = ControlRowViews.stack([
-                    ControlRowViews.label("What it does", style: .subheadline, weight: .medium, color: palette.ui.fg, lines: 1),
-                    ControlRowViews.spacer(),
-                    ControlRowViews.label("Show instructions", style: .caption1, weight: .medium, color: palette.ui.blue, lines: 1),
-                ], axis: .horizontal, spacing: 8, alignment: .center)
-                let body = ControlRowViews.label(prompt, style: .subheadline, color: palette.ui.fg, lines: 5)
-                return ControlRowViews.stack([heading, body], spacing: 8)
+                ControlRowViews.stack([
+                    ControlRowViews.label(prompt, style: .body, color: palette.ui.fg, lines: 5),
+                    ControlRowViews.label("Show instructions", style: .footnote, weight: .medium, color: palette.ui.blue, lines: 1),
+                ], spacing: 6)
             }
         case .detail(let title, let value):
             ListScreen.staticRow(cell)
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) { [palette] in
                 ControlRowViews.valueRow(title, value, palette: palette)
-            }
-        case .caption(let text):
-            ListScreen.staticRow(cell)
-            cell.contentConfiguration = ControlViewContent { [palette] in
-                ControlRowViews.label(text, style: .caption1, color: palette.ui.comment)
-            }
-        case .runNow:
-            let enabled = !isMutating && schedule?.status != .archived
-            actionRow(cell, title: "Run Now", systemImage: "play.fill", identifier: "schedule.detail.run", enabled: enabled) { [weak self] in
-                self?.runNow()
-            }
-        case .restore:
-            actionRow(
-                cell,
-                title: "Restore and Activate",
-                systemImage: "arrow.uturn.backward",
-                identifier: "schedule.detail.restore",
-                enabled: !isMutating
-            ) { [weak self] in
-                self?.mutate(.restore)
             }
         case .enabled:
             ListScreen.staticRow(cell)
@@ -508,30 +604,13 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         }
     }
 
-    private func actionRow(
-        _ cell: SidebarListCell,
-        title: String,
-        systemImage: String,
-        identifier: String,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) {
-        ListScreen.buttonRow(cell, identifier: identifier, label: title, enabled: enabled, action: action)
-        var content = UIListContentConfiguration.cell()
-        content.text = title
-        content.image = UIImage(systemName: systemImage)
-        let tint = palette.ui.blue.withAlphaComponent(enabled ? 1 : 0.4)
-        content.textProperties.color = tint
-        content.imageProperties.tintColor = tint
-        cell.contentConfiguration = content
-    }
-
     private func configureRun(_ cell: SidebarListCell, run: AgentScheduleRunSummary, palette: ThemePalette) {
-        let state = runStates[run.id]
-        let status = state?.outcome.label ?? SchedulePresentation.runStatusLabel(run.status)
-        let detail = "\(run.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(SchedulePresentation.runSourceLabel(run.kind))"
-        let errorSummary = state?.message ?? SchedulePresentation.runErrorSummary(run.error)
-        let label = [state?.outcome.spokenLabel ?? status, detail, errorSummary].compactMap { $0 }.joined(separator: ", ")
+        let standing = self.standing(of: run)
+        let detail = [
+            run.createdAt.formatted(date: .abbreviated, time: .shortened), SchedulePresentation.runSourceLabel(run.kind), cost(of: run),
+        ].compactMap(\.self).joined(separator: " · ")
+        let errorSummary = standing.reason
+        let label = [standing.spoken, detail, errorSummary].compactMap { $0 }.joined(separator: ", ")
         let opensSession = run.opensSession
         let isOpening = openingRun == run.id
         if opensSession {
@@ -549,27 +628,17 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = label
         }
-        let tone = Self.runTone(run.status, palette: palette)
-        let reasonColor = state?.outcome == .skipped ? palette.ui.comment : palette.ui.red
+        let reasonColor = standing.outcome == .skipped ? palette.ui.comment : palette.ui.red
         cell.contentConfiguration = ControlViewContent { [palette] in
-            let icon: UIView
-            if let state {
-                icon = ScheduleCalendarRowViews.glyph(
-                    ScheduleCalendarOutcomeStyle(state.outcome, palette: palette), palette: palette, textStyle: .title3
-                )
-            } else {
-                icon = UIImageView(image: .icon(Self.runIcon(run.status), UIImage.SymbolConfiguration(textStyle: .title3)))
-                icon.tintColor = tone
-            }
-            icon.contentMode = .center
+            let icon = Self.glyph(standing, palette: palette)
             icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 28).isActive = true
             var lines: [UIView] = [
-                ControlRowViews.label(status, style: .subheadline, weight: .semibold, color: palette.ui.fg),
-                ControlRowViews.label(detail, style: .caption1, color: palette.ui.comment),
+                ControlRowViews.label(standing.word, style: .body, color: palette.ui.fg),
+                ControlRowViews.label(detail, style: .footnote, color: palette.ui.comment),
             ]
             if let errorSummary {
-                lines.append(ControlRowViews.label(errorSummary, style: .caption1, color: reasonColor, lines: 3))
+                lines.append(ControlRowViews.label(errorSummary, style: .footnote, color: reasonColor))
             }
             var row: [UIView] = [icon, ControlRowViews.stack(lines, spacing: 4)]
             if isOpening {
@@ -587,10 +656,13 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         }
     }
 
-    private static func summaryView(_ schedule: AgentSchedule, palette: ThemePalette) -> UIView {
-        var titleRow: [UIView] = [
-            ControlRowViews.selectableText(schedule.name, style: .title3, weight: .semibold, color: palette.ui.fg),
-        ]
+    /// The schedule's name whole, for the bar cuts a long one, with Paused or Archived beside it; then how its
+    /// last run went, when, and why.
+    private func summaryView(
+        _ schedule: AgentSchedule, last: AgentScheduleRunSummary?, standing: Standing?, buttons: UIView?, palette: ThemePalette
+    ) -> UIView {
+        let name = ControlRowViews.selectableText(schedule.name, style: .footnote, color: palette.ui.comment)
+        var top: [UIView] = [name]
         if schedule.status != .active {
             let pill = ControlStatusPill()
             pill.apply(
@@ -599,17 +671,34 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                 emphasis: .tinted,
                 palette: palette
             )
-            titleRow.append(ControlRowViews.spacer())
-            titleRow.append(pill)
+            top += [ControlRowViews.spacer(), pill]
         }
-        let timing = schedule.trigger.detailTimingSummary()
-        let when = ControlRowViews.symbolLabel(timing, systemImage: "calendar", style: .subheadline, color: palette.ui.comment)
-        when.accessibilityLabel = timing
-        when.accessibilityIdentifier = "schedule.detail.when"
-        return ControlRowViews.stack([
-            ControlRowViews.stack(titleRow, axis: .horizontal, spacing: 8, alignment: .center),
-            when,
-        ], spacing: 10)
+        let time = last.map { ControlRowViews.label(ago($0.createdAt), style: .footnote, color: palette.ui.comment, lines: 1) }
+        let words = PageCardView.words(
+            sign: standing.map { Self.glyph($0, palette: palette) }, time: time,
+            headline: standing.map(headline) ?? String(localized: "No runs yet"),
+            reason: standing.map { $0.reason ?? "" } ?? String(localized: "Scheduled and manual runs will appear here."),
+            isLarge: isLarge, style: .current
+        )
+        let stack = ControlRowViews.stack(
+            [ControlRowViews.stack(top, axis: .horizontal, spacing: 8, alignment: .center), words] + [buttons].compactMap(\.self), spacing: 6
+        )
+        if buttons != nil { stack.setCustomSpacing(PageCardView.buttonGap, after: words) }
+        return stack
+    }
+
+    private static func glyph(_ standing: Standing, palette: ThemePalette) -> UIView {
+        let icon: UIView
+        if let outcome = standing.outcome {
+            icon = ScheduleCalendarRowViews.glyph(
+                ScheduleCalendarOutcomeStyle(outcome, palette: palette), palette: palette, textStyle: .title3
+            )
+        } else {
+            icon = UIImageView(image: .icon(runIcon(standing.status), UIImage.SymbolConfiguration(textStyle: .title3)))
+            icon.tintColor = runTone(standing.status, palette: palette)
+        }
+        icon.contentMode = .center
+        return icon
     }
 
     private static func runTone(_ status: AgentScheduleRunStatus, palette: ThemePalette) -> UIColor {

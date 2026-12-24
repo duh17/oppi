@@ -12,6 +12,10 @@ enum PluginScreens {
     /// keeps it: an app that predates the kind draws the row's `fallback` text in its place.
     static let version = 1
 
+    /// What this app says it draws besides what every app does (`watch.draws`): cards, their buttons by
+    /// meaning, their files, Undo, and buttons that float.
+    static let draws = ["cards"]
+
     /// The row kinds this app draws, each with the fields it reads; any other kind is a newer
     /// server's, drawn as its `fallback`. A field a kind reads that comes in a shape this app
     /// cannot read stands the row in as its `fallback` too (`PluginScreenRow.drawsAsItself`), so a
@@ -19,15 +23,15 @@ enum PluginScreens {
     static let rowFields: [String: Set<String>] = [
         "item": [
             "title", "titleFromLink", "gone", "subtitle", "symbol", "status", "push", "url", "file", "link", "place", "placeItem", "at", "since", "progress", "action", "actions",
-            "menu", "detail", "tallies",
+            "menu", "detail", "tallies", "artifacts",
         ],
         "counts": ["counts", "closed"],
         "session": ["title", "at", "mark", "reason", "place"],
         "value": ["label", "value", "mono"],
         "text": ["text", "style", "mono", "tone", "selectable"],
         "toggle": ["label", "value", "action", "disabled"],
-        "choice": ["label", "value", "options", "action", "disabled"],
-        "button": ["title", "role", "action", "url", "confirm", "disabled"],
+        "choice": ["label", "value", "options", "action", "disabled", "several"],
+        "button": ["title", "role", "action", "url", "confirm", "disabled", "undo"],
         "field": ["label", "placeholder", "value", "input"],
         "markdown": ["markdown", "folder", "rev", "loadsLiveData"],
     ]
@@ -89,10 +93,16 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         let id: String
         let title: String
         var symbol: String?
+        /// What it means (`PageButtonMeaning`).
+        var meaning: String?
         var action: String?
         var push: String?
         var present: String?
         var disabled: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, title, symbol, meaning = "as", action, push, present, disabled
+        }
     }
 
     struct Section: Decodable, Sendable, Equatable {
@@ -129,11 +139,15 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         var menu: [PluginScreenMenuEntry]?
         /// Edit moves its items, within it and to any other reorderable section.
         var reorderable: Bool?
+        /// Its rows are one card about one thing; an item that comes first is its head.
+        var card: Bool?
+        /// The card's head.
+        var head: PluginScreenRow? { card == true && rows.first?.kind == "item" ? rows.first : nil }
 
         enum Layout: String, Decodable, Sendable { case rows, tiles }
 
         private enum Keys: String, CodingKey {
-            case id, header, namesHost, footer, rows, when, collapsed, more, layout, menu, reorderable
+            case id, header, namesHost, footer, rows, when, collapsed, more, layout, menu, reorderable, card
         }
 
         init(from decoder: Decoder) throws {
@@ -149,6 +163,9 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
             layout = (try? container.decodeIfPresent(Layout.self, forKey: .layout)) ?? nil
             menu = PluginScreenMenuEntry.readable(container, .menu)
             reorderable = (try? container.decodeIfPresent(Bool.self, forKey: .reorderable)) ?? nil
+            card = ((try? container.decodeIfPresent(Bool.self, forKey: .card)) ?? nil).flatMap {
+                $0 && layout == nil && !rows.isEmpty ? true : nil
+            }
         }
     }
 
@@ -190,6 +207,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
 
     struct Submit: Decodable, Sendable, Equatable {
         let title: String
+        /// Drawn where it floats (`PluginScreenPage.foot`).
+        var symbol: String?
         let action: String
         /// Fields that must be filled, among the shown sections, before Submit turns on.
         var requires: [String]?
@@ -199,6 +218,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     /// One plain sentence under the bar, drawn as a caption above the first section. Absent (or a
     /// shape this app cannot read) draws none.
     var note: String?
+    /// How many things the note speaks of: it is then the heading of the first card.
+    var noteCount: Int?
     /// One this app cannot read (a newer shape) reads as absent: it is drawn nowhere yet.
     var summary: Summary?
     var state: State?
@@ -210,11 +231,13 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     var bar: [BarItem]?
     var sections: [Section]
     var submit: Submit?
+    /// Ids of the button rows that float over the end of the page, a form's submit beside them.
+    var foot: [String]?
     /// The page as plain text, when its author wrote one (`oppi view show` prints it).
     var fallback: String?
 
     private enum Keys: String, CodingKey {
-        case title, note, summary, state, search, switcher, edit, bar, sections, submit, fallback
+        case title, note, noteCount, summary, state, search, switcher, edit, bar, sections, submit, foot, fallback
     }
 
     init(from decoder: Decoder) throws {
@@ -229,6 +252,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         bar = try container.decodeIfPresent([BarItem].self, forKey: .bar)
         sections = try container.decode([Section].self, forKey: .sections)
         submit = try container.decodeIfPresent(Submit.self, forKey: .submit)
+        noteCount = (try? container.decodeIfPresent(Int.self, forKey: .noteCount)) ?? nil
+        foot = (try? container.decodeIfPresent([String].self, forKey: .foot)) ?? nil
         fallback = try container.decodeIfPresent(String.self, forKey: .fallback)
     }
 }
@@ -262,6 +287,49 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         let title: String
         /// Leads the section's footer while this option is chosen.
         var footer: String?
+        /// Drawn beside the option where every option is in sight (`PluginScreenRow.open`).
+        var why: String?
+        var recommended: Bool?
+        var file: Artifact?
+    }
+
+    /// Who asks or tells, and the project it is about.
+    struct From: Decodable, Sendable, Equatable, Hashable {
+        let title: String
+        var symbol: String?
+        var place: String?
+        /// Decoration: one this app cannot read leaves the app's own icon.
+        var placeIcon: IconChoice?
+
+        private enum CodingKeys: String, CodingKey { case title, symbol, place, placeIcon }
+
+        init(title: String, symbol: String? = nil, place: String? = nil, placeIcon: IconChoice? = nil) {
+            self.title = title
+            self.symbol = symbol
+            self.place = place
+            self.placeIcon = placeIcon
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            title = try container.decode(String.self, forKey: .title)
+            symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
+            place = try container.decodeIfPresent(String.self, forKey: .place)
+            placeIcon = ((try? container.decodeIfPresent(IconChoice.self, forKey: .placeIcon)) ?? nil)
+                .flatMap { $0 == .defaultValue ? nil : $0 }
+        }
+    }
+
+    /// A file an item or an option is about: `file` is an absolute path on the server's host, or with
+    /// `session` a path in that chat's folder.
+    struct Artifact: Decodable, Sendable, Equatable, Hashable {
+        let file: String
+        var session: String?
+        let name: String
+        var size: Int?
+        var kind: String?
+        /// Changes with its content: it is read again.
+        var rev: String?
     }
 
     struct Confirm: Decodable, Sendable, Equatable, Hashable {
@@ -291,10 +359,18 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         /// An SF Symbol from the server's surface icon allow-list; a swipe action draws it.
         var symbol: String?
         var role: String?
+        /// What it means (`PageButtonMeaning`).
+        var meaning: String?
         var confirm: Confirm?
         var disabled: Bool?
         /// False: a full swipe never runs it.
         var fullSwipe: Bool?
+        /// The app holds it a few seconds, with Undo in its place.
+        var undo: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, title, symbol, role, meaning = "as", confirm, disabled, fullSwipe, undo
+        }
     }
 
     let kind: String
@@ -349,6 +425,20 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var detail: [PluginScreenRow]?
     /// On an item of a chat's index: its view's summary tallies.
     var tallies: [PluginScreenTally]?
+    /// How what an item tells of stands: `failed`, `waiting` or `done`; any other word is none.
+    var state: String?
+    /// Who asks or tells, on an item.
+    var from: From?
+    /// What an item made or is about.
+    var artifacts: [Artifact]?
+    /// What a button means (`as` on the wire); a word this app does not know is a normal one.
+    var meaning: String?
+    /// A button the app holds a few seconds, with Undo in its place.
+    var undo: Bool?
+    /// A choice whose options are all in sight.
+    var open: Bool?
+    /// An open choice of any number: each option is a switch of its own, by its `value`.
+    var several: Bool?
     /// A `counts` row's counts, side by side.
     var counts: [Count]?
     /// Ids of rows to show while no count is open, in order.
@@ -384,6 +474,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         case kind, id, fallback, title, mark, reason, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, place, placeItem, at, since, progress, actions, menu, detail, tallies, counts, closed
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
+        case state, from, artifacts, meaning = "as", undo, open, several
     }
 
     init(from decoder: Decoder) throws {
@@ -443,6 +534,13 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         }
         disabled = read(.disabled)
         options = read(.options)
+        state = read(.state)
+        from = read(.from)
+        artifacts = read(.artifacts)
+        meaning = read(.meaning)
+        undo = read(.undo)
+        open = read(.open)
+        several = read(.several)
         role = read(.role)
         confirm = read(.confirm)
         placeholder = read(.placeholder)
@@ -466,7 +564,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         case "value": label != nil && stringValue != nil
         case "text": text != nil
         case "toggle": label != nil && value.map { if case .bool = $0 { true } else { false } } == true
-        case "choice": label != nil && stringValue != nil && options?.isEmpty == false
+        case "choice":
+            label != nil && options?.isEmpty == false && (several == true ? open == true && pickedValues != nil : stringValue != nil)
         case "field": true
         case "markdown": markdown != nil
         default: false
@@ -505,6 +604,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         markdown = nil
         fallback = nil
         options = nil
+        state = nil
+        from = nil
+        artifacts = nil
         placeholder = nil
         action = nil
         confirm = nil
@@ -515,6 +617,12 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
             }
             self.counts = counts
         }
+    }
+
+    /// The picked options of a choice of several.
+    var pickedValues: Set<String>? {
+        guard case .array(let values) = value else { return nil }
+        return Set(values.compactMap { if case .string(let text) = $0 { text } else { nil } })
     }
 
     var stringValue: String? {
@@ -608,7 +716,8 @@ struct PluginScreenValue: Codable, Sendable, Equatable, Hashable {
 }
 
 enum PluginScreenClientMessage: Encodable, Equatable {
-    /// `draws`: on an item's watch, what the app can show it as (`PlaceItemPage.draws`).
+    /// `draws`: on an item's watch, what the app can show it as (`PlaceItemPage.draws`); on a plugin's page,
+    /// what it draws besides what every app does (`PluginScreens.draws`).
     case watch(watch: String, entry: String, scope: String, page: String, draws: [String]? = nil)
     case unwatch(watch: String)
     /// `section`: the section whose header menu asked; `order`: Edit's new order; `sharing`: this

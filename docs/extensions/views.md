@@ -168,6 +168,47 @@ One thing counted by state, such as a chat's subagents:
 
 For a chat view, put the same numbers in the page's `summary.tallies` (`{ title, value, tone? }` each): they stand on its pill. With `chat({ inLists: true })` they also stand on the chat's row in session lists. The app then keeps the chat's views loaded for each row on screen, so set it only for a view whose `load` is cheap.
 
+### Cards
+
+A section with `card: true` is one card about one thing. An `item` that comes first is its head; its buttons stand on the card.
+
+```ts
+{
+  id: "links",
+  header: "Schedules · Website", // for an app from before cards
+  card: true,
+  rows: [
+    {
+      kind: "item",
+      id: "links.words",
+      title: "The schedule “Broken links” failed",
+      subtitle: "The model's answer failed.",
+      state: "failed",
+      from: { title: "Schedules", symbol: "calendar.badge.clock", place: "Website" },
+      at: endedAt,
+      artifacts: [{ file: "/srv/site/report.png", name: "report.png" }],
+    },
+    { kind: "button", id: "again", action: "again", title: "Run again", symbol: "arrow.clockwise", as: "main", undo: true },
+    { kind: "button", id: "leave", action: "leave", title: "Leave it", undo: true },
+  ],
+}
+```
+
+| Field | On | What it does |
+|---|---|---|
+| `state` | item | `failed`, `waiting` or `done`: the card's symbol and color |
+| `from` | item | Who asks and for which project, each with an icon, in place of the section's `header` |
+| `artifacts` | item | Up to 6 files, `{ file, name, session?, size?, kind?, rev? }`. Pictures and clips show small, and a tap opens any file large. `file` is an absolute path on the server's computer, or with `session` a path in that chat's folder |
+| `as` | button, action | What the button means: `main` (one a card), `normal`, `quiet` or `careful`. The app picks the look. Give `careful` the `role: "destructive"` too |
+| `symbol` | button | A symbol before the title |
+| `undo` | button, action | The app holds the tap for 5 seconds with **Undo** in its place. It then sends it once, or as soon as the person leaves the page or the app. Without a connection it waits up to 10 minutes, then tells the person that it was not sent |
+| `open` | choice | Every option in sight, with its `why`, `recommended` and `file`. An option whose `value` is empty stands for none and is not shown |
+| `several` | open choice | Any number may be picked; `value` is the list of picked ones. Each option is a switch whose id is its `value`: a form sends `true` or `false` under it. Only an app that draws cards can show it or send such a form. An Oppi server does not tell a view which app is asking, so use a `toggle` for each option there |
+| `foot` | page | Up to 2 buttons, by row id, that float over the end of the page. A form's `submit` floats there too and counts as one |
+| `noteCount` | page | Makes the page's `note` the heading of its first card, with this number |
+
+Two short buttons stand side by side, long ones under each other. A `footnote` text right after a button is that button's reason. Put a button that gives consent after the whole text, never in `foot`. An app from before cards shows the same rows as a list and sends an `undo` button's tap at once.
+
 ## Collections
 
 A page can arrange items the way **Pinned** does: groups the person folds, tiles or rows per group, menus on a group and on an item, Edit to drag items between groups, and a switcher between pages. All of it works on every placement: the sidebar, Server and Workspace Settings pages, and chat views. Apps before these fields show the page's items as rows, with each item's swipe actions in its context menu and no Edit.

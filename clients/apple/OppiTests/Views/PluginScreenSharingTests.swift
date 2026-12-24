@@ -84,6 +84,8 @@ struct PluginScreenSharingTests {
         #expect(field(in: screen)?.text == "The left bed")
         #expect(screen.failures.values.contains { $0.contains("Nothing was sent") })
         #expect(!FileManager.default.fileExists(atPath: PluginScreenKeptForm.fileURL.path))
+        // Left, as a hidden window alone leaves no page.
+        screen.navigationController?.setViewControllers([UIViewController()], animated: false)
         hideTestWindow(window)
 
         // The app ended during the question: the same page has the words again, once.

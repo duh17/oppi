@@ -159,7 +159,7 @@ Pi Roam's agents can ask you a plain question. With this plugin they can also as
 | --- | --- |
 | Pi Roam on your computer | All of it: pictures side by side, large at a press. A tap marks, Send answer sends; Clear my pick takes the mark away and keeps your words |
 | The chat in the app | The question's card. An option's picture or file is behind View details. Words you type there replace your picks: to say more about a pick, answer in the Inbox or on your computer |
-| The app's Inbox | A short question with its answers: one tap sends. Any other opens on its own page, with buttons for a pick of two or three and else a form. For pictures and files it leads to the chat |
+| The app's Inbox | A short question with its answers: a tap answers, and for 5 seconds you can take it back. If you force-quit the app in those 5 seconds, the answer isn't sent and the question still waits. Without a connection the answer waits for up to 10 minutes; after that the app says that it wasn't sent. Any other question opens on its own page: buttons for a pick of two or three, else every answer in sight with its reason and picture. An older app sends at once, and leads to the chat for pictures and files |
 
 - **Files** are in the folder the agent works in, at most 20 MB each and 50 MB in one card. You see one only while it is, byte for byte, the one the agent asked about; else it says that it changed or is gone. Pick that one, and the answer isn't taken: the card comes again and says why. Another option you can still pick. One exception: a file you open in Pi Roam's own viewer is checked as you press it, and then read again by that viewer. Files that hold credentials are refused. Drawings (SVG) can hold scripts, so they open like a document and are never shown in the card.
 - **The text is the agent's.** Pictures from the internet show as links, links that open parts of the app show as plain text, and a link to a website names the site, in its plain spelling (`xn--…`) when it is written with other than the plain letters, which can pass for another site's. Pi Roam's own questions come as the agent wrote them.
@@ -307,6 +307,17 @@ self.contribute(PhoneSenders, {
 You are asked once for all of your plugin's messages when somebody opens a chat, and again for those that come later: `messages` has each one's `id` and its `text` as you sent it, never another plugin's. Pi Roam keeps no request id with a message, so tell yours apart by the session and the text. `ctx` acts as the person who reads, so answer only what they may see. The answer has a `name` by a message's `id`, and a `symbol`, the name of an SF Symbol, if you like. Leave a message out, and it keeps the name it was sent under.
 
 Nothing else is taken from the answer, and a name is cut to one line of at most 80 characters. The plugin's title stands below it, as Pi Roam knows it, so no name passes for a person's. A name with characters nobody would see isn't taken. The chat never waits: it opens with the stored names and corrects them when you answer, within 5 seconds; the outline waits 0.3. Names aren't kept: a chat asks again each time it is opened.
+
+### Say who asks
+
+Pi Roam tells a reader of a plugin's request only that "a plugin" asks. To stand in the phone's Inbox and alerts by your own name, contribute to the registry `oppi.mobile.askers`:
+
+```ts
+const Askers = plugin("oppi.mobile").registry<object, unknown>("askers", { version: 1 });
+self.contribute(Askers, { title: "Recipes", symbol: "book", asked: (request: string) => mine.has(request) });
+```
+
+`symbol` is one of the names in Oppi's `extension-surface-icons.ts`. `asked` gets a request's id, the one `raiseAsServer` gave you, and answers at once, from memory. Instead of `true` it may say more: `{ state: "failed", main: "Run again", mainSymbol: "arrow.clockwise" }`, how it stands (`failed`, `waiting` or `done`) and which choice, word for word, is the main button. Name no `main` where a yes is consent.
 
 ### Pi Roam contracts it imports
 

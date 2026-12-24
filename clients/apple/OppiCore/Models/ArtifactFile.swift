@@ -35,7 +35,7 @@ extension ArtifactFile {
 
     private var bytes: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 
-    private var kindTitle: String? {
+    var kindTitle: String? {
         switch kind {
         case .picture: "Picture"
         case .drawing: "Drawing"

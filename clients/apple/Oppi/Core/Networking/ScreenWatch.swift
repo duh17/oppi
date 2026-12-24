@@ -116,6 +116,18 @@ final class ScreenWatch<Value: Decodable & Equatable> {
         return await stream.act(watch: watchId, action: action, row: row, values: values)
     }
 
+    /// Sends an answer the page has already taken from the person, also once this is paused
+    /// (`PluginScreenStream.deliver`).
+    func deliver(
+        _ action: String, row: String?, values: [PluginScreenValue]?,
+        completion: @escaping @MainActor (PluginScreenStream.Result) -> Void
+    ) {
+        guard let stream, let watchId else {
+            return completion(.init(ok: false, message: String(localized: "Connection lost. Try again.")))
+        }
+        stream.deliver(watch: watchId, action: action, row: row, values: values, completion: completion)
+    }
+
     private func receive(_ message: PluginScreenServerMessage) {
         switch message {
         case .value, .ops:

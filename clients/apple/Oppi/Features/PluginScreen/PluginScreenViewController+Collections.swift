@@ -57,7 +57,11 @@ extension PluginScreenViewController {
                         action.confirm, destructive: destructive, identifier: "\(identifier).menu.\(action.id).confirm",
                         anchor: row.flatMap(indexPath(for:)).flatMap(collectionView.cellForItem(at:))
                     ) { [weak self] in
-                        self?.act(action.id, row: row, section: section, values: values, sendsSection: row == nil)
+                        guard let row, action.undo == true else {
+                            self?.act(action.id, row: row, section: section, values: values, sendsSection: row == nil)
+                            return
+                        }
+                        self?.answer(action.id, title: action.title, undo: true, row: row, section: section, values: values)
                     }
                 }
                 element.accessibilityIdentifier = "\(identifier).menu.\(action.id)"
@@ -130,7 +134,7 @@ extension PluginScreenViewController {
                 return [UIAccessibilityCustomAction(name: name) { [weak self] _ in
                     guard let self else { return false }
                     ask(action.confirm, destructive: action.role == "destructive", identifier: "\(row).menu.\(action.id).confirm", anchor: nil) { [weak self] in
-                        self?.act(action.id, row: row, section: section, values: values)
+                        self?.answer(action.id, title: action.title, undo: action.undo == true, row: row, section: section, values: values)
                     }
                     return true
                 }]

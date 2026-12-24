@@ -114,6 +114,9 @@ final class ListHeaderCell: UICollectionViewListCell {
     static let symbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
         .applying(UIImage.SymbolConfiguration(weight: .semibold))
 
+    /// What opens or closes a fold, as it stands.
+    static func chevron(isFolded: Bool) -> UIImage? { UIImage(systemName: isFolded ? "chevron.right" : "chevron.down") }
+
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
 
     /// The header's fold; nil leaves it a plain heading.
@@ -1363,7 +1366,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             if let slot {
                 slot.showFold(fold?.isFolded, color: comment)
             } else if let fold {
-                let chevron = UIImageView(image: UIImage(systemName: fold.isFolded ? "chevron.right" : "chevron.down"))
+                let chevron = UIImageView(image: ListHeaderCell.chevron(isFolded: fold.isFolded))
                 chevron.preferredSymbolConfiguration = ListHeaderCell.symbolConfiguration
                 chevron.tintColor = comment
                 accessories = [.customView(configuration: .init(customView: chevron, placement: .trailing()))]

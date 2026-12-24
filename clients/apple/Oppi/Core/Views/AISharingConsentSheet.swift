@@ -69,12 +69,23 @@ enum AISharingConsentPrompt {
     /// The foreground window's front-most controller, for an owner with no screen of its own
     /// (dictation's voice manager).
     private static func frontController() -> UIViewController? {
-        let window = UIApplication.shared.connectedScenes
+        frontWindow?.rootViewController.map(Router.topPresenter(from:))
+    }
+
+    private static var frontWindow: UIWindow? {
+        UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)
-        return window?.rootViewController.map(Router.topPresenter(from:))
+    }
+
+    /// Returns once a question can be seen and answered: the app is in front, and its own window has the
+    /// keys, not the cover App Lock lays over it.
+    static func waitForScreen() async {
+        while frontWindow?.windowLevel != .normal {
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+        }
     }
 }
 

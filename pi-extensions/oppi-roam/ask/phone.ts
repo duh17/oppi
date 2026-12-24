@@ -44,6 +44,11 @@ export function titleOf(text: string): { readonly title: string; readonly rest?:
   const { question, ...rest } = split(text);
   return { title: wordsIn(marked.Lexer.lexInline(question, marked.defaults), question), ...rest };
 }
+/** Whether an agent's question has a first line, or is one, that can stand as a headline without its Markdown. */
+export function hasHeadline(text: string): boolean {
+  const { question } = split(text);
+  return !question.includes("\n") && leads(question);
+}
 /** Row `id` of a page with an agent's text: formatted, or as it was written where a table's last cells would not show. */
 export function textRow(id: string, text: string): JsonRecord {
   const tokens = marked.lexer(text);
@@ -89,6 +94,12 @@ export const cardFile = (request: string, question: number, option: number, file
   size: file.size,
   path: [ASKED_FOLDER, request, question, option, nameOf(file)].join("/"),
 });
+
+/** The same file for a page (`ScreenArtifact`): read by its path from the chat's folder. */
+export function optionArtifact(request: string, question: number, option: number, file: AskFile, session: string): JsonRecord {
+  const { path, ...rest } = cardFile(request, question, option, file);
+  return { file: path, session, ...rest };
+}
 
 /** The card of request `request` of our kind, asked at `at`; `trouble`: why the answer sent last wasn't taken. */
 export const askCard = (request: string, { questions }: AskInput, { at, trouble }: { readonly at?: number; readonly trouble?: string } = {}): JsonRecord => ({

@@ -1548,6 +1548,316 @@
         }
       ]
     },
+    "cards": {
+      "title": "Inbox",
+      "note": "Waiting for me",
+      "noteCount": 3,
+      "sections": [
+        {
+          "id": "links",
+          "header": "Schedules · Website",
+          "card": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "links.words",
+              "title": "The schedule “Broken links” failed",
+              "subtitle": "The model's answer failed.",
+              "symbol": "questionmark.circle",
+              "state": "failed",
+              "from": {
+                "title": "Schedules",
+                "symbol": "calendar.badge.clock",
+                "place": "Website",
+                "placeIcon": {
+                  "kind": "symbol",
+                  "name": "globe"
+                }
+              },
+              "at": 1764316800000,
+              "actions": [
+                {
+                  "id": "decline",
+                  "title": "Decline",
+                  "symbol": "xmark.circle",
+                  "role": "destructive",
+                  "as": "careful",
+                  "undo": true,
+                  "confirm": {
+                    "title": "Decline this request?",
+                    "button": "Decline"
+                  }
+                }
+              ],
+              "detail": [
+                {
+                  "kind": "value",
+                  "id": "links.started",
+                  "label": "Started",
+                  "value": "By hand, 12:38 AM"
+                },
+                {
+                  "kind": "value",
+                  "id": "links.next",
+                  "label": "Next run",
+                  "value": "Today at 6:30 AM"
+                }
+              ]
+            },
+            {
+              "kind": "button",
+              "id": "links.again",
+              "title": "Run again",
+              "symbol": "arrow.clockwise",
+              "as": "main",
+              "undo": true,
+              "action": "answer"
+            },
+            {
+              "kind": "button",
+              "id": "links.leave",
+              "title": "Leave it",
+              "undo": true,
+              "action": "answer"
+            }
+          ]
+        },
+        {
+          "id": "water",
+          "header": "Autumn work · Greenhouse",
+          "card": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "water.words",
+              "title": "Water the seedlings tonight?",
+              "symbol": "questionmark.circle",
+              "state": "waiting",
+              "from": {
+                "title": "Autumn work",
+                "symbol": "bubble.left",
+                "place": "Greenhouse",
+                "placeIcon": {
+                  "kind": "emoji",
+                  "value": "🌱"
+                }
+              },
+              "at": 1764316800000,
+              "actions": [
+                {
+                  "id": "decline",
+                  "title": "Decline",
+                  "symbol": "xmark.circle",
+                  "role": "destructive",
+                  "as": "careful",
+                  "undo": true,
+                  "confirm": {
+                    "title": "Decline this request?",
+                    "button": "Decline"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "button",
+              "id": "water.yes",
+              "title": "Yes, for 10 minutes",
+              "undo": true,
+              "action": "answer"
+            },
+            {
+              "kind": "text",
+              "id": "water.why",
+              "text": "The soil sensor reads 18 %.",
+              "style": "footnote",
+              "tone": "secondary"
+            },
+            {
+              "kind": "button",
+              "id": "water.no",
+              "title": "No, wait for tomorrow",
+              "undo": true,
+              "action": "answer"
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "header": "Schedules · Greenhouse",
+          "card": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "plan.words",
+              "title": "“Bed plan” is done",
+              "symbol": "checkmark.circle",
+              "status": {
+                "text": "Done",
+                "tone": "success"
+              },
+              "state": "done",
+              "from": {
+                "title": "Schedules",
+                "symbol": "calendar.badge.clock",
+                "place": "Greenhouse"
+              },
+              "at": 1764316800000,
+              "link": "oppi://session/8a7f2c31",
+              "artifacts": [
+                {
+                  "file": "beds/plan.png",
+                  "session": "8a7f2c31",
+                  "name": "plan.png",
+                  "kind": "picture"
+                },
+                {
+                  "file": "/srv/greenhouse/beds.pdf",
+                  "name": "beds.pdf",
+                  "size": 48213,
+                  "rev": "2"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "cardQuestion": {
+      "title": "Question",
+      "sections": [
+        {
+          "id": "asked",
+          "header": "Autumn work · Greenhouse",
+          "card": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "question",
+              "title": "Which icon should the Greenhouse app get?",
+              "from": {
+                "title": "Autumn work",
+                "symbol": "bubble.left",
+                "place": "Greenhouse"
+              },
+              "at": 1764316800000
+            }
+          ]
+        },
+        {
+          "id": "context",
+          "header": "From the agent",
+          "card": true,
+          "rows": [
+            {
+              "kind": "markdown",
+              "id": "told",
+              "markdown": "All three are checked at **29 px**."
+            }
+          ]
+        },
+        {
+          "id": "answer",
+          "header": "Your answer",
+          "rows": [
+            {
+              "kind": "choice",
+              "id": "pick",
+              "label": "Your pick",
+              "value": "",
+              "open": true,
+              "options": [
+                {
+                  "value": "",
+                  "title": "None"
+                },
+                {
+                  "value": "0",
+                  "title": "Leaf",
+                  "footer": "Leaf · Reads best when small",
+                  "why": "Reads best when small",
+                  "recommended": true,
+                  "file": {
+                    "file": "icons/leaf.png",
+                    "session": "8a7f2c31",
+                    "name": "leaf.png",
+                    "size": 91204,
+                    "kind": "picture"
+                  }
+                },
+                {
+                  "value": "1",
+                  "title": "Glass house",
+                  "footer": "Glass house",
+                  "file": {
+                    "file": "icons/house.png",
+                    "session": "8a7f2c31",
+                    "name": "house.png",
+                    "size": 91204,
+                    "kind": "picture"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "id": "remark",
+              "placeholder": "A remark",
+              "input": "multiline"
+            }
+          ]
+        },
+        {
+          "id": "beds",
+          "rows": [
+            {
+              "kind": "choice",
+              "id": "beds.picks",
+              "label": "Your picks",
+              "value": [
+                "beds.leeks"
+              ],
+              "open": true,
+              "several": true,
+              "options": [
+                {
+                  "value": "beds.leeks",
+                  "title": "Leeks",
+                  "why": "Need the longest start",
+                  "recommended": true
+                },
+                {
+                  "value": "beds.beans",
+                  "title": "Broad beans",
+                  "why": "Can go outside in March"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "decline",
+          "rows": [
+            {
+              "kind": "button",
+              "id": "decline",
+              "title": "Decline",
+              "as": "quiet",
+              "role": "destructive",
+              "undo": true,
+              "action": "decline"
+            }
+          ]
+        }
+      ],
+      "submit": {
+        "title": "Send answer",
+        "symbol": "arrow.up",
+        "action": "submit"
+      },
+      "foot": [
+        "decline"
+      ]
+    },
     "pageNote": {
       "title": "Note",
       "note": "This test-only note is deliberately long so the caption wraps onto more than one line on a phone, above the first section and its rows.",
@@ -3371,6 +3681,17 @@
     {
       "type": "unwatch",
       "watch": "w1"
+    },
+    {
+      "type": "watch",
+      "watch": "w7",
+      "entry": "oppi.usage",
+      "scope": "server",
+      "page": "list",
+      "v": 1,
+      "draws": [
+        "cards"
+      ]
     }
   ],
   "server": [

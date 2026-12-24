@@ -23,7 +23,13 @@ const Water = plants.request("water", {
   describe: ({ question }) => `Water: ${question}`,
 });
 
+/** Oppi's registry by its name: nothing of Oppi's is imported, and a Pi without it leaves this alone. */
+const Askers = plugin("oppi.mobile").registry<object, unknown>("askers", { version: 1 });
+/** What a test says it asked. */
+const asked = ((globalThis as { asksOfPlants?: Map<string, unknown> }).asksOfPlants ??= new Map());
+
 export default defineFacet((host, self) => {
+  self.contribute(Askers, { title: "Plants", symbol: "heart", asked: (request: string) => asked.get(request) });
   serveRequestTypes(self, [Water]);
   thingServer(host, Plant, {
     values: [Leaves],

@@ -58,7 +58,7 @@ extension PluginScreenViewController {
                 showsAll.remove(section.id)
             case .part(_, let page):
                 guard let connection else { return }
-                parts[page] = ScreenWatch(entry: entry, scope: scope, page: page, connection: connection)
+                parts[page] = ScreenWatch(entry: entry, scope: scope, page: page, draws: { _ in PluginScreens.draws }, connection: connection)
             case .failed(let page): parts[page]?.retry()
             case .loading, nil: break
             }

@@ -1,0 +1,2 @@
+- **Client:** The Inbox shows each request as a card: who asks and for which project, how it stands, the whole headline, and its answers as buttons. After an answer you have 5 seconds to take it back.
+- **Client:** A question's page in the Inbox shows every answer with its reason and picture. Send answer and Decline stay in reach at the bottom.

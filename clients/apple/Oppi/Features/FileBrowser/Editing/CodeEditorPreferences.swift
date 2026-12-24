@@ -93,7 +93,7 @@ enum CodeEditorBarKey: Hashable, Sendable {
         case .down: "arrow.down"
         case .up: "arrow.up"
         case .right: "arrow.right"
-        case .undo: "arrow.uturn.backward"
+        case .undo: IconRole.actionUndo.appleName
         case .redo: "arrow.uturn.forward"
         case .comment: "number"
         case .find: "magnifyingglass"

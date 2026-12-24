@@ -5,7 +5,7 @@
 import type { JsonRecord } from "../core/oppi.js";
 import { aboutFile, type AskAnswer, type AskInput, type AskOption, type AskQuestion, isAnswered, nameOf } from "./contract.ts";
 import { plain } from "./markdown.ts";
-import { headed, optionWords, textRow } from "./phone.ts";
+import { headed, optionArtifact, optionWords, textRow } from "./phone.ts";
 
 const SHORT_CONTEXT = 200;
 /** The app cuts an item's title after two lines on a phone; a Chinese character is as wide as two letters. */
@@ -13,8 +13,9 @@ const SHORT_HEADLINE = 45;
 const SHORT_OPTIONS = 3;
 
 /** Whether a question's headline and what comes under it are read whole in the list. */
-export const fitsList = (headline: string, context = ""): boolean =>
-  headline.replace(/[\u2e80-\uffff]/g, "xx").length <= SHORT_HEADLINE && context.length <= SHORT_CONTEXT && !/^\s*(?:\||```)/m.test(context);
+export const fitsList = (headline: string, context = ""): boolean => headline.replace(/[\u2e80-\uffff]/g, "xx").length <= SHORT_HEADLINE && fitsCard(context);
+/** The same on a card, which never cuts its headline. */
+export const fitsCard = (context = ""): boolean => context.length <= SHORT_CONTEXT && !/^\s*(?:\||```)/m.test(context);
 
 /** The one question of `ask` when a tap can answer it: a pick of two or three, none with a file. */
 const tapOf = ({ questions: [one, ...more] }: AskInput) =>
@@ -26,11 +27,11 @@ const OWN_WORDS = "Answer in your own words…";
 export const FORM = "form";
 type Id = (what: string | number) => string;
 
-/** A button for each option, its reason under it, then the way to the form `page` names. */
-const buttons = (options: readonly AskOption[], id: Id, page: string): JsonRecord[] => [
+/** A button for each option, its reason under it, then the way to the form `page` names. `held`: the app holds the answer a while. */
+const buttons = (options: readonly AskOption[], id: Id, page: string, held = false): JsonRecord[] => [
   ...options.flatMap((option, at) => {
     const words = optionWords(option);
-    return [{ kind: "button", id: id(at), title: option.label, action: "answer" }, ...(words ? [note(id(`why${at}`), words)] : [])];
+    return [{ kind: "button", id: id(at), title: option.label, action: "answer", ...(held ? { undo: true } : {}) }, ...(words ? [note(id(`why${at}`), words)] : [])];
   }),
   { kind: "item", id: id("more"), title: OWN_WORDS, push: `${page}:${FORM}` },
 ];
@@ -43,11 +44,11 @@ function opensWith({ questions }: AskInput): string {
   return options.length === 1 ? "Read and answer…" : `Choose ${several ? "from" : "one of"} ${options.length}…`;
 }
 
-/** The rows under the question's own in the list. `id` makes a row's id, `page` is the question's own page. */
-export function listRows(ask: AskInput, id: Id, page: string): JsonRecord[] {
+/** The rows under the question's own in the list. `id` makes a row's id, `page` is the question's own page; `cards`: the app draws cards. */
+export function listRows(ask: AskInput, id: Id, page: string, cards = false): JsonRecord[] {
   const one = tapOf(ask);
-  if (!one || !fitsList(one.headline, one.context)) return [{ kind: "item", id: id("more"), title: opensWith(ask), push: page }];
-  return [...(one.context?.trim() ? [textRow(id("context"), one.context)] : []), ...buttons(one.options, id, page)];
+  if (!one || !(cards ? fitsCard(one.context) : fitsList(one.headline, one.context))) return [{ kind: "item", id: id("more"), title: opensWith(ask), push: page }];
+  return [...(one.context?.trim() ? [textRow(id("context"), one.context)] : []), ...buttons(one.options, id, page, cards)];
 }
 
 /** The answer a tap on the option at `at` gives. */
@@ -104,6 +105,49 @@ export function askPage(ask: AskInput, header: string, chat: JsonRecord, id: Id,
       ];
     }),
     submit: { title: "Send answer", action: "submit", ...(alone && questions[0]!.options.length === 0 ? { requires: ["q0words"] } : {}) },
+  };
+}
+
+const REMARK = "A remark, or your own answer";
+/**
+ * The same page for an app that draws cards: the headline and who asks, the agent's words in a frame, every option in sight
+ * with its picture, and Send and Decline in reach. `head` makes a question's first row. One that a tap can answer is a
+ * single card with its buttons under all of it.
+ */
+export function askCards(ask: AskInput, head: (at: number, headline: string) => JsonRecord, chat: { readonly session?: string }, id: Id, page: string, form: boolean, decline: JsonRecord): JsonRecord {
+  const { questions } = ask;
+  const alone = questions.length === 1;
+  const one = form ? undefined : tapOf(ask);
+  // On the card itself: an answer the app holds then keeps Decline from going out beside it.
+  if (one) return { sections: [{ id: "q0", card: true, rows: [head(0, one.headline), ...(one.context?.trim() ? [textRow("q0context", one.context)] : []), ...buttons(one.options, id, page, true), decline] }] };
+  const session = (chat.session ? { session: chat.session } : {}) as { session?: string };
+  const [request = ""] = id("").split(":");
+  return {
+    sections: [
+      ...questions.flatMap(({ headline, context, options, several }, at): JsonRecord[] => {
+        const field = { kind: "field", id: `q${at}words`, placeholder: options.length ? REMARK : "Your answer", input: "multiline" };
+        const files = (option: AskOption, index: number) => (option.file && session.session ? { file: optionArtifact(request, at, index, option.file, session.session) } : {});
+        const shown = options.map((option, index) => ({
+          value: several ? `q${at}o${index}` : String(index), title: option.label,
+          ...(option.why ? { why: option.why } : {}), ...(option.recommended ? { recommended: true } : {}), ...files(option, index),
+        }));
+        // Several are the switches `answerRows` has, by the same names: `drafted` reads both.
+        const pick = { kind: "choice", id: `q${at}pick`, open: true };
+        const picks = several
+          ? { ...pick, label: "Your picks", several: true, value: [], options: shown }
+          : { ...pick, label: "Your pick", value: NONE, options: [{ value: NONE, title: alone ? "None" : "Skip" }, ...shown] };
+        const about = [...(alone ? [] : [`${at + 1} of ${questions.length}`]), ...(several ? ["Pick any number"] : [])].join(" · ");
+        return [
+          { id: `q${at}`, card: true, rows: [{ ...head(at, headline), ...(about ? { subtitle: about } : {}) }] },
+          ...(context?.trim() ? [{ id: `q${at}context`, header: "From the agent", card: true, rows: [textRow(`q${at}context`, context)] }] : []),
+          ...(options.length ? [{ id: `q${at}answer`, rows: [picks] }] : []),
+          { id: `q${at}own`, rows: [field], ...(!alone && (several || !options.length) ? { footer: "Leave it empty to skip it." } : {}) },
+        ];
+      }),
+      { id: "decline", rows: [decline] },
+    ],
+    submit: { title: "Send answer", symbol: "arrow.up", action: "submit", ...(alone && questions[0]!.options.length === 0 ? { requires: ["q0words"] } : {}) },
+    foot: [decline.id],
   };
 }
 

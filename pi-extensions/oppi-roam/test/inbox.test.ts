@@ -7,7 +7,9 @@ import { raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
+import { askers, composeAskers } from "../inbox/askers.ts";
 import { answerCard, cardsNow, followCards, Settled } from "../inbox/asks.ts";
+import { SessionFailed } from "../inbox/failed-request.ts";
 import { answer, readRequest, sourceOf } from "../inbox/requests.ts";
 import { entryView } from "../phone/entries.ts";
 import { placesNow, sessionNow, sessionsNow } from "../phone/places.ts";
@@ -146,6 +148,112 @@ it("sends another plugin's request to the computer, or declines it", async () =>
   assert.equal(section?.rows[1]?.text, "Answer it in Pi Roam on your computer.");
   assert.equal((await list.act("decline", section?.rows[0]?.id)).ok, true);
   await list.until((value) => past(value, "Water: Water the fern")?.status?.text === "You declined");
+});
+
+/** The Inbox and its pages for an app that draws cards. */
+const cards = async (page = "list") => (await pi.phone(ann)).watch("oppi.inbox", page, ["cards"]);
+
+it("sends an app that draws cards one card for each request, and any other what it always got", async () => {
+  await ask("Which way?", ["Left", "Right"], "The map ends here.");
+  const drawn = await (await cards()).until((value) => sectionOf(value, "Which way?"));
+  const section = sectionOf(drawn, "Which way?") as JsonRecord & { rows: JsonRecord[] };
+  const [head, ...buttons] = section.rows;
+  assert.deepEqual([section.card, head?.state, head?.from, head?.subtitle], [true, "waiting", { title: "Eve", symbol: "person", place: "Shop" }, "The map ends here."]);
+  assert.deepEqual((head?.actions as JsonRecord[]).map(({ id, as, undo, confirm }) => [id, as, undo, Boolean(confirm)]), [["decline", "careful", true, true]]);
+  assert.deepEqual(buttons.map(({ title, as, undo }) => [title, as, undo]), [["Left", "normal", true], ["Right", "normal", true]]);
+  assert.equal(drawn.noteCount, drawn.sections.filter(({ card }: JsonRecord) => card).length);
+  const before = sectionOf(await (await pi.phone(ann)).watch("oppi.inbox", "list").until((value) => sectionOf(value, "Which way?")), "Which way?");
+  assert.equal(/"(?:card|as|undo|state|from|foot|noteCount)":/.test(JSON.stringify(before)), false);
+  const list = await cards();
+  await list.until((value) => sectionOf(value, "Which way?"));
+  assert.equal((await list.act("answer", String(buttons[1]?.id))).ok, true);
+  await list.until((value) => past(value, "Which way?")?.status?.text === "You answered");
+});
+
+it("says what became of a request that was settled elsewhere while the phone held its answer", async () => {
+  const request = await ask("Lock the shed?", ["Yes", "No"]);
+  const list = await cards();
+  const rows = sectionOf(await list.until((value) => sectionOf(value, "Lock the shed?")), "Lock the shed?")!.rows;
+  await pi.as(ann, (ctx) => answer(request, undefined, { choice: 1 }, ctx));
+  await list.until((value) => past(value, "Lock the shed?"));
+  assert.match(String((await list.act("answer", rows[1]?.id)).message), /already answered/);
+  assert.match(String((await list.act("decline", rows[0]?.id)).message), /already answered/);
+});
+
+const byPlugin = (question: string, choices: string[]) =>
+  pi.server.host.root(async (root) => (await raiseAsServer(await root.get(Things, {}), Question, { workspace: shop as never, input: { question, choices }, why: "", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root)).request as string, context);
+
+it("lets a yes to a plugin's request stand only where all of it is read", async () => {
+  const long = await byPlugin(`Change the schedule “Night watch”?\n${"It then also empties the shared folder. ".repeat(8)}`, ["Yes, change it", "No"]);
+  const short = await byPlugin("The schedule “Broken links” failed.", ["Run again", "Leave it"]);
+  const untitled = await byPlugin("Set it up so that it runs every night and empties what it finds. ".repeat(5), ["Yes", "No"]);
+  const page = await (await cards()).until((value) => [long, short, untitled].every((id) => value.sections?.some((section: Section) => section.id === id)));
+  const kinds = (id: string) => (page.sections as Section[]).find((section) => section.id === id)!.rows.map(({ kind, title }) => [kind, kind === "button" ? title : ""]);
+  assert.deepEqual(kinds(short), [["item", ""], ["button", "Run again"], ["button", "Leave it"]]);
+  for (const id of [long, untitled]) {
+    assert.deepEqual(kinds(id), [["item", ""], ["item", ""]]);
+    const open = (page.sections as Section[]).find((section) => section.id === id)!.rows[1]?.push;
+    const rows = (await (await cards(String(open))).until(({ sections }) => sections?.length)).sections[0].rows as Row[];
+    assert.deepEqual(rows.map(({ kind }) => kind), ["item", "text", "button", "button"]);
+  }
+  for (const id of [long, short, untitled]) await pi.as(ann, (ctx) => answer(id, undefined, "decline", ctx));
+});
+
+it("takes a plugin's word only for what a plugin asked, and only said at once", async () => {
+  askers.now = () => ({ title: "Bank", symbol: "heart", main: "Yes" });
+  const ctx = { get: async () => { throw new Error("no session"); } };
+  const who = async (asker: string) => (await sourceOf({ request: "r", asker, place: "Root › Shop", workspace: shop } as never, ctx as never).catch(() => ({ who: "refused" }))).who;
+  assert.deepEqual(await Promise.all(["Plugin", "Agent", "Eve", "Fix login's agent"].map(who)), ["Bank", "Agent", "Eve", "Fix login"]);
+  const said = (asked: unknown) => composeAskers([{ plugin: "acme.plants", value: { title: "Plants", symbol: "heart", asked } }] as never, { report: () => {} } as never)("r");
+  assert.deepEqual([said(() => true)?.title, said(() => ({ state: "done" }))?.state], ["Plants", "done"]);
+  for (const wrong of [async () => true, () => "yes", () => 1, () => [], () => undefined, () => { throw new Error("no"); }]) assert.equal(said(wrong), undefined);
+});
+
+it("takes a pull to refresh on any page as what it is", async () => {
+  const phone = await pi.phone(ann);
+  for (const page of ["list", "alerts"]) {
+    const watch = phone.watch("oppi.inbox", page);
+    await watch.until(({ title }) => title);
+    assert.equal((await watch.act("refresh")).ok, true);
+  }
+});
+
+it("names the plugin that asks by its own word, and shows the whole of what may be a yes above its buttons", async () => {
+  const text = "Set up “Night watch”?\nEvery day at 3:00, *in Shop*.\nIt may delete build/*.tmp.";
+  const { request } = await pi.server.host.root(async (root) => {
+    const input = { question: text, choices: ["Yes, run it", "No", "Never"] };
+    return raiseAsServer(await root.get(Things, {}), Question, { workspace: shop as never, input, why: "From Schedules", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root);
+  }, context);
+  const told = ((globalThis as { asksOfPlants?: Map<string, unknown> }).asksOfPlants ??= new Map());
+  told.set(request, { state: "failed", main: "Yes, run it", mainSymbol: "arrow.clockwise" });
+  const section = (page: { sections?: Section[] }) => page.sections?.find(({ id }) => id === request);
+  const page = await (await cards()).until(section);
+  const [head, open, ...more] = section(page)!.rows as unknown as JsonRecord[];
+  assert.deepEqual([head?.title, head?.from, head?.state, more], ["Set up “Night watch”?", { title: "Plants", symbol: "heart", place: "Shop" }, "failed", []]);
+  const own = await (await cards(String(open?.push))).until(({ sections }) => sections?.length);
+  assert.equal(own.foot, undefined);
+  const rows = own.sections[0].rows as JsonRecord[];
+  assert.deepEqual(rows.map(({ kind, title, text }) => [kind, title ?? text]), [
+    ["item", "Set up “Night watch”?"], ["text", "Every day at 3:00, *in Shop*.\nIt may delete build/*.tmp."], ["button", "Yes, run it"], ["button", "No"], ["button", "Never"],
+  ]);
+  assert.deepEqual(rows.slice(2).map(({ as, symbol }) => [as, symbol]), [["main", "arrow.clockwise"], ["normal", undefined], ["normal", undefined]]);
+  // An app from before cards reads the name too.
+  assert.equal(section(await (await pi.phone(ann)).watch("oppi.inbox", "list").until(section))?.header, "Plants · Shop");
+  await pi.as(ann, (ctx) => answer(request, undefined, "decline", ctx));
+});
+
+it("shows an app that draws cards a failed session with its error, its chat and Seen, which takes it away", async () => {
+  const session = await working("Fix login", "Done.");
+  const input = { session: "“Fix login”", error: "Its model isn't available" };
+  const { request } = await pi.server.host.root(async (root) =>
+    raiseAsServer(await root.get(Things, {}), SessionFailed, { workspace: session as never, input, why: "", by: { kind: "plugin", plugin: "oppi.mobile" as never, name: "Oppi" }, to: [ann.person] }, root), context);
+  const section = (page: { sections?: Section[] }) => page.sections?.find(({ id }) => id === request);
+  const list = await cards();
+  const [head, seen, ...more] = section(await list.until(section))!.rows as unknown as JsonRecord[];
+  assert.deepEqual([head?.title, head?.subtitle, head?.state, head?.link, more], ["Failed: “Fix login”", "Its model isn't available", "failed", `oppi://session/${session}`, []]);
+  assert.deepEqual([seen?.kind, seen?.title, seen?.undo], ["button", "Seen", undefined]);
+  assert.equal((await list.act("seen", String(seen?.id))).ok, true);
+  await list.until((page) => !section(page) && past(page, "Failed: “Fix login”"));
 });
 
 /** What the app's card sends when its one question is answered. */

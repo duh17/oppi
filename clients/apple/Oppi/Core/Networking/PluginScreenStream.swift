@@ -12,6 +12,9 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Plug
 /// which answers with the current value: nothing is replayed. An `act` whose socket closes
 /// before its result fails with "connection lost" and is never sent again; the socket stays
 /// open for a result still due after the last unwatch, but never past `Timing.actDeadline`.
+/// An answer the person was told is on its way (`deliver`) goes out once the server has its page on the
+/// socket, which is what it finds the answer's row by. Its watch stays until the answer is settled, also
+/// once its page is left and while the app asks who may get it.
 /// While a socket is open, the connection's `StreamAuthRenewer` renews its access (`auth_renew`).
 ///
 /// A socket the network dropped without a close never fails its read, so nothing here may wait
@@ -41,6 +44,9 @@ final class PluginScreenStream {
         /// sign-in may start a CLI on the host and read its source again), so only a lost result
         /// reaches it.
         var actDeadline: Duration = .seconds(120)
+        /// The longest an answer waits for a connection. After that the person hears that it was not sent:
+        /// what they answered may be long over.
+        var deliverDeadline: Duration = .seconds(600)
         var backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
     }
 
@@ -93,7 +99,16 @@ final class PluginScreenStream {
         let scope: String
         let page: String
         let draws: [String]?
+        /// Its page is gone: it is kept for an answer alone (`deliver`).
+        var isLeft = false
         let onMessage: (PluginScreenServerMessage) -> Void
+    }
+
+    /// Something to send that waits for its page (`pageArrives`).
+    private struct PageWait {
+        let id: Int
+        let watch: String
+        let done: CheckedContinuation<String?, Never>
     }
 
     /// One stream per server connection, shared by its screens while any is alive. Keyed by the
@@ -105,6 +120,10 @@ final class PluginScreenStream {
     /// This device's permissions for the server, and the question when it refuses an action. Without
     /// them no action goes: the server would take it for an older app's and check nothing.
     private let aiSharing: @MainActor () -> AISharingGate?
+    /// Returns once the person can see a question: an answer can be refused while the app is away or locked.
+    private let canAsk: @MainActor () async -> Void
+    /// The last question; the next waits for it.
+    private var asking: Task<Bool, Never>?
     private let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)?
     private let timing: Timing
     let health = Health()
@@ -121,6 +140,9 @@ final class PluginScreenStream {
     private var watches: [String: Watch] = [:]
     /// The watches whose page came on the current socket.
     private var shown: Set<String> = []
+    private var pageWaits: [PageWait] = []
+    /// How many answers each watch still carries (`deliver`).
+    private var delivering: [String: Int] = [:]
     private var calls: [String: CheckedContinuation<Result, Never>] = [:]
     private var nextId = 0
     /// Last time `watch(...)` fired a `watch_ping` on the current socket (rate-limited).
@@ -133,11 +155,13 @@ final class PluginScreenStream {
     init(
         endpoint: @escaping @MainActor () -> Endpoint?,
         aiSharing: @escaping @MainActor () -> AISharingGate? = { nil },
+        canAsk: @escaping @MainActor () async -> Void = {},
         timing: Timing = Timing(),
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
         self.endpoint = endpoint
         self.aiSharing = aiSharing
+        self.canAsk = canAsk
         self.timing = timing
         self.webSocketFactory = webSocketFactory
     }
@@ -207,6 +231,10 @@ final class PluginScreenStream {
     }
 
     func unwatch(_ id: String) {
+        if delivering[id] != nil {
+            watches[id]?.isLeft = true
+            return
+        }
         guard watches.removeValue(forKey: id) != nil else { return }
         if let socket { send(.unwatch(watch: id), on: socket) }
         stopWhenIdle()
@@ -256,25 +284,24 @@ final class PluginScreenStream {
 
     /// Sends one action on `watch` and waits for its result. One the server refuses because this
     /// device has not allowed who would get it asks, and goes once more after a yes. `willAsk` runs
-    /// before the question: what the person entered is in the app alone until they answer it.
+    /// before the question: what the person entered is in the app alone until they answer it. After a yes
+    /// it waits `patience` for its page.
     func act(
         watch: String, action: String, row: String?, section: String? = nil, values: [PluginScreenValue]?,
-        order: [PluginScreenOrder]? = nil, willAsk: (@MainActor () -> Void)? = nil
+        order: [PluginScreenOrder]? = nil, patience: Duration = .seconds(10), willAsk: (@MainActor () -> Void)? = nil
     ) async -> Result {
         guard let allowing = aiSharing() else { return Result(ok: false, message: AISharingMissingError().errorDescription) }
-        var asking = allowing
-        asking.ask = { [weak self] recipient in
+        var gate = allowing
+        gate.ask = { [weak self] recipient in
             willAsk?()
-            guard let ask = allowing.ask, await ask(recipient) else { return false }
-            await self?.waitForPage(of: watch)
-            return true
+            guard let self, let ask = allowing.ask else { return false }
+            return await inTurn { await ask(recipient) }
         }
         var isAgain = false
         do {
-            return try await AISharingGate.sending(with: asking) {
-                if isAgain, watches[watch] == nil {
-                    return Result(ok: false, message: String(localized: "This question no longer waits for you. Nothing was sent."))
-                }
+            return try await AISharingGate.sending(with: gate) {
+                // The app may have been away during the question, so the socket can be a new one.
+                if isAgain, let why = await pageArrives(on: watch, within: patience) { return Result(ok: false, message: why) }
                 isAgain = true
                 let result = await actOnce(
                     watch: watch, action: action, row: row, section: section, values: values, order: order,
@@ -288,13 +315,70 @@ final class PluginScreenStream {
         }
     }
 
-    /// The app may have been away during the question, so the socket can be a new one. The server
-    /// reads an action against the page it sent there: that has to come first.
-    private func waitForPage(of watch: String) async {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while watches[watch] != nil, socket == nil || !shown.contains(watch), ContinuousClock.now < deadline {
-            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+    /// Asks once the question before it is answered and the person can see it. One they allowed meanwhile
+    /// is not asked about again (`AISharingConsentPrompt.request`).
+    private func inTurn(_ ask: @escaping @MainActor () async -> Bool) async -> Bool {
+        let (previous, canAsk) = (asking, canAsk)
+        let question = Task {
+            _ = await previous?.value
+            await canAsk()
+            return await ask()
         }
+        asking = question
+        return await question.value
+    }
+
+    /// Sends an answer the page has already taken from the person, as `act` does: at once, or as soon as the
+    /// server has the page on a socket, whatever becomes of its screen meanwhile. A socket that closes after it
+    /// took the answer says so in `completion`, which always runs once and holds the stream until then.
+    func deliver(
+        watch: String, action: String, row: String?, values: [PluginScreenValue]?,
+        completion: @escaping @MainActor (Result) -> Void
+    ) {
+        guard watches[watch] != nil else { return completion(Self.connectionLost) }
+        delivering[watch, default: 0] += 1
+        startIfNeeded()
+        Task { [self] in
+            var result = Result(ok: false, message: await pageArrives(on: watch, within: timing.deliverDeadline))
+            if result.message == nil {
+                result = await act(watch: watch, action: action, row: row, values: values, patience: timing.deliverDeadline)
+            }
+            let left = delivering[watch, default: 1] - 1
+            delivering[watch] = left > 0 ? left : nil
+            if left == 0, watches[watch]?.isLeft == true { unwatch(watch) }
+            completion(result)
+        }
+    }
+
+    /// The server reads an action against the page it sent on this socket: that has to come first. Nil once
+    /// it is there, else why nothing can be sent.
+    private func pageArrives(on watch: String, within time: Duration) async -> String? {
+        guard watches[watch] != nil else { return Self.nobodyWaits }
+        if socket != nil, shown.contains(watch) { return nil }
+        nextId += 1
+        let (id, since) = (nextId, ContinuousClock.now)
+        let late = String(localized: "There was no connection for too long, so it was not sent.")
+        let deadline = Task { [weak self] in
+            try? await Task.sleep(for: time)
+            guard !Task.isCancelled else { return }
+            self?.endWaits(late) { $0.id == id }
+        }
+        defer { deadline.cancel() }
+        let why = await withCheckedContinuation { pageWaits.append(PageWait(id: id, watch: watch, done: $0)) }
+        // The app may have slept past its time.
+        return why ?? (ContinuousClock.now - since >= time ? late : nil)
+    }
+
+    private func endWaits(_ why: String?, where isOver: (PageWait) -> Bool) {
+        let over = pageWaits.filter(isOver)
+        pageWaits.removeAll(where: isOver)
+        for wait in over { wait.done.resume(returning: why) }
+    }
+
+    private static var nobodyWaits: String { String(localized: "This question no longer waits for you. Nothing was sent.") }
+
+    private static var connectionLost: Result {
+        Result(ok: false, message: String(localized: "Connection lost. Try again."))
     }
 
     /// One send of an action, which waits at most `Timing.actDeadline` for its result.
@@ -302,7 +386,7 @@ final class PluginScreenStream {
         watch: String, action: String, row: String?, section: String?, values: [PluginScreenValue]?,
         order: [PluginScreenOrder]?, sharing: AISharing
     ) async -> Result {
-        guard let socket else { return Result(ok: false, message: String(localized: "Connection lost. Try again.")) }
+        guard let socket else { return Self.connectionLost }
         nextId += 1
         let call = "c\(nextId)"
         let deadline = Task { [weak self, timing] in
@@ -345,6 +429,7 @@ final class PluginScreenStream {
     }
 
     private func closeSocket() {
+        shown = []
         lastWatchPingAt = nil
         loop?.cancel()
         loop = nil
@@ -371,7 +456,7 @@ final class PluginScreenStream {
         let pending = calls
         calls = [:]
         for continuation in pending.values {
-            continuation.resume(returning: Result(ok: false, message: String(localized: "Connection lost. Try again.")))
+            continuation.resume(returning: Self.connectionLost)
         }
     }
 
@@ -547,14 +632,27 @@ final class PluginScreenStream {
         ClientLog.record(level, category: "PluginScreenStream", message: message, metadata: metadata)
     }
 
+    private func tell(_ watch: Watch?, _ message: PluginScreenServerMessage) {
+        if let watch, !watch.isLeft { watch.onMessage(message) }
+    }
+
     private func deliver(_ message: PluginScreenServerMessage) {
         switch message {
-        case .value(let id, _), .ops(let id, _), .failed(let id, _):
-            if case .value = message { shown.insert(id) }
-            watches[id]?.onMessage(message)
+        case .value(let id, _), .ops(let id, _):
+            if case .value = message {
+                shown.insert(id)
+                endWaits(nil) { $0.watch == id }
+            }
+            tell(watches[id], message)
+        case .failed(let id, let words):
+            // Without a page there is no row to answer.
+            if !shown.contains(id) { endWaits(words) { $0.watch == id } }
+            tell(watches[id], message)
         case .ended(let id, _):
             // The server holds nothing for it any more; a later watch asks again.
-            watches.removeValue(forKey: id)?.onMessage(message)
+            let watch = watches.removeValue(forKey: id)
+            endWaits(Self.nobodyWaits) { $0.watch == id }
+            tell(watch, message)
             stopWhenIdle()
         case let .result(call, ok, text, nav, sharingRequired):
             var result = Result(ok: ok, message: text, nav: nav)
@@ -587,6 +685,7 @@ extension ServerConnection {
         return PluginScreenStream(
             endpoint: { [weak self] in self?.pluginScreenStreamEndpoint() },
             aiSharing: { [weak self] in self?.aiSharing },
+            canAsk: AISharingConsentPrompt.waitForScreen,
             webSocketFactory: webSocketFactory
         )
     }

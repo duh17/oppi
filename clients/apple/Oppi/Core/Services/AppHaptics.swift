@@ -71,6 +71,21 @@ enum AppHaptics {
         }
     }
 
+    /// The server refused what the person chose, or it never got there.
+    static func refused() {
+        guard AppPreferences.Interaction.isHapticFeedbackEnabled else { return }
+        MainActor.assumeIsolated {
+            let feedback = UINotificationFeedbackGenerator()
+            feedback.prepare()
+            feedback.notificationOccurred(.warning)
+        }
+    }
+
+    /// An answer is taken from the person's finger, before it leaves the phone.
+    static func answerTaken() {
+        impact(style: .light)
+    }
+
     /// Warm the tap for a jump's landing (outline, search result) when the
     /// jump starts. Nil while haptics are off in Settings.
     @MainActor

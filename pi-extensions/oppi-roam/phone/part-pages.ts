@@ -6,6 +6,9 @@ import type { JsonRecord } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import type { Page } from "./follow.ts";
 
+/** What an app says it draws (`draws` of a page's watch, `PageDraws` in Oppi's `types/screens.ts`): cards, with what goes with them. */
+export const DRAWS_CARDS = "cards";
+
 /** The chat index entry the app watches in `session:<id>` to list live chat views. */
 export const CHAT_INDEX_ID = "oppi.chat";
 
@@ -13,7 +16,10 @@ export const CHAT_INDEX_ID = "oppi.chat";
 export type Act = {
   readonly page: string;
   readonly action: string;
+  /** The row, while the page still has it. */
   readonly row?: string;
+  /** The row as the phone named it, also one its page lost meanwhile: for a part that can say what became of it. */
+  readonly tapped?: string;
   readonly values: JsonRecord;
   /** The session id when the page is scoped to `session:<id>`. */
   readonly session?: string;
@@ -39,9 +45,9 @@ export type PhoneEntry = {
   readonly inLists?: true;
   /** Whether the sidebar of the signed-in phone lists it now; always, without it. */
   readonly inSidebar?: (ctx: Ctx) => boolean;
-  /** Page `name` (`list` is the first), read as the signed-in person; `session` is set for `at: "chat"`. */
-  readonly page: (name: string, session?: string) => Page | undefined;
-  /** Runs a tap as the signed-in person; what it throws is shown in its words. */
+  /** Page `name` (`list` is the first), read as the signed-in person; `session` is set for `at: "chat"`; `draws`: what the app says it draws. */
+  readonly page: (name: string, session?: string, draws?: readonly unknown[]) => Page | undefined;
+  /** Runs a tap as the signed-in person; what it throws is shown in its words. A pull to refresh never gets here: a page is live. */
   readonly act?: (act: Act, ctx: Ctx) => Promise<Acted | undefined>;
 };
 

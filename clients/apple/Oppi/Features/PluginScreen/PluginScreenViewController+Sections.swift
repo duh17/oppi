@@ -12,8 +12,12 @@ extension PluginScreenViewController {
     func onCard(_ id: String, page: PluginScreenPage.Section?) -> Bool {
         if id == Self.noteSection { return false }
         guard let page else { return id != Self.updateSection }
+        if page.card == true { return !isPageHeadline(page) }
+        // Options in sight have outlines of their own.
+        if page.rows.allSatisfy({ drawnKind($0) == "choice" && $0.open == true }), !page.rows.isEmpty { return false }
         return page.rows.contains { row in
-            drawnKind(row) != "markdown" && !isNote(row, in: page.id)
+            // Buttons that say what they mean stand on the page itself, outside a card.
+            drawnKind(row) != "markdown" && !isNote(row, in: page.id) && !isMeantButton(row, in: page)
         }
     }
 
@@ -36,8 +40,8 @@ extension PluginScreenViewController {
             // The card's edge closes the section: no line above the first row, none under the last.
             configuration.topSeparatorVisibility = .hidden
             let last = indexPath.item == collectionView.numberOfItems(inSection: indexPath.section) - 1
-            configuration.bottomSeparatorVisibility = last ? .hidden : .visible
             let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem
+            configuration.bottomSeparatorVisibility = last || (page.map { joinsNext(indexPath, in: $0) } ?? false) ? .hidden : .visible
             configuration.bottomSeparatorInsets = item.map(rulesFromTitle) == true
                 ? UIListSeparatorConfiguration.automaticInsets : .zero
             return configuration
@@ -53,6 +57,14 @@ extension PluginScreenViewController {
             section.contentInsets.trailing = 8
         }
         return section
+    }
+
+    /// Whether the row under the one at `indexPath` belongs to it: a card is one thing, up to a row that opens
+    /// something else, and buttons that say what they mean keep no lines between them.
+    private func joinsNext(_ indexPath: IndexPath, in page: PluginScreenPage.Section) -> Bool {
+        let next = dataSource?.itemIdentifier(for: IndexPath(item: indexPath.item + 1, section: indexPath.section))?.pageItem
+        guard let next else { return false }
+        return page.card == true ? locate(next)?.row.kind != "item" : isBlock(next)
     }
 
     /// Whether the line under `item` starts at its item's title (the row's own separator guide)
@@ -127,6 +139,9 @@ extension PluginScreenViewController {
 
     /// The section's header, with this app's name for the server when it asks for it.
     func header(of section: PluginScreenPage.Section) -> String? {
+        if let heading = noteHeading(of: section) { return heading.title }
+        // A card says itself who it is from.
+        if section.head?.from != nil, !isScopedChatLocked { return nil }
         guard section.namesHost == true, let name = hostServer?.name else { return section.header }
         return [section.header, name].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
@@ -138,7 +153,7 @@ extension PluginScreenViewController {
         if section.layout != nil, isFolded(section) { return nil }
         if showsDropSlot(section) || ![nil, .less].contains(more(in: section)) { return nil }
         let chosen = section.rows.compactMap { row -> String? in
-            guard row.kind == "choice" else { return nil }
+            guard row.kind == "choice", row.open != true else { return nil }
             let value = choice(of: row)
             return row.options?.first { $0.value == value }?.footer
         }

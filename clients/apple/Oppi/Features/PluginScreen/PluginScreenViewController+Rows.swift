@@ -10,6 +10,8 @@ extension PluginScreenViewController {
     /// What an item's element says after its title: its subtitle, status, count and progress.
     func itemValue(_ row: PluginScreenRow, at now: Date) -> String {
         [
+            PageCardState(word: row.state)?.word,
+            row.from.map { [$0.title, $0.place].compactMap(\.self).joined(separator: ", ") },
             row.mark.flatMap(SessionMark.init).map(ServerPlaceWords.mark),
             reason(of: row),
             row.kind == "session" ? sessionLock(row).accessibilityWord : nil,
@@ -19,7 +21,19 @@ extension PluginScreenViewController {
             row.since == nil ? row.at.map { ElapsedCount.start(epochMilliseconds: $0).relativeString(relativeTo: now) } : nil,
             row.since.map { ElapsedCount.spokenText(since: ElapsedCount.start(epochMilliseconds: $0), at: now) },
             row.progress.map { (min(max($0, 0), 1)).formatted(.percent.precision(.fractionLength(0))) },
+            // A card's own words, which are drawn in its one cell; a button's reason is the button's.
+            wordsInCard(of: row),
         ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func wordsInCard(of row: PluginScreenRow) -> String? {
+        var follows = false
+        let words = (blocks[row.id] ?? []).compactMap { line -> String? in
+            defer { follows = line.kind == "button" }
+            if line.kind == "value" { return [line.label, line.stringValue].compactMap(\.self).joined(separator: ": ") }
+            return line.kind == "text" && !(follows && line.style == "footnote") ? line.text : nil
+        }
+        return words.isEmpty ? nil : words.joined(separator: ", ")
     }
 
     /// `content` in a view at least as tall as a list row's minimum (44 pt with the item's insets),
@@ -56,14 +70,14 @@ extension PluginScreenViewController {
         // The list cell does not pass its tint down to an accessory: the colours are the button's.
         let button = UIButton(configuration: PluginScreenStyle.actionConfiguration(title: action.title, tint: tint))
         button.tintColor = tint
-        button.isEnabled = enabled && action.disabled != true
+        button.isEnabled = enabled && action.disabled != true && heldAnswer(in: section) == nil
         button.accessibilityIdentifier = "\(id).action"
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addAction(UIAction { [weak self, weak button] _ in
             self?.ask(
                 action.confirm, destructive: action.role == "destructive", identifier: "\(id).action.confirm", anchor: button
-            ) { self?.act(action.id, row: row.id, section: section) }
+            ) { self?.answer(action.id, title: action.title, undo: action.undo == true, row: row.id, section: section) }
         }, for: .primaryActionTriggered)
         return button
     }
@@ -94,7 +108,9 @@ extension PluginScreenViewController {
         ask(
             row.confirm, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
             anchor: indexPath(for: row.id).flatMap(collectionView.cellForItem(at:))
-        ) { [weak self] in self?.act(action, row: row.id, section: section) }
+        ) { [weak self] in
+            self?.answer(action, title: row.title ?? "", undo: row.undo == true, row: row.id, section: section)
+        }
     }
 
     /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, its
@@ -163,7 +179,7 @@ extension PluginScreenViewController {
     /// and so is every one while the row's own act is in flight.
     func itemSwipeActions(for item: String) -> [ListRowAction] {
         guard !isScopedChatLocked else { return [] }
-        guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id) else { return [] }
+        guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id), heldAnswer(in: section) == nil else { return [] }
         let id = identifier(row.id, in: section)
         let style = SettingsStyle.current
         return (row.itemActions ?? []).filter { $0.disabled != true }.map { action in
@@ -178,7 +194,9 @@ extension PluginScreenViewController {
                 ask(
                     action.confirm, destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
                     anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
-                ) { [weak self] in self?.act(action.id, row: row.id, section: section) }
+                ) { [weak self] in
+                    self?.answer(action.id, title: action.title, undo: action.undo == true, row: row.id, section: section)
+                }
             }
         }
     }

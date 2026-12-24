@@ -349,7 +349,7 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
         let (title, image, tint): (String, String, UIColor) = switch change {
         case .pause: ("Pause", "pause.fill", palette.ui.orange)
         case .resume: ("Resume", "play.fill", palette.ui.green)
-        case .restore: ("Restore", "arrow.uturn.backward", palette.ui.blue)
+        case .restore: ("Restore", IconRole.actionUndo.appleName, palette.ui.blue)
         }
         return [ListRowAction(title: title, systemImage: image, tint: tint) { [weak self] done in
             self?.mutate(schedule, change)

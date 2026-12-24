@@ -101,6 +101,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionPicked = "action.picked"
     /// Shows a picture or file large.
     case actionViewLarge = "action.viewLarge"
+    /// Takes back what was done: an answer that has not left yet, an edit, an archive.
+    case actionUndo = "action.undo"
     /// Plays a clip, on its still picture.
     case actionPlay = "action.play"
 

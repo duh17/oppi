@@ -10,7 +10,10 @@
 // a kind it knows it draws without: a running item's `since` or `progress`, say. So are the page's
 // `switcher` and `edit`, a section's `layout`, `menu` and `reorderable`, and an item's `menu`: an
 // app that predates them draws the selected page, its sections as rows, and each item's swipe
-// actions in its context menu, with no Edit.
+// actions in its context menu, with no Edit. So are a button's `as`, `symbol` and `undo`, an item's
+// `state`, `from` and `artifacts`, a section's `card`, a choice's `open`, and the page's `foot`: a
+// page that any app may open sends what an app from before them needs beside them. A host may read from
+// a watch's `draws` that the app has them (`cards`), and then leave that out.
 //
 // Chat views: each chat watches one index page, `{ entry: "oppi.chat", scope: "session:<id>",
 // page: "list" }`, an `item` per chat view live in that chat, from the view's `summary`, whose
@@ -41,6 +44,48 @@ export interface ScreenStatus {
 }
 
 /**
+ * What a button means; the app alone picks how each looks, where it stands. `main`: the one that goes
+ * on, one a card; a second reads as `normal`. `quiet`: the way out. `careful`: it removes something
+ * or can't be taken back; it says `role: "destructive"` too, for an app from before this. A word the
+ * app does not know reads as `normal`.
+ */
+export type ScreenButtonMeaning = "main" | "normal" | "quiet" | "careful";
+
+/**
+ * How what an item tells of stands: the app draws its symbol and colour, and says its word. An app
+ * from before it draws the item's `symbol` and `status`, which are sent beside it.
+ */
+export type ScreenItemState = "failed" | "waiting" | "done";
+
+/**
+ * Who asks or tells, and the project it is about, each with its icon. In a `card` it stands in place
+ * of the section's `header`, which says the same to an app from before it.
+ */
+export interface ScreenFrom {
+  title: string;
+  symbol?: string;
+  place?: string;
+  /** The icon somebody chose for the project; the app has its own for one without. */
+  placeIcon?: IconChoice;
+}
+
+/**
+ * A file something is about or made, shown small where it stands and large in the app's own viewer on a
+ * tap. `file` is an absolute path on the server's host, or with `session` a path in that chat's
+ * folder. Either is read as the signed-in person over the file routes, which refuse credentials;
+ * one that can't be read says so in its place. `rev` changes when its content does. Without `kind`
+ * the app goes by the name; a kind it does not know is a file.
+ */
+export interface ScreenArtifact {
+  file: string;
+  session?: string;
+  name: string;
+  size?: number;
+  kind?: "picture" | "drawing" | "clip" | "sound" | "page" | "document" | "diff" | "file";
+  rev?: string;
+}
+
+/**
  * What every row kind has. `fallback` is the row as plain text, its text floor: what an app that
  * does not know the kind draws in its place, and what `oppi view show` prints. An author's travels
  * as written. The server sends a computed one only for a kind added after the text floor
@@ -60,11 +105,13 @@ export interface ScreenRowBase {
  * action `id` names (`plugin-views.ts`), as it does for a button row. `symbol`, an SF Symbol from
  * the surface icon allow-list, shows where the app draws an icon for it (a swipe action).
  * `fullSwipe: false` keeps a full swipe from running it: the person taps it. An action with a
- * `confirm` never runs that way.
+ * `confirm` never runs that way. `undo` holds it as a button's does (`ScreenButtonRow`).
  */
 export interface ScreenItemAction {
   id: string;
   title: string;
+  as?: ScreenButtonMeaning;
+  undo?: true;
   values?: Record<string, string | boolean>;
   symbol?: string;
   role?: "destructive";
@@ -139,6 +186,8 @@ export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGrou
  * `action` instead (asking its `confirm` first), which then shows no button of its own.
  *
  * `tallies`: on an item of a chat's index only, from its view's summary (`ScreenSummary`).
+ *
+ * `artifacts` (at most `SCREEN_ITEM_MAX_ARTIFACTS`): what it made or is about, as previews under it.
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -163,6 +212,9 @@ export interface ScreenItemRow extends ScreenRowBase {
   menu?: ScreenMenuEntry[];
   detail?: ScreenRow[];
   tallies?: ScreenTally[];
+  state?: ScreenItemState;
+  from?: ScreenFrom;
+  artifacts?: ScreenArtifact[];
 }
 
 /** A label and its value. `mono` sets both in monospace, the label quieter: a key and its value. */
@@ -200,12 +252,31 @@ export interface ScreenToggleRow extends ScreenRowBase {
  * or drafts as a toggle.
  * The chosen option's `footer` leads its section's footer, so a form explains what is picked as
  * the person picks it, without a round trip.
+ *
+ * `open`: every option in sight, with a mark, its reason (`why`), "Recommended" and its `file` as a
+ * picture or a row; its `footer` is not drawn. An option whose `value` is empty stands for none: it
+ * is not drawn, and a second tap on the picked one chooses it.
+ *
+ * `several`, with `open` only: any number may be picked, each with a box. `value` lists the picked ones.
+ * An option is then a switch of its own, whose `value` is its id among the page's rows: a form's draft
+ * holds true or false under it, and on any other page a tap sends `act { action, row, values }` with it.
+ * Only for an app that draws cards (`watch.draws`): one from before them can't draw the row or send its form.
+ * Where that isn't known, send a `toggle` for each option instead.
  */
 export interface ScreenChoiceRow extends ScreenRowBase {
   kind: "choice";
   label: string;
-  value: string;
-  options: { value: string; title: string; footer?: string }[];
+  value: string | string[];
+  options: {
+    value: string;
+    title: string;
+    footer?: string;
+    why?: string;
+    recommended?: true;
+    file?: ScreenArtifact;
+  }[];
+  open?: true;
+  several?: true;
   action?: string;
   disabled?: boolean;
 }
@@ -217,10 +288,17 @@ export interface ScreenConfirm {
   button: string;
 }
 
-/** A button: an action of the plugin's, or a web page. */
+/**
+ * A button: an action of the plugin's, or a web page. `undo`: the app holds the tap for 5 seconds with
+ * an Undo in its place, and sends it when they are over, the person leaves the page or the app goes
+ * to the background; an app from before it sends at once. `symbol` stands before its title.
+ */
 export interface ScreenButtonRow extends ScreenRowBase {
   kind: "button";
   title: string;
+  as?: ScreenButtonMeaning;
+  symbol?: string;
+  undo?: true;
   role?: "destructive";
   action?: string;
   url?: string;
@@ -332,6 +410,12 @@ export type ScreenRowKind = ScreenRow["kind"];
  * two parts, as when one moves up between them, shows once, on the first. Once all of a section with `after`
  * shows, its last row shows less again. A `reorderable` section names no `page`. The person's taps hold while
  * the page is open; a search finds the rows that came; the section's `footer` waits for the end.
+ *
+ * `card`: its rows are one card about one thing. An item that comes first is its head: who it is from,
+ * its state, its whole title, its detail folded, its `artifacts`. Its buttons stand on the card, two
+ * short ones side by side, long ones under each other; a footnote right after a button is that
+ * button's. On a page with a `foot` a head alone, without a state, is the page's headline and stands on
+ * the page itself.
  */
 export interface ScreenSection {
   id: string;
@@ -351,6 +435,7 @@ export interface ScreenSection {
   collapsed?: boolean;
   more?: { after?: number; title: string; page?: string };
   layout?: "rows" | "tiles";
+  card?: true;
   /** The header's … menu (a secondary click on the header too); needs `layout` and `header`. */
   menu?: ScreenMenuEntry[];
   reorderable?: boolean;
@@ -383,6 +468,7 @@ export interface ScreenBarItem {
   id: string;
   title: string;
   symbol?: string;
+  as?: ScreenButtonMeaning;
   action?: string;
   push?: string;
   present?: string;
@@ -424,6 +510,11 @@ export interface ScreenPage {
    * none.
    */
   note?: string;
+  /**
+   * How many things the `note` speaks of. Such a note is the heading of the page's first `card`, with
+   * the number at its end; an app from before it draws the note alone, as any other.
+   */
+  noteCount?: number;
   summary?: ScreenSummary;
   state?: ScreenPageState;
   /**
@@ -440,7 +531,15 @@ export interface ScreenPage {
   edit?: { action: string };
   bar?: ScreenBarItem[];
   sections: ScreenSection[];
-  submit?: { title: string; action: string; requires?: string[] };
+  submit?: { title: string; action: string; requires?: string[]; symbol?: string };
+  /**
+   * Buttons that stay in reach, by their rows' ids: they float over the end of the page, which is about
+   * one thing, and are not drawn in their own place. On a form the page's `submit` floats there
+   * too, as the main one. At most `SCREEN_FOOT_MAX` together. At the accessibility text sizes they
+   * stand in the page, where they would hide what is read. What asks for consent never stands here:
+   * its buttons come after its whole text.
+   */
+  foot?: string[];
   /**
    * The page as plain text, when its author wrote one. Without it the server builds the text on
    * demand from the title, the note, the sections' headers and footers, and the rows' `fallback`
@@ -592,6 +691,12 @@ export type PlaceItemStep = "file" | "page" | "web";
 export type PlaceDraws = "icon";
 
 /**
+ * What an app draws of any other page besides what every app does (`watch.draws`): a `card` with its state,
+ * asker, buttons by meaning and files, `undo`, an `open` choice and a `foot`.
+ */
+export type PageDraws = "cards";
+
+/**
  * Entry `oppi.item`, page the item's id: the best step of `watch.draws` the host can offer.
  * An item may change step while it is watched; the app follows. A `show` the app does not know
  * reads as `elsewhere`.
@@ -631,9 +736,10 @@ export type ScreensClientMessage =
        * On an item's watch: what the app can show it as, best first. On a watch of `oppi.places` or
        * `oppi.place.page`, only at a host with `capabilities.placeIcons`: `icon` from an app that draws the
        * icons people choose, which the host then sends on the places (`PlaceNode.icon`) and on the page's
-       * rows that open one (`ScreenItemRow.icon` beside its `symbol`). Absent anywhere else.
+       * rows that open one (`ScreenItemRow.icon` beside its `symbol`). On any other page: `cards` from an
+       * app that draws them, to which a host need not send what only stands in for them.
        */
-      draws?: PlaceItemStep[] | PlaceDraws[];
+      draws?: PlaceItemStep[] | PlaceDraws[] | PageDraws[];
     }
   | { type: "unwatch"; watch: string }
   | {

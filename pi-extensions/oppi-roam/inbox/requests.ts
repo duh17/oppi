@@ -10,10 +10,13 @@ import { errorLine, redactLogString } from "../core/oppi.js";
 import { DevicePaired } from "../pairing/paired-request.ts";
 import { refused } from "../phone/follow.ts";
 import { PairDevice } from "../phone/pair-request.ts";
+import { type AskedBy, askers } from "./askers.ts";
 import { allowed, sessionAt } from "../phone/session.ts";
 
 /** How Roam names a session's agent: after the session's name. */
 const AGENT = "'s agent";
+/** How it names every plugin. */
+const PLUGIN = "Plugin";
 
 export const openInbox = (ctx: Ctx) => ctx.get(RequestInbox, {});
 export type Inbox = Awaited<ReturnType<typeof openInbox>>;
@@ -48,24 +51,36 @@ export const whyOf = (view: RequestView): string | undefined => (questionOf(view
 export const printOf = ({ type, description, why, input }: RequestView) =>
   createHash("sha256").update(JSON.stringify([type, description, why, input])).digest("base64url").slice(0, 16);
 
-/** Who asks, in the words of Roam's Inbox: a session, a subagent in it, a person, a plugin; and where. */
-export type Source = { readonly who: string; readonly place: string; readonly session?: string };
+/** Who asks, in the words of Roam's Inbox: a session, a subagent in it, a person, a plugin (by its own name, `askers.ts`); and where. */
+export type Source = {
+  readonly who: string;
+  readonly place: string;
+  readonly session?: string;
+  /** The project it is about, by its id. */
+  readonly project?: string;
+  readonly plugin?: AskedBy;
+};
 const STEP = " › ";
-export async function sourceOf({ asker, place, workspace, conversation }: RequestView, ctx: Ctx): Promise<Source> {
+export async function sourceOf({ request, asker, place, workspace, conversation }: RequestView, ctx: Ctx): Promise<Source> {
+  // Only for what Roam says a plugin asked: its word never hides a person's or an agent's name.
+  const plugin = asker === PLUGIN ? askers.now(request) : undefined;
   const name = asker.endsWith(AGENT) ? asker.slice(0, -AGENT.length) : undefined;
   const steps = place.split(STEP);
   if (steps[0] === "Root") steps.shift();
   // A session's own request waits in the session: its project is the step above.
   if (name !== undefined && steps.at(-1) === name) steps.pop();
-  const session = conversation?.session ?? (await sessionHere(workspace, ctx));
+  const asking = await sessionHere(conversation?.session ?? workspace, ctx);
+  const session = conversation?.session ?? asking?.workspace;
+  const project = asking ? asking.parent : conversation ? undefined : (workspace as string);
   const subagent = conversation && (await subagentOf(conversation, ctx));
-  const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : (name ?? asker);
-  return { who, place: steps.join(STEP) || "Global", ...(session ? { session } : {}) };
+  const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : (plugin?.title ?? name ?? asker);
+  return { who, place: steps.join(STEP) || "Global", ...(session ? { session } : {}), ...(project ? { project } : {}), ...(plugin ? { plugin } : {}) };
 }
-/** `workspace` when it is a session: where a plugin's or a person's request in a chat leads. */
-async function sessionHere(workspace: WorkspaceId, ctx: Ctx) {
+/** `workspace` when it is a session: where a plugin's or a person's request in a chat leads, and the project it is in. */
+async function sessionHere(workspace: string, ctx: Ctx): Promise<{ readonly workspace: string; readonly parent?: string } | undefined> {
   try {
-    return (await sessionAt(ctx, workspace)).info.value.workspace as string;
+    const { workspace: session, parent } = (await sessionAt(ctx, workspace)).info.value;
+    return { workspace: session, ...(parent ? { parent } : {}) };
   } catch {
     return undefined;
   }

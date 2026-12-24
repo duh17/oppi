@@ -1,0 +1,1 @@
+- **Client:** A schedule's page leads with how its last run went, and Run Now and Edit stay in reach at the bottom.

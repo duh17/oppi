@@ -105,7 +105,7 @@ it("shows another part's page and runs its buttons with the values the page gave
   say({ type: "act", watch: "w2", call: "c2", action: "burn", row: "r1" });
   say({ type: "act", watch: "w1", call: "c3", action: "stop", row: "r1" });
   await pass(250);
-  assert.deepEqual(taps[0], { page: "list", action: "stop", row: "r1", values: { job: "j1" } });
+  assert.deepEqual(taps[0], { page: "list", action: "stop", row: "r1", tapped: "r1", values: { job: "j1" } });
   const results = frames.filter(({ type }) => type === "result").sort((a, b) => String(a.call).localeCompare(String(b.call)));
   assert.deepEqual(results.map(({ ok, message }) => [ok, message]), [[true, "Stopped."], [false, "Unknown button."], [false, "This page is read-only."]]);
 });

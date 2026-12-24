@@ -18,7 +18,8 @@ struct PluginScreenStreamTests {
 
     private func makeStream(
         factory: ScriptedScreenSocketFactory, timing: PluginScreenStream.Timing = fast,
-        aiSharing: AISharingGate? = AISharingGate(serverId: "sha256:screens")
+        aiSharing: AISharingGate? = AISharingGate(serverId: "sha256:screens"),
+        canAsk: @escaping @MainActor () async -> Void = {}
     ) -> PluginScreenStream {
         let endpoint = PluginScreenStream.Endpoint(
             url: URL(string: "wss://127.0.0.1:7749/screens/stream")!,
@@ -31,6 +32,7 @@ struct PluginScreenStreamTests {
         return PluginScreenStream(
             endpoint: { endpoint },
             aiSharing: { aiSharing },
+            canAsk: canAsk,
             timing: timing,
             webSocketFactory: factory.makeTransport
         )
@@ -308,6 +310,135 @@ struct PluginScreenStreamTests {
         stream.unwatch(watch)
     }
 
+    /// A stream with one watch on its first socket, no value yet, and what became of an answer on it.
+    private func delivering(
+        _ timing: PluginScreenStream.Timing = fast
+    ) async throws -> (stream: PluginScreenStream, socket: ScriptedScreenSocket, watch: String, results: () -> [PluginScreenStream.Result]) {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed, .succeed])
+        let stream = makeStream(factory: factory, timing: timing)
+        let list = watch(stream, page: "list", into: Received())
+        let socket = try await factory.socket(0)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.watched == ["list"] })
+        final class Results { var all: [PluginScreenStream.Result] = [] }
+        let results = Results()
+        stream.deliver(watch: list, action: "answer", row: "yes", values: nil) { results.all.append($0) }
+        return (stream, socket, list, { results.all })
+    }
+
+    private static func kinds(_ socket: ScriptedScreenSocket) -> [String] {
+        socket.sent.compactMap { text in ["act", "unwatch", "watch"].first { text.contains(#""type":"\#($0)""#) } }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerGoesOutAfterItsPagesFirstValueAndItsWatchEndsOnceItIsSettled() async throws {
+        let (stream, socket, list, results) = try await delivering()
+        stream.unwatch(list)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { Self.kinds(socket) == ["watch"] })
+        socket.yield(#"{"type":"value","watch":"\#(list)","value":{"title":"A","sections":[]}}"#)
+        #expect(await waitForMainActorCondition { Self.kinds(socket) == ["watch", "act"] }, "\(socket.sent)")
+        #expect(results().isEmpty)
+        socket.yield(#"{"type":"result","call":"\#(try #require(socket.acts.first?["call"] as? String))","ok":true}"#)
+        #expect(await waitForMainActorCondition { Self.kinds(socket) == ["watch", "act", "unwatch"] }, "\(socket.sent)")
+        #expect(results().map(\.ok) == [true])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        #"{"type":"failed","watch":"W","message":"Pi Roam can't show this now."}"#, #"{"type":"ended","watch":"W","reason":"gone"}"#,
+    ])
+    func anAnswerWhosePageNeverComesIsRefusedUnsent(frame: String) async throws {
+        let (_, socket, list, results) = try await delivering()
+        socket.yield(frame.replacingOccurrences(of: #""W""#, with: #""\#(list)""#))
+        #expect(await waitForMainActorCondition { results().map(\.ok) == [false] })
+        #expect(!Self.kinds(socket).contains("act"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerIsNotSentAfterItsTime() async throws {
+        var timing = Self.fast
+        timing.deliverDeadline = .milliseconds(100)
+        let (stream, socket, list, results) = try await delivering(timing)
+        #expect(await waitForMainActorCondition { results().first?.message == "There was no connection for too long, so it was not sent." })
+        socket.yield(#"{"type":"value","watch":"\#(list)","value":{"title":"A","sections":[]}}"#)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { !Self.kinds(socket).contains("act") })
+        #expect(results().count == 1)
+        stream.unwatch(list)
+    }
+
+    /// An answer on its way when the server asks for a permission first: its page is left, and `count` of them are asked about.
+    private func refused(
+        _ question: ScriptedSharingQuestion, count: Int = 1, canAsk: @escaping @MainActor () async -> Void = {}
+    ) async throws -> (stream: PluginScreenStream, factory: ScriptedScreenSocketFactory, results: ScriptedSharingQuestion.Results) {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed, .succeed])
+        let stream = makeStream(factory: factory, aiSharing: question.gate, canAsk: canAsk)
+        let list = watch(stream, page: "list", into: Received())
+        let socket = try await factory.socket(0)
+        socket.yield(Self.page(list))
+        let results = ScriptedSharingQuestion.Results()
+        for row in 0 ..< count {
+            stream.deliver(watch: list, action: "answer", row: "row\(row)", values: nil) { results.all.append($0) }
+        }
+        stream.unwatch(list)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == count })
+        for act in socket.acts { socket.yield(Self.refusal(try #require(act["call"] as? String))) }
+        return (stream, factory, results)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aDeliveredAnswerAsksAfterItsPageIsLeftAndGoesAgainOnlyAfterAYes(allows: Bool) async throws {
+        let question = ScriptedSharingQuestion()
+        let (_, factory, results) = try await refused(question)
+        let socket = try await factory.socket(0)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question.asked == 1 })
+        #expect(Self.kinds(socket) == ["watch", "act"] && results.all.isEmpty, "its watch stays for the second send")
+        question.answer(allows)
+        if allows {
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == 2 })
+            #expect(socket.acts.compactMap { $0["row"] as? String } == ["row0", "row0"])
+            socket.yield(#"{"type":"result","call":"\#(try #require(socket.acts.last?["call"] as? String))","ok":true}"#)
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { Self.kinds(socket).last == "unwatch" })
+        #expect(results.all.map(\.ok) == [allows])
+        #expect(allows || results.all.first?.message?.contains("Nothing was sent") == true)
+        #expect(socket.acts.count == (allows ? 2 : 1) && question.asked == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDeliveredAnswerAllowedWhileTheAppIsAwayGoesOnceItsPageIsBack() async throws {
+        let question = ScriptedSharingQuestion()
+        let (stream, factory, results) = try await refused(question)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question.asked == 1 })
+        stream.prepareForBackground()
+        question.answer(true)
+        stream.resume()
+        let second = try await factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { second.watched == ["list"] })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { second.acts.isEmpty && results.all.isEmpty })
+        let watch = try #require(second.sent.lazy.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.first?["watch"] as? String)
+        second.yield(Self.page(watch))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { second.acts.count == 1 })
+        second.yield(#"{"type":"result","call":"\#(try #require(second.acts.first?["call"] as? String))","ok":true}"#)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { results.all.map(\.ok) == [true] })
+    }
+
+    /// The app is away or locked when the refusal comes; and two answers never ask over each other.
+    @Test(.timeLimit(.minutes(1)))
+    func questionsComeOneAtATimeAndOnlyWhenTheyCanBeSeen() async throws {
+        let question = ScriptedSharingQuestion()
+        let screen = ScriptedSharingQuestion()
+        let (_, _, results) = try await refused(question, count: 2, canAsk: { _ = await screen.ask() })
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { screen.asked == 1 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { question.asked == 0 && results.all.isEmpty })
+        screen.answer(true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question.asked == 1 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { screen.asked == 1 && question.asked == 1 })
+        question.answer(false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { screen.asked == 2 })
+        screen.answer(true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question.asked == 2 })
+        question.answer(false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { results.all.map(\.ok) == [false, false] })
+    }
+
     @Test func aFailureRunWritesOneWarningAndOneRecoveryEntry() {
         var log = PluginScreenStream.AttemptLog()
 
@@ -378,6 +509,28 @@ final class ScriptedScreenSocketFactory {
         let opened = await waitForMainActorCondition(timeout: .seconds(5)) { sockets.count > index }
         try #require(opened, "socket \(index) never opened")
         return sockets[index]
+    }
+}
+
+/// The question who may get an answer, which waits until the test answers it.
+@MainActor
+final class ScriptedSharingQuestion {
+    @MainActor
+    final class Results { var all: [PluginScreenStream.Result] = [] }
+
+    private(set) var asked = 0
+    private var open: CheckedContinuation<Bool, Never>?
+
+    var gate: AISharingGate { AISharingGate(serverId: "sha256:screens") { [self] _ in await ask() } }
+
+    func ask() async -> Bool {
+        asked += 1
+        return await withCheckedContinuation { open = $0 }
+    }
+
+    func answer(_ allows: Bool) {
+        open?.resume(returning: allows)
+        open = nil
     }
 }
 

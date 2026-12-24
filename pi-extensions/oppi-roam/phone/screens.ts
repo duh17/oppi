@@ -101,7 +101,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     const entry = entries.find(({ id }) => id === entryId);
     if (entry === undefined) return { ended: "gone" };
     if (entry.at === "chat") return { ended: "unsupported" };
-    const found = entry.page(page);
+    const found = entry.page(page, undefined, draws);
     return found ? { page: found } : { ended: "gone" };
   }
   if (scope.startsWith("session:")) {
@@ -116,7 +116,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     const entry = entries.find(({ id }) => id === entryId);
     if (entry === undefined) return { ended: "gone" };
     if (entry.at !== "chat") return { ended: "unsupported" };
-    const found = entry.page(page, session);
+    const found = entry.page(page, session, draws);
     return found ? { page: found, session } : { ended: "gone" };
   }
   return { ended: "unsupported" };
@@ -195,6 +195,7 @@ export async function screensSocket(socket: WebSocketHandle, _request: HttpReque
       ...(open.session ? { session: open.session } : {}),
       ...(row ? { row: row.id } : {}),
       ...(frame.sharing === undefined ? {} : { sharing: frame.sharing }),
+      ...(typeof frame.row === "string" ? { tapped: frame.row } : {}),
       values,
     };
     return { ...(await screens.host.root((own) => run(tap, own), ctx, { principal })) };
@@ -205,6 +206,8 @@ export async function screensSocket(socket: WebSocketHandle, _request: HttpReque
       const call = String(frame.call);
       const open = watches.get(watch);
       const run = open?.entry === "oppi.place.page" ? (archiveAct(open.page) ?? placeAct(open.page, screens)) : screens.entries().find(({ id }) => id === open?.entry)?.act;
+      // A pull asks to read the source again. A page here is what Roam says now, and tells each change by itself.
+      if (open !== undefined && frame.action === "refresh") return send({ type: "result", call, ok: true });
       if (open === undefined || run === undefined) return send({ type: "result", call, ok: false, message: "This page is read-only." });
       return void act(frame, open, run)
         .then((done) => send({ ...done, type: "result", call, ok: true }))

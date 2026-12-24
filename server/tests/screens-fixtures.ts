@@ -118,6 +118,8 @@ export function buildScreensFixture() {
     markdown: markdownPage(),
     liveDocument: liveDocumentPage(),
     runningWork: runningWorkPage(),
+    cards: cardsPage(),
+    cardQuestion: cardQuestionPage(),
     pageNote: pageNote(),
     project: projectPage(),
     projectMore: projectMorePage(),
@@ -203,6 +205,16 @@ export function buildScreensFixture() {
       sharing,
     },
     { type: "unwatch", watch: "w1" },
+    // An app that draws cards says so.
+    {
+      type: "watch",
+      watch: "w7",
+      entry: "oppi.usage",
+      scope: "server",
+      page: "list",
+      v: SCREENS_VERSION,
+      draws: ["cards"],
+    },
   ];
   // One watch's life: loading, the list, a sign-in starting, then the stream's other answers.
   const server: ScreensServerMessage[] = [
@@ -524,6 +536,230 @@ const JOBS_SINCE = 1_764_316_800_000;
  * Stop's title, symbol, role and confirmation are what the view's `stop` action lends them as the
  * host draws the page.
  */
+/**
+ * A list of what waits for the person, each thing a card, with what an app from before cards draws of it:
+ * the sections' headers, and the rows' symbols and statuses.
+ */
+function cardsPage(): ScreenPage {
+  const website = {
+    place: "Website",
+    placeIcon: { kind: "symbol", name: "globe" } as const,
+  };
+  const decline = {
+    id: "decline",
+    title: "Decline",
+    symbol: "xmark.circle",
+    role: "destructive" as const,
+    as: "careful" as const,
+    undo: true as const,
+    confirm: { title: "Decline this request?", button: "Decline" },
+  };
+  return {
+    title: "Inbox",
+    note: "Waiting for me",
+    noteCount: 3,
+    sections: [
+      {
+        id: "links",
+        header: "Schedules · Website",
+        card: true,
+        rows: [
+          {
+            kind: "item",
+            id: "links.words",
+            title: "The schedule “Broken links” failed",
+            subtitle: "The model's answer failed.",
+            symbol: "questionmark.circle",
+            state: "failed",
+            from: { title: "Schedules", symbol: "calendar.badge.clock", ...website },
+            at: JOBS_SINCE,
+            actions: [decline],
+            detail: [
+              { kind: "value", id: "links.started", label: "Started", value: "By hand, 12:38 AM" },
+              { kind: "value", id: "links.next", label: "Next run", value: "Today at 6:30 AM" },
+            ],
+          },
+          {
+            kind: "button",
+            id: "links.again",
+            title: "Run again",
+            symbol: "arrow.clockwise",
+            as: "main",
+            undo: true,
+            action: "answer",
+          },
+          { kind: "button", id: "links.leave", title: "Leave it", undo: true, action: "answer" },
+        ],
+      },
+      {
+        id: "water",
+        header: "Autumn work · Greenhouse",
+        card: true,
+        rows: [
+          {
+            kind: "item",
+            id: "water.words",
+            title: "Water the seedlings tonight?",
+            symbol: "questionmark.circle",
+            state: "waiting",
+            from: {
+              title: "Autumn work",
+              symbol: "bubble.left",
+              place: "Greenhouse",
+              placeIcon: { kind: "emoji", value: "🌱" },
+            },
+            at: JOBS_SINCE,
+            actions: [decline],
+          },
+          {
+            kind: "button",
+            id: "water.yes",
+            title: "Yes, for 10 minutes",
+            undo: true,
+            action: "answer",
+          },
+          {
+            kind: "text",
+            id: "water.why",
+            text: "The soil sensor reads 18 %.",
+            style: "footnote",
+            tone: "secondary",
+          },
+          {
+            kind: "button",
+            id: "water.no",
+            title: "No, wait for tomorrow",
+            undo: true,
+            action: "answer",
+          },
+        ],
+      },
+      {
+        id: "plan",
+        header: "Schedules · Greenhouse",
+        card: true,
+        rows: [
+          {
+            kind: "item",
+            id: "plan.words",
+            title: "“Bed plan” is done",
+            symbol: "checkmark.circle",
+            status: { text: "Done", tone: "success" },
+            state: "done",
+            from: { title: "Schedules", symbol: "calendar.badge.clock", place: "Greenhouse" },
+            at: JOBS_SINCE,
+            link: "oppi://session/8a7f2c31",
+            artifacts: [
+              { file: "beds/plan.png", session: "8a7f2c31", name: "plan.png", kind: "picture" },
+              { file: "/srv/greenhouse/beds.pdf", name: "beds.pdf", size: 48_213, rev: "2" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** A page about one question: every option in sight with its picture, and its buttons in reach. */
+function cardQuestionPage(): ScreenPage {
+  const picture = (name: string) => ({
+    file: `icons/${name}.png`,
+    session: "8a7f2c31",
+    name: `${name}.png`,
+    size: 91_204,
+    kind: "picture" as const,
+  });
+  return {
+    title: "Question",
+    sections: [
+      {
+        id: "asked",
+        header: "Autumn work · Greenhouse",
+        card: true,
+        rows: [
+          {
+            kind: "item",
+            id: "question",
+            title: "Which icon should the Greenhouse app get?",
+            from: { title: "Autumn work", symbol: "bubble.left", place: "Greenhouse" },
+            at: JOBS_SINCE,
+          },
+        ],
+      },
+      {
+        id: "context",
+        header: "From the agent",
+        card: true,
+        rows: [{ kind: "markdown", id: "told", markdown: "All three are checked at **29 px**." }],
+      },
+      {
+        id: "answer",
+        header: "Your answer",
+        rows: [
+          {
+            kind: "choice",
+            id: "pick",
+            label: "Your pick",
+            value: "",
+            open: true,
+            options: [
+              { value: "", title: "None" },
+              {
+                value: "0",
+                title: "Leaf",
+                footer: "Leaf · Reads best when small",
+                why: "Reads best when small",
+                recommended: true,
+                file: picture("leaf"),
+              },
+              { value: "1", title: "Glass house", footer: "Glass house", file: picture("house") },
+            ],
+          },
+          { kind: "field", id: "remark", placeholder: "A remark", input: "multiline" },
+        ],
+      },
+      {
+        id: "beds",
+        rows: [
+          {
+            kind: "choice",
+            id: "beds.picks",
+            label: "Your picks",
+            value: ["beds.leeks"],
+            open: true,
+            several: true,
+            options: [
+              {
+                value: "beds.leeks",
+                title: "Leeks",
+                why: "Need the longest start",
+                recommended: true,
+              },
+              { value: "beds.beans", title: "Broad beans", why: "Can go outside in March" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "decline",
+        rows: [
+          {
+            kind: "button",
+            id: "decline",
+            title: "Decline",
+            as: "quiet",
+            role: "destructive",
+            undo: true,
+            action: "decline",
+          },
+        ],
+      },
+    ],
+    submit: { title: "Send answer", symbol: "arrow.up", action: "submit" },
+    foot: ["decline"],
+  };
+}
+
 function runningWorkPage(): ScreenPage {
   const stop = (job: string, title: string) => ({
     id: "stop",
