@@ -1338,6 +1338,48 @@ final class ConnectionCoordinator {
         return outcome
     }
 
+    /// The person removes a server: this device signs out there first, while it still can, and is then
+    /// forgotten here whether or not the server answered within `limit`. False when the sign-in may
+    /// still be on the server.
+    func signOutAndRemoveServer(id: String, limit: Duration = .seconds(2)) async -> Bool {
+        let deviceId = serverStore.server(for: id)?.deviceCredential?.deviceId
+        var signedOut = true
+        if let deviceId {
+            let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+            let request = Task { answer.yield(await endOwnSignIn(deviceId, serverId: id)) }
+            let deadline = Task {
+                try? await Task.sleep(for: limit)
+                answer.yield(false)
+            }
+            signedOut = false
+            for await ended in answers {
+                signedOut = ended
+                break
+            }
+            // A request that comes late could end the sign-in of a pairing made after this.
+            request.cancel()
+            deadline.cancel()
+        }
+        // Paired again meanwhile: that pairing stays.
+        guard serverStore.server(for: id)?.deviceCredential?.deviceId == deviceId else { return signedOut }
+        await removeServer(id: id)
+        return signedOut
+    }
+
+    /// Whether the server no longer takes this device's sign-in. One it refuses already is over.
+    private func endOwnSignIn(_ deviceId: String, serverId: String) async -> Bool {
+        if connections[serverId]?.devicePairing == .rejected { return true }
+        guard let api = await apiClientReady(for: serverId), !Task.isCancelled else { return false }
+        do {
+            try await api.revokeAuthDevice(id: deviceId)
+            return true
+        } catch {
+            logger.warning("This device's sign-in was not ended: \(error.localizedDescription, privacy: .public)")
+            if case .server(status: 401, _) = error as? APIError { return true }
+            return connections[serverId]?.devicePairing == .rejected
+        }
+    }
+
     /// Remove a server. Cleans up all associated data.
     func removeServer(id: String) async {
         // Revoke pending activation even when an inactive pairing is removed.
@@ -1369,8 +1411,9 @@ final class ConnectionCoordinator {
         let cardWasOn = LiveActivitySettings.isEnabled(serverId: id)
         LiveActivitySettings.setEnabled(false, serverId: id)
         if cardWasOn { LiveActivityManager.shared.settingsChanged(serverId: id) }
-        // Push keys and the relay permission for this server. The transport is gone, so the
-        // server forgets this device's registration when its relay permission 410s.
+        // Push keys and the relay permission for this server. A server this device signed out of
+        // dropped the registration with the sign-in; any other forgets it when its relay
+        // permission 410s.
         await PushRegistration.shared.disable(serverId: id, api: nil, relay: removedConnection?.pushRelay)
         PushDiscovery.forget(serverId: id)
         await purgeLocalData(for: id, connection: removedConnection)

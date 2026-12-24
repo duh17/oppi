@@ -1,0 +1,1 @@
+- **Client:** **Remove Server** now signs the device out on the server too. If the server doesn't answer within two seconds, it is removed from the device anyway, and the app says where to end the sign-in.

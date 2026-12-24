@@ -16,9 +16,14 @@ struct ServerRemovalConfirmationTests {
         var routes: TestURLProtocol.RouteScope
     }
 
-    private func makeServer(_ id: String, name: String, order: Int) throws -> PairedServer {
+    private func makeServer(_ id: String, name: String, order: Int, deviceId: String? = nil) throws -> PairedServer {
         try #require(PairedServer(
-            from: ServerCredentials(host: "\(id).remove.test", port: 7749, token: "sk_test", name: name, scheme: .https, serverFingerprint: id),
+            from: ServerCredentials(
+                host: "\(id).remove.test", port: 7749, token: "sk_test", name: name, scheme: .https, serverFingerprint: id,
+                deviceCredential: deviceId.map {
+                    DeviceCredential(deviceId: $0, accessToken: "at_test", expiresAt: 4_000_000_000_000, refreshChallenge: nil)
+                }
+            ),
             sortOrder: order
         ))
     }
@@ -26,11 +31,14 @@ struct ServerRemovalConfirmationTests {
     /// Two pairings loaded from memory (removal needs a loaded list), `server-a` visible;
     /// Server Settings for `server-b` sits on a stack, as the shell pushes it, in a window
     /// tall enough to show the Remove Server row.
-    private func makeHarness() async throws -> Harness {
-        let routes = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })
+    private func makeHarness(
+        deviceId: String? = nil,
+        answer: @escaping (URLRequest) throws -> (Data, HTTPURLResponse)? = { _ in nil }
+    ) async throws -> Harness {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes(answer))
         let servers = [
             try makeServer("server-a", name: "Studio", order: 0),
-            try makeServer("server-b", name: "Mini", order: 1),
+            try makeServer("server-b", name: "Mini", order: 1, deviceId: deviceId),
         ]
         let store = ServerStore(loadServers: { .init(records: servers, unreadableIds: []) }, saveServer: { _, _ in })
         store.load()
@@ -130,6 +138,35 @@ struct ServerRemovalConfirmationTests {
         #expect(h.store.servers.map(\.id) == ["server-a", "server-b"])
         #expect(h.page.navigationController?.topViewController === h.page)
         await hide(h)
+    }
+
+    @Test("A server that refuses the sign-out is removed, and the page says where to end the sign-in before it closes")
+    func saysThatTheSignInMayRemain() async throws {
+        let h = try await makeHarness(deviceId: "dev-b") { request in
+            guard request.httpMethod == "DELETE" else { return nil }
+            return try mockJSONResponse(status: 500, json: #"{"error":"no"}"#, for: request)
+        }
+        let navigation = try #require(h.page.navigationController)
+        try await tap("Remove Server", on: try await askToRemove(h))
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            (h.page.presentedViewController as? UIAlertController)?.title == "Server Removed"
+        })
+        #expect(h.store.servers.map(\.id) == ["server-a"])
+        let alert = try #require(h.page.presentedViewController as? UIAlertController)
+        #expect(alert.message == "This device may still be signed in to Mini: end that in Paired Devices on another device, or with “oppi devices” on the server.")
+        try await tap("OK", on: alert)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !navigation.viewControllers.contains(h.page) })
+        await hide(h)
+    }
+
+    @Test("Where a sign-in is ended goes by what the server says it is")
+    func whereToEndTheSignIn() {
+        func words(_ software: String?) -> String {
+            ServerSettingsViewController.signInMayRemain(serverName: "Mini", hasPlaces: true, software: software)
+        }
+        #expect(words("Greenhouse Host") == "This device may still be signed in to Mini: end that in Greenhouse Host on your computer.")
+        #expect(words(nil) == "This device may still be signed in to Mini: end that on the computer it runs on.")
     }
 
     @Test("Confirming removes only that server and closes its page")

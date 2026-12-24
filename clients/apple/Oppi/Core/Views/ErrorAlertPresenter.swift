@@ -48,15 +48,17 @@ final class ErrorAlertPresenter {
         self.screen = screen
     }
 
-    /// Tells the person an event failed.
+    /// Tells the person an event failed. `onDismiss` runs when the button is tapped.
     func show(
         title: String = String(localized: "Error"),
         message: String,
         buttonTitle: String = String(localized: "OK"),
-        tint: UIColor? = nil
+        tint: UIColor? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         raise(Entry(
-            title: title, message: message, buttonTitle: buttonTitle, tint: tint, clear: nil, isStateDriven: false
+            title: title, message: message, buttonTitle: buttonTitle, tint: tint,
+            clear: onDismiss.map { dismissed in { _ in dismissed() } }, isStateDriven: false
         ))
     }
 

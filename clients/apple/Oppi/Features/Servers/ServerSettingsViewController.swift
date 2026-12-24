@@ -860,14 +860,30 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     // MARK: - Remove Server
 
+    private var isRemoving = false
+
     private var removingLastServer: Bool {
         let remoteServers = coordinator.serverStore.servers
         return remoteServers.count == 1 && remoteServers.first?.id == server.id
     }
 
-    /// Removes the pinned server, not whichever one is visible when this runs,
-    /// then closes the screen; the last server's removal goes to onboarding.
+    /// What a removal says when the server did not confirm that this device is signed out: where to
+    /// end the sign-in. A server with places keeps its own list of them.
+    static func signInMayRemain(serverName: String, hasPlaces: Bool, software: String?) -> String {
+        guard hasPlaces else {
+            return String(localized: "This device may still be signed in to \(serverName): end that in Paired Devices on another device, or with “oppi devices” on the server.")
+        }
+        guard let software else {
+            return String(localized: "This device may still be signed in to \(serverName): end that on the computer it runs on.")
+        }
+        return String(localized: "This device may still be signed in to \(serverName): end that in \(software) on your computer.")
+    }
+
+    /// Signs this device out of the pinned server, not whichever one is visible when this
+    /// runs, and removes it, then closes the screen; the last server's removal goes to onboarding.
     private func removeServer() {
+        guard !isRemoving else { return }
+        isRemoving = true
         let server = current
         let coordinator = coordinator
         let root = root
@@ -875,19 +891,35 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         // route's page; the route is captured now, before that, so it can close.
         let route = route
         Task { @MainActor [self] in
+            defer { isRemoving = false }
             guard await AppLockService.shared.authorizeProtectedAction(
                 reason: String(localized: "Remove \(server.name) from this device")
             ) else { return }
             route?.willFinish()
-            await coordinator.removeServer(id: server.id)
-            if coordinator.serverStore.servers.isEmpty {
-                root.navigation.app.showOnboarding = true
-                return
+            // Read before the server is gone.
+            let mayRemain = Self.signInMayRemain(
+                serverName: server.name, hasPlaces: serverHasPlaces,
+                software: model.info?.name ?? model.connection()?.connectedServerName
+            )
+            let leave = { [self] in
+                if coordinator.serverStore.servers.isEmpty {
+                    root.navigation.app.showOnboarding = true
+                } else if let route {
+                    route.finish()
+                } else {
+                    Router.finish(self)
+                }
             }
-            if let route {
-                route.finish()
+            let window = view.window
+            let signedOut = await coordinator.signOutAndRemoveServer(id: server.id)
+            if signedOut {
+                leave()
+            } else if viewIfLoaded?.window == nil {
+                // The person left this page meanwhile: the window says it.
+                leave()
+                window?.rootViewController?.errorAlerts.show(title: String(localized: "Server Removed"), message: mayRemain)
             } else {
-                Router.finish(self)
+                errorAlerts.show(title: String(localized: "Server Removed"), message: mayRemain, onDismiss: leave)
             }
         }
     }

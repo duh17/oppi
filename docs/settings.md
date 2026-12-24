@@ -74,7 +74,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | **Schedules**, **MCP Servers**, **Live Streams**, **Provider Sign-In** | Server-wide [feature switches](#feature-switches) |
 | **Notifications** | **Push Notifications** and **Live Activities** for this server *(this device)* ([Notifications](notifications.md)) |
 | **Lock Server** | Require Face ID / Touch ID / passcode before showing this server *(this device)* |
-| **Remove Server** | Unpair this device after you confirm (deletes nothing on the server). To reconnect, the device needs a new pairing code or link. |
+| **Remove Server** | Sign this device out of the server and delete what the device kept for it, after you confirm (deletes nothing else on the server). When the server doesn't answer, the app removes it anyway and says where to end the sign-in. To reconnect, the device needs a new pairing code or link. |
 
 ### Feature switches
 
