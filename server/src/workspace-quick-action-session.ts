@@ -1,22 +1,17 @@
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 
-import {
-  DefaultResourceLoader,
-  SettingsManager,
-  getAgentDir,
-  type PromptTemplate,
-} from "@earendil-works/pi-coding-agent";
+import type { PromptTemplate } from "@earendil-works/pi-coding-agent";
 
 import { getCommitDetail } from "./git-commits.js";
 import { gitTrustForWorkspace } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { resolveInstalledPiResources } from "./installed-pi-resources.js";
-import { SandboxProjectFiles } from "./sandbox-project-files.js";
 import { normalizePath } from "./shared/path-utils.js";
 import { getGitStatus } from "./git-status.js";
+import { piResourceFolder } from "./pi-resource-folder.js";
+import { runPiResources } from "./pi-resources-process.js";
 import { workspaceMountRoot } from "./session-work-root.js";
 import { buildWorkspaceReviewFilesResponse } from "./workspace-review.js";
-import { resolveWorkspaceWorktree } from "./worktrees.js";
+import { managedWorktreeMainCheckout, resolveWorkspaceWorktree } from "./worktrees.js";
 import type { Session, Workspace, WorkspaceQuickActionOption } from "./types.js";
 
 export class WorkspaceQuickActionSessionError extends HttpStatusError {}
@@ -37,46 +32,23 @@ type QuickActionSessionSelection = {
   promptTemplateName: string;
 };
 
+/**
+ * `workspaces` are all of the server's. `folder` is the workspace, or the workspace with a
+ * worktree of it as its mount.
+ */
 export async function loadWorkspacePromptTemplates(
   workspace: Workspace,
+  workspaces: readonly Workspace[],
   dataDir: string,
+  folder: Workspace = workspace,
 ): Promise<PromptTemplate[]> {
-  const cwd = workspaceMountRoot(workspace, { create: true });
-  const agentDir = getAgentDir();
-  const sandboxFiles =
-    workspace.runtime === "sandbox"
-      ? new SandboxProjectFiles({ cwd, agentDir, dataDir })
-      : undefined;
-  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: !sandboxFiles });
-  await sandboxFiles?.provideSettings(settingsManager);
-  const { prompts } = await resolveInstalledPiResources({ cwd, agentDir, settingsManager });
-  const scopes = new Map(
-    ((await sandboxFiles?.confinePrompts(prompts)) ?? prompts)
-      .filter((resource) => resource.enabled)
-      .map((resource) => [resource.path, resource.metadata.scope]),
+  const cwd = workspaceMountRoot(folder, { create: true });
+  const inheritedTrustCwd = await managedWorktreeMainCheckout(workspace, cwd, dataDir);
+  return runPiResources(
+    piResourceFolder(cwd, workspaces, inheritedTrustCwd),
+    "promptTemplates",
+    workspace.runtime === "sandbox" ? resolve(dataDir) : undefined,
   );
-  // The loader resolves packages too, and installs missing ones, so it gets no settings: it only
-  // reads the prompt files found above, whose scope it then cannot know.
-  const loader = new DefaultResourceLoader({
-    cwd,
-    agentDir,
-    settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
-    additionalPromptTemplatePaths: [...scopes.keys()],
-    noExtensions: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noThemes: true,
-    noContextFiles: true,
-    ...(sandboxFiles ? { promptsOverride: sandboxFiles.keepConfined } : {}),
-  });
-  await loader.reload();
-  return loader.getPrompts().prompts.map((prompt) => ({
-    ...prompt,
-    sourceInfo: {
-      ...prompt.sourceInfo,
-      scope: scopes.get(prompt.filePath) ?? prompt.sourceInfo.scope,
-    },
-  }));
 }
 
 function substitutePromptTemplateArgs(content: string, args: string[]): string {
@@ -153,7 +125,12 @@ async function resolveQuickActionReviewWorkspace(
 
 export async function loadWorkspaceQuickActionOptions(
   workspace: Workspace,
-  options: { selectedSession?: Session; dataDir: string; worktreeId?: string },
+  options: {
+    workspaces: readonly Workspace[];
+    selectedSession?: Session;
+    dataDir: string;
+    worktreeId?: string;
+  },
 ): Promise<WorkspaceQuickActionOption[]> {
   const reviewWorkspace = await resolveQuickActionReviewWorkspace(
     workspace,
@@ -163,7 +140,12 @@ export async function loadWorkspaceQuickActionOptions(
       worktreeId: options.worktreeId,
     },
   );
-  const templates = await loadWorkspacePromptTemplates(reviewWorkspace, options.dataDir);
+  const templates = await loadWorkspacePromptTemplates(
+    workspace,
+    options.workspaces,
+    options.dataDir,
+    reviewWorkspace,
+  );
   return templates.map((template): WorkspaceQuickActionOption => ({
     id: `prompt:${template.name}`,
     title: displayTemplateName(template.name),
@@ -179,6 +161,7 @@ export async function loadWorkspaceQuickActionOptions(
 export async function prepareWorkspaceQuickActionSession(args: {
   workspaceId: string;
   workspace: Workspace;
+  workspaces: readonly Workspace[];
   paths: string[];
   selectedSession?: Session;
   worktreeId?: string;
@@ -209,7 +192,12 @@ export async function prepareWorkspaceQuickActionSession(args: {
     }
   }
 
-  const templates = await loadWorkspacePromptTemplates(reviewWorkspace, args.dataDir);
+  const templates = await loadWorkspacePromptTemplates(
+    workspace,
+    args.workspaces,
+    args.dataDir,
+    reviewWorkspace,
+  );
   const template = templates.find((candidate) => candidate.name === promptTemplateName);
   if (!template) {
     throw new WorkspaceQuickActionSessionError(

@@ -29,6 +29,7 @@ import type {
   ServerUpdateStatus,
 } from "./types/server-update.js";
 import { SERVER_UPDATE_ERROR } from "./types/server-update.js";
+import { killServerChildren } from "./server-children.js";
 import { getPackageInfo, packageRootDir } from "./version.js";
 
 const log = createLogger({ base: { component: "server_update" } });
@@ -194,6 +195,7 @@ export function restartUpdatedProcess(
       if (isLaunchdJob()) process.exit(1);
       return false;
     }
+    killServerChildren();
     try {
       // Keep node flags (loaders, heap size): process.argv omits them.
       execve(

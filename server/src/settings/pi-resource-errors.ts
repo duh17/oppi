@@ -39,7 +39,7 @@ export class WorkspaceResourceScopeError extends HttpStatusError {
  * workspace), 500 where they are the server's (the server-global catalog).
  */
 export function httpStatusForPiResourceError(error: unknown, fallback: 400 | 500): number {
-  if (error instanceof WorkspaceResourceScopeError) return error.status;
+  if (error instanceof HttpStatusError) return error.status;
   if (error instanceof PiResourceNotFoundError || error instanceof ServerResourceNotFoundError) {
     return 404;
   }

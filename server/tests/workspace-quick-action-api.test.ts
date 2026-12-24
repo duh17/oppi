@@ -70,6 +70,7 @@ function makeQuickActionContext(
     storage: {
       getWorkspace: (workspaceId: string) =>
         workspaceId === "w1" ? makeWorkspace(repoDir) : undefined,
+      listWorkspaces: () => [makeWorkspace(repoDir)],
       getDataDir: () => repoDir,
       getSession: () => undefined,
       createSession: vi.fn(),
@@ -296,6 +297,7 @@ describe("GET /workspaces/:wid/quick-actions", () => {
         makeQuickActionContext(repoDir, {
           storage: {
             getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+            listWorkspaces: () => [makeWorkspace(repoDir)],
             getDataDir: () => dataDir,
             getSession: (sessionId: string) =>
               sessionId === sourceSession.id ? sourceSession : undefined,
@@ -509,6 +511,7 @@ describe("workspace prompt-template quick actions", () => {
       const ctx = makeQuickActionContext(repoDir, {
         storage: {
           getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+          listWorkspaces: () => [makeWorkspace(repoDir)],
           getDataDir: () => repoDir,
           getSession: () => undefined,
           createSession,
@@ -578,6 +581,7 @@ describe("workspace prompt-template quick actions", () => {
         const ctx = makeQuickActionContext(repoDir, {
           storage: {
             getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+            listWorkspaces: () => [makeWorkspace(repoDir)],
             getDataDir: () => repoDir,
             getSession: () => undefined,
             createSession: () => created,
@@ -658,6 +662,7 @@ describe("workspace prompt-template quick actions", () => {
         makeQuickActionContext(repoDir, {
           storage: {
             getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+            listWorkspaces: () => [makeWorkspace(repoDir)],
             getDataDir: () => dataDir,
             getSession: () => undefined,
             createSession,
@@ -755,6 +760,7 @@ describe("workspace prompt-template quick actions", () => {
         makeQuickActionContext(repoDir, {
           storage: {
             getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+            listWorkspaces: () => [makeWorkspace(repoDir)],
             getDataDir: () => repoDir,
             getSession: (sessionId: string) =>
               sessionId === sourceSession.id ? sourceSession : undefined,

@@ -51,7 +51,7 @@ function savedProjectTrust(
 function hasProjectAgentsSkills(cwd: string): boolean {
   const homeDir = canonicalPath(process.env.HOME || homedir());
   const userAgentsSkillsDir = canonicalPath(join(homeDir, ".agents", "skills"));
-  let currentDir = canonicalPath(cwd);
+  let currentDir = cwd;
   for (;;) {
     const agentsSkillsDir = join(currentDir, ".agents", "skills");
     if (existsSync(agentsSkillsDir) && canonicalPath(agentsSkillsDir) !== userAgentsSkillsDir) {
@@ -74,7 +74,12 @@ export function untrustedProjectSkippedResources(cwd: string): string[] {
   if (existsSync(join(configDir, "settings.json"))) skipped.push("project settings");
   if (existsSync(join(configDir, "mcp.json"))) skipped.push("MCP servers");
   if (existsSync(join(configDir, "extensions"))) skipped.push("extensions");
-  if (existsSync(join(configDir, "skills")) || hasProjectAgentsSkills(currentDir)) {
+  // Pi looks above the path it was given, which differs from the real one below a link.
+  if (
+    existsSync(join(configDir, "skills")) ||
+    hasProjectAgentsSkills(currentDir) ||
+    hasProjectAgentsSkills(resolvePath(cwd))
+  ) {
     skipped.push("skills");
   }
   if (existsSync(join(configDir, "prompts"))) skipped.push("prompts");

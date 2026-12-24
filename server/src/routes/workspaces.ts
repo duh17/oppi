@@ -886,6 +886,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     try {
       const response: WorkspaceQuickActionsResponse = {
         actions: await loadWorkspaceQuickActionOptions(workspace, {
+          workspaces: ctx.storage.listWorkspaces(),
           selectedSession: selected.selectedSession,
           dataDir: ctx.storage.getDataDir(),
           worktreeId: url.searchParams.get("worktreeId")?.trim() || undefined,
@@ -914,6 +915,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
       const selection = await prepareWorkspaceQuickActionSession({
         workspaceId: wsId,
         workspace: parsed.workspace,
+        workspaces: ctx.storage.listWorkspaces(),
         paths: Array.isArray(parsed.body.paths) ? parsed.body.paths : [],
         selectedSession: parsed.selectedSession,
         worktreeId: parsed.body.worktreeId,
@@ -968,6 +970,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     const launch = await prepareWorkspaceQuickActionSession({
       workspaceId: wsId,
       workspace,
+      workspaces: ctx.storage.listWorkspaces(),
       paths: Array.isArray(body.paths) ? body.paths : [],
       selectedSession,
       worktreeId: body.worktreeId,

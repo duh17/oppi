@@ -31,22 +31,17 @@
  * cannot be read in full, is treated as not a git repo.
  *
  * What the server opens in a sandbox repository itself (gitfile, alternates,
- * `HEAD`, `config`) it opens only through `readRepoFile`; git, a child process
+ * `HEAD`, `config`) it opens only through `readPlainFile`; git, a child process
  * with a time limit, reads the rest.
  */
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  closeSync,
-  constants,
   existsSync,
-  fstatSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  readSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -55,6 +50,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+import { readPlainFile } from "./plain-file.js";
 import { isPathWithinRoot, expandHome } from "./shared/path-utils.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import type { Workspace } from "./types.js";
@@ -303,37 +299,6 @@ const MAX_REDIRECT_BYTES = 64 * 1024;
 const MAX_HEAD_BYTES = 4096;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
-/**
- * Text of a regular file in a sandbox repository, or null when it is anything else, is larger
- * than `maxBytes`, or cannot be read. These reads block the server's one thread, so the open
- * never waits, and type and size are the opened descriptor's: the path may change at any moment.
- */
-function readRepoFile(
-  path: string,
-  maxBytes: number,
-  { followLink = false }: { followLink?: boolean } = {},
-): string | null {
-  try {
-    const descriptor = openSync(
-      path,
-      constants.O_RDONLY |
-        constants.O_NONBLOCK |
-        constants.O_NOCTTY |
-        (followLink ? 0 : constants.O_NOFOLLOW),
-    );
-    try {
-      const stat = fstatSync(descriptor);
-      if (!stat.isFile() || stat.size > maxBytes) return null;
-      const bytes = Buffer.allocUnsafe(stat.size);
-      return bytes.toString("utf8", 0, readSync(descriptor, bytes, 0, stat.size, 0));
-    } finally {
-      closeSync(descriptor);
-    }
-  } catch {
-    return null;
-  }
-}
-
 /** The git dir `<dir>/.git` names, if it stays inside `mountRoot`. */
 function confinedGitDir(dir: string, mountRoot: string): string | null {
   const dotGit = join(dir, ".git");
@@ -346,7 +311,7 @@ function confinedGitDir(dir: string, mountRoot: string): string | null {
     return real && isPathWithinRoot(real, mountRoot) ? real : null;
   }
 
-  const match = /^gitdir:\s*(.+?)\s*$/m.exec(readRepoFile(dotGit, MAX_REDIRECT_BYTES) ?? "");
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(readPlainFile(dotGit, MAX_REDIRECT_BYTES) ?? "");
   if (!match?.[1]) return null;
   const real = realpathOrNull(isAbsolute(match[1]) ? match[1] : resolve(dir, match[1]));
   return real && isPathWithinRoot(real, mountRoot) ? real : null;
@@ -370,7 +335,7 @@ function gitDirConfined(gitDir: string, mountRoot: string): boolean {
 
   const alternatesPath = join(gitDir, "objects", "info", "alternates");
   if (lstatOrNull(alternatesPath)) {
-    const alternates = readRepoFile(alternatesPath, MAX_REDIRECT_BYTES);
+    const alternates = readPlainFile(alternatesPath, MAX_REDIRECT_BYTES);
     if (alternates === null) return false;
     for (const line of alternates.split("\n")) {
       const entry = line.trim();
@@ -492,7 +457,7 @@ function readShadowConfig(gitDir: string): Promise<string> {
   const cached = shadowConfigCache.get(path);
   if (cached?.signature === signature) return cached.text;
 
-  const content = readRepoFile(path, MAX_CONFIG_BYTES);
+  const content = readPlainFile(path, MAX_CONFIG_BYTES);
   if (content === null) {
     return Promise.reject(new SandboxGitRefusedError("config is not a plain file of normal size"));
   }
@@ -572,7 +537,7 @@ const HEAD_PATTERN = /^(?:ref: refs\/[A-Za-z0-9_./@+-]+|[0-9a-f]{40}|[0-9a-f]{64
 async function prepareShadowGitDir(
   repo: SandboxRepo,
 ): Promise<{ dir: string; objectFormat: "sha1" | "sha256" }> {
-  const head = readRepoFile(join(repo.gitDir, "HEAD"), MAX_HEAD_BYTES, { followLink: true });
+  const head = readPlainFile(join(repo.gitDir, "HEAD"), MAX_HEAD_BYTES, { followLink: true });
   if (head === null || !HEAD_PATTERN.test(head)) {
     throw new SandboxGitRefusedError("HEAD is not a plain ref or object id");
   }

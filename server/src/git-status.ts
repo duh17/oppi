@@ -7,10 +7,10 @@
  * remembers to commit.
  */
 
-import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { execGit, isGitRepository, type GitTrust } from "./git-safe.js";
+import { readPlainFile } from "./plain-file.js";
 import { expandHome } from "./shared/path-utils.js";
 import type { GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
 
@@ -320,25 +320,15 @@ function countUntrackedFileLines(
   const result = new Map<string, number>();
 
   for (const relPath of relativePaths) {
-    try {
-      const fullPath = join(repoRoot, relPath);
-      // A sandbox can plant a symlink to any host file; only count regular files in place.
-      const stat = trust.kind === "sandbox" ? lstatSync(fullPath) : statSync(fullPath);
-      if (!stat.isFile() || stat.size > UNTRACKED_LINE_COUNT_MAX_BYTES || stat.size === 0) {
-        continue;
-      }
+    // A sandbox can plant a symlink to any host file; only count regular files in place.
+    const content = readPlainFile(join(repoRoot, relPath), UNTRACKED_LINE_COUNT_MAX_BYTES, {
+      followLink: trust.kind === "host",
+    });
+    // Skip what is empty, gone or not a plain file, and likely-binary files (NUL byte in the
+    // first 8 KB, same heuristic as git).
+    if (!content || content.slice(0, 8192).includes("\0")) continue;
 
-      const content = readFileSync(fullPath, "utf-8");
-
-      // Skip likely-binary files (NUL byte in the first 8 KB, same heuristic as git)
-      if (content.slice(0, 8192).includes("\0")) {
-        continue;
-      }
-
-      result.set(relPath, gitLineCount(content));
-    } catch {
-      // File vanished or unreadable — skip silently
-    }
+    result.set(relPath, gitLineCount(content));
   }
 
   return Promise.resolve(result);

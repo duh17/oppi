@@ -340,7 +340,11 @@ describe("the text of a sandbox workspace's Pi files", () => {
       expect(warnings).toContain(name);
 
     // A quick action sends a template's text to the session it starts.
-    const actions = await loadWorkspacePromptTemplates(workspace(), join(root, "data"));
+    const actions = await loadWorkspacePromptTemplates(
+      workspace(),
+      [workspace()],
+      join(root, "data"),
+    );
     expect(actions.map((template) => template.content)).toEqual(["Plain"]);
   });
 
@@ -355,7 +359,9 @@ describe("the text of a sandbox workspace's Pi files", () => {
       const { session, prompts } = await start();
       expect(prompts()).toEqual({});
       expect(session.warnings?.join("\n")).toContain("pkg/x.md");
-      expect(await loadWorkspacePromptTemplates(workspace(), join(root, "data"))).toEqual([]);
+      expect(
+        await loadWorkspacePromptTemplates(workspace(), [workspace()], join(root, "data")),
+      ).toEqual([]);
     },
   );
 

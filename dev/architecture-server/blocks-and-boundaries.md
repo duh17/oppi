@@ -57,3 +57,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `/screens/stream` | `ScreensStreamMux` | [plugin screen](plugin-screens.md) pages |
 | `/media/v1/streams/:name` | `LiveStreams` | a [live stream](live-streams.md)'s video and audio, paired devices only |
 | `/mirror/v1/bridge` (Unix socket only) | `PiTuiMirrorRuntime` | terminal mirror registration and commands |
+
+## Files Pi reads in a folder
+
+Pi reads a folder's Skills, extensions, prompts and settings synchronously by path, so their lists and switches go through `runPiResources` (`pi-resources-process.ts`): a child process with limits on time, bytes and memory, or the server itself for a trusted host folder or one without Pi files. `piResourceFolder` decides by who can write the folder, not whose workspace asks. `mcp.json`: `readPlainFile`.

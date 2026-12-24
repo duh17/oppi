@@ -1,0 +1,1 @@
+- **Server:** The server keeps answering when a sandbox, or a project you have not trusted, holds something other than plain files where Pi keeps skills, extensions, prompts or settings. Lists there leave out such files and any over 1 MB, or say where to look. A project's `mcp.json` must be a plain file of at most 1 MB.

@@ -18,6 +18,8 @@ import { createSkillRoutes } from "../src/routes/skills.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 
+const noWorkspaces = { listWorkspaces: () => [] };
+
 describe("skills module", () => {
   it("handles GET /skills in isolation", async () => {
     const ctx = {
@@ -60,7 +62,10 @@ describe("skills module", () => {
     );
 
     try {
-      const ctx = { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext;
+      const ctx = {
+        skillRegistry: { list: vi.fn(() => []) },
+        storage: noWorkspaces,
+      } as unknown as RouteContext;
       const dispatch = createSkillRoutes(ctx, createRouteHelpers());
       const res = makeResponse();
 
@@ -95,7 +100,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const res = makeResponse();
@@ -135,7 +143,10 @@ describe("skills module", () => {
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     const dispatch = createSkillRoutes(
-      { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+      {
+        skillRegistry: { list: vi.fn(() => []) },
+        storage: noWorkspaces,
+      } as unknown as RouteContext,
       createRouteHelpers(),
     );
     const list = async () => {
@@ -212,7 +223,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const res = makeResponse();
@@ -259,7 +273,10 @@ describe("skills module", () => {
     );
 
     try {
-      const ctx = { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext;
+      const ctx = {
+        skillRegistry: { list: vi.fn(() => []) },
+        storage: noWorkspaces,
+      } as unknown as RouteContext;
       const dispatch = createSkillRoutes(ctx, createRouteHelpers());
       const disableRes = makeResponse();
 
@@ -317,7 +334,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const listRes = makeResponse();
@@ -370,7 +390,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const toggleRes = makeResponse();
@@ -430,7 +453,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
 
@@ -580,7 +606,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
 
@@ -631,7 +660,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const res = makeResponse();
@@ -681,7 +713,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
 
@@ -799,7 +834,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const listNames = async (): Promise<string[]> => {
@@ -886,6 +924,7 @@ describe("skills module", () => {
           storage: {
             getWorkspace: vi.fn(() => workspace),
             getDataDir: vi.fn(() => root),
+            listWorkspaces: () => [workspace],
           },
         } as unknown as RouteContext,
         createRouteHelpers(),
@@ -965,7 +1004,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
 
@@ -1026,7 +1068,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
 
@@ -1073,7 +1118,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const fileRes = makeResponse();
@@ -1111,7 +1159,10 @@ describe("skills module", () => {
 
     try {
       const dispatch = createSkillRoutes(
-        { skillRegistry: { list: vi.fn(() => []) } } as unknown as RouteContext,
+        {
+          skillRegistry: { list: vi.fn(() => []) },
+          storage: noWorkspaces,
+        } as unknown as RouteContext,
         createRouteHelpers(),
       );
       const fileRes = makeResponse();

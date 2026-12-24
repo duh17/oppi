@@ -10,7 +10,7 @@ import { PI_PACKAGE_ENTRY } from "./pi-private.js";
  * Bun takes settings from its working directory, which Node does not: `bunfig.toml`, `.env`, and
  * packages to install for an import it cannot find. Off, so Pi starts the same on both.
  */
-const BUN_FLAGS = process.versions.bun
+export const BUN_FLAGS = process.versions.bun
   ? [`--config=${devNull}`, "--no-env-file", "--no-install"]
   : [];
 

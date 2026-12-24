@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { HttpStatusError } from "./http-status-error.js";
+import { readPlainFile } from "./plain-file.js";
 import { isRecord } from "./shared/json-shape.js";
 import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
 
@@ -15,11 +16,24 @@ export function elicitationOf(entry: object): McpElicitation {
   const value = isRecord(oppi) ? oppi.elicitation : undefined;
   return MCP_ELICITATIONS.includes(value as McpElicitation) ? (value as McpElicitation) : "off";
 }
+const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+
+/** Undefined when there is no file. A link is followed: dotfiles tools make them. */
+function readMcpText(path: string): string | undefined {
+  if (!existsSync(path)) return undefined;
+  const text = readPlainFile(path, MAX_MCP_CONFIG_BYTES, { followLink: true });
+  if (text === null)
+    throw new McpError(422, "mcp.json must be a readable plain file of at most 1 MB.");
+  return text;
+}
 export function readMcpDocument(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
+  const text = readMcpText(path);
+  return text === undefined ? {} : parseMcpDocument(text);
+}
+function parseMcpDocument(text: string): Record<string, unknown> {
   let document: unknown;
   try {
-    document = JSON.parse(readFileSync(path, "utf8"));
+    document = JSON.parse(text);
   } catch {
     throw new McpError(422, "mcp.json is not valid JSON. Fix it on the host before editing.");
   }
@@ -33,8 +47,8 @@ export function readMcpDocument(path: string): Record<string, unknown> {
 }
 /** Match Pi updateMcpServerConfig: preserve unrelated content/indentation, delete defaults. */
 export function patchMcpConfig(path: string, name: string, patch: McpPatchServerRequest): void {
-  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const document = readMcpDocument(path);
+  const text = readMcpText(path) ?? "{}";
+  const document = parseMcpDocument(text);
   const server = isRecord(document.mcpServers) ? document.mcpServers[name] : undefined;
   if (!isRecord(server)) throw new McpError(404, "MCP server not found in this scope");
   if (patch.enabled !== undefined) {
