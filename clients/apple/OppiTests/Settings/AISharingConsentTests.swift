@@ -856,6 +856,11 @@ struct AISharingConsentGateTests {
             makeTestSession(id: fixture.sessionId, workspaceId: "w1", model: "anthropic/claude-sonnet-5")
         )
 
+        // The picker lists what the chat already has: `ConsentChat` made its chat without an API client.
+        fixture.connection.chatState.cachedModels = [
+            ModelInfo(id: "lab/m", name: "M", provider: "lab", contextWindow: 1000),
+        ]
+
         fixture.chat.model.openModelPicker(from: fixture.chat.view)
         _ = try #require(await window.presented(ModelPickerViewController.self))
         try #require(await window.view(UIButton.self, "model.picker.star.lab/m")).sendActions(for: .primaryActionTriggered)
