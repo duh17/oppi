@@ -15,12 +15,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "../core/oppi.js";
-import { openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
+import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { lastTotals } from "./context.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
 import { type Item, itemOf, type Roam } from "./items.ts";
 import { oppiMobile } from "../plugin.ts";
-import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
+import { agentOf, allowed, parseChatId, sessionAt, subagentName } from "./session.ts";
 
 /** The sessions a person sees at a place and below it, and right in it: the 50 most recently used of each. */
 export const Sessions = oppiMobile.selection("sessions", {
@@ -69,10 +69,13 @@ export function placesOf(rows: readonly Row[]): ReadonlyMap<string, Place> {
 }
 const named = ({ id, title }: Place) => ({ workspace: id as WorkspaceId, name: title });
 
-/** Every workspace a person has a role in, sessions too: a guest of one session has no other row on its way. */
-export async function openPlaces(ctx: Ctx) {
+/**
+ * Every workspace a person has a role in, sessions too: a guest of one session has no other row on its way. `activity`:
+ * with when each was used last, which changes at every turn.
+ */
+export async function openPlaces(ctx: Ctx, activity = false) {
   try {
-    return (await ctx.get(RolePlaces, { under: PI_WORKSPACE, kind: "", containers: false, makes: "", activity: false })).list;
+    return (await ctx.get(RolePlaces, { under: PI_WORKSPACE, kind: "", containers: false, makes: "", activity })).list;
   } catch (error) {
     // Someone with no role anywhere any more.
     throw refused(error) ? new Gone("You have no place in this Pi.") : error;
@@ -97,27 +100,56 @@ export async function sessionsNow(ctx: Ctx, place?: string): Promise<JsonRecord[
 const needingNow = async (ctx: Ctx) => sessionsAsking(await openInbox(ctx), ctx);
 
 /** Session `id` (or subagent `<session>.<conversation>`) as the app lists it. */
-export async function sessionNow(ctx: Ctx, id: string): Promise<JsonRecord> {
+export const sessionNow = async (ctx: Ctx, id: string): Promise<JsonRecord> => (await sessionReader(ctx))(id);
+
+/** Reads sessions one by one as `sessionNow` does, and what they share only once. It wakes no session's worker. */
+export async function sessionReader(ctx: Ctx): Promise<(id: string) => Promise<JsonRecord>> {
+  const [places, waiting, newest] = await Promise.all([
+    placesNow(ctx),
+    openInbox(ctx).then((inbox) => waitingNow(inbox, ctx)),
+    openSessions(ctx).then(
+      async (sessions) => (await until(sessions, () => true, ctx)).rows,
+      (error: unknown) => {
+        // Someone let in to some places alone has no list of all.
+        if (refused(error)) return [];
+        throw error;
+      },
+    ),
+  ]);
+  const needing = new Set(waiting.flatMap((view) => askedIn(view) ?? []));
+  const crews = new Map<string, ReturnType<typeof readCrew>>();
+  /** A session can have hundreds of subagents: their list is read once for all that are asked for. */
+  const crewOf = (session: string) => {
+    const crew = crews.get(session) ?? readCrew(session, ctx);
+    crews.set(session, crew);
+    return crew;
+  };
+  return (id) => readSession(id, { places, waiting, needing, newest, crewOf }, ctx);
+}
+
+/** Session `id`'s place, agent and subagents. */
+async function readCrew(id: string, ctx: Ctx) {
+  const [held, open] = await Promise.all([sessionAt(ctx, id), agentOf(ctx, id)]);
+  const lists = await Promise.all([until(open.agent.subagents, () => true, ctx), until(open.agent.archivedSubagents, () => true, ctx)]);
+  return { parent: (held.info.value.parent ?? "") as string, open, subagents: new Map(lists.flatMap(({ rows }) => rows).map((row) => [row.conversation, row])) };
+}
+
+type Shared = {
+  readonly places: ReadonlyMap<string, Place>;
+  readonly waiting: Awaited<ReturnType<typeof waitingNow>>;
+  readonly needing: ReadonlySet<string>;
+  readonly newest: readonly SelectionRow[];
+  crewOf(session: string): ReturnType<typeof readCrew>;
+};
+async function readSession(id: string, { places, waiting, needing, newest, crewOf }: Shared, ctx: Ctx): Promise<JsonRecord> {
   const target = parseChatId(id);
   if (target.kind === "subagent") {
-    const [places, inbox, held, open] = await Promise.all([
-      placesNow(ctx),
-      openInbox(ctx),
-      sessionAt(ctx, target.session),
-      openSession(ctx, id),
-    ]);
-    const [active, archived, waiting] = await Promise.all([
-      until(open.agent.subagents, () => true, ctx),
-      until(open.agent.archivedSubagents, () => true, ctx),
-      waitingNow(inbox, ctx),
-    ]);
-    const row =
-      active.rows.find((each) => each.conversation === target.conversation) ??
-      archived.rows.find((each) => each.conversation === target.conversation);
+    const { parent, open, subagents } = await crewOf(target.session);
+    const name = await subagentName(open, target.conversation, ctx);
+    const row = subagents.get(target.conversation);
     const asking = waiting.some(
       (view) => view.conversation?.session === target.session && view.conversation?.key === target.conversation,
     );
-    const parent = (held.info.value.parent ?? "") as string;
     const reason = row?.run.kind === "failed" ? failureWords(row.run.reason) : undefined;
     const mark = asking
       ? { mark: "needs_you" }
@@ -131,7 +163,7 @@ export async function sessionNow(ctx: Ctx, id: string): Promise<JsonRecord> {
       workspaceId: parent,
       workspaceName: places.get(parent)?.title ?? "",
       parentSessionId: target.session,
-      name: open.subagentName ?? row?.name ?? "Subagent",
+      name,
       status: row?.run.kind === "busy" ? "busy" : "ready",
       ...mark,
       pendingAskCount: asking ? 1 : 0,
@@ -143,11 +175,11 @@ export async function sessionNow(ctx: Ctx, id: string): Promise<JsonRecord> {
       engine: "durable",
     };
   }
-  const [places, needing, held, list] = await Promise.all([placesNow(ctx), needingNow(ctx), sessionAt(ctx, target.session), openSessions(ctx)]);
+  const held = await sessionAt(ctx, target.session);
   const { workspace, name, parent } = held.info.value;
   const activity = await until(allowed(held.activity, "read it"), () => true, ctx);
   // Only a list has what the person has read.
-  const marks = (await until(list, () => true, ctx)).rows.find(({ row }) => row === workspace)?.marks;
+  const marks = newest.find(({ row }) => row === workspace)?.marks;
   return sessionView({ ...activity, marks, row: workspace, name, parent: parent as WorkspaceId }, places, needing, ctx);
 }
 

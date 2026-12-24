@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { activeEntries, ChatStream, type Frame, Projector, type View } from "../phone/chat.ts";
 import type { Entry } from "../core/oppi.js";
 import { attachmentId, attachmentTarget } from "../phone/entries.ts";
@@ -32,6 +33,49 @@ describe("a phone's chat", () => {
     assert.equal(entry?.kind, "pi.user");
     assert.deepEqual(entry?.model[0]?.content[0], { type: "text", text: "Look" });
     assert.deepEqual(attachmentTarget((entry?.model[0]?.content[1]?.attachment as { id: string }).id), { kind: "mention", entry: 3, index: 0 });
+  });
+
+  it("shows the pictures a message holds in its order, by their place in it, then the mentioned ones, none twice", () => {
+    const image = (ref: string) => ({ type: "image", mimeType: "image/png", ref, width: 4, height: 3 });
+    // A mention's own picture stands at the message's end, for the agent.
+    const mention = { type: "pi.files.file", subject: { machine: "m", path: "/u/cat.png" }, label: "cat.png", at: 5, end: 13, blocks: 2, outcome: "expanded" };
+    const extra = [image("a"), { type: "text", text: "and" }, image("b"), { type: "text", text: "" }, image("c")];
+    const { chat, frames } = stream({ entries: [said(3, "Look @cat.png", [mention], extra)], docs: {} });
+    chat.attach({});
+    const [entry] = frames[0]?.entries as { model: { content: Record<string, any>[] }[] }[];
+    const [text, ...pictures] = entry?.model[0]?.content ?? [];
+    assert.equal(text?.text, "Look\n\nand");
+    assert.deepEqual(pictures.map(({ attachment }) => [attachment.id, attachment.width]), [["e3-0-2", 4], ["e3-0-4", 4], ["m3-0", undefined]]);
+  });
+
+  it("leaves out the lines that name pictures a moved message holds, also in the queue, and no others", () => {
+    const image = { type: "image", mimeType: "image/png", ref: "a" };
+    const lost = { type: "text", text: "[Not copied]" };
+    const file = (name: string) => `- ${name}: .pi/attachments/s/t/${name}`;
+    const block = (...names: string[]) => ["Attached files:", ...names.map(file)].join("\n");
+    const shown = (text: string, ...extra: object[]) => {
+      const entry = said(3, text, [], extra);
+      const { chat, frames } = stream({ entries: [entry], docs: { "pi.inbox": { items: [{ id: 4, mode: "steer", content: entry.model?.[0]?.content, entry }] } } });
+      chat.attach({});
+      const { entries, docs } = frames[0] as unknown as { entries: { model: { content: { text: string }[] }[] }[]; docs: Record<string, { steering: { message: string }[] }> };
+      const words = entries[0]?.model[0]?.content[0]?.text;
+      assert.equal(docs["pi.inbox"]?.steering[0]?.message, words);
+      return words;
+    };
+    assert.equal(shown(`Look\n\n${block("a.png")}`, image), "Look");
+    assert.equal(shown(block("a: b.heic"), image), "");
+    assert.equal(shown(`Look\n\n${block("a.png", "plan.pdf", "b.jpg")}`, image, image), `Look\n\n${block("plan.pdf")}`);
+    // The one that is not there keeps its line.
+    assert.equal(shown(`Look\n\n${block("a.png", "b.png")}`, lost, image), `Look\n\n${block("a.png")}\n\n[Not copied]`);
+    for (const text of [block("a.png"), `Look\n\n${block("a.png", "b.png")}`]) assert.equal(shown(text, ...(text === block("a.png") ? [] : [image])), text);
+    // Of a message that holds none, every line stays, its last one too.
+    for (const text of ["Attached files:", "See\n\nAttached files:"]) for (const more of [[], [image], [lost]]) assert.equal(shown(text, ...more), [text, ...(more[0] === lost ? [lost.text] : [])].join("\n\n"));
+    const mention = { type: "pi.files.file", subject: { machine: "m", path: "/u/cat.png" }, label: "cat.png", at: 15, end: 24, blocks: 1, outcome: "expanded" };
+    const { chat, frames } = stream({ entries: [said(3, "Attached files: @cat.png", [mention], [image])], docs: {} });
+    chat.attach({});
+    assert.equal((frames[0]?.entries as { model: { content: { text: string }[] }[] }[])[0]?.model[0]?.content[0]?.text, "Attached files:");
+    // A person's own words.
+    for (const text of [`My list:\n${file("a.png")}`, `${block("a.png")}\nand more`, `So:\n${block("a.png")}`]) assert.equal(shown(text, image), text);
   });
 
   it("shows another agent's message as a card, never as the person's words", () => {
@@ -119,6 +163,9 @@ describe("a phone's chat", () => {
       input(4, { kind: "plugin", plugin: "acme.hooks", name: "Hooks" }, "Deployed"),
       user(5, "pi.user", "Go on until the tests pass"),
       user(6, "acme.news.item", '{"raw":true}'),
+      input(12, { kind: "plugin", plugin: "acme.mover", name: "Mover" }, 'Moved here, as it was: {"chat":{"id":"{x"}}'),
+      input(13, { kind: "plugin", plugin: "acme.mover", name: "Mover" }, "See {a} and [1]"),
+      input(14, { kind: "subagent", conversation: "2", name: "tester", outcome: "answered" }, '{"passed":3}'),
       user(7, "pi.things.reply", "Question status update (JSON): {}", { request: "gone", status: "expired", toolCall: "c" }),
       user(8, "pi.things.request-status", "Request status update (JSON): {}", { request: "gone", status: "declined" }),
       user(9, "pi.things.elevation-ended", "ended", { kind: "elevation", place: "Shop", why: "taken-back", by: "Ann" }),
@@ -131,12 +178,35 @@ describe("a phone's chat", () => {
       [
         ["Hooks", undefined, "Deployed"],
         ["Agent", undefined, "Go on until the tests pass"],
-        ["Someone", undefined, '{"raw":true}'],
+        ["Someone", undefined, ""],
+        ["Mover", undefined, "Moved here, as it was"],
+        ["Mover", undefined, "See {a} and [1]"],
+        ["tester", undefined, '{"passed":3}'],
         ["Question expired", undefined, undefined],
         ["Declined", undefined, undefined],
         ["Ann took back the agent's Admin at Shop", undefined, undefined],
         ["Plan", "Ann", "“row 2”\nPrune it"],
         ["Ann", "Chat", "Lunch?"],
+      ],
+    );
+  });
+
+  it("shows what a plugin says about a moved chat as cards, its words or its name alone", () => {
+    // As the import from an Oppi server writes them: an entry of the plugin's kind, and an input with nothing said, whose
+    // words for the agent stand where a chat digest does.
+    const by = (name: string) => ({ kind: "plugin", plugin: "oppi.import", name }) as never;
+    const written = (id: number, { content, entry }: Pick<ReturnType<typeof inputDraft>, "content" | "entry">): Entry => ({ ...(entry as object), id, kind: entry.kind, model: [{ role: "user", timestamp: 1, content }] });
+    const shown = shownOf(
+      written(3, inputDraft(by("Moved from Oppi"), "Moved from Oppi, where it stays as it was (c1).", [], { kind: "oppi.import.note", data: {} })),
+      said(4, "Last words"),
+      written(5, inputDraft(by("End of the part moved from Oppi"), "", [], undefined, { messages: 0, text: "The moved part ends here. Tools may differ." })),
+    );
+    assert.deepEqual(
+      shown.map(({ card, model }) => [card?.title, card?.status, card?.body, model?.[0]?.content[0]?.text]),
+      [
+        ["Moved from Oppi", undefined, "Moved from Oppi, where it stays as it was (c1).", undefined],
+        [undefined, undefined, undefined, "Last words"],
+        ["End of the part moved from Oppi", undefined, "", undefined],
       ],
     );
   });

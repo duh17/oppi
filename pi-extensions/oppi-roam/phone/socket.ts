@@ -11,6 +11,7 @@ import { type AttachmentRef, consumeUploads, mentionsOf } from "./files.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
+import { jsonOf } from "./text.ts";
 
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
 export const SESSION_COMMANDS = [
@@ -42,7 +43,7 @@ export function sendFrame(socket: WebSocketHandle, frame: JsonRecord | Frame): v
   let sending = 0;
   for (const pending of unsent) sending = Math.max(sending, pending.bytes);
   if (socket.bufferedAmount - sending > UNSENT_MAX) return socket.terminate();
-  const words = JSON.stringify(frame);
+  const words = jsonOf(frame);
   // The largest server frame header is 10 bytes.
   const pending = { bytes: Buffer.byteLength(words) + 10 };
   let done = false;

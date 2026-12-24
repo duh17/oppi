@@ -3,7 +3,7 @@
 
 import { inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
-import { type Entry, type EntryView, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "../core/oppi.js";
+import { type Entry, type EntryView, fileType, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "../core/oppi.js";
 
 /** Roam's file mention type and the subject it stores. */
 export const FILE_MENTION = "pi.files.file";
@@ -61,19 +61,55 @@ function withAttachments(content: unknown, session: string, entry: number, messa
 
 type QueuedOrEntry = { readonly kind: string; readonly data?: unknown };
 
+/** How an Oppi server ends a message with files (`attachedFilesBlock`): this line, then one for each file, its name and path. */
+const FILES = "Attached files:";
+/** The file such a line names, which is the last step of its path. By plain comparing: anybody's text comes here, of any length. */
+function fileIn(line: string): string | undefined {
+  const name = line.slice(line.lastIndexOf("/") + 1);
+  return name !== "" && line.startsWith(`- ${name}: `) ? name : undefined;
+}
+/**
+ * `text` without the lines of an Oppi server's that name pictures its message holds itself: the app would show each again,
+ * as a file that is gone. That server puts one part after the text for each picture it names, in the same order. Any other
+ * text stays as it is.
+ */
+function withoutHeldFiles(text: string, others: readonly JsonRecord[]): string {
+  if (!others.some(({ type }) => type === "image")) return text;
+  const lines = text.trimEnd().split("\n");
+  const head = lines.lastIndexOf(FILES);
+  if (head < 0 || lines[head - 1]?.trim()) return text;
+  const left: string[] = [];
+  let pictures = 0;
+  for (const line of lines.slice(head + 1)) {
+    const name = fileIn(line);
+    if (name === undefined) return text;
+    if (!fileType(name).startsWith("image/") || others[pictures++]?.type !== "image") left.push(line);
+  }
+  if (pictures !== others.length) return text;
+  return [...lines.slice(0, left.length ? head + 1 : head), ...left].join("\n");
+}
+
 /** What a person typed in input `entry`, whose message has `content`: without the images, which show as pictures. */
 export function saidText(content: unknown, entry: QueuedOrEntry | undefined): string {
   const parts = Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : [];
-  let text = parts.map((part) => (part.type === "text" ? String(part.text) : "")).join("");
+  const typed = parts.find(({ type }) => type === "text");
+  let text = String(typed?.text ?? "");
   // From the last, so the earlier positions stay right.
   for (const { type, label, at, end } of [...inputMentions(entry)].reverse())
     if (type === FILE_MENTION && imageTypeOf(label) !== undefined) text = text.slice(0, at) + text.slice(end);
-  return text.trim();
+  const others = parts.filter((part) => part !== typed);
+  return [withoutHeldFiles(text, others), ...others.flatMap((part) => (part.type === "text" ? [String(part.text)] : []))]
+    .map((each) => each.trim())
+    .filter(Boolean)
+    .join("\n\n");
 }
 
-/** The user message the app shows for a person's input: the text they typed, then their pictures. */
+/** The user message the app shows for a person's input: the text they typed, the pictures it holds, then those it mentions. */
 function personMessage(entry: Entry, session: string): JsonRecord {
   const message = entry.model?.[0] ?? {};
+  // Before the parts are chosen: a picture is read by its place in the whole message.
+  const parts = withAttachments(message.content, session, entry.id, 0);
+  const held = Array.isArray(parts) ? saidParts(parts as JsonRecord[], entry).filter(({ type }) => type === "image") : [];
   const pictures = inputMentions(entry).flatMap((mention, index) => {
     const mimeType = mention.type === FILE_MENTION ? imageTypeOf(mention.label) : undefined;
     return mimeType === undefined
@@ -83,7 +119,7 @@ function personMessage(entry: Entry, session: string): JsonRecord {
   return {
     role: "user",
     timestamp: message.timestamp,
-    content: [{ type: "text", text: saidText(message.content, entry) }, ...pictures],
+    content: [{ type: "text", text: saidText(message.content, entry) }, ...held, ...pictures],
   };
 }
 

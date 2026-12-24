@@ -49,14 +49,10 @@ export async function sessionAt(ctx: Ctx, id: string) {
   return held;
 }
 
-/**
- * Session `id`'s agent and conversation (main, or the named subagent for `<session>.<conversation>`).
- * Roam refuses a session the person may not read, and a subagent id must name a registered subagent of that exact session.
- */
-export async function openSession(ctx: Ctx, id: string) {
-  const target = parseChatId(id);
-  await sessionAt(ctx, target.session);
-  const session: SessionId = sessionOf(target.session as WorkspaceId);
+/** Session `id`'s agent, as Roam's server has it: its worker isn't woken. */
+export async function agentOf(ctx: Ctx, id: string) {
+  await sessionAt(ctx, id);
+  const session: SessionId = sessionOf(id as WorkspaceId);
   const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
   const [row] = (await until(things.list, (list) => list.rows.length > 0, ctx)).rows;
   const thing = row && idOf(AgentKind, row);
@@ -64,14 +60,29 @@ export async function openSession(ctx: Ctx, id: string) {
   const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
   const main = await until(agent.main, (key) => key !== null, ctx);
   if (main === null) throw new Error("This session has no conversation.");
+  return { session, agent, main };
+}
+
+/** The name of subagent `conversation`; throws `Gone` for one that is none of this agent's. */
+export async function subagentName({ agent, main }: Awaited<ReturnType<typeof agentOf>>, conversation: ConversationKey, ctx: Ctx): Promise<string> {
+  if (conversation === main) throw new Gone("This is not a subagent.");
+  const name = (await until(agent.settings, () => true, ctx)).rows.find((each) => each.conversation === conversation)?.name;
+  if (name === undefined) throw new Gone("This subagent is not in this session.");
+  return name;
+}
+
+/**
+ * Session `id`'s agent and conversation (main, or the named subagent for `<session>.<conversation>`).
+ * Roam refuses a session the person may not read, and a subagent id must name a registered subagent of that exact session.
+ */
+export async function openSession(ctx: Ctx, id: string) {
+  const target = parseChatId(id);
+  const of = await agentOf(ctx, target.session);
+  const { session, agent, main } = of;
   if (target.kind === "subagent") {
-    if (target.conversation === main) throw new Gone("This is not a subagent.");
-    const setting = (await until(agent.settings, () => true, ctx)).rows.find(
-      (each) => each.conversation === target.conversation && each.name !== undefined,
-    );
-    if (setting?.name === undefined) throw new Gone("This subagent is not in this session.");
+    const name = await subagentName(of, target.conversation, ctx);
     const feed = await ctx.get(AgentConversation, { session, conversation: target.conversation });
-    return { id: target.id, session, agent, conversation: target.conversation, feed, subagentName: setting.name };
+    return { id: target.id, session, agent, conversation: target.conversation, feed, subagentName: name };
   }
   const feed = await ctx.get(AgentConversation, { session, conversation: main });
   return { id: target.id, session, agent, conversation: main, feed, subagentName: undefined };

@@ -10,6 +10,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - A place's page: its documents and other things, all its sessions with the newest first, the places inside it.
 - Documents in the app's own reader, updating while someone edits them on the computer. Read-only for now.
 - The session list, updating live.
+- Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. Archived sessions aren't found. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
@@ -20,7 +21,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - New sessions, renaming, model and thinking level, compacting. Deleting a session in Oppi archives it in Pi Roam.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
-Not yet: a place's settings, subagents' chats, terminals, file browsing, Git, search of Pi Roam's own sessions. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used, and the archive the newest 1,000 archived places and sessions.
+Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others), and the archive the newest 1,000 archived places and sessions.
 
 ## How it works
 
@@ -119,15 +120,15 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Nineteen objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-three objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ThingsList`, `TargetNames`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
-- Places and sessions: `Workspace`, `AgentKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`.
-- Files in a chat, and a new project with its folder: `Machines`, `Files`, `Project`.
+- Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`.
+- Files, and a new project's folder: `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `SignIns`. For a device that waits, `Things` and `RequestOutcomeOf`.
 
-And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the request type `Question`, and helpers for mentions and default models.
+And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
 
 ## Reach it from a phone
 

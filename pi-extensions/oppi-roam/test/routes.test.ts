@@ -93,6 +93,14 @@ it("hands a handler the request's own words and the person, for each method", as
   assert.deepEqual((await get("/shelf/books/newest")).json, { newest: true });
 });
 
+it("answers without half a character, which the app can't read", async () => {
+  const body = String.raw`{"old \udc00":["cut \ud83d","whole 😀","typed \\ud83d"]}`;
+  const { status, text, json } = await ask("POST", "/shelf/books/a", { body });
+  assert.equal(status, 200);
+  assert.deepEqual(json.body, { "old \ufffd": ["cut \ufffd", "whole 😀", String.raw`typed \ud83d`] });
+  assert.doesNotMatch(text.replaceAll("\\\\", ""), /\\ud/);
+});
+
 it("lets nobody in without a phone's token", async () => {
   assert.equal((await ask("PATCH", "/shelf/books/a", { bearer: "", body: "{}" })).status, 401);
   assert.equal((await ask("PATCH", "/shelf/books/a", { bearer: "at_wrong", body: "{}" })).status, 401);

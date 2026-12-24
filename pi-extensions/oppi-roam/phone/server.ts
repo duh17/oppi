@@ -66,9 +66,11 @@ import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
 import { answers, composeCapabilities, composePairings, composePhones, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
+import { searchSessions } from "./search.ts";
 import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn } from "./session.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsEntry } from "./subagents.ts";
+import { mended } from "./text.ts";
 
 /** Oppi's HTTP protocol, as its server says it in `/health`. */
 const PROTOCOL = 2;
@@ -147,6 +149,7 @@ const pause = (ms: number, signal: AbortSignal | undefined) =>
   });
 
 const json = (value: unknown, status = 200): HttpResponse => ({ kind: "json", status, value: value as never });
+const whole = (answer: HttpResponse): HttpResponse => (answer.kind === "json" ? { ...answer, value: mended(answer.value) } : answer);
 const failed = (status: number, error: string): HttpResponse => json({ error }, status);
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** A socket's close takes at most 123 bytes of words, and throws at more. */
@@ -417,10 +420,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
         try {
           const value = await answer(request, ctx);
           if (value === undefined) return failed(404, "Not found");
-          return typeof value.kind === "string" ? (value as HttpResponse) : json(value);
+          return whole(typeof value.kind === "string" ? (value as HttpResponse) : json(value));
         } catch (error) {
           if (isGone(error) || refused(error)) return failed(404, "Not found");
-          return failed(400, said(error));
+          return whole(failed(400, said(error)));
         }
       };
 
@@ -769,7 +772,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
                 serverSettings: false,
                 piExtensions: false,
                 reload: false,
-                sessionSearch: false,
+                sessionSearch: true,
                 pluginScreens: entries.sidebar.length > 0 || entries.chat.length > 0,
                 serverPageFolders: false,
               },
@@ -801,6 +804,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
           completions: await (await Folders.open(ctx, asServer(ctx))).complete(request.query.get("prefix") ?? "", Number(request.query.get("limit") ?? 12)),
         })),
         [at("POST", "/host/path/create")]: route(async (request, ctx) => (await Folders.open(ctx, asServer(ctx))).make(String((await bodyOf(request)).path ?? ""))),
+        [at("GET", "/sessions/search")]: route((request, ctx) => searchSessions(request.query, ctx)),
         [at("GET", "/sessions/recent")]: route(async (_request, ctx) => ({ sessions: await sessionsNow(ctx) })),
         [at("GET", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => ({
           serverNow: Date.now(),

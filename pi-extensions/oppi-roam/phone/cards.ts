@@ -75,6 +75,38 @@ function sentFrom(data: unknown, text: string): string {
   return [...lines, words(note)].filter(Boolean).join("\n\n") || text;
 }
 
+const SPACE = " \t\r\n";
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Words may have a few braces of their own before the data; more, or larger data, is shown as it is. Any plugin's text comes here. */
+const DATA_TRIES = 8;
+const DATA_MAX = 200_000;
+/** `text` without the data it ends with, an object or a list of them, which a plugin writes for the agent after its words. */
+export function withoutData(text: string): string {
+  const whole = text.trimEnd();
+  if (!whole.endsWith("}") && !whole.endsWith("]")) return text;
+  /** The end of what stands before `end` but for `these`. */
+  const before = (end: number, these: string) => {
+    let at = end;
+    while (at > 0 && these.includes(whole[at - 1]!)) at -= 1;
+    return at;
+  };
+  let brace = whole.indexOf("{", Math.max(0, whole.length - DATA_MAX));
+  for (let tries = 0; brace >= 0 && tries < DATA_TRIES; tries += 1) {
+    const list = before(brace, SPACE);
+    const start = whole[list - 1] === "[" ? list - 1 : brace;
+    if (isJson(whole.slice(start))) return whole.slice(0, before(start, `${SPACE}:`));
+    brace = whole.indexOf("{", brace + 1);
+  }
+  return text;
+}
+
 function titleOf(author: InputAuthor): string {
   return author.kind === "subagent" && author.outcome !== "answered" ? `${author.name} · ${author.outcome}` : author.name;
 }
@@ -98,11 +130,12 @@ export function cardOf(entry: Entry, about: About): Card | undefined {
     const text = textOf(Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : content).trim();
     if (drawn !== undefined) {
       const name = words(record(drawn.data).name);
-      return { title: name || titleOf(author), ...(name ? { status: titleOf(author) } : {}), body: sentFrom(drawn.data, text), at };
+      return { title: name || titleOf(author), ...(name ? { status: titleOf(author) } : {}), body: sentFrom(drawn.data, withoutData(text)), at };
     }
-    return { title: titleOf(author), body: text, at };
+    return { title: titleOf(author), body: author.kind === "plugin" ? withoutData(text) : text, at };
   }
   if (author !== undefined || messageOf(entry)?.role !== "user" || entry.head !== undefined) return undefined;
   // No input of a person's: Durable's own is what a hook has the agent go on with, any other a plugin's. As Roam names them.
-  return { title: entry.kind === "pi.user" ? "Agent" : "Someone", body: textOf(content).trim(), at };
+  const text = textOf(content).trim();
+  return entry.kind === "pi.user" ? { title: "Agent", body: text, at } : { title: "Someone", body: withoutData(text), at };
 }

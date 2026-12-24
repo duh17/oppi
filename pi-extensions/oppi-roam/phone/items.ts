@@ -28,6 +28,7 @@ import type { ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { fileType, type JsonRecord } from "../core/oppi.js";
 import { bytesAnswer } from "./files.ts";
 import { Gone, keep, type Pace, type Page } from "./follow.ts";
+import { cut } from "./text.ts";
 import { oppiMobile } from "../plugin.ts";
 
 const NAME = str({ min: 1, max: 100 });
@@ -199,7 +200,7 @@ async function rowsOf({ row, display, read }: Held): Promise<JsonRecord | undefi
   for (const [index, { label, from }] of display.rows.entries()) {
     const value = await read(from);
     if (!["string", "number", "boolean"].includes(typeof value)) return undefined;
-    rows.push({ kind: "value", id: String(index), label, value: String(value).slice(0, 1000) });
+    rows.push({ kind: "value", id: String(index), label, value: cut(String(value), 1000) });
   }
   return { title: row.name, sections: [{ id: "values", rows }] };
 }
