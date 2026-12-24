@@ -267,6 +267,7 @@ const deploy = defineTool({
 |---|---|
 | `oppiHost().notify(api.env)` | Function sending `{ title, body }` as a push under `notify` rules (`undefined` without an Oppi session) |
 | `oppiHost().sessionName(api, context)` | `{ sessionId, get(), set(name) }` |
+| `oppiHost().allowedModels(entry)` | For a plugin that gives a user message to a model of its own: a function answering whether the person who sent `entry` from an app allowed that model's provider and host, or `undefined` when no app sent it |
 | `oppiHost().sessionActivity(api, context)` | Read-only `{ sessionId, changedFiles, children }` |
 | `oppiHost().composerSuggestions(api, context)` | `{ set(items, { after } \| { request }) }`: chips above the chat's empty composer ([below](#suggest-next-messages)) |
 | `oppiHost().liveStreams(api.env)` | `{ publish(name), viewers(name), onWatchers(name, listener) }` ([below](#stream-a-tools-work-live)) |

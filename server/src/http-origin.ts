@@ -9,3 +9,13 @@ export function httpOrigin(endpoint: string | undefined): string | undefined {
     return undefined;
   }
 }
+
+/** The scheme, host and port of an address, ws(s) too, without its credentials; undefined when invalid. */
+export function serviceOrigin(address: string): string | undefined {
+  try {
+    const { protocol, host } = new URL(address);
+    return host ? `${protocol}//${host}` : undefined;
+  } catch {
+    return undefined;
+  }
+}

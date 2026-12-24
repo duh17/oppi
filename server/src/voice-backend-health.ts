@@ -36,7 +36,7 @@ import {
   FISH_REALTIME_LABEL,
   FISH_REALTIME_START_COMMAND,
 } from "./grok-live-voice.js";
-import { httpOrigin } from "./http-origin.js";
+import { httpOrigin, serviceOrigin } from "./http-origin.js";
 import { OPENROUTER_PROVIDER } from "./openrouter-live-voice.js";
 import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
@@ -137,6 +137,11 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     this.ttlMs = deps.ttlMs ?? VOICE_BACKEND_TTL_MS;
     this.timeoutMs = deps.timeoutMs ?? VOICE_BACKEND_PROBE_TIMEOUT_MS;
     this.fetchFn = deps.fetchFn ?? globalThis.fetch;
+  }
+
+  /** Where `feature`'s audio goes now, as `entries` names it. */
+  async target(feature: VoiceFeature): Promise<string | undefined> {
+    return (await this.entries()).find((entry) => entry.feature === feature)?.target;
   }
 
   /**
@@ -315,31 +320,26 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     };
   }
 
-  /** A voice job on xAI, at xAI's own address or at one set for it. */
+  /** A voice job on xAI, at xAI's own address or at one set for it, which then names the service. */
   private async xaiJobHealth(job: VoiceJob, voice: VoiceConfig): Promise<BackendHealth> {
     const address = xaiProxyAddress(job, voice);
-    if (address) {
-      if (!isSetForYuwp(address, voice)) {
-        const { answer } = yuwpAnswer(address, this.fetchFn);
-        if (!answer) return { state: "checking", target: XAI_TARGET };
-        if (answer !== "yuwp") return this.xaiHealth();
-      }
-      return {
-        state: "not_configured",
-        target: XAI_TARGET,
-        detail: yuwpAddressRefusal(job, voice, address),
-      };
+    if (!address) return this.xaiHealth();
+    const target = serviceOrigin(address);
+    if (!isSetForYuwp(address, voice)) {
+      const { answer } = yuwpAnswer(address, this.fetchFn);
+      if (!answer) return { state: "checking", target };
+      if (answer !== "yuwp") return this.xaiHealth(target);
     }
-    return this.xaiHealth();
+    return { state: "not_configured", target, detail: yuwpAddressRefusal(job, voice, address) };
   }
 
-  private async xaiHealth(): Promise<BackendHealth> {
+  private async xaiHealth(target: string = XAI_TARGET): Promise<BackendHealth> {
     const credentialed = await hasVoiceProviderCredential("xai", this.deps.getAuth);
     return credentialed
-      ? { state: "ready", target: XAI_TARGET }
+      ? { state: "ready", target }
       : {
           state: "needs_credentials",
-          target: XAI_TARGET,
+          target,
           detail: "Sign in to xAI or set an API key",
         };
   }

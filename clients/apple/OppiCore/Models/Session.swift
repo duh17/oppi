@@ -871,6 +871,21 @@ struct ModelDestination: Codable, Sendable, Equatable, Hashable {
 }
 
 /// Model info returned by `GET /models`.
+/// A model a plugin on the server uses beside the chat's own (`GET /models` `sideModels`).
+struct SideModel: Decodable, Sendable, Equatable {
+    /// `titles` or `suggestions`.
+    let use: String
+    let provider: String
+    let host: String?
+    let destination: AISharingConsent.Destination?
+
+    var recipient: AISharingConsent.Recipient? {
+        var recipient = AISharingConsent.Recipient.modelProvider(provider, host: host, destination: destination)
+        recipient?.isSideModel = true
+        return recipient
+    }
+}
+
 struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     let id: String
     let name: String
@@ -883,6 +898,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     let authKind: String?
     /// Where text sent to this model goes, supplied by the host for picker section headers.
     let destination: ModelDestination?
+    /// The host its requests go to, which AI-sharing consent is bound to. Nil from older servers.
+    let endpointHost: String?
 
     init(
         id: String,
@@ -892,7 +909,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         thinkingLevels: [ThinkingLevel]? = nil,
         isDefault: Bool = false,
         authKind: String? = nil,
-        destination: ModelDestination? = nil
+        destination: ModelDestination? = nil,
+        endpointHost: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -902,6 +920,7 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         self.isDefault = isDefault
         self.authKind = authKind
         self.destination = destination
+        self.endpointHost = endpointHost
     }
 
     init(from decoder: Decoder) throws {
@@ -918,9 +937,10 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         authKind = try c.decodeIfPresent(String.self, forKey: .authKind)
         destination = try c.decodeIfPresent(ModelDestination.self, forKey: .destination)
+        endpointHost = try c.decodeIfPresent(String.self, forKey: .endpointHost)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination
+        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination, endpointHost
     }
 }

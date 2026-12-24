@@ -5,8 +5,17 @@ import Foundation
 extension APIClient {
     /// Fetch available models from the server.
     func listModels() async throws -> [ModelInfo] {
-        struct Response: Decodable { let models: [ModelInfo] }
-        return try await get("/models", as: Response.self).models
+        try await modelCatalog().models
+    }
+
+    struct ModelCatalog: Decodable, Sendable {
+        let models: [ModelInfo]
+        /// Absent when no plugin is set to a model of its own, and from older servers.
+        let sideModels: [SideModel]?
+    }
+
+    func modelCatalog() async throws -> ModelCatalog {
+        try await get("/models", as: ModelCatalog.self)
     }
 
     /// List provider auth status (OAuth/API key) from the server.

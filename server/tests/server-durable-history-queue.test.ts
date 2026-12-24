@@ -24,7 +24,15 @@ import { DurableHarness, DurableRuntime, SessionHost } from "../src/durable-harn
 import { OppiAgentDoc } from "../src/durable-agent-doc.js";
 import { SessionTraceService } from "../src/session-trace-service.js";
 import { SessionStopCoordinator } from "../src/session-stop.js";
-import type { ChatAttachmentRef, Session } from "../src/types.js";
+import {
+  readDurableSearchTranscript,
+  readDurableSessionEntries,
+  readDurableTrace,
+  readDurableTracePage,
+} from "../src/durable-history.js";
+import { projectEntry } from "../src/shared/durable-conversation-view.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
+import type { ChatAttachmentRef, PromptContextItem, Session } from "../src/types.js";
 import { DurableAsk } from "../plugins/ask/server.js";
 import { DurableInputCards } from "../src/durable-ui.js";
 import { createRouteHelpers } from "../src/routes/http.js";
@@ -83,6 +91,67 @@ describe("server durable managed runtime: history, forks, and queue", () => {
     await expect(
       f.manager.runCommand(f.session.id, { type: "share_session", action: "prepare" }),
     ).resolves.toMatchObject({ phase: "prepared", artifact: { format: "html" } });
+  });
+
+  it("keeps the sender's AI permissions out of everything that leaves the server", async () => {
+    const f = await fixture([fauxAssistantMessage("FIRST_ANSWER"), fauxAssistantMessage("DONE")]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    const observed = observe(f.manager, f.session.id);
+    const sharing = { providers: [{ id: "faux" }, { id: "lab", hosts: ["private.example.net"] }] };
+    const send = async (text: string, context?: PromptContextItem[]) => {
+      const end = observed.next((message) => message.type === "agent_end");
+      await f.manager.sendPrompt(f.session.id, text, { sharing, ...(context ? { context } : {}) });
+      await end;
+    };
+    await send("PLAIN_MESSAGE");
+    await send("COMMENTED_MESSAGE", [
+      {
+        source: "file",
+        path: "notes.md",
+        startLine: 1,
+        endLine: 1,
+        quote: "a",
+        note: "MY_COMMENT",
+      },
+    ]);
+    observed.unsubscribe();
+
+    const { sdkBackend } = (
+      f.manager as unknown as {
+        active: Map<string, { sdkBackend: { exportToHtml(path: string): Promise<string> } }>;
+      }
+    ).active.get(f.session.id)!;
+    const out = join(f.dir, "commented.html");
+    await sdkBackend.exportToHtml(out);
+    const html = readFileSync(out, "utf8");
+    const encoded = /id="session-data"[^>]*>([^<]+)</.exec(html)?.[1];
+    const exported = Buffer.from(encoded!.trim(), "base64").toString("utf8");
+    expect(exported).toContain("COMMENTED_MESSAGE");
+    expect(exported).toContain("MY_COMMENT");
+
+    const { harness, id } = (await f.manager.durableAccess.withDurableConversation(
+      f.session.id,
+      async (harness, id) => ({ harness, id }),
+    ))!;
+    const conversation = (await harness.conversation(id, context))!;
+    const { items } = await conversation.entries({}, 50, undefined, context);
+    // The store keeps them, for the side models that read the message later.
+    expect(JSON.stringify(items).split("private.example.net")).toHaveLength(3);
+    const leaving = {
+      page: html,
+      export: exported,
+      entries: await readDurableSessionEntries(harness, id),
+      trace: await readDurableTrace(harness, id, "full"),
+      tracePage: await readDurableTracePage(harness, id, {}),
+      search: await readDurableSearchTranscript(harness, id),
+      tree: await f.manager.runCommand(f.session.id, { type: "get_session_tree" }),
+      stream: items.map((entry) =>
+        projectEntry(entry, new MobileRendererRegistry(), { call: () => ({}) } as never),
+      ),
+      events: observed.messages,
+    };
+    for (const [name, value] of Object.entries(leaving))
+      expect(JSON.stringify(value), name).not.toContain("private.example.net");
   });
 
   it("exports a compacted durable session without a made-up token count", async () => {

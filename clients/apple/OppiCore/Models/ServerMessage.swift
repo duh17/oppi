@@ -196,6 +196,9 @@ enum ServerMessage: Sendable, Equatable {
 
     // Command responses (from forwarded commands). On a failure the app can act on, `code` is
     // its stable name (`TurnRefusalNotice`); `error` is the runtime's text.
+    /// A `command_result`, or a `dictation_error`, that refuses a send this device has not
+    /// allowed (`ai_sharing_required`). The app asks, then sends the same message again.
+    case sharingRequired(command: String, requestId: String?, required: AISharingRequired)
     case commandResult(command: String, requestId: String?, success: Bool, data: JSONValue?, error: String?, code: String? = nil)
 
     // Compaction
@@ -416,7 +419,7 @@ extension ServerMessage: Decodable {
         case id, sessionId
         case message
         // command_result
-        case command, requestId, success, data
+        case command, requestId, success, data, sharingRequired
         // message queue
         case queue, kind, item, queueVersion
         // compaction
@@ -627,6 +630,11 @@ extension ServerMessage: Decodable {
             let data = try c.decodeIfPresent(JSONValue.self, forKey: .data)
             let error = try c.decodeIfPresent(String.self, forKey: .error)
             let code = try c.decodeIfPresent(String.self, forKey: .code)
+            if code == AISharingRequired.code,
+               let required = try c.decodeIfPresent(AISharingRequired.self, forKey: .sharingRequired) {
+                self = .sharingRequired(command: cmd, requestId: reqId, required: required)
+                return
+            }
             self = .commandResult(command: cmd, requestId: reqId, success: success, data: data, error: error, code: code)
 
         case "compaction_start":
@@ -760,6 +768,11 @@ extension ServerMessage: Decodable {
         case "dictation_error":
             let errorMsg = try c.decode(String.self, forKey: .error)
             let fatal = try c.decodeIfPresent(Bool.self, forKey: .fatal) ?? false
+            if try c.decodeIfPresent(String.self, forKey: .code) == AISharingRequired.code,
+               let required = try c.decodeIfPresent(AISharingRequired.self, forKey: .sharingRequired) {
+                self = .sharingRequired(command: "dictation_start", requestId: nil, required: required)
+                return
+            }
             self = .dictationError(error: errorMsg, fatal: fatal)
 
         case "snapshot", "update", "older":
@@ -896,6 +909,7 @@ extension ServerMessage {
         case .queueItemStarted: "queueItemStarted"
         case .turnAck: "turnAck"
         case .commandResult: "commandResult"
+        case .sharingRequired: "sharingRequired"
         case .compactionStart: "compactionStart"
         case .compactionEnd: "compactionEnd"
         case .retryStart: "retryStart"

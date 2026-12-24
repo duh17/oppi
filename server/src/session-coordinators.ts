@@ -230,6 +230,7 @@ export function createSessionCoordinatorBundle(
     turnCoordinator,
     sendCommand: (key, command, permit, onPreflightAccepted) =>
       deps.sendCommand(key, command, permit, onPreflightAccepted),
+    modelRecipient: async (key) => deps.active.get(key)?.sdkBackend.modelRecipient(),
     uploadStoreConfig,
     enqueueQueuedMessage: (
       key,

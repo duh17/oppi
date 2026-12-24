@@ -14,7 +14,8 @@ extension AISharingConsent.Recipient {
                     isLocal: $0.authKind == "local",
                     destination: $0.destination.map {
                         AISharingConsent.Destination(kind: $0.kind.rawValue, name: $0.name, forwardsTo: $0.forwardsTo?.rawValue)
-                    }
+                    },
+                    endpointHost: $0.endpointHost
                 )
             }
         )
@@ -22,8 +23,7 @@ extension AISharingConsent.Recipient {
 
     /// A voice feature's backend, from the server's `voiceBackends`.
     static func voice(_ kind: Kind, backends: [ServerInfo.VoiceBackend]?) -> Self {
-        let feature = kind == .dictation ? "dictation" : "liveVoice"
-        return voice(kind, target: backends?.first { $0.feature == feature }?.target)
+        voice(kind, target: backends?.first { $0.feature == kind.rawValue }?.target)
     }
 }
 
@@ -50,13 +50,16 @@ enum AISharingConsentPrompt {
                 showRefusal(message, on: screen)
                 return false
             case .ask(let recipient):
-                guard let presenter = (screen ?? frontController()).map(Router.topPresenter(from:)) else { return false }
-                guard await AISharingConsentSheetViewController.ask(about: recipient, from: presenter) else {
-                    return false
-                }
+                guard await answer(about: consent.asked(recipient, serverId: serverId), from: screen) == true else { return false }
                 consent.grant(recipient, serverId: serverId)
             }
         }
+    }
+
+    /// The sheet's answer, or nil with no screen to show it on.
+    static func answer(about recipient: AISharingConsent.Recipient, from screen: UIViewController?) async -> Bool? {
+        guard let presenter = (screen ?? frontController()).map(Router.topPresenter(from:)) else { return nil }
+        return await AISharingConsentSheetViewController.ask(about: recipient, from: presenter)
     }
 
     static func showRefusal(_ message: String, on screen: UIViewController?) {
@@ -83,12 +86,16 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
     enum Copy {
         static func title(for recipient: AISharingConsent.Recipient) -> String {
             switch recipient.kind {
+            case .modelProvider where recipient.isSideModel:
+                String(localized: "Use \(recipient.name) for Titles and Suggestions?")
             case .modelProvider:
                 String(localized: "Send to \(recipient.name)?")
             case .dictation:
                 String(localized: "Dictate Through Your Server?")
             case .liveVoice:
                 String(localized: "Start Live Voice?")
+            case .speech:
+                String(localized: "Read Aloud Through Your Server?")
             }
         }
 
@@ -109,6 +116,12 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                     recipient,
                     what: String(localized: "During a Live Voice call, Oppi streams your voice to your server, which sends it to \(name). What you say becomes messages to your agent, and the agent's spoken replies go back through it.")
                 ) + "\n\n" + settings
+            case .speech:
+                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+                return voiceMessage(
+                    recipient,
+                    what: String(localized: "When you have a message read aloud, your server sends its text to \(name) to turn it into speech.")
+                ) + "\n\n" + settings
             }
         }
 
@@ -126,6 +139,27 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
             return (targetName, usableDest?.forwardsToModelHost == true)
         }
 
+        /// What the person allows is this host, so the sheet names it.
+        private static func hostSuffix(_ recipient: AISharingConsent.Recipient, besides name: String) -> String {
+            let hosts = recipient.hosts.filter {
+                $0 != AISharingConsent.Recipient.serverComputer && $0.caseInsensitiveCompare(name) != .orderedSame
+            }
+            return hosts.isEmpty ? "" : " (\(hosts.joined(separator: ", ")))"
+        }
+
+        /// What changed since the person allowed this provider; the title alone names one they know.
+        private static func movedMessage(_ recipient: AISharingConsent.Recipient) -> String? {
+            guard !recipient.movedFrom.isEmpty else { return nil }
+            let own = AISharingConsent.Recipient.serverComputer
+            let now = recipient.hosts == [own]
+                ? String(localized: "\(recipient.name) now runs on your server's computer.")
+                : String(localized: "\(recipient.name) now uses a new address, \(recipient.hosts.formatted(.list(type: .and))).")
+            let before = recipient.movedFrom.filter { $0 != own }
+            return now + " " + (before.isEmpty
+                ? String(localized: "It ran on your server's computer when you allowed it.")
+                : String(localized: "You allowed \(before.formatted(.list(type: .and))) before."))
+        }
+
         private static func modelProviderMessage(
             _ recipient: AISharingConsent.Recipient,
             name: String
@@ -140,7 +174,16 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 ? " " + String(localized: "\(target.name) passes it to the company that runs the model you pick.")
                 : ""
 
-            let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+            if recipient.isSideModel {
+                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+                return String(localized: "Your server is set to use \(name)\(hostSuffix(recipient, besides: target.name)) for chat titles and suggestions. It gets the messages they are made from. Allow also covers chats that use \(name). With Not Now, the chat\u{2019}s own provider makes them if it can.") + "\n\n" + settings
+            }
+            let moved = movedMessage(recipient)
+            let opening = moved.map { $0 + "\n\n" } ?? ""
+            // A provider that moved asks again, so "once" is not true of it.
+            let settings = moved == nil
+                ? String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+                : String(localized: "You can withdraw this in Settings > Privacy & Security.")
             if recipient.isOnServerComputer {
                 let localTarget: String = if let dest,
                                              dest.kind != "host",
@@ -149,22 +192,30 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 } else {
                     name
                 }
-                return String(localized: """
+                return opening + String(localized: """
                 Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
 
                 \(name) runs on the same computer as your server, not at a third party.
                 """) + "\n\n" + settings
             }
-            return String(localized: """
-            Your server sends what you give this session to \(target.name), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
-
-            Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.
-            """) + "\n\n" + settings
+            let targetAndHost = target.name + hostSuffix(recipient, besides: target.name)
+            // Whoever runs a new address gets the content, so its terms are not known.
+            let account = moved == nil
+                ? String(localized: "Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.")
+                : String(localized: "Your server uses its own \(name) account.")
+            return opening + String(localized: """
+            Your server sends what you give this session to \(targetAndHost), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+            """) + "\n\n" + account + "\n\n" + settings
         }
 
         private static func voiceMessage(_ recipient: AISharingConsent.Recipient, what: String) -> String {
             if recipient.isOnServerComputer {
-                return what + " " + String(localized: "That service runs on the same computer as your server, not at a third party.")
+                return what + " " + String(localized: "That service is not at a third party.")
+            }
+            if recipient.kind == .speech {
+                return what + " " + (recipient.id == "server"
+                    ? String(localized: "Your server's voice settings decide where the text goes, which can be a third-party AI service.")
+                    : String(localized: "\(recipient.name) handles the text under its terms and privacy policy."))
             }
             if recipient.id == "server" {
                 return what + " " + String(localized: "Your server's voice settings decide where the audio goes, which can be a third-party AI service.")
@@ -265,7 +316,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
 
         let image: UIImage? = switch recipient.kind {
         case .modelProvider: UIImage(systemName: "hand.raised")
-        case .dictation, .liveVoice: UIImage(systemName: "waveform")
+        case .dictation, .liveVoice, .speech: UIImage(systemName: "waveform")
         }
         let icon = UIImageView(image: image)
         icon.tintColor = palette.ui.blue

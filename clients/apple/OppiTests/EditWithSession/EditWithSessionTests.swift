@@ -96,6 +96,31 @@ struct EditWithSessionTests {
         #expect(server.requests.count == 1)
     }
 
+    /// The create carries the message, so a server that checks permissions refuses the create.
+    @Test("a create refused for a permission asks: Allow creates it again, Not Now says nothing was sent", arguments: [true, false])
+    func aCreateRefusedForAPermissionAsks(allows: Bool) async throws {
+        let server = EditSessionServer()
+        defer { server.end() }
+        server.prompted = true
+        server.asksForPermission = true
+        let connection = makeConnection(server: server, hasPlaces: true)
+        var asked: [String] = []
+        connection.apiClient?.aiSharing = AISharingGate(serverId: "sha256:edit-with-session") { recipient in
+            asked.append(recipient.name)
+            server.asksForPermission = !allows
+            return allows
+        }
+        do {
+            let session = try await EditWithSession.start(request(), connection: connection) { _, _ in }
+            #expect(allows && session.id == "s1")
+        } catch {
+            #expect(!allows && error is AISharingRequiredError, "\(error)")
+        }
+        #expect(asked == ["Lab"])
+        #expect(server.requests.count == (allows ? 2 : 1))
+        #expect(server.requests.allSatisfy { $0.json?["sharing"] != nil })
+    }
+
     @Test("on a server with places only schedules are offered, and no domain's words send the agent to Oppi", arguments: [
         ControlSessionDomain.agents, .extensions, .schedules, .skills, .themes, .workspaces,
     ])
@@ -151,6 +176,7 @@ struct EditWithSessionTests {
 
     private func makeConnection(server: EditSessionServer, hasPlaces: Bool = false) -> ServerConnection {
         let connection = makeTestAppRoot().coordinator.activeConnection
+        connection.setPreviewServerId("sha256:edit-with-session")
         connection.setAPIClientForTesting(server.makeClient())
         connection.setSplitStreamCapabilitiesForTesting(promptContext: !hasPlaces)
         if hasPlaces { connection.serverCapabilities?.places = .init(version: 2) }
@@ -177,6 +203,7 @@ final class EditSessionServer: Sendable {
         var requests: [Request] = []
         var refusesPrompt = false
         var refusesCreate = false
+        var asksForPermission = false
         var prompted: Bool?
     }
 
@@ -204,6 +231,12 @@ final class EditSessionServer: Sendable {
         set { state.withLock { $0.refusesCreate = newValue } }
     }
 
+    /// Refuses the create for a permission this device has not given.
+    var asksForPermission: Bool {
+        get { state.withLock { $0.asksForPermission } }
+        set { state.withLock { $0.asksForPermission = newValue } }
+    }
+
     /// What the create says of its prompt; nil leaves the word out.
     var prompted: Bool? {
         get { state.withLock { $0.prompted } }
@@ -225,23 +258,27 @@ final class EditSessionServer: Sendable {
     ) throws -> (Data, HTTPURLResponse)? {
         guard let url = request.url else { return nil }
         let method = request.httpMethod ?? "GET"
-        let (refuses, refusesCreate, prompted) = state.withLock { state in
+        let current = state.withLock { state in
             state.requests.append(Request(method: method, path: url.path, body: bodyData(request)))
-            return (state.refusesPrompt, state.refusesCreate, state.prompted)
+            return state
         }
         let session = #"{"id":"s1","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":0,"#
             + #""messageCount":0,"tokens":{"input":0,"output":0},"cost":0,"engine":"durable"}"#
         switch (method, url.path) {
-        case ("POST", "/workspaces/w1/sessions") where refusesCreate:
+        case ("POST", "/workspaces/w1/sessions") where current.refusesCreate:
             return try mockJSONResponse(status: 400, json: #"{"error":"Choose a model first."}"#, for: request)
+        case ("POST", "/workspaces/w1/sessions") where current.asksForPermission:
+            return try mockJSONResponse(status: 409, json: #"""
+            {"error":"no","code":"ai_sharing_required","sharingRequired":{"provider":"lab","name":"Lab","host":"b.example.com"}}
+            """#, for: request)
         case ("POST", "/workspaces/w1/sessions"):
-            let word = prompted.map { #","prompted":\#($0)"# } ?? ""
+            let word = current.prompted.map { #","prompted":\#($0)"# } ?? ""
             return try mockJSONResponse(json: #"{"session":\#(session)\#(word)}"#, for: request)
         case ("POST", "/workspaces/w1/sessions/s1/resume"), ("GET", "/sessions/s1"):
             return try mockJSONResponse(json: #"{"session":\#(session)}"#, for: request)
         case ("POST", "/workspaces/w1/sessions/s1/command"):
             return try mockJSONResponse(
-                json: refuses
+                json: current.refusesPrompt
                     ? #"{"messages":[{"type":"command_result","command":"prompt","requestId":"r","success":false,"error":"busy"}]}"#
                     : #"{"messages":[]}"#,
                 for: request

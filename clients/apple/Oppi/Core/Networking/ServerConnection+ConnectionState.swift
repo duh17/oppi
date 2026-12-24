@@ -814,7 +814,9 @@ extension ServerConnection: ServerRouteHost {
         }
         self.wsClient = wsClient
         wsClient.setStreamURL(nil)
+        wsClient.aiSharing = aiSharing
         sender.wsClient = wsClient
+        sender.aiSharing = aiSharing
         sender.focusedSessionProvider = { [weak self] in
             self?.focusedSessionStore.focused
         }

@@ -23,6 +23,10 @@ final class OppiDictationStreamTransport: DictationTransport {
 
     private let updatesContinuation: AsyncStream<DictationEvent>.Continuation
     private let socket: any DictationSocket
+    private let start: ClientMessage
+    private let aiSharing: AISharingGate?
+    /// The last yes for this take (`AISharingGate.allows(_:after:)`).
+    private var allowed: AISharingRequired?
     private var routeTask: Task<Void, Never>?
     private var readyResult: Result<DictationEngineInfo?, Error>?
     private var readyWaiter: CheckedContinuation<DictationEngineInfo?, Error>?
@@ -33,8 +37,15 @@ final class OppiDictationStreamTransport: DictationTransport {
     private var loggedFirstAudio = false
 
     /// Sends `dictation_start` with `contextualStrings` at once and starts reading `messages`.
-    init(socket: any DictationSocket, messages: AsyncStream<ServerMessage>, contextualStrings: [String]) {
+    init(
+        socket: any DictationSocket,
+        messages: AsyncStream<ServerMessage>,
+        contextualStrings: [String],
+        aiSharing: AISharingGate? = nil
+    ) {
         self.socket = socket
+        self.aiSharing = aiSharing
+        start = .dictationStart(contextualStrings: contextualStrings)
         (updates, updatesContinuation) = AsyncStream.makeStream(of: DictationEvent.self)
         routeTask = Task { [weak self] in
             for await message in messages {
@@ -47,9 +58,13 @@ final class OppiDictationStreamTransport: DictationTransport {
                 beforeReady: VoiceInputError.dictationConnectionLost
             )
         }
-        Task { [weak self] in
+        sendStart()
+    }
+
+    private func sendStart() {
+        Task { [weak self, socket, start] in
             do {
-                try await socket.sendDictation(.dictationStart(contextualStrings: contextualStrings))
+                try await socket.sendDictation(start)
             } catch {
                 logger.error("Failed to send dictation_start: \(error.localizedDescription, privacy: .public)")
                 let surfaced = Self.surfaced(error)
@@ -166,6 +181,19 @@ final class OppiDictationStreamTransport: DictationTransport {
                 incomplete: incomplete
             ))
             close()
+
+        case .sharingRequired(_, _, let required):
+            // The backend heard nothing yet: after a yes the same take starts on this socket.
+            Task { [weak self] in
+                guard let self, !closed else { return }
+                if let aiSharing, await aiSharing.allows(required, after: allowed) {
+                    allowed = required
+                    if !closed { sendStart() }
+                } else {
+                    let error = AISharingRequiredError(required: required)
+                    lose(error, beforeReady: error)
+                }
+            }
 
         case .dictationError(let error, let fatal):
             logger.error("Dictation error (fatal=\(fatal)): \(error, privacy: .public)")

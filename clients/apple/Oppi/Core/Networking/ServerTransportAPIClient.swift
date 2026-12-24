@@ -83,6 +83,7 @@ enum ServerTransportAPIClient {
             ),
             tunnelRoute: tunnelRoute
         )
+        client.aiSharing = AISharingGate(serverId: server.id)
         guard let credential = server.deviceCredential else { return client }
         let session = DeviceAuthSession(
             credential: credential,

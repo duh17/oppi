@@ -28,6 +28,8 @@ import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
+import type { AgentScheduleAction } from "../agent-schedules.js";
+import type { AiSharingRecipient, SideModel } from "../shared/types/protocol.js";
 
 /** The resource sampler behind the Server Metrics page. */
 export interface ServerMetricsControl {
@@ -63,6 +65,12 @@ export interface RouteContext {
   resolveWorkspaceForSession: (session: Session) => Workspace | undefined;
   refreshModelCatalog: (options?: { force?: boolean }) => Promise<void>;
   getModelCatalog: () => ModelInfo[];
+  /** Who a new session's prompt goes to, with `model` or the server's default. */
+  newSessionRecipient: (model?: string) => Promise<AiSharingRecipient | undefined>;
+  /** Who a schedule's run sends its prompt to. */
+  scheduleRecipient: (action: AgentScheduleAction) => Promise<AiSharingRecipient | undefined>;
+  /** What `GET /models` answers: the catalog with every known host, and the plugins' own models. */
+  listModels: () => Promise<{ models: ModelInfo[]; sideModels?: SideModel[] }>;
   /** Connected models beyond the picker's: every chat model, and image and classifier models. */
   modelCatalog: Pick<ModelCatalog, "getConnected" | "getAvailableOfType">;
   getProviderQuotasStatus?: () => Promise<ProviderQuotasStatus>;

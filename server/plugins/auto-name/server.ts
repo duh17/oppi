@@ -34,6 +34,8 @@ export const DurableAutoName = defineExtension({
         const naming = await oppiHost().sessionName(api, context);
         if (!naming || naming.get() || tried.has(naming.sessionId)) return;
         tried.add(naming.sessionId);
+        const first = await api.entries({ order: "ascending" }, 64, undefined, context);
+        const sent = first.items.find((entry) => entry.model?.[0]?.role === "user");
 
         const model = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
         const models = api.models;
@@ -42,6 +44,7 @@ export const DurableAutoName = defineExtension({
           firstMessage: stripPromptContext(userText(users[0]?.content)),
           session: model ? { provider: model.provider, id: model.modelId } : undefined,
           models: {
+            allows: oppiHost().allowedModels(sent),
             find: (provider, id) => models.getModel(provider, id),
             available: () => models.getAvailable(),
             complete: (selected, prompt, options) =>

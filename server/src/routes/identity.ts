@@ -687,7 +687,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
 
   async function handleListModels(res: ServerResponse): Promise<void> {
     await ctx.refreshModelCatalog();
-    helpers.json(res, { models: ctx.getModelCatalog() });
+    helpers.json(res, await ctx.listModels());
   }
 
   async function handleGetProviderQuotas(res: ServerResponse): Promise<void> {

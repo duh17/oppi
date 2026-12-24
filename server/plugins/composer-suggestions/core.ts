@@ -18,10 +18,7 @@ import {
   type UIRequest,
 } from "oppi/v1";
 import { chooseModel, readConfig, userText, type TitleModels } from "../auto-name/core.js";
-import { ASK_SUGGESTION_INSTRUCTIONS, SUGGESTION_INSTRUCTIONS } from "./contract.js";
-
-/** `~/.pi/agent/composer-suggestions.json`: `{ "model": "provider/model-id" }`. */
-const CONFIG_FILE = "composer-suggestions.json";
+import { ASK_SUGGESTION_INSTRUCTIONS, CONFIG_FILE, SUGGESTION_INSTRUCTIONS } from "./contract.js";
 
 /** The end of the user's last message the side call sees, in characters. */
 export const MAX_USER_CHARS = 1_500;
@@ -43,6 +40,8 @@ export interface Turn {
   user: string;
   /** The assistant's final reply text. */
   reply: string;
+  /** The entry of the person's message, which says what they allowed (`allowedModels`). */
+  sent?: EntryRecord;
 }
 
 /** What a pending typed-answer dialog gives the side call. */
@@ -57,6 +56,8 @@ export interface AskContext {
   user: string;
   /** The assistant's latest reply text in this turn, if any. */
   reply: string;
+  /** As in `Turn`. */
+  sent?: EntryRecord;
 }
 
 function textOf(message: AssistantMessage): string {
@@ -101,22 +102,25 @@ export async function readTurn(
   if (!answer || answer.stopReason === "error" || answer.stopReason === "aborted") return undefined;
   const reply = textOf(answer);
   if (!reply) return undefined;
-  let user: Message | undefined;
+  let sent: EntryRecord | undefined;
   let lastRound: AssistantMessage | undefined;
   let asked = false;
   for (const entry of page.items) {
     if (entry.id === run.answer || CompactionEntry.is(entry)) continue;
-    user ??= messageOf(entry, "user");
-    if (user) break;
+    if (messageOf(entry, "user")) {
+      sent = entry;
+      break;
+    }
     // The last round's results come before its call, newest first.
     if (!lastRound) asked ||= scriptAsked(messageOf(entry, "toolResult"));
     lastRound ??= messageOf(entry, "assistant") as AssistantMessage | undefined;
   }
   // A run longer than the page: its input is its first entry.
-  user ??= messageOf(await api.entry(run.first, context), "user");
+  sent ??= await api.entry(run.first, context);
   if (asked || lastRound?.content.some((part) => part.type === "toolCall" && part.name === "ask"))
     return undefined;
-  return { user: stripPromptContext(userText(user?.content)).trim(), reply };
+  const user = messageOf(sent, "user");
+  return { user: stripPromptContext(userText(user?.content)).trim(), reply, sent };
 }
 
 /**
@@ -161,7 +165,7 @@ export async function readAskContext(
   if (!question) return undefined;
 
   const page = await api.entries({ order: "descending" }, TURN_ENTRIES, undefined, context);
-  let user: Message | undefined;
+  let sent: EntryRecord | undefined;
   let reply = "";
   for (const entry of page.items) {
     if (CompactionEntry.is(entry)) continue;
@@ -172,15 +176,19 @@ export async function readAskContext(
         if (text) reply = text;
       }
     }
-    user ??= messageOf(entry, "user");
-    if (user) break;
+    if (messageOf(entry, "user")) {
+      sent = entry;
+      break;
+    }
   }
+  const user = messageOf(sent, "user");
   return {
     question,
     ...(questionContext ? { context: questionContext } : {}),
     options,
     user: stripPromptContext(userText(user?.content)).trim(),
     reply,
+    sent,
   };
 }
 

@@ -83,6 +83,22 @@ struct AudioPlayerSpeechTests {
         #expect(player.playingItemID == nil)
     }
 
+    /// Not Now at the AI sharing question reads as a cancel: the next tap may ask again.
+    @Test func notNowLeavesTheMessageAsItWas() async {
+        let player = AudioPlayerService()
+        var asked = 0
+        for _ in 1...2 {
+            player.toggleSpeech(messageID: "m1") {
+                asked += 1
+                throw CancellationError()
+            }
+            await waitUntil { player.loadingItemID == nil }
+        }
+        #expect(asked == 2)
+        #expect(player.playingItemID == nil)
+        #expect(player.playbackFailure == nil)
+    }
+
     @Test func tappingAgainWhileLoadingStopsBeforeAudioStarts() async {
         let player = AudioPlayerService()
         defer { player.stop() }

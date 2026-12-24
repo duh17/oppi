@@ -52,6 +52,19 @@ struct ProtocolSnapshotTests {
         #expect(TurnRefusalNotice(code: "a_later_servers_code") == nil)
     }
 
+    /// The refusal of a send this device has not allowed names who the sheet asks about.
+    @Test func aRefusedSendNamesWhoHasToBeAllowed() throws {
+        guard case .sharingRequired("prompt", "req-005", let model) = try decodeMessage("command_result_sharing_required"),
+              case .sharingRequired("dictation_start", nil, let voice) = try decodeMessage("dictation_error_sharing_required") else {
+            Issue.record("Expected two refusals")
+            return
+        }
+        #expect(model.recipient?.name == "Lab")
+        #expect(model.recipient?.hosts == ["moved.example.com"])
+        #expect(voice.recipient == .voice(.dictation, target: "wss://proxy.example.com"))
+        #expect(voice.recipient?.name == "proxy.example.com")
+    }
+
     // MARK: - Snapshot Loading
 
     private func loadSnapshot() throws -> [String: Any] {

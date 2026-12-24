@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { autoName } from "./core.js";
+import { autoName, type TitleModels } from "./core.js";
 
 /**
  * Names an unnamed session from its first message with a small model. Turn it on and off with
@@ -43,11 +43,15 @@ export default function autoNameExtension(pi: ExtensionAPI): void {
     if (talked) return;
 
     const registry = ctx.modelRegistry;
+    // An Oppi server answers when an app sent this message; terminal Pi leaves it empty.
+    const sharing: Pick<TitleModels, "allows"> = {};
+    pi.events.emit("oppi:side-model", sharing);
     // Not awaited: the title must not hold the turn.
     void autoName({
       firstMessage: event.prompt,
       session: ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
       models: {
+        ...sharing,
         find: (provider, id) => registry.find(provider, id),
         available: () => registry.getAvailable(),
         complete: (model, context, options) =>

@@ -432,6 +432,7 @@ export class SessionCommandCoordinator {
                 ? "followUp"
                 : (command.streamingBehavior as PromptOptions["streamingBehavior"]),
           clientTurnId: command.clientTurnId as string | undefined,
+          sharing: command.sharing as PromptOptions["sharing"],
           queueDisplay: command.queueDisplay as PromptOptions["queueDisplay"],
           ...(onPreflightAccepted ? { onPreflightAccepted } : {}),
         };

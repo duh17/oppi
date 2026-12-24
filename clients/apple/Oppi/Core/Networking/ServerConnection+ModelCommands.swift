@@ -226,7 +226,7 @@ extension ServerConnection {
     }
 
     func compact(instructions: String? = nil) async throws {
-        try await send(.compact(customInstructions: instructions))
+        try await send(.compact(customInstructions: instructions, requestId: UUID().uuidString))
     }
 
     func prepareShareSession(

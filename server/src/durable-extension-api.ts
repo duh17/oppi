@@ -1,8 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type {
   Agent,
   ConversationId,
   DocumentReader,
+  EntryRecord,
   HookApi,
   PromptInput,
   TaskId,
@@ -138,6 +140,15 @@ export interface OppiDurableHost {
     api: DocumentReader & { readonly conversationId: ConversationId },
     context: Context,
   ): Promise<DurableSessionName | undefined>;
+  /**
+   * Which models a plugin may give a user message to beside the chat's own, from the message's
+   * entry: the person who sent it from an app allows each provider and host on that device, and
+   * a message on its way to another one must not be sent there. Undefined when no app sent it (a
+   * schedule, an agent, the CLI, an older app): any model may have it.
+   */
+  allowedModels(
+    entry: EntryRecord | undefined,
+  ): ((model: Model<Api>) => Promise<boolean>) | undefined;
   /**
    * What the Session the conversation `api` is for has done so far, read like `sessionName`: the
    * files it changed and the subagent Sessions it started. It only reads. Undefined for a

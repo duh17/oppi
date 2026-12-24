@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { modelCandidatesFromRegistry, stripModelThinkingLevel } from "../src/model-resolution.js";
-import { destinationForProvider } from "../src/provider-destination.js";
+import { destinationForProvider, endpointHost } from "../src/provider-destination.js";
 
 describe("local model candidates", () => {
   // Models without credentials are not "available", but a model served from this machine
@@ -86,6 +86,28 @@ describe("model thinking-level suffixes", () => {
     expect(stripModelThinkingLevel("ds4/deepseek-v4-flash:turbo")).toEqual({
       model: "ds4/deepseek-v4-flash:turbo",
     });
+  });
+});
+
+describe("endpoint host", () => {
+  // Apps ask again when this changes, so a path, port or scheme on the same host must not.
+  it.each([
+    ["https://api.acme.example/v1", "api.acme.example"],
+    ["http://API.acme.example:8443/v2/chat", "api.acme.example"],
+    ["http://192.168.1.20:8000/v1", "192.168.1.20"],
+    ["http://127.0.0.1:8444/v1", "localhost"],
+    ["http://localhost:11434", "localhost"],
+    ["http://[::1]:11434/v1", "localhost"],
+    ["https://127.example.com", "127.example.com"],
+    ["wss://proxy.example.com/v1/stt", "proxy.example.com"],
+    ["https://bedrock-runtime.us-east-1.amazonaws.com", "bedrock-runtime.amazonaws.com"],
+    ["https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com", "bedrock-runtime.amazonaws.com"],
+    ["https://{location}-aiplatform.googleapis.com", undefined],
+    ["", undefined],
+    [undefined, undefined],
+    ["not a url", undefined],
+  ])("%s is served from %s", (baseUrl, host) => {
+    expect(endpointHost(baseUrl)).toBe(host);
   });
 });
 

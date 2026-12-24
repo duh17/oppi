@@ -10,6 +10,11 @@ import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-a
 /** The model calls the entries make, over Pi's `ModelRegistry` (classic) or pi-ai's `Models` (durable). */
 export interface TitleModels {
   find(provider: string, id: string): Model<Api> | undefined;
+  /**
+   * Whether the message may go to `model` too: the person who sent it from an app allows each
+   * provider and host. Absent when no app sent it, which allows every model.
+   */
+  allows?(model: Model<Api>): Promise<boolean>;
   available(): Promise<readonly Model<Api>[]> | readonly Model<Api>[];
   complete(
     model: Model<Api>,
@@ -129,7 +134,7 @@ export function readConfig(dir: string = agentDir(), file: string = CONFIG_FILE)
 
 // ─── Model choice ───
 
-function parseModelId(id: string): { provider: string; model: string } | undefined {
+export function parseModelId(id: string): { provider: string; model: string } | undefined {
   const slash = id.indexOf("/");
   return slash > 0 && slash < id.length - 1
     ? { provider: id.slice(0, slash), model: id.slice(slash + 1) }
@@ -188,9 +193,12 @@ export function pickSmallModel(
  * model. A configured model that does not resolve is a problem, never a silent fallback to a
  * model the user did not name, and neither is a provider that cannot title by default. `file`
  * names the setting's file in the problem.
+ *
+ * A model the person's device has not allowed (`TitleModels.allows`) is passed over for the
+ * session's own provider, whose model has the text already.
  */
 export async function chooseModel(
-  models: Pick<TitleModels, "find" | "available">,
+  models: Pick<TitleModels, "find" | "available" | "allows">,
   configured: string | undefined,
   session: { provider: string; id: string } | undefined,
   file: string = CONFIG_FILE,
@@ -198,7 +206,8 @@ export async function chooseModel(
   if (configured) {
     const parsed = parseModelId(configured);
     const model = parsed && models.find(parsed.provider, parsed.model);
-    return model ?? { problem: `model ${configured} is not available` };
+    if (!model) return { problem: `model ${configured} is not available` };
+    if (!models.allows || (await models.allows(model))) return model;
   }
   if (!session) return { problem: "no model configured and the session has none" };
   if (NO_DEFAULT_PROVIDERS.has(session.provider))
@@ -206,7 +215,10 @@ export async function chooseModel(
       problem: `${session.provider} models cannot answer a plain completion; set a model of another provider in ~/.pi/agent/${file}, such as {"model":"anthropic/claude-haiku-5-5"}`,
     };
   const small = pickSmallModel(await models.available(), session);
-  const model = small ?? models.find(session.provider, session.id);
+  const model =
+    small && (!models.allows || (await models.allows(small)))
+      ? small
+      : models.find(session.provider, session.id);
   return model ?? { problem: `no model available for provider ${session.provider}` };
 }
 

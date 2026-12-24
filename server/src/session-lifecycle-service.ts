@@ -56,6 +56,7 @@ import type {
   SessionEngine,
   Workspace,
 } from "./types.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 import {
   listWorkspaceWorktrees,
   restoreWorkspaceWorktree,
@@ -225,6 +226,7 @@ export interface SessionLifecycleServiceDeps {
         context?: PromptContextItem[];
         clientTurnId?: string;
         requestId?: string;
+        sharing?: AiSharing;
       },
     ): Promise<unknown>;
     runCommand(sessionId: string, command: RuntimeCommand): Promise<unknown>;
@@ -279,6 +281,7 @@ export class SessionLifecycleService {
     ephemeral?: boolean;
     worktreeId?: string;
     attachments?: ChatAttachmentRef[];
+    sharing?: AiSharing;
     idempotencyKey?: string;
     leaseOwner?: string;
     parentSessionId?: string;
@@ -314,6 +317,7 @@ export class SessionLifecycleService {
         target: { workspace: params.workspace, worktreeId: params.worktreeId },
         prompt: params.prompt,
         attachments: params.attachments,
+        sharing: params.sharing,
         idempotencyKey: params.idempotencyKey,
         leaseOwner: params.leaseOwner,
         parentSessionId: params.parentSessionId,

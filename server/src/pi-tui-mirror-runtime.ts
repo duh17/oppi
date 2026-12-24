@@ -101,6 +101,7 @@ import type {
   Session,
   Workspace,
 } from "./types.js";
+import type { AiSharingRecipient } from "./shared/types/protocol.js";
 import { asRecord } from "./shared/json-shape.js";
 
 const log = createLogger({ base: { component: "pi_tui_mirror_runtime" } });
@@ -512,6 +513,11 @@ export interface PiTuiMirrorRuntimeOptions {
   mobileRenderers: MobileRendererRegistry;
   isOppiSessionActive?: (sessionId: string) => boolean;
   stopOppiSession?: (sessionId: string) => Promise<void>;
+  /**
+   * Who gets what is sent to `model` as this server's Pi settings say. The terminal holds its
+   * own runtime over the same files and does not report an address.
+   */
+  modelRecipient?: (model: string) => Promise<AiSharingRecipient | undefined>;
 }
 
 export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTransport {
@@ -586,6 +592,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       getActiveSession: (sessionId) => this.active.get(sessionId),
       turnCoordinator: this.turnCoordinator,
       sendCommand: (sessionId, command) => this.dispatchBridgeCommand(sessionId, command),
+      modelRecipient: (sessionId) => this.modelRecipient(sessionId),
       onCommandResult: (sessionId, command, data) => {
         const commandType = typeof command.type === "string" ? command.type : "unknown";
         this.applyQueueFromCommandData(sessionId, data, `command_result:${commandType}`);
@@ -1068,6 +1075,11 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       connection.fireAndForgetCommandIds.delete(commandId);
       throw error instanceof Error ? error : new Error(safeErrorMessage(error));
     }
+  }
+
+  async modelRecipient(sessionId: string, model?: string): Promise<AiSharingRecipient | undefined> {
+    const id = model ?? this.active.get(sessionId)?.session.model;
+    return id ? this.options.modelRecipient?.(id) : undefined;
   }
 
   respondToUIRequest(sessionId: string, response: ExtensionUIResponse): boolean {

@@ -100,6 +100,8 @@ final class WebSocketClient {
     var _sendBinaryForTesting: ((Data) -> Void)?
     /// Live Voice inbound PCM on the existing control stream. JSON stays on `.string`.
     var onBinaryFrame: (@MainActor (Data) -> Void)?
+    /// This device's permissions, on every message that takes them.
+    var aiSharing: AISharingGate?
 
     init(
         credentials: ServerCredentials,
@@ -263,7 +265,7 @@ final class WebSocketClient {
             throw WebSocketError.notConnected
         }
 
-        let payload = try message.jsonString()
+        let payload = try message.jsonString(sharing: aiSharing?.sharing())
 
         let sendTimeout = self.sendTimeout
 

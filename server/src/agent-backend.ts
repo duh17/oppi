@@ -14,6 +14,7 @@ import type { SessionRuntimeTransactionPermit } from "./session-runtime-transact
 import type { SessionTreeManager } from "./session-tree.js";
 import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import type { LiveEntryRendererSet } from "./trace.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import type { ChatAttachmentRef, MessageQueueState, PromptContextItem } from "./types.js";
 import type { AgentMessageData } from "./shared/agent-message.js";
 
@@ -153,11 +154,18 @@ export interface AgentBackend {
       agentMessage?: AgentMessageData;
       streamingBehavior?: "steer" | "followUp";
       clientTurnId?: string;
+      /** What the sender's device allowed, kept for the side models that read this message. */
+      sharing?: AiSharing;
       queueDisplay?: { message: string; attachments?: ChatAttachmentRef[] };
       onPreflightAccepted?: () => void;
     },
     permit?: SessionRuntimeTransactionPermit,
   ): Promise<void | { duplicate: true }>;
+  /**
+   * Who gets what is sent to `model`, or without one to the session's model now, on this
+   * session's own runtime (`modelRecipient`). Undefined when the model does not resolve.
+   */
+  modelRecipient(model?: string): Promise<AiSharingRecipient | undefined>;
   abort(permit?: SessionRuntimeTransactionPermit): Promise<void>;
   abortBash(): void;
   dispose(permit?: SessionRuntimeTransactionPermit): Promise<SdkBackendDisposeResult>;

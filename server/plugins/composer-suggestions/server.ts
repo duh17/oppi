@@ -38,6 +38,7 @@ export const DurableComposerSuggestions = defineExtension({
           turn,
           session: model ? { provider: model.provider, id: model.modelId } : undefined,
           models: {
+            allows: oppiHost().allowedModels(turn.sent),
             find: (provider, id) => models.getModel(provider, id),
             available: () => models.getAvailable(),
             complete: (selected, prompt, options) =>
@@ -62,6 +63,7 @@ export const DurableComposerSuggestions = defineExtension({
       ask,
       session: model ? { provider: model.provider, id: model.modelId } : undefined,
       models: {
+        allows: oppiHost().allowedModels(ask.sent),
         find: (provider, id) => models.getModel(provider, id),
         available: () => models.getAvailable(),
         complete: (selected, prompt, options) => models.completeSimple(selected, prompt, options),

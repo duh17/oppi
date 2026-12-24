@@ -679,6 +679,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
 
@@ -719,6 +720,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
 
@@ -759,6 +761,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
 
@@ -804,6 +807,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         var receivedReady = false
         let stream = client.connect()
         let consumer = Task { @MainActor in
@@ -856,6 +860,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         var receivedFinal = false
         let stream = client.connect()
         let consumer = Task { @MainActor in
@@ -908,6 +913,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         var receivedFatal = false
         let stream = client.connect()
         let consumer = Task { @MainActor in
@@ -970,6 +976,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
 
@@ -1015,6 +1022,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1046,6 +1054,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1078,6 +1087,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1108,6 +1118,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1140,6 +1151,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1184,6 +1196,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1227,6 +1240,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1275,6 +1289,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1327,6 +1342,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
@@ -1367,6 +1383,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }
 
@@ -1417,6 +1434,7 @@ struct DictationDeviceAuthTests {
             Issue.record("Expected a valid dictation stream URL")
             return
         }
+        client.aiSharing = AISharingGate(serverId: "sha256:dictation-auth")
 
         let stream = client.connect()
         let consumer = Task { @MainActor in for await _ in stream {} }

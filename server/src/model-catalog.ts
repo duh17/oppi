@@ -15,7 +15,8 @@ import type { Session } from "./types.js";
 import type { ModelInfo } from "./shared/types/protocol.js";
 import { createLogger } from "./logger.js";
 import { modelCandidatesFromRegistry, type ModelResolutionCandidate } from "./model-resolution.js";
-import { destinationForProvider } from "./provider-destination.js";
+import { addressNeedsAuth, modelRecipient, type RequestModels } from "./ai-sharing.js";
+import { destinationForProvider, endpointHost } from "./provider-destination.js";
 
 // ─── Types ───
 
@@ -66,9 +67,13 @@ function matchesDefaultModel(
 function candidateToModelInfo(
   candidate: ModelResolutionCandidate,
   defaultModel?: DefaultModelRef,
+  requests?: RequestModels,
 ): ModelInfo {
-  const thinkingLevels = getSupportedThinkingLevels(candidate.model as Model<Api>);
-  const baseUrl = (candidate.model as { baseUrl?: string }).baseUrl;
+  const model = candidate.model as Model<Api>;
+  const thinkingLevels = getSupportedThinkingLevels(model);
+  const baseUrl = (model as { baseUrl?: string }).baseUrl;
+  // `getListed` adds the hosts that take a sign-in to know.
+  const host = requests && addressNeedsAuth(requests, model) ? undefined : endpointHost(baseUrl);
   return {
     id: candidate.canonicalId,
     name: candidate.name,
@@ -78,6 +83,7 @@ function candidateToModelInfo(
     ...(thinkingLevels.length > 0 ? { thinkingLevels } : {}),
     ...(matchesDefaultModel(candidate, defaultModel) ? { isDefault: true } : {}),
     destination: destinationForProvider(candidate.provider, { baseUrl }),
+    ...(host ? { endpointHost: host } : {}),
   };
 }
 
@@ -87,6 +93,8 @@ export class ModelCatalog {
   private catalog: ModelInfo[] = [];
   /** Per model id, until the catalog changes: every session row asks, and few ids exist. */
   private readonly contextWindowByModelId = new Map<string, number>();
+  /** Listed models whose host only their provider's sign-in or settings say, by id. */
+  private signedInModels = new Map<string, Model<Api>>();
   private updatedAt = 0;
   private refreshInFlight?: Promise<void>;
   constructor(
@@ -94,6 +102,7 @@ export class ModelCatalog {
     private storage: Storage,
     private allowlist?: ModelAllowlist,
     private getDefaultModel?: () => DefaultModelRef | undefined,
+    private requests?: RequestModels,
   ) {}
 
   private getAllowlist(): string[] | undefined {
@@ -159,8 +168,17 @@ export class ModelCatalog {
 
   private populateFromRegistry(): void {
     const defaultModel = this.defaultModelRef();
-    this.catalog = modelCandidatesFromRegistry(this.registry, this.getAllowlist()).map(
-      (candidate) => candidateToModelInfo(candidate, defaultModel),
+    const { requests } = this;
+    const candidates = modelCandidatesFromRegistry(this.registry, this.getAllowlist());
+    this.catalog = candidates.map((candidate) =>
+      candidateToModelInfo(candidate, defaultModel, requests),
+    );
+    this.signedInModels = new Map(
+      candidates.flatMap(({ canonicalId, model }) =>
+        requests && addressNeedsAuth(requests, model as Model<Api>)
+          ? [[canonicalId, model as Model<Api>] as const]
+          : [],
+      ),
     );
     this.contextWindowByModelId.clear();
     this.updatedAt = Date.now();
@@ -183,6 +201,32 @@ export class ModelCatalog {
   /** Return the current model catalog. */
   getAll(): ModelInfo[] {
     return this.catalog;
+  }
+
+  /** The catalog as apps list it: with the hosts that take a provider's sign-in to know. */
+  async getListed(): Promise<ModelInfo[]> {
+    const { catalog, signedInModels, requests } = this;
+    if (!requests || signedInModels.size === 0) return catalog;
+    // One read per provider and address: a sign-in names the address of all of them.
+    const hosts = new Map<string, Promise<string | undefined>>();
+    return Promise.all(
+      catalog.map(async (info) => {
+        const model = signedInModels.get(info.id);
+        if (!model) return info;
+        const key = `${model.provider} ${model.baseUrl}`;
+        let host = hosts.get(key);
+        if (!host) {
+          // Listed without a host while its sign-in is slow; a send is checked again.
+          host = modelRecipient(requests, model).then(
+            (recipient) => recipient.host,
+            () => undefined,
+          );
+          hosts.set(key, host);
+        }
+        const endpointHost = await host;
+        return endpointHost ? { ...info, endpointHost } : info;
+      }),
+    );
   }
 
   /** Every connected model, before `enabledModels` scopes the catalog. */

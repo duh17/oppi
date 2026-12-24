@@ -122,5 +122,8 @@ function parsePersistedVoiceCall(value: unknown, index: number): PersistedVoiceC
   if (!Array.isArray(record.delegations) || !Array.isArray(record.events)) {
     throw new CorruptVoiceCallStoreError(`Voice call store entry ${index} is invalid`);
   }
+  if (record.sharing !== undefined && typeof record.sharing !== "object") {
+    throw new CorruptVoiceCallStoreError(`Voice call store entry ${index} is invalid`);
+  }
   return record as unknown as PersistedVoiceCall;
 }

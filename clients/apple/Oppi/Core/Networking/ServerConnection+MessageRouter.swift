@@ -368,9 +368,7 @@ extension ServerConnection {
         chatState.modelPrefetchTask = Task { @MainActor [weak self] in
             guard let self, let api = self.apiClient else { return }
             do {
-                let models = try await api.listModels()
-                self.chatState.cachedModels = models
-                self.chatState.modelsCacheReady = true
+                self.chatState.apply(try await api.modelCatalog())
             } catch {
                 logger.warning("Model prefetch failed: \(error.localizedDescription)")
             }

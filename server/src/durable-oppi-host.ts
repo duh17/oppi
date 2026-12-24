@@ -22,6 +22,8 @@ import {
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
+import { sharedModels } from "./ai-sharing.js";
+import { entrySharing } from "./shared/prompt-context.js";
 import { deviceHostForPlugins } from "./invite.js";
 import type { DurableHarness, DurableLiveStreams, SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
@@ -210,6 +212,13 @@ const durableHost: OppiDurableHost = {
           set: (name) => naming.setName(sessionId, name),
         }
       : undefined;
+  },
+  allowedModels: (entry) => {
+    const sharing = entrySharing(entry?.data);
+    if (!sharing) return undefined;
+    const models = boundSessionActivity?.runtime.models;
+    // No runtime to say where a model is: no other model gets the message.
+    return models ? sharedModels(models, sharing) : async () => false;
   },
   sessionActivity: async (api, context) => {
     const bound = boundSessionActivity;

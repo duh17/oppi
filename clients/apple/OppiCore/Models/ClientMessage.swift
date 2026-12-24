@@ -449,18 +449,47 @@ extension ClientMessage {
         }
     }
 
+    /// Whether it gives a person's words or voice, or the conversation, to an AI service: the
+    /// server checks this device's permissions on it (`AISharing`). A call's keepalive has the
+    /// ones for what the caller says next. A yes, a no or a dismissal has none of their words.
+    var takesSharing: Bool {
+        switch self {
+        case .prompt, .runCardAction, .compact, .voiceCallStart, .voiceCallKeepAlive, .dictationStart: true
+        case .navigateTree(_, let summarize, _, _, _, _): summarize
+        case .extensionUIResponse(_, let value, _, _, _): value != nil
+        default: false
+        }
+    }
+
     /// Encode to JSON data for WebSocket send.
-    func jsonData() throws -> Data {
-        try JSONEncoder().encode(self)
+    func jsonData(sharing: AISharing? = nil) throws -> Data {
+        try JSONEncoder().encode(SharedClientMessage(message: self, sharing: sharing))
     }
 
     /// Encode to JSON string for WebSocket send.
-    func jsonString() throws -> String {
-        let data = try jsonData()
+    func jsonString(sharing: AISharing? = nil) throws -> String {
+        let data = try jsonData(sharing: sharing)
         guard let string = String(data: data, encoding: .utf8) else {
             throw EncodingError.invalidValue(data, .init(codingPath: [], debugDescription: "JSON data is not valid UTF-8"))
         }
         return string
+    }
+}
+
+/// A message as it goes out: with this device's permissions when it takes them, and never
+/// without (`AISharingMissingError`).
+struct SharedClientMessage: Encodable {
+    let message: ClientMessage
+    let sharing: AISharing?
+
+    private enum CodingKeys: String, CodingKey { case sharing }
+
+    func encode(to encoder: Encoder) throws {
+        try message.encode(to: encoder)
+        guard message.takesSharing else { return }
+        guard let sharing else { throw AISharingMissingError() }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(sharing, forKey: .sharing)
     }
 }
 

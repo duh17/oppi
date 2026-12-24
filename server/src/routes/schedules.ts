@@ -22,6 +22,13 @@ import type {
   CreateAgentScheduleRequest,
 } from "../agent-schedules.js";
 import { safeErrorMessage } from "../log-utils.js";
+import {
+  AiSharingRequiredError,
+  readAiSharing,
+  requireSharing,
+  sharingRefusal,
+} from "../ai-sharing.js";
+import type { AiSharing } from "../shared/types/protocol.js";
 import { recordScheduleRun } from "../schedule-run-metrics.js";
 import { featureOn } from "../server-features.js";
 import { DurableOnlyError } from "../server-profile.js";
@@ -213,26 +220,33 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       const schedules = getSchedules();
       const resolved = resolveScheduleSummary(scheduleId, res);
       if (!resolved) return true;
-      const body = await helpers.parseBody<{ requestId?: unknown }>(req);
+      const body = await helpers.parseBody<{ requestId?: unknown; sharing?: unknown }>(req);
       if (typeof body.requestId !== "string" || body.requestId.trim().length === 0) {
         helpers.error(res, 400, "requestId is required");
         return true;
       }
+      const sharing = readAiSharing(body.sharing);
+      const action = sharing ? schedules.getSchedule(resolved.id)?.action : undefined;
+      if (action) requireSharing(sharing, await ctx.scheduleRecipient(action));
       const run = schedules.createManualRun(resolved.id, body.requestId);
       const dispatchable = run.status === "pending" || run.status === "claimed";
-      const completedRun = dispatchable ? await claimAndDispatchRun(run) : run;
+      const completedRun = dispatchable ? await claimAndDispatchRun(run, sharing) : run;
       helpers.json(
         res,
         { run: summarizeRun(resolved.id, completedRun) },
         run === completedRun ? 200 : 201,
       );
     } catch (error) {
-      helpers.error(res, 400, safeErrorMessage(error));
+      if (error instanceof AiSharingRequiredError) helpers.json(res, sharingRefusal(error), 409);
+      else helpers.error(res, 400, safeErrorMessage(error));
     }
     return true;
   }
 
-  async function claimAndDispatchRun(run: AgentScheduleRun): Promise<AgentScheduleRun> {
+  async function claimAndDispatchRun(
+    run: AgentScheduleRun,
+    sharing: AiSharing | undefined,
+  ): Promise<AgentScheduleRun> {
     const schedules = getSchedules();
     const now = Date.now();
     const claimed = schedules.claimReadyRuns({
@@ -257,6 +271,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
             appEvents: ctx.appEvents,
           },
           MANUAL_RUN_OWNER,
+          sharing,
         ),
         { leaseOwner: MANUAL_RUN_OWNER, now },
       );

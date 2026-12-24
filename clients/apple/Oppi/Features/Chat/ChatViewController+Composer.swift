@@ -280,10 +280,9 @@ extension ChatViewController {
             declined()
             return false
         }
-        let recipients = AISharingConsentPrompt.modelSharingRecipients(
-            modelId: session?.model, liveVoice: liveVoice, connection: connection
-        )
-        if AISharingConsent.device.decide(recipients, serverId: serverId, canAsk: true) == .send {
+        if AISharingConsentPrompt.allowsModelSharing(
+            modelId: session?.model, liveVoice: liveVoice, serverId: serverId, connection: connection
+        ) {
             return true
         }
         Task { @MainActor [weak self] in

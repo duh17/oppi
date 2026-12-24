@@ -8,6 +8,7 @@ import {
 import { applyLifecycle } from "./session-lifecycle-state.js";
 import { resolveInitialChatModel } from "./session-model-selection.js";
 import type { Storage } from "./storage.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 import type { ChatAttachmentRef, Session, SessionEngine, Workspace } from "./types.js";
 
 export type { ThinkingLevel } from "./shared/thinking-levels.js";
@@ -32,6 +33,8 @@ export interface AgentLaunchRequest {
   target: AgentLaunchTarget;
   prompt?: string;
   attachments?: ChatAttachmentRef[];
+  /** What the sender's device allowed for `prompt`, checked before the launch (`requireSharing`). */
+  sharing?: AiSharing;
   idempotencyKey?: string;
   /**
    * Stop the session once a turn settles with nothing pending. Omitted: on for a child
@@ -100,7 +103,7 @@ export interface AgentLaunchServiceDeps {
     sendPrompt(
       sessionId: string,
       message: string,
-      opts?: { attachments?: ChatAttachmentRef[] },
+      opts?: { attachments?: ChatAttachmentRef[]; sharing?: AiSharing },
       // Resolves to a hold notice while the server drains for a restart; the prompt runs after it.
     ): Promise<unknown>;
   };
@@ -301,6 +304,7 @@ export class AgentLaunchService {
       await this.deps.sessions.startSession(session.id, request.target.workspace);
       await this.deps.sessions.sendPrompt(session.id, prompt, {
         ...(request.attachments ? { attachments: request.attachments } : {}),
+        ...(request.sharing ? { sharing: request.sharing } : {}),
       });
       const startedSession = this.currentSession(session);
       startedSession.firstMessage = prompt.slice(0, 200);
@@ -740,6 +744,7 @@ export class AgentLaunchService {
       await this.deps.sessions.startSession(recovered.id, request.target.workspace);
       await this.deps.sessions.sendPrompt(recovered.id, prompt, {
         ...(request.attachments ? { attachments: request.attachments } : {}),
+        ...(request.sharing ? { sharing: request.sharing } : {}),
       });
       const startedSession = this.currentSession(recovered);
       startedSession.firstMessage = prompt.slice(0, 200);

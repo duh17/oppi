@@ -32,6 +32,8 @@ import type {
   Workspace,
   ServerConfig,
 } from "./types.js";
+import { requireSharing } from "./ai-sharing.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import type { Storage } from "./storage.js";
 import { recordOwnerStop } from "./durable-ui.js";
 import { WorkspaceRuntime, resolveRuntimeLimits } from "./workspace-runtime.js";
@@ -555,6 +557,20 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     });
   }
 
+  /** Who gets what is sent to `model`, or to the session's own, on its live runtime. */
+  async modelRecipient(sessionId: string, model?: string): Promise<AiSharingRecipient | undefined> {
+    return this.active.get(this.sessionKey(sessionId))?.sdkBackend.modelRecipient(model);
+  }
+
+  /** Hold input while the server drains for a restart, checked now as input that runs now is. */
+  private async holdForRestart(
+    ...[sessionId, message, opts, followUp]: Parameters<SessionRestartHold["hold"]>
+  ): Promise<HeldTurnInput | undefined> {
+    if (opts?.sharing && this.restartHold.drain?.isDraining)
+      requireSharing(opts.sharing, await this.modelRecipient(sessionId));
+    return this.restartHold.hold(sessionId, message, opts, followUp);
+  }
+
   /**
    * Send a prompt to pi. Handles streaming state.
    *
@@ -572,9 +588,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       clientTurnId?: string;
       requestId?: string;
       timestamp?: number;
+      sharing?: AiSharing;
+      sharingChecked?: boolean;
     },
   ): Promise<void | HeldTurnInput> {
-    const held = this.restartHold.hold(sessionId, message, opts);
+    const held = await this.holdForRestart(sessionId, message, opts);
     if (held) return held;
     // Input to a session startup has not restored yet waits for it, and restores it first.
     await this.durableRestore.awaitDurableRestore(sessionId);
@@ -617,6 +635,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       context?: PromptContextItem[];
       clientTurnId?: string;
       requestId?: string;
+      sharing?: AiSharing;
     },
   ): Promise<void> {
     await this.durableRestore.awaitDurableRestore(sessionId);
@@ -638,9 +657,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       context?: PromptContextItem[];
       clientTurnId?: string;
       requestId?: string;
+      sharing?: AiSharing;
     },
   ): Promise<void | HeldTurnInput> {
-    const held = this.restartHold.hold(sessionId, message, opts, true);
+    const held = await this.holdForRestart(sessionId, message, opts, true);
     if (held) return held;
     await this.durableRestore.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);

@@ -5,13 +5,13 @@ import type {
   ProviderAuthProviderStatus,
   ProviderLocalSection,
 } from "../src/provider-auth/types.js";
-import type { ModelInfo } from "../src/shared/types/protocol.js";
+import type { ModelInfo, SideModel } from "../src/shared/types/protocol.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/model-providers.json`: the shapes `GET /models`, `GET /provider-auth/status` (with
  * `?endpoints=1`, its `providers` with capability tags and suggestions, and `local`) answer,
- * including `destination { kind, name, forwardsTo? }`.
+ * including `destination { kind, name, forwardsTo? }` a model's `endpointHost`, and the `sideModels` plugins are set to use.
  *
  * Only this serializer defines the bytes. The server test rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update`
@@ -21,10 +21,11 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const MODEL_PROVIDERS_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "model-providers.json");
 
 export const MODEL_PROVIDERS_FIXTURE_DESCRIPTION =
-  "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
+  "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
 
 export interface ModelProvidersFixturePayload {
   models: ModelInfo[];
+  sideModels: SideModel[];
   providers: ProviderAuthProviderStatus[];
   local: ProviderLocalSection;
 }
@@ -41,6 +42,7 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         thinkingLevels: ["off", "low", "medium", "high"],
         isDefault: true,
         destination: { kind: "cloud", name: "Anthropic" },
+        endpointHost: "api.anthropic.com",
       },
       {
         id: "openrouter/anthropic/claude-sonnet-4.6",
@@ -54,6 +56,7 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
           name: "OpenRouter",
           forwardsTo: "modelHost",
         },
+        endpointHost: "openrouter.ai",
       },
       {
         id: "omlx/qwen4-35b-a3b",
@@ -62,6 +65,7 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         contextWindow: 131_072,
         authKind: "local",
         destination: { kind: "host", name: "This server" },
+        endpointHost: "localhost",
       },
       {
         id: "studio-lan/qwen4-35b-a3b",
@@ -70,6 +74,23 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         contextWindow: 131_072,
         authKind: "apiKey",
         destination: { kind: "network", name: "mac-studio.local" },
+        endpointHost: "mac-studio.local",
+      },
+    ],
+    sideModels: [
+      {
+        use: "titles",
+        provider: "anthropic",
+        name: "Anthropic",
+        host: "api.anthropic.com",
+        destination: { kind: "cloud", name: "Anthropic" },
+      },
+      {
+        use: "suggestions",
+        provider: "omlx",
+        name: "Omlx",
+        host: "localhost",
+        destination: { kind: "host", name: "This server" },
       },
     ],
     providers: [

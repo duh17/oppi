@@ -85,7 +85,8 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
         preparedTransport = OppiDictationStreamTransport(
             socket: socket,
             messages: messages,
-            contextualStrings: DictationContextualStrings.prepared(request.vocabulary.phrases)
+            contextualStrings: DictationContextualStrings.prepared(request.vocabulary.phrases),
+            aiSharing: connection.aiSharing
         )
         return DictationPreparation(
             transcriptionLocale: nil,

@@ -49,6 +49,7 @@ import {
 } from "./durable-history-rules.js";
 import { durableNestedCalls } from "./shared/tool-nested-calls.js";
 import { clientToolResult } from "./shared/durable-tool-result-content.js";
+import { withoutSharing } from "./shared/prompt-context.js";
 
 import { readDurableInputCards } from "./durable-input-cards.js";
 
@@ -119,7 +120,7 @@ async function projectEntries(
                 // its kind and data for the trace; `pi.*` kinds are plain messages.
                 ...(entry.kind.startsWith("pi.")
                   ? {}
-                  : { customType: entry.kind, data: entry.data }),
+                  : { customType: entry.kind, data: withoutSharing(entry.data) }),
               }
             : // Display/bookkeeping entries have no model contribution. Preserve their
               // payload for the existing custom-entry renderer, never send it to the model.

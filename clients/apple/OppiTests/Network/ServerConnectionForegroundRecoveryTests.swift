@@ -463,6 +463,10 @@ struct ServerConnectionForegroundRecoveryTests {
 
         // It stops again; the next read aloud fails and takes the speaker with it.
         backend.setSpeechStates(["unreachable"])
+        let serverId = "sha256:read-aloud-\(UUID().uuidString)"
+        conn.currentServerId = serverId
+        AISharingConsent.device.grant(.voice(.speech, backends: conn.voiceBackends), serverId: serverId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
         let read = try #require(conn.sessionContent.speechReader())
         await #expect(throws: (any Error).self) { _ = try await read("Hello.") }
         #expect(await waitForMainActorCondition { !conn.speechAvailable })
@@ -501,7 +505,8 @@ struct ServerConnectionForegroundRecoveryTests {
     private func makeVoiceCapabilityConnection(_ backend: VoiceBackendScript) async -> ServerConnection {
         let conn = ServerConnection()
         await configureTestConnection(conn, credentials: ServerCredentials(
-            host: backend.host, port: 7749, token: "sk_test", name: "Test"
+            host: backend.host, port: 7749, token: "sk_test", name: "Test",
+            serverFingerprint: "sha256:\(backend.host)"
         ))
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [VoiceCapabilityURLProtocol.self]

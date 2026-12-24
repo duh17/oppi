@@ -110,12 +110,12 @@ extension QuickSessionModel {
         // call, the voice backend). Not Now keeps the sheet and its draft.
         let consentServerId = selectedServerId ?? windowServerId ?? "default"
         let consentConnection = selectedServerConnection() ?? coordinator.connectionOrStandIn(for: windowServerId)
-        let consentRecipients = AISharingConsentPrompt.modelSharingRecipients(
+        guard AISharingConsentPrompt.allowsModelSharing(
             modelId: aiSharingModelId,
             liveVoice: startsLiveVoice,
+            serverId: consentServerId,
             connection: consentConnection
-        )
-        guard AISharingConsent.device.decide(consentRecipients, serverId: consentServerId, canAsk: true) == .send else {
+        ) else {
             Task { @MainActor [weak self] in
                 guard let self, await AISharingConsentPrompt.requestModelSharing(
                     modelId: aiSharingModelId,

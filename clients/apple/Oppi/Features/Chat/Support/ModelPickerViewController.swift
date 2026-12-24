@@ -434,8 +434,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         modelLoadError = nil
         reload()
         do {
-            chatState.cachedModels = try await api.listModels()
-            chatState.modelsCacheReady = true
+            chatState.apply(try await api.modelCatalog())
         } catch {
             modelLoadError = error.localizedDescription
         }

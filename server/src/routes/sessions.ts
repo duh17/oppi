@@ -16,6 +16,13 @@ import {
   type Workspace,
 } from "../types.js";
 import { safeErrorMessage } from "../log-utils.js";
+import {
+  AiSharingRequiredError,
+  readAiSharing,
+  requireSharing,
+  sharingRefusal,
+} from "../ai-sharing.js";
+import type { AiSharing } from "../shared/types/protocol.js";
 import { createLogger } from "../logger.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
@@ -184,7 +191,15 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
       allowNestedDelegation?: boolean;
       autoStop?: boolean;
       engine?: unknown;
+      sharing?: unknown;
     }>(req);
+    let sharing: AiSharing | undefined;
+    try {
+      sharing = readAiSharing(body.sharing);
+    } catch (error) {
+      helpers.error(res, 400, safeErrorMessage(error));
+      return;
+    }
     // What the durable engine cannot carry stays classic when the request names no engine, and is
     // refused when it names durable. An import that names no engine stays classic too, except on
     // a durable-only server, where it is a durable copy.
@@ -291,6 +306,9 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     }
 
     try {
+      // Before a session is made for it: a refused prompt leaves nothing behind.
+      if (sharing && body.prompt?.trim())
+        requireSharing(sharing, await ctx.newSessionRecipient(requestedModel));
       const result = await lifecycle.createWorkspaceSession({
         workspace,
         name: body.name,
@@ -303,6 +321,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         ephemeral: body.ephemeral,
         worktreeId: worktreeSelection.worktreeId,
         attachments: body.attachments,
+        sharing,
         idempotencyKey: body.launchIdempotencyKey ?? body.idempotencyKey,
         leaseOwner: body.launchLeaseOwner,
         parentSessionId: body.parentSessionId,
@@ -345,6 +364,10 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
   }
 
   function respondToLaunchFailure(res: ServerResponse, error: unknown): void {
+    if (error instanceof AiSharingRequiredError) {
+      helpers.json(res, sharingRefusal(error), 409);
+      return;
+    }
     if (error instanceof SessionLifecycleError && error.message === "launch_in_progress") {
       helpers.json(res, { error: "launch_in_progress", retryable: true }, error.status);
       return;

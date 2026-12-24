@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical ServerMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 80
+    "messageCount": 82
   },
   "messages": {
     "connected": {
@@ -1486,6 +1486,23 @@
       "error": "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key.",
       "code": "model_provider_required"
     },
+    "command_result_sharing_required": {
+      "type": "command_result",
+      "command": "prompt",
+      "requestId": "req-005",
+      "success": false,
+      "error": "This device has not allowed sending to Lab (moved.example.com). Nothing was sent.",
+      "code": "ai_sharing_required",
+      "sharingRequired": {
+        "provider": "lab",
+        "name": "Lab",
+        "host": "moved.example.com",
+        "destination": {
+          "kind": "cloud",
+          "name": "Lab"
+        }
+      }
+    },
     "command_result_remove_queued_message": {
       "type": "command_result",
       "command": "remove_queued_message",
@@ -1739,6 +1756,22 @@
       "type": "dictation_error",
       "error": "STT backend unavailable",
       "fatal": true
+    },
+    "dictation_error_sharing_required": {
+      "type": "dictation_error",
+      "error": "This device has not allowed sending to proxy.example.com. Nothing was sent.",
+      "fatal": true,
+      "code": "ai_sharing_required",
+      "sharingRequired": {
+        "feature": "dictation",
+        "target": "wss://proxy.example.com",
+        "name": "proxy.example.com",
+        "host": "proxy.example.com",
+        "destination": {
+          "kind": "cloud",
+          "name": "proxy.example.com"
+        }
+      }
     },
     "auth_renew_result_renewed": {
       "type": "auth_renew_result",

@@ -23,6 +23,7 @@ final class SessionContentAccess {
 
     private let currentAPIClient: @MainActor @Sendable () -> APIClient?
     private let currentServerId: @MainActor () -> String?
+    private let allowsSpeech: @MainActor () async -> Bool
     private let speechRequestFailed: @MainActor () -> Void
     private let offersServerPageFolders: @MainActor () -> Bool
     private let sessionStore: SessionStore
@@ -32,6 +33,7 @@ final class SessionContentAccess {
     init(
         apiClient: @escaping @MainActor @Sendable () -> APIClient?,
         serverId: @escaping @MainActor () -> String?,
+        allowsSpeech: @escaping @MainActor () async -> Bool = { true },
         speechRequestFailed: @escaping @MainActor () -> Void = {},
         offersServerPageFolders: @escaping @MainActor () -> Bool = { true },
         sessionStore: SessionStore,
@@ -40,6 +42,7 @@ final class SessionContentAccess {
     ) {
         self.currentAPIClient = apiClient
         self.currentServerId = serverId
+        self.allowsSpeech = allowsSpeech
         self.speechRequestFailed = speechRequestFailed
         self.offersServerPageFolders = offersServerPageFolders
         self.sessionStore = sessionStore
@@ -106,14 +109,21 @@ final class SessionContentAccess {
     /// Reads message text aloud through the server's TTS provider. Nil when no client is
     /// installed right now; whether to offer read aloud at all is the timeline's
     /// `readAloudAvailable` (`capabilities.speech`). A failed request reports back so the
-    /// connection reloads capabilities: a backend that went away hides the speaker.
+    /// connection reloads capabilities: a backend that went away hides the speaker. The reader
+    /// runs only for a tap on the speaker, so it may ask about the voice service first; Not Now
+    /// reads as a cancel.
     func speechReader() -> ((_ text: String) async throws -> SpeechAudioStream)? {
         guard let apiClient = currentAPIClient() else { return nil }
         let failed = speechRequestFailed
+        let allows = allowsSpeech
         return { text in
+            guard await allows() else { throw CancellationError() }
+            try Task.checkCancellation()
             do {
                 return try await apiClient.speech(text: text)
             } catch is CancellationError {
+                throw CancellationError()
+            } catch is AISharingRequiredError {
                 throw CancellationError()
             } catch {
                 failed()

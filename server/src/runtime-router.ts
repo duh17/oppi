@@ -221,6 +221,9 @@ export class SessionRuntimes implements AgentRuntimeTransport {
   respondToUIRequest: AgentRuntimeTransport["respondToUIRequest"] = (sessionId, response) =>
     this.runtimeFor(sessionId).respondToUIRequest(sessionId, response);
 
+  modelRecipient: AgentRuntimeTransport["modelRecipient"] = (sessionId, model) =>
+    this.runtimeFor(sessionId).modelRecipient(sessionId, model);
+
   /** Oppi-owned sessions only; a Pi TUI mirror's model belongs to its terminal. */
   async setInactiveSessionModel(sessionId: string, model: string): Promise<Session | undefined> {
     if (this.isPiTui(this.storage.getSession(sessionId))) return undefined;

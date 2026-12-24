@@ -33,6 +33,7 @@ import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { addendumParts, promptSectionText, type PromptPart } from "./prompt-sections.js";
 import {
   userInputData,
+  sharedUserEntry,
   userInputEntry,
   userInputText,
   withPromptContext,
@@ -82,7 +83,9 @@ import { durableCacheMissHistory, readDurableHistoryEntries } from "./cache-miss
 import { isRecoveredPartial, readCacheMissSeed } from "./durable-history-rules.js";
 import { readDurableSessionEntries } from "./durable-history.js";
 import { seedModel } from "./durable-seed-model.js";
+import { modelRecipient } from "./ai-sharing.js";
 import { modelProviderRequired } from "./model-resolution.js";
+import type { AiSharingRecipient } from "./shared/types/protocol.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";
 import type { SdkBackendDisposeResult } from "./sdk-backend.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -1317,6 +1320,7 @@ export class DurableBackend implements AgentBackend {
     if (this.mcp) await syncDirectTools(this.conversation);
     // Admission, not the whole generation, holds the permit. Abort must not
     // wait behind a stream, and a duplicate can find its settled submission.
+    const sharing = options?.sharing;
     const { duplicate, settled } = await (
       await this.controller()
     ).prompt(content, {
@@ -1325,8 +1329,10 @@ export class DurableBackend implements AgentBackend {
       ...(sent
         ? { entry: agentMessageEntry(sent.origin, sent.textOffset) }
         : context && placed
-          ? { entry: userInputEntry(placed.textOffset, context) }
-          : {}),
+          ? { entry: userInputEntry(placed.textOffset, context, sharing) }
+          : sharing
+            ? { entry: sharedUserEntry(sharing) }
+            : {}),
       display: {
         message: options?.queueDisplay?.message ?? message,
         attachments: options?.queueDisplay?.attachments ?? [],
@@ -1378,6 +1384,17 @@ export class DurableBackend implements AgentBackend {
       if (signedIn || this.modelRuntime.isUsingOAuth(model.provider)) return;
     }
     throw await modelProviderRequired(provider);
+  }
+
+  /** Who a prompt to `model`, or to the model this conversation runs on now, goes to. */
+  async modelRecipient(model?: string): Promise<AiSharingRecipient | undefined> {
+    const ref = model
+      ? resolveSessionSeedModel(this.registry, model)
+      : ((await (await this.models()).current()).model ??
+        (await seedModel(this.modelRuntime, this.hostCwd, this.session)).model);
+    if (!ref) return undefined;
+    const found = this.registry.find(ref.provider, "modelId" in ref ? ref.modelId : ref.id);
+    return found && modelRecipient(this.modelRuntime, found);
   }
 
   /**

@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
+    "description": "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
     "source": "server/src/shared/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
     "providerCount": 8
@@ -22,7 +22,8 @@
       "destination": {
         "kind": "cloud",
         "name": "Anthropic"
-      }
+      },
+      "endpointHost": "api.anthropic.com"
     },
     {
       "id": "openrouter/anthropic/claude-sonnet-4.6",
@@ -40,7 +41,8 @@
         "kind": "cloud",
         "name": "OpenRouter",
         "forwardsTo": "modelHost"
-      }
+      },
+      "endpointHost": "openrouter.ai"
     },
     {
       "id": "omlx/qwen4-35b-a3b",
@@ -51,7 +53,8 @@
       "destination": {
         "kind": "host",
         "name": "This server"
-      }
+      },
+      "endpointHost": "localhost"
     },
     {
       "id": "studio-lan/qwen4-35b-a3b",
@@ -62,6 +65,29 @@
       "destination": {
         "kind": "network",
         "name": "mac-studio.local"
+      },
+      "endpointHost": "mac-studio.local"
+    }
+  ],
+  "sideModels": [
+    {
+      "use": "titles",
+      "provider": "anthropic",
+      "name": "Anthropic",
+      "host": "api.anthropic.com",
+      "destination": {
+        "kind": "cloud",
+        "name": "Anthropic"
+      }
+    },
+    {
+      "use": "suggestions",
+      "provider": "omlx",
+      "name": "Omlx",
+      "host": "localhost",
+      "destination": {
+        "kind": "host",
+        "name": "This server"
       }
     }
   ],

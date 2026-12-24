@@ -39,6 +39,8 @@ final class ChatSessionState {
     // MARK: - Model cache
 
     var cachedModels: [ModelInfo] = []
+    /// The models the server uses for titles and suggestions, when they are set.
+    var sideModels: [AISharingConsent.Recipient] = []
     var modelsCacheReady = false
     var modelPrefetchTask: Task<Void, Never>?
 
@@ -57,11 +59,16 @@ final class ChatSessionState {
     /// Called by views that need fresh model data (QuickSessionModel, the guided composer).
     func refreshModelCache(api: APIClient) async {
         do {
-            cachedModels = try await api.listModels()
-            modelsCacheReady = true
+            apply(try await api.modelCatalog())
         } catch {
             // Non-fatal — keep stale cached data
         }
+    }
+
+    func apply(_ catalog: APIClient.ModelCatalog) {
+        cachedModels = catalog.models
+        sideModels = catalog.sideModels?.compactMap(\.recipient) ?? []
+        modelsCacheReady = true
     }
 
     // MARK: - Lifecycle

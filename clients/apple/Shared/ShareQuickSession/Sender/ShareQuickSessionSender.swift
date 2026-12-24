@@ -269,7 +269,8 @@ actor ShareQuickSessionSender {
         payloadID: String,
         text: String,
         attachments: [ShareQuickSessionDraftAttachment],
-        workspace: ShareQuickSessionWorkspace
+        workspace: ShareQuickSessionWorkspace,
+        sharing: AISharing? = nil
     ) async throws -> ShareQuickSessionSendResult {
         let server = workspace.server
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -280,6 +281,7 @@ actor ShareQuickSessionSender {
         struct CreateBody: Encodable {
             let prompt: String?
             let launchIdempotencyKey: String
+            let sharing: AISharing?
         }
         struct CreateResponse: Decodable {
             struct Session: Decodable { let id: String }
@@ -290,7 +292,8 @@ actor ShareQuickSessionSender {
 
         let createBody = CreateBody(
             prompt: attachments.isEmpty ? trimmedText : nil,
-            launchIdempotencyKey: payloadID
+            launchIdempotencyKey: payloadID,
+            sharing: attachments.isEmpty ? sharing : nil
         )
         let createData = try await request(
             server: server,
@@ -326,6 +329,7 @@ actor ShareQuickSessionSender {
                 let attachments: [UploadAttachment]
                 let requestId: String
                 let clientTurnId: String
+                let sharing: AISharing?
             }
             // The command route answers with the frames a socket would get: a refused prompt
             // is a failed `command_result` inside a 200.
@@ -334,6 +338,7 @@ actor ShareQuickSessionSender {
                     let type: String
                     let success: Bool?
                     let error: String?
+                    let sharingRequired: AISharingRequired?
                 }
                 let messages: [Message]
             }
@@ -345,11 +350,21 @@ actor ShareQuickSessionSender {
                     message: trimmedText,
                     attachments: uploaded,
                     requestId: payloadID,
-                    clientTurnId: payloadID
+                    clientTurnId: payloadID,
+                    sharing: sharing
                 )
             )
             let messages = try JSONDecoder().decode(CommandResponse.self, from: commandData).messages
             if let refused = messages.first(where: { $0.type == "command_result" && $0.success == false }) {
+                if let required = refused.sharingRequired {
+                    // Nothing was sent, so nothing stays: allowing it in Oppi and sharing again
+                    // makes a new session.
+                    _ = try? await request(
+                        server: server, method: "DELETE",
+                        path: ["workspaces", workspace.id, "sessions", sessionID]
+                    )
+                    throw ShareQuickSessionSendError.notAllowed(required)
+                }
                 throw ShareQuickSessionSendError.promptRefused(refused.error ?? "The server did not accept the message.")
             }
         }
@@ -546,8 +561,13 @@ actor ShareQuickSessionSender {
             throw ShareQuickSessionSendError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            struct ErrorResponse: Decodable { let error: String? }
-            let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data).error)
+            struct ErrorResponse: Decodable {
+                let error: String?
+                let sharingRequired: AISharingRequired?
+            }
+            let refusal = try? JSONDecoder().decode(ErrorResponse.self, from: data)
+            if let required = refusal?.sharingRequired { throw ShareQuickSessionSendError.notAllowed(required) }
+            let message = refusal?.error
                 ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw ShareQuickSessionSendError.server(status: http.statusCode, message: message)
         }
@@ -563,6 +583,8 @@ enum ShareQuickSessionSendError: LocalizedError {
     /// The session is there without the text: its server waits for an answer only Oppi can ask for.
     case promptNotSent
     case promptRefused(String)
+    /// The server refused it for a permission this device has not given; no session is left.
+    case notAllowed(AISharingRequired)
     case server(status: Int, message: String)
 
     var errorDescription: String? {
@@ -579,6 +601,9 @@ enum ShareQuickSessionSendError: LocalizedError {
             return "Nothing was sent. Your text is still here: copy it, then open the new chat in Oppi to send it."
         case .promptRefused(let message):
             return message
+        case .notAllowed(let required):
+            return required.recipient.map(AISharingConsent.openAppMessage(for:))
+                ?? AISharingConsent.unknownProviderMessage
         case .server(_, let message):
             return message
         }

@@ -331,6 +331,35 @@ describe("voice backend health in GET /server/info", () => {
     });
   });
 
+  it("names the host of an xAI-compatible endpoint that is not xAI's own", async () => {
+    const targets = async (endpoint?: string) => {
+      const owner = health(
+        {
+          loaded: {
+            asr: { provider: "xai", sttEndpoint: endpoint },
+            tts: { provider: "xai", voice: "eve", endpoint },
+          },
+          voice: { asr: { liveVoiceBackend: "grok-voice", sttEndpoint: endpoint } },
+        },
+        { getAuth: signedIn },
+      );
+      return (await serverInfo(owner)).voiceBackends.map((entry) => entry.target);
+    };
+    expect(await targets()).toEqual(["xAI", "xAI", "xAI"]);
+    expect(await targets("https://api.x.ai/v1")).toEqual(["xAI", "xAI", "xAI"]);
+    expect(await targets("wss://user:secret@proxy.example.com:8443/v1/stt")).toEqual([
+      "wss://proxy.example.com:8443",
+      "wss://proxy.example.com:8443",
+      "xAI",
+    ]);
+    // Live Voice always calls xAI itself.
+    expect(await targets("https://proxy.example.com/v1")).toEqual([
+      "https://proxy.example.com",
+      "https://proxy.example.com",
+      "xAI",
+    ]);
+  });
+
   it("follows xAI credentials without touching the network", async () => {
     let auth: VoiceBackendHealthDeps["getAuth"] = signedOut;
     const fetchFn = vi.fn<typeof fetch>(() => Promise.reject(new Error("no network")));

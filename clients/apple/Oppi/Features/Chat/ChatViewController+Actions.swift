@@ -15,17 +15,24 @@ extension ChatViewController {
         // the current model retries too.
         if let cardAction = self.model.modelPickerCardAction {
             self.model.modelPickerCardAction = nil
-            AppPreferences.RecentModels.record(ModelSwitchPolicy.fullModelID(for: model))
-            actionHandler.runCardAction(
-                entry: cardAction.entry,
-                action: cardAction.action,
-                model: ModelSwitchPolicy.fullModelID(for: model),
-                connection: connection,
-                reducer: reducer,
-                sessionStore: sessionStore,
-                sessionManager: sessionManager,
-                sessionId: sessionId
-            )
+            let modelId = ModelSwitchPolicy.fullModelID(for: model)
+            AppPreferences.RecentModels.record(modelId)
+            Task {
+                // The retry gives the whole conversation to the picked model's provider.
+                guard await AISharingConsentPrompt.requestModelSharing(
+                    modelId: modelId, serverId: resolvedServerId, connection: connection, from: self
+                ) else { return }
+                actionHandler.runCardAction(
+                    entry: cardAction.entry,
+                    action: cardAction.action,
+                    model: modelId,
+                    connection: connection,
+                    reducer: reducer,
+                    sessionStore: sessionStore,
+                    sessionManager: sessionManager,
+                    sessionId: sessionId
+                )
+            }
             return
         }
         switch ModelSwitchPolicy.decision(

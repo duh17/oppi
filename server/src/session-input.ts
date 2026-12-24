@@ -20,6 +20,8 @@ import {
 } from "./session-runtime-capabilities.js";
 
 import type { AgentBackend } from "./agent-backend.js";
+import { requireSharing } from "./ai-sharing.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import type { AgentMessageData } from "./shared/agent-message.js";
 
 export interface SessionInputSessionState extends TurnSessionState {
@@ -86,6 +88,8 @@ function requireAcceptedTurn(turn: { clientTurnId?: string; duplicate: boolean }
 }
 
 export interface SessionInputCoordinatorDeps {
+  /** Who gets what is sent to the session's model now. */
+  modelRecipient: (key: string) => Promise<AiSharingRecipient | undefined>;
   config: ServerConfig;
   getActiveSession: (key: string) => SessionInputSessionState | undefined;
   turnCoordinator: Pick<
@@ -167,6 +171,9 @@ export class SessionInputCoordinator {
       clientTurnId?: string;
       requestId?: string;
       timestamp?: number;
+      sharing?: AiSharing;
+      /** Held for a restart: checked when it was sent. */
+      sharingChecked?: boolean;
     },
   ): Promise<SessionInputDispatchResult> {
     const active = this.deps.getActiveSession(key);
@@ -189,6 +196,8 @@ export class SessionInputCoordinator {
           clientTurnId?: string;
           requestId?: string;
           timestamp?: number;
+          sharing?: AiSharing;
+          sharingChecked?: boolean;
         }
       | undefined,
     permit: SessionRuntimeTransactionPermit | undefined,
@@ -237,6 +246,10 @@ export class SessionInputCoordinator {
       );
       return { duplicate: true };
     }
+
+    // Before the message or its files are stored, and with the model held by the admission.
+    if (opts?.sharing && !opts.sharingChecked)
+      requireSharing(opts.sharing, await this.deps.modelRecipient(key));
 
     const prepared = await this.prepareMessageWithAttachments(active, message, {
       attachments: opts?.attachments,
@@ -309,6 +322,7 @@ export class SessionInputCoordinator {
         : {}),
       ...(opts?.requestId ? { requestId: opts.requestId } : {}),
       ...(opts?.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
+      ...(opts?.sharing && active.sdkBackend ? { sharing: opts.sharing } : {}),
     };
 
     // SDK image format: {type:"image", data:"base64...", mimeType:"image/png"}
@@ -372,6 +386,7 @@ export class SessionInputCoordinator {
       context?: PromptContextItem[];
       clientTurnId?: string;
       requestId?: string;
+      sharing?: AiSharing;
     },
   ): Promise<void> {
     await this.sendStreamingInput(key, "steer", message, opts);
@@ -385,6 +400,7 @@ export class SessionInputCoordinator {
       context?: PromptContextItem[];
       clientTurnId?: string;
       requestId?: string;
+      sharing?: AiSharing;
     },
   ): Promise<void> {
     await this.sendStreamingInput(key, "follow_up", message, opts);
@@ -399,6 +415,7 @@ export class SessionInputCoordinator {
       context?: PromptContextItem[];
       clientTurnId?: string;
       requestId?: string;
+      sharing?: AiSharing;
     },
   ): Promise<SessionInputDispatchResult> {
     const active = this.deps.getActiveSession(key);
@@ -419,6 +436,7 @@ export class SessionInputCoordinator {
           context?: PromptContextItem[];
           clientTurnId?: string;
           requestId?: string;
+          sharing?: AiSharing;
         }
       | undefined,
     permit: SessionRuntimeTransactionPermit | undefined,
@@ -449,6 +467,9 @@ export class SessionInputCoordinator {
       );
       return { duplicate: true };
     }
+
+    // Before the message or its files are stored, and with the model held by the admission.
+    if (opts?.sharing) requireSharing(opts.sharing, await this.deps.modelRecipient(key));
 
     const prepared = await this.prepareMessageWithAttachments(active, message, {
       attachments: opts?.attachments,
@@ -501,6 +522,7 @@ export class SessionInputCoordinator {
         : {}),
       ...(opts?.requestId ? { requestId: opts.requestId } : {}),
       ...(opts?.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
+      ...(opts?.sharing && active.sdkBackend ? { sharing: opts.sharing } : {}),
     };
     if (dispatchImages.length) {
       cmd.images = dispatchImages;

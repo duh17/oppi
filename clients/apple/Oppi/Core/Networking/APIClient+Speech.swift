@@ -6,9 +6,17 @@ extension APIClient {
     /// `POST /speech`: read `text` aloud with the server's TTS provider. Returns
     /// when the first passage is synthesized and response headers arrive; the
     /// remaining audio follows on `chunks` as the server synthesizes it.
+    /// A voice service this device has not allowed gets nothing: the server's refusal asks.
     func speech(text: String) async throws -> SpeechAudioStream {
-        struct Body: Encodable { let text: String }
-        let body = try JSONEncoder().encode(Body(text: text))
+        try await AISharingGate.sending(with: aiSharing) { try await openSpeech(text: text) }
+    }
+
+    private func openSpeech(text: String) async throws -> SpeechAudioStream {
+        struct Body: Encodable {
+            let text: String
+            let sharing: AISharing
+        }
+        let body = try JSONEncoder().encode(Body(text: text, sharing: sharingToSend()))
         let (bytes, response) = try await performAuthorizedBytes {
             var req = try URLRequest(url: self.makeURL(path: "/speech"))
             req.httpMethod = "POST"

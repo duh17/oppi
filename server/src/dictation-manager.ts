@@ -19,7 +19,9 @@ import {
 import { SttSessionCreateError, type SttProvider } from "./stt-provider.js";
 import type { EventTags } from "./telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
+import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./ai-sharing.js";
 import { createLogger } from "./logger.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 
 // ─── Constants ───
 
@@ -50,6 +52,8 @@ interface DictationSession {
   stopping: boolean;
   /** Immutable vocabulary for this take. */
   contextualStrings?: string[];
+  /** What the speaker's device allowed. */
+  sharing?: AiSharing;
 }
 
 // ─── DictationManager ───
@@ -75,7 +79,12 @@ export class DictationManager {
   /** Serialize provider.start() and its stale-stop so they finish before a newer take starts. */
   private startChain: Promise<void> = Promise.resolve();
 
-  constructor(sttProvider: SttProvider, metrics?: ServerTelemetry) {
+  constructor(
+    sttProvider: SttProvider,
+    metrics?: ServerTelemetry,
+    /** Where this connection's audio goes (`voiceBackends[].target`). */
+    private readonly target?: () => Promise<string | undefined>,
+  ) {
     this.sttProvider = sttProvider;
     this.metrics = metrics ?? null;
   }
@@ -116,6 +125,7 @@ export class DictationManager {
           resultUpdateCount: 0,
           stopping: false,
           ...(parsed.contextualStrings ? { contextualStrings: parsed.contextualStrings } : {}),
+          ...(msg.sharing ? { sharing: msg.sharing } : {}),
         };
         this.startSession();
         break;
@@ -211,6 +221,9 @@ export class DictationManager {
     if (!session || this.startGeneration !== generation || session.stopping) return;
     let startResult: { contextApplied: boolean };
     try {
+      // Before the backend hears anything, this take's vocabulary included.
+      if (session.sharing)
+        requireSharing(session.sharing, voiceRecipient("dictation", await this.target?.()));
       startResult = await this.sttProvider.start(
         session.contextualStrings && session.contextualStrings.length > 0
           ? { contextualStrings: session.contextualStrings }
@@ -225,8 +238,14 @@ export class DictationManager {
       this.send({
         type: "dictation_error",
         // A create failure's message is already written for the user.
-        error: err instanceof SttSessionCreateError ? errorMsg : `STT failed to start: ${errorMsg}`,
+        error:
+          err instanceof SttSessionCreateError || err instanceof AiSharingRequiredError
+            ? errorMsg
+            : `STT failed to start: ${errorMsg}`,
         fatal: true,
+        ...(err instanceof AiSharingRequiredError
+          ? { code: err.code, sharingRequired: err.required }
+          : {}),
       });
       // Clear the session so the manager knows dictation is not active
       this.session = null;

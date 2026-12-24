@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -30,6 +31,7 @@ import {
 } from "../src/durable-ui.js";
 import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
+import type { AiSharing } from "../src/shared/types/protocol.js";
 import type { ServerMessage, Session } from "../src/types.js";
 import {
   askSuggestionPrompt,
@@ -85,17 +87,21 @@ async function fixture(options: { plugin: boolean; askPlugin?: boolean; child?: 
     refreshOnCreate: false,
   });
   const sideCalls: TranscriptContext[] = [];
+  /** The provider each side call went to. */
+  const sideProviders: string[] = [];
   const askSideCalls: TranscriptContext[] = [];
   const f = {
     sideReply: "Run the tests\nShow me the diff",
     askSideReply: "Use SQLite for local dev\nKeep the current setup",
     sideCalls,
+    sideProviders,
     askSideCalls,
   };
-  const respond: FauxResponseFactory = (transcript) => {
+  const respond: FauxResponseFactory = (transcript, _options, _state, model) => {
     const system = transcript.messages.find((message) => message.role === "system");
     if (textOf(system) === SUGGESTION_INSTRUCTIONS) {
       sideCalls.push(transcript);
+      sideProviders.push(model.provider);
       return fauxAssistantMessage(f.sideReply);
     }
     if (textOf(system) === ASK_SUGGESTION_INSTRUCTIONS) {
@@ -148,6 +154,11 @@ async function fixture(options: { plugin: boolean; askPlugin?: boolean; child?: 
   faux.setResponses(Array.from({ length: 40 }, () => respond));
   models.registerNativeProvider(faux.provider);
   await models.setRuntimeApiKey("faux", "test-only-faux-credential");
+  // Another provider, for a suggestions model of its own.
+  const tiny = fauxProvider({ provider: "tiny", api: "tiny" });
+  tiny.setResponses(Array.from({ length: 10 }, () => respond));
+  models.registerNativeProvider(tiny.provider);
+  await models.setRuntimeApiKey("tiny", "test-only-faux-credential");
   await models.refresh({ allowNetwork: false });
   vi.spyOn(ModelRuntime, "create").mockResolvedValue(models);
   vi.spyOn(SettingsManager, "create").mockImplementation(() =>
@@ -190,7 +201,7 @@ async function fixture(options: { plugin: boolean; askPlugin?: boolean; child?: 
     harness,
     conversationId,
     /** One turn, resolved once it has ended. */
-    async turn(prompt: string): Promise<void> {
+    async turn(prompt: string, sharing?: AiSharing): Promise<void> {
       const ended = new Promise<void>((resolve) => {
         const unsubscribe = manager.subscribe(session.id, (message: ServerMessage) => {
           if (message.type !== "agent_end") return;
@@ -198,7 +209,7 @@ async function fixture(options: { plugin: boolean; askPlugin?: boolean; child?: 
           resolve();
         });
       });
-      await manager.sendPrompt(session.id, prompt);
+      await manager.sendPrompt(session.id, prompt, { sharing });
       await ended;
     },
     async latestEntry(): Promise<EntryId> {
@@ -420,6 +431,23 @@ describe("composer-suggestions plugin", () => {
     await vi.waitFor(() => expect(f.sideCalls).toHaveLength(2));
     // The message took the first turn's suggestions down, and `NONE` set none.
     expect(await f.shown()).toBeUndefined();
+  });
+
+  it.each<[string, AiSharing | undefined, string]>([
+    ["an app that allows it", { providers: [{ id: "faux" }, { id: "tiny" }] }, "tiny"],
+    ["an app that does not: the chat's own provider", { providers: [{ id: "faux" }] }, "faux"],
+    ["a schedule, an agent or the CLI", undefined, "tiny"],
+  ])("gives the turn to its own set model for %s", async (_who, sharing, provider) => {
+    writeFileSync(
+      join(process.env.PI_CODING_AGENT_DIR!, "composer-suggestions.json"),
+      JSON.stringify({ model: "tiny/faux-1" }),
+    );
+    const f = await fixture({ plugin: true });
+    await f.turn("Fix the flaky login test", sharing);
+    await vi.waitFor(async () =>
+      expect(await f.shown()).toEqual(["Run the tests", "Show me the diff"]),
+    );
+    expect(f.sideProviders).toEqual([provider]);
   });
 
   it("stops suggesting in an open chat once turned off and the chat reloads, and starts again once on", async () => {
@@ -668,7 +696,7 @@ describe("which turns get suggestions", () => {
         user(4, "also update the docs"),
         assistant(5, [text("Fixed it and updated the docs.")]),
       ]),
-    ).toEqual({ user: "also update the docs", reply: "Fixed it and updated the docs." });
+    ).toMatchObject({ user: "also update the docs", reply: "Fixed it and updated the docs." });
   });
 
   it("skips a reply that failed, was aborted, has no text, or ended a terminate round", async () => {
@@ -697,7 +725,7 @@ describe("which turns get suggestions", () => {
         toolResult(5),
         assistant(6, [text("Set up with Postgres.")]),
       ]),
-    ).toEqual({ user: "Set it up", reply: "Set up with Postgres." });
+    ).toMatchObject({ user: "Set it up", reply: "Set up with Postgres." });
   });
 
   it("skips a reply whose tool round right before it asked from a codemode script", async () => {
@@ -719,7 +747,7 @@ describe("which turns get suggestions", () => {
         toolResult(5, scriptCalls("bash")),
         assistant(6, [text("Set up with Postgres.")]),
       ]),
-    ).toEqual({ user: "Set it up", reply: "Set up with Postgres." });
+    ).toMatchObject({ user: "Set it up", reply: "Set up with Postgres." });
   });
 });
 

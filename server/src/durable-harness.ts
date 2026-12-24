@@ -1605,6 +1605,11 @@ export class DurableHarness {
     this.discoveredModelsRequired = true;
   }
 
+  /** The runtime every request of this process goes through, once bound or opened. */
+  get models(): ModelRuntime | undefined {
+    return this.boundModels;
+  }
+
   /** Adopt the server ModelRuntime. Call before open(); later catalog resyncs stay on this object. */
   bindModelRuntime(models: ModelRuntime): void {
     if (this.shared) {
@@ -1633,12 +1638,10 @@ export class DurableHarness {
         "Server durable Harness opened before the discovered model runtime was bound",
       );
     }
-    const models =
-      this.boundModels ??
-      (await ModelRuntime.create({
-        authPath: join(agentDir, "auth.json"),
-        modelsPath: join(agentDir, "models.json"),
-      }));
+    const models = (this.boundModels ??= await ModelRuntime.create({
+      authPath: join(agentDir, "auth.json"),
+      modelsPath: join(agentDir, "models.json"),
+    }));
     const settings = SettingsManager.create(homedir(), agentDir, { projectTrusted: false });
     this.runPolicy = settings;
     bindDurableHost();

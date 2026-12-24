@@ -20,6 +20,7 @@ import { canResumeAfterServerRestart } from "./session-lifecycle-service.js";
 import { turnRunning } from "./session-lifecycle-state.js";
 import { hasServerDurableBinding } from "./session-runtime-capabilities.js";
 import type { Storage } from "./storage.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 import type { ChatAttachmentRef, PromptContextItem, ServerMessage, Session } from "./types.js";
 
 const log = createLogger({ base: { component: "sessions" } });
@@ -53,6 +54,8 @@ export interface SessionRestartHoldDeps {
       attachments?: ChatAttachmentRef[];
       context?: PromptContextItem[];
       clientTurnId?: string;
+      sharing?: AiSharing;
+      sharingChecked: true;
       streamingBehavior: "followUp";
     },
   ): Promise<void | HeldTurnInput>;
@@ -81,6 +84,7 @@ export class SessionRestartHold {
       context?: PromptContextItem[];
       clientTurnId?: string;
       streamingBehavior?: "steer" | "followUp";
+      sharing?: AiSharing;
     },
     followUp = false,
   ): HeldTurnInput | undefined {
@@ -101,6 +105,7 @@ export class SessionRestartHold {
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts?.context?.length ? { context: opts.context } : {}),
       ...(opts?.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
+      ...(opts?.sharing ? { sharing: opts.sharing } : {}),
       heldAt: Date.now(),
     });
     log.info("server.drain_input_held", {
@@ -204,6 +209,8 @@ export class SessionRestartHold {
           ...(input.attachments ? { attachments: input.attachments } : {}),
           ...(input.context ? { context: input.context } : {}),
           ...(input.clientTurnId ? { clientTurnId: input.clientTurnId } : {}),
+          ...(input.sharing ? { sharing: input.sharing } : {}),
+          sharingChecked: true,
           streamingBehavior: "followUp",
         });
         if (held) break;

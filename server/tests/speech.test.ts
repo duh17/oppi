@@ -203,6 +203,49 @@ describe("WAV decoding", () => {
 });
 
 describe("POST /speech", () => {
+  it.each<[string, { speech?: string[] } | undefined, number]>([
+    ["that this device allows", { speech: ["TARGET"] }, 200],
+    ["that it does not allow", { speech: ["xAI"] }, 409],
+    ["with a permission for dictation only", {}, 409],
+    ["for an older app", undefined, 200],
+  ])("reads through a voice service %s", async (_who, allowed, status) => {
+    let requests = 0;
+    const backend = await listen((_req, res) => {
+      requests += 1;
+      res.writeHead(200, { "Content-Type": "audio/pcm" });
+      res.end(pcm16([1]));
+    });
+    const observer = {
+      target: async () => backend,
+      requestSucceeded: () => {},
+      requestFailed: () => {},
+      connectFailed: () => {},
+    };
+    const server = await speechServer(
+      { endpoint: `${backend}/v1`, model: "m", voice: "v" },
+      undefined,
+      observer,
+    );
+    const sharing = allowed && {
+      providers: [],
+      dictation: [backend],
+      ...(allowed.speech
+        ? { speech: allowed.speech.map((target) => (target === "TARGET" ? backend : target)) }
+        : {}),
+    };
+    const response = await fetch(`${server}/speech`, {
+      method: "POST",
+      body: JSON.stringify({ text: "Hello there.", sharing }),
+    });
+    expect(response.status).toBe(status);
+    if (status === 200) return void (await response.arrayBuffer());
+    expect(await response.json()).toMatchObject({
+      code: "ai_sharing_required",
+      sharingRequired: { feature: "speech", target: backend, host: "localhost" },
+    });
+    expect(requests).toBe(0);
+  });
+
   it("streams every passage from an OpenAI-compatible backend in order", async () => {
     const requests: Record<string, unknown>[] = [];
     const backend = await listen(async (req, res) => {

@@ -12,6 +12,7 @@ import type {
 } from "./agent-schedules.js";
 import type { AppEventEmitter } from "./app-event-stream.js";
 import type { Storage } from "./storage.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 import type { ChatAttachmentRef, Session, Workspace } from "./types.js";
 
 export interface AgentScheduleDispatchDeps {
@@ -38,6 +39,7 @@ export interface AgentScheduleDispatchDeps {
         attachments?: ChatAttachmentRef[];
         streamingBehavior?: "steer" | "followUp";
         requestId?: string;
+        sharing?: AiSharing;
       },
     ): Promise<unknown>;
   };
@@ -48,10 +50,12 @@ export interface AgentScheduleDispatchDeps {
 export function createAgentScheduleDispatchHooks(
   deps: AgentScheduleDispatchDeps,
   leaseOwner: string,
+  /** What the device of the person who tapped Run Now allowed; a due run has none. */
+  sharing?: AiSharing,
 ): AgentScheduleDispatchHooks {
   return {
-    launchNewSession: (input) => launchNewSession(deps, leaseOwner, input),
-    sendExistingSessionInput: (input) => sendExistingSessionInput(deps, input),
+    launchNewSession: (input) => launchNewSession(deps, leaseOwner, input, sharing),
+    sendExistingSessionInput: (input) => sendExistingSessionInput(deps, input, sharing),
   };
 }
 
@@ -59,6 +63,7 @@ async function launchNewSession(
   deps: AgentScheduleDispatchDeps,
   leaseOwner: string,
   input: NewSessionDispatchInput,
+  sharing: AiSharing | undefined,
 ): Promise<unknown> {
   const workspace = deps.storage.getWorkspace(input.action.workspaceId);
   if (!workspace) throw new ScheduleDispatchError("other", "Workspace not found");
@@ -81,6 +86,7 @@ async function launchNewSession(
       ...(input.action.worktreeId ? { worktreeId: input.action.worktreeId } : {}),
     },
     prompt: input.action.prompt,
+    ...(sharing ? { sharing } : {}),
     idempotencyKey: input.run.idempotencyKey,
     leaseOwner,
     source: "schedule",
@@ -159,6 +165,7 @@ function resolveScheduledAgent(
 async function sendExistingSessionInput(
   deps: AgentScheduleDispatchDeps,
   input: ExistingSessionDispatchInput,
+  sharing: AiSharing | undefined,
 ): Promise<unknown> {
   const session = deps.storage.getSession(input.action.sessionId);
   if (!session) throw new Error("Session not found");
@@ -172,6 +179,7 @@ async function sendExistingSessionInput(
   await deps.sessions.sendPrompt(input.action.sessionId, input.action.prompt, {
     requestId: input.run.idempotencyKey,
     streamingBehavior: input.action.streamingBehavior ?? "followUp",
+    ...(sharing ? { sharing } : {}),
   });
   return { sessionId: input.action.sessionId, promptDispatch: "delivered" };
 }

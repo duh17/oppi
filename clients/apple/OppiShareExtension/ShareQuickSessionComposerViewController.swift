@@ -381,7 +381,8 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                     payloadID: payload.id,
                     text: textView.text,
                     attachments: attachments,
-                    workspace: selectedWorkspace
+                    workspace: selectedWorkspace,
+                    sharing: AISharingConsent.device.sharing(serverId: selectedWorkspace.server.id)
                 )
                 guard !Task.isCancelled else { return }
                 ShareQuickSessionPayload.removePayloadFiles(id: payload.id)

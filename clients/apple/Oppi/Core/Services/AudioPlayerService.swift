@@ -830,6 +830,10 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             enqueue(minimumBytes: 0)
             streamReceivedDone = true
             finishAudioStreamIfDrained(id: itemID)
+        } catch is CancellationError {
+            // Not Now at the AI sharing question: no sound and no failure on the message.
+            guard !Task.isCancelled, loadingItemID == itemID || streamID == itemID else { return }
+            stopAudioStream(clearState: true)
         } catch {
             guard !Task.isCancelled, loadingItemID == itemID || streamID == itemID else { return }
             reportPlaybackFailure(itemID: itemID, source: "speech", phase: streamID == itemID ? .stream : .load, error: error)

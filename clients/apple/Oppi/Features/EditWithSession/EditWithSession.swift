@@ -60,6 +60,9 @@ enum EditWithSession {
                     prompt: text,
                     thinking: request.thinking.rawValue
                 )
+            } catch let refusal as AISharingRequiredError {
+                // Not Now: the server made nothing, so there is nothing to look for.
+                throw refusal
             } catch {
                 throw StartError.unconfirmed(error.localizedDescription)
             }

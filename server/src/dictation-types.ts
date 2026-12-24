@@ -4,6 +4,8 @@
  * Defines the WS protocol messages (client/server) and server-side
  * configuration for dictation routed through the server ASR stream.
  */
+import { readAiSharing } from "./ai-sharing.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 
 // ─── Config ───
 
@@ -258,13 +260,22 @@ export function parseDictationClientMessage(
     if (!parsed.ok) {
       return parsed;
     }
-    if (parsed.contextualStrings && parsed.contextualStrings.length > 0) {
-      return {
-        ok: true,
-        message: { type: "dictation_start", contextualStrings: parsed.contextualStrings },
-      };
+    let sharing: AiSharing | undefined;
+    try {
+      sharing = readAiSharing(record.sharing);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-    return { ok: true, message: { type: "dictation_start" } };
+    return {
+      ok: true,
+      message: {
+        type: "dictation_start",
+        ...(parsed.contextualStrings?.length
+          ? { contextualStrings: parsed.contextualStrings }
+          : {}),
+        ...(sharing ? { sharing } : {}),
+      },
+    };
   }
 
   if (type === "dictation_stop") {
@@ -283,6 +294,7 @@ export interface DictationStartMessage {
   type: "dictation_start";
   /** Per-take vocabulary hints. Never raw assistant text or instructions. */
   contextualStrings?: string[];
+  sharing?: AiSharing;
 }
 
 export interface DictationStopMessage {
@@ -334,6 +346,8 @@ export interface DictationErrorMessage {
   type: "dictation_error";
   error: string;
   fatal: boolean;
+  code?: string;
+  sharingRequired?: AiSharingRecipient;
 }
 
 export type DictationServerMessage =

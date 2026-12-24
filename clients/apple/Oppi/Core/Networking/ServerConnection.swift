@@ -141,6 +141,13 @@ final class ServerConnection {
     @ObservationIgnored private(set) lazy var sessionContent = SessionContentAccess(
         apiClient: { [weak self] in self?.apiClient },
         serverId: { [weak self] in self?.currentServerId },
+        // The text goes to the server's voice service: ask before the first, as dictation does.
+        allowsSpeech: { [weak self] in
+            guard let self, let currentServerId else { return false }
+            return await AISharingConsentPrompt.request(
+                [.voice(.speech, backends: voiceBackends)], serverId: currentServerId, from: nil
+            )
+        },
         // A failed read aloud may mean its backend went away: reload `capabilities.speech`
         // (single-flight with every other capability refresh).
         speechRequestFailed: { [weak self] in
@@ -333,6 +340,15 @@ final class ServerConnection {
     /// Fingerprint of the currently connected server (set after configure).
     var currentServerId: String?
 
+    /// This device's permissions for this server, and the question when it refuses a send.
+    var aiSharing: AISharingGate? {
+        currentServerId.map { serverId in
+            AISharingGate(serverId: serverId) { recipient in
+                await AISharingConsentPrompt.request([recipient], serverId: serverId, from: nil)
+            }
+        }
+    }
+
     // MARK: - Setup
 
     func installAPIClient(_ client: APIClient?) {
@@ -343,6 +359,7 @@ final class ServerConnection {
         if client == nil {
             route.forgetInstalledClient()
         }
+        client?.aiSharing = aiSharing
         apiClient = client
         onAPIClientChanged?(client)
         // A committed route carries a new address and auth session. The plugin screens' stream
@@ -481,6 +498,27 @@ final class ServerConnection {
         // flow downstream, but request waiters do not depend on a session
         // consumer being attached and running.
         resolveBoundaryCommandResult(message, meta: frameEvent.meta)
+        if case .commandResult("extension_ui_response", _, false, _, _, _) = message, let sessionId {
+            // The answer did not arrive (a sign-in that took too long): its question comes back.
+            Task { await hydrateSessionDialogs(sessionId: sessionId) }
+        }
+        if case .sharingRequired(let command, let requestId?, let required) = message {
+            let failed = SessionStreamEvent(
+                sessionId: sessionId ?? "",
+                message: .commandResult(
+                    command: command, requestId: requestId, success: false, data: nil,
+                    error: AISharingRequiredError(required: required).localizedDescription,
+                    code: AISharingRequired.code
+                ),
+                meta: frameEvent.meta
+            )
+            sender.sharingRefused(requestId: requestId, required: required) { [weak self] in
+                // Not Now: the session hears of the failure, as of any other.
+                self?.sessionEventContinuations[failed.sessionId]?.yield(failed)
+                if command == "extension_ui_response" { Task { await self?.hydrateSessionDialogs(sessionId: failed.sessionId) } }
+            }
+            return
+        }
 
         // Route to per-session continuation if active. Metadata stays attached
         // to the message through SessionStreamEvent. If the session is already
@@ -1474,7 +1512,8 @@ final class ServerConnection {
                 id: id,
                 value: payload.value,
                 confirmed: payload.confirmed,
-                cancelled: payload.cancelled
+                cancelled: payload.cancelled,
+                requestId: UUID().uuidString
             ),
             sessionIdOverride: sessionId
         )
@@ -1521,6 +1560,7 @@ final class ServerConnection {
             refreshTokenProvider: refreshTokenProvider,
             authRenewer: .forSession(httpAuthSession, streamRole: "dictation")
         )
+        client?.aiSharing = aiSharing
         activeDictationClient = client
         return client
     }
@@ -1550,6 +1590,7 @@ final class ServerConnection {
             authSession: httpAuthSession,
             authRenewer: .forSession(httpAuthSession, streamRole: "live_voice")
         )
+        client.aiSharing = aiSharing
         client.setPreferredEndpoint(selection)
         client.setStreamURL(streamURL, sessionId: sessionId, workspaceId: routeScope.workspaceId)
         return client
@@ -1589,6 +1630,7 @@ final class ServerConnection {
 
     /// Install a fixture-backed client so API-driven pages render without a server.
     func setPreviewAPIClient(_ client: APIClient) {
+        client.aiSharing = aiSharing
         apiClient = client
     }
 

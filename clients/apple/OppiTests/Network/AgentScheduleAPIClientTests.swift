@@ -12,11 +12,13 @@ struct AgentScheduleAPIClientTests {
     private func makeClient() -> APIClient {
         let config = URLSessionConfiguration.ephemeral
         TestURLProtocol.install(in: config)
-        return APIClient(
+        let client = APIClient(
             baseURL: URL(string: "http://localhost:7749")!,
             token: "sk_test",
             configuration: config
         )
+        client.aiSharing = AISharingGate(serverId: "sha256:agent-schedule-client")
+        return client
     }
 
     private func cleanup() {
@@ -713,8 +715,9 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/schedules/sch-1/run")
-            let body = try JSONDecoder().decode([String: String].self, from: requestBodyData(request))
-            #expect(body["requestId"]?.hasPrefix("ios-manual-") == true)
+            let body = try #require(JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any])
+            #expect((body["requestId"] as? String)?.hasPrefix("ios-manual-") == true)
+            #expect(body["sharing"] != nil, "the server checks this device's permissions first")
             return mockResponse(status: 201, json: """
             {"run":{"id":"run-1","scheduleId":"sch-1","kind":"manual","slotKey":"manual:ios","idempotencyKey":"schedule:sch-1:manual:ios","status":"completed","action":{"type":"new_session","workspaceId":"ws-1","promptChars":6},"createdAt":1000,"updatedAt":2000,"sessionId":"sess-1","promptDispatch":"delivered"}}
             """)

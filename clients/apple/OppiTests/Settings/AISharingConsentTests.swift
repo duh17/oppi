@@ -332,6 +332,278 @@ struct AISharingConsentTests {
         #expect(reopened.isGranted(voice, serverId: "s2"))
     }
 
+    // MARK: Hosts
+
+    /// What the server lists for one custom provider, `lab`, before and after a change nobody
+    /// told the app about, and whether the person is asked again.
+    struct HostChange: CustomTestStringConvertible {
+        let testDescription: String
+        let before: String
+        let after: String
+        let asksAgain: Bool
+    }
+
+    static let cloudA = #""authKind":"apiKey","destination":{"kind":"cloud","name":"Lab"},"endpointHost":"a.example.com""#
+    static let cloudB = #""authKind":"apiKey","destination":{"kind":"cloud","name":"Lab"},"endpointHost":"b.example.com""#
+    static let here = #""authKind":"local","destination":{"kind":"host","name":"This server"},"endpointHost":"localhost""#
+    static let oldCloud = #""authKind":"apiKey","destination":{"kind":"cloud","name":"Lab"}"#
+    static let oldHere = #""authKind":"local","destination":{"kind":"host","name":"This server"}"#
+    static let router = #""authKind":"apiKey","destination":{"kind":"cloud","name":"Lab","forwardsTo":"modelHost"},"endpointHost":"a.example.com""#
+    static let silent = #""authKind":"apiKey""#
+
+    @Test(arguments: [
+        HostChange(testDescription: "nothing changed", before: cloudA, after: cloudA, asksAgain: false),
+        HostChange(testDescription: "another host", before: cloudA, after: cloudB, asksAgain: true),
+        HostChange(testDescription: "this computer to a cloud host", before: here, after: cloudA, asksAgain: true),
+        HostChange(testDescription: "a cloud host to this computer", before: cloudA, after: here, asksAgain: true),
+        HostChange(testDescription: "a router, unchanged", before: router, after: router, asksAgain: false),
+        HostChange(testDescription: "an older server's cloud provider", before: oldCloud, after: oldCloud, asksAgain: false),
+        HostChange(testDescription: "an older server, this computer to a cloud", before: oldHere, after: oldCloud, asksAgain: true),
+        HostChange(testDescription: "an older server, a cloud to this computer", before: oldCloud, after: oldHere, asksAgain: true),
+        HostChange(testDescription: "an older server updated, still this computer", before: oldHere, after: here, asksAgain: false),
+        HostChange(testDescription: "a server that never says", before: silent, after: silent, asksAgain: false),
+        HostChange(testDescription: "a server that stopped saying", before: cloudA, after: silent, asksAgain: false),
+    ])
+    func aProviderAtAnotherHostAsksAgain(_ change: HostChange) throws {
+        consent.grant(try lab([change.before]), serverId: "s1")
+        let now = try lab([change.after])
+
+        #expect(consent.decide([now], serverId: "s1", canAsk: true) == (change.asksAgain ? .ask(now) : .send))
+        let siri = consent.decide([now], serverId: "s1", canAsk: false)
+        #expect((siri == .send) == !change.asksAgain, "Siri and Share refuse where the app would ask")
+        guard change.asksAgain else { return }
+
+        consent.grant(now, serverId: "s1")
+        #expect(consent.decide([now], serverId: "s1", canAsk: false) == .send)
+        #expect(consent.grants.count == 1, "Settings lists the provider once")
+    }
+
+    @Test func allowingAnotherHostKeepsTheFirstAndWithdrawingDropsBoth() throws {
+        let a = try lab([Self.cloudA])
+        let b = try lab([Self.cloudB])
+        consent.grant(a, serverId: "s1")
+        consent.grant(b, serverId: "s1")
+        #expect(consent.decide([a, b], serverId: "s1", canAsk: false) == .send)
+
+        consent.withdraw(a, serverId: "s1")
+        #expect(consent.decide([b], serverId: "s1", canAsk: true) == .ask(b))
+    }
+
+    @Test func theSheetNamesTheHostItAllows() throws {
+        let message = AISharingConsentSheetViewController.Copy.message(for: try lab([Self.cloudB]))
+        #expect(message.hasPrefix("Your server sends what you give this session to Lab (b.example.com), a third-party AI model provider"))
+        #expect(!AISharingConsentSheetViewController.Copy.message(for: try lab([Self.here])).contains("localhost"))
+    }
+
+    /// A grant as the app stored it before grants named hosts.
+    struct OldGrant: CustomTestStringConvertible {
+        let testDescription: String
+        let recipient: String
+        /// The first list read after the update, and whether it asks.
+        let first: String
+        let asksAtFirst: Bool
+    }
+
+    @Test(arguments: [
+        OldGrant(
+            testDescription: "a cloud provider",
+            recipient: #""isOnServerComputer":false,"destination":{"kind":"cloud","name":"Lab"}"#,
+            first: cloudA, asksAtFirst: false
+        ),
+        OldGrant(
+            testDescription: "from before destinations",
+            recipient: #""isOnServerComputer":false"#, first: cloudA, asksAtFirst: false
+        ),
+        OldGrant(
+            testDescription: "this computer",
+            recipient: #""isOnServerComputer":true,"destination":{"kind":"host","name":"This server"}"#,
+            first: here, asksAtFirst: false
+        ),
+        OldGrant(
+            testDescription: "this computer, moved to a cloud host before the update",
+            recipient: #""isOnServerComputer":true"#, first: cloudA, asksAtFirst: true
+        ),
+        OldGrant(
+            testDescription: "a cloud provider, moved to this computer before the update",
+            recipient: #""isOnServerComputer":false,"destination":{"kind":"cloud","name":"Lab"}"#,
+            first: here, asksAtFirst: true
+        ),
+    ])
+    func anOldGrantTakesUpTheFirstHostItSees(_ old: OldGrant) throws {
+        let stored = #"[{"serverId":"s1","grantedAt":0,"recipient":{"kind":"modelProvider","id":"lab","name":"Lab",\#(old.recipient)}}]"#
+        defaults.set(Data(stored.utf8), forKey: AISharingConsent.storageKey)
+        let first = try lab([old.first])
+
+        #expect(consent.decide([first], serverId: "s1", canAsk: true) == (old.asksAtFirst ? .ask(first) : .send))
+        guard !old.asksAtFirst else { return }
+        let moved = try lab([Self.cloudB])
+        #expect(consent.decide([moved], serverId: "s1", canAsk: true) == .ask(moved), "from then on the host counts")
+    }
+
+    @Test func anOldGrantTakesUpEveryHostTheProviderIsListedAt() throws {
+        // Amazon Bedrock serves its models from one host per region: nothing changed, so
+        // nobody is asked, whichever model comes first.
+        let stored = #"[{"serverId":"s1","grantedAt":0,"recipient":{"kind":"modelProvider","id":"lab","name":"Lab","isOnServerComputer":false}}]"#
+        defaults.set(Data(stored.utf8), forKey: AISharingConsent.storageKey)
+        #expect(consent.decide([try lab([Self.cloudA, Self.cloudB], model: 0)], serverId: "s1", canAsk: true) == .send)
+        #expect(consent.decide([try lab([Self.cloudA, Self.cloudB], model: 1)], serverId: "s1", canAsk: true) == .send)
+    }
+
+    @Test func aModelTheServerDoesNotListGoesWhereItsProvidersOthersDo() throws {
+        consent.grant(try lab([Self.cloudA]), serverId: "s1")
+        let unlisted = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: "lab/hidden", catalog: try labCatalog([Self.cloudB]))
+        )
+        #expect(consent.decide([unlisted], serverId: "s1", canAsk: true) == .ask(unlisted))
+    }
+
+    @Test func aGrantKeepsItsHostsWhenTheServerStopsSayingOne() throws {
+        consent.grant(try lab([Self.cloudA]), serverId: "s1")
+        consent.grant(try lab([Self.silent]), serverId: "s1")
+        #expect(consent.sharing(serverId: "s1").providers == [.init(id: "lab", hosts: ["a.example.com"])])
+        let moved = try lab([Self.cloudB])
+        #expect(consent.decide([moved], serverId: "s1", canAsk: true) == .ask(moved))
+    }
+
+    @Test func aSendCarriesThisServersPermissionsOnly() throws {
+        consent.grant(try lab([Self.here]), serverId: "s1")
+        consent.grant(try #require(anthropic), serverId: "s1")
+        consent.grant(.voice(.dictation, target: "xAI"), serverId: "s1")
+        consent.grant(.voice(.liveVoice, target: "https://voice.example.com"), serverId: "s2")
+        #expect(consent.sharing(serverId: "s1") == AISharing(
+            providers: [.init(id: "lab", hosts: ["localhost"]), .init(id: "anthropic", hosts: nil)],
+            dictation: ["xAI"], liveVoice: nil
+        ))
+        #expect(consent.sharing(serverId: "s3") == AISharing(providers: [], dictation: nil, liveVoice: nil))
+    }
+
+    @Test func readAloudIsItsOwnPermissionNamedByWhereTheTextGoes() {
+        let xai = AISharingConsent.Recipient.voice(.speech, target: "xAI")
+        consent.grant(.voice(.dictation, target: "xAI"), serverId: "s1")
+        #expect(consent.decide([xai], serverId: "s1", canAsk: true) == .ask(xai), "a yes for the voice is none for the text")
+        consent.grant(xai, serverId: "s1")
+        #expect(consent.sharing(serverId: "s1").speech == ["xAI"])
+        let proxy = AISharingConsent.Recipient.voice(.speech, target: "https://proxy.example.com")
+        #expect(consent.decide([proxy], serverId: "s1", canAsk: true) == .ask(proxy))
+        let own = AISharingConsent.Recipient.voice(.speech, target: "http://127.0.0.1:8000")
+        #expect(own.isOnServerComputer)
+        #expect(AISharingConsentSheetViewController.Copy.message(for: own).hasPrefix(
+            "When you have a message read aloud, your server sends its text to a speech service on your server's computer to turn it into speech. That service is not at a third party."
+        ))
+        #expect(AISharingConsentSheetViewController.Copy.message(for: proxy).contains("sends its text to proxy.example.com"))
+    }
+
+    @Test func notNowForASideModelHoldsUntilItsHostChangesOrItIsAllowed() throws {
+        func tiny(_ host: String) throws -> AISharingConsent.Recipient {
+            try #require(AISharingConsent.Recipient.modelProvider("tiny", host: host, destination: nil))
+        }
+        let first = try tiny("a.example.com")
+        #expect(consent.sideModelToAsk([first], serverId: "s1") == first)
+        consent.declineSideModel(first, serverId: "s1")
+        #expect(consent.sideModelToAsk([first], serverId: "s1") == nil)
+        #expect(consent.sideModelToAsk([first], serverId: "s2") == first)
+        #expect(consent.sharing(serverId: "s1").providers.isEmpty)
+
+        let moved = try tiny("b.example.com")
+        #expect(consent.sideModelToAsk([moved], serverId: "s1") == moved)
+        consent.grant(first, serverId: "s1")
+        #expect(consent.declinedSideModels.isEmpty, "Settings lists it once, as allowed")
+        consent.declineSideModel(moved, serverId: "s1")
+        consent.withdrawAll(serverId: "s1")
+        #expect(consent.declinedSideModels.isEmpty)
+    }
+
+    @Test func aYesForOneHostKeepsTheNotNowForAnother() throws {
+        func tiny(_ host: String) throws -> AISharingConsent.Recipient {
+            try #require(AISharingConsent.Recipient.modelProvider("tiny", host: host, destination: nil))
+        }
+        let titles = try tiny("a.example.com")
+        let suggestions = try tiny("b.example.com")
+        consent.declineSideModel(titles, serverId: "s1")
+        consent.declineSideModel(suggestions, serverId: "s1")
+        #expect(consent.sideModelToAsk([titles, suggestions], serverId: "s1") == nil)
+        #expect(consent.declinedSideModels.map(\.allowedHosts) == [["a.example.com", "b.example.com"]])
+
+        consent.grant(titles, serverId: "s1")
+        #expect(consent.sideModelToAsk([titles, suggestions], serverId: "s1") == nil)
+        #expect(consent.sharing(serverId: "s1").providers == [.init(id: "tiny", hosts: ["a.example.com"])])
+    }
+
+    /// Where an allowed provider moved, and what the sheet says first.
+    struct Move: CustomTestStringConvertible {
+        let testDescription: String
+        let before: [String]
+        let after: String
+        let opening: String?
+    }
+
+    @Test(arguments: [
+        Move(
+            testDescription: "to another host", before: [cloudA], after: cloudB,
+            opening: "Lab now uses a new address, b.example.com. You allowed a.example.com before."
+        ),
+        Move(
+            testDescription: "from two hosts", before: [cloudA, router.replacing("a.example.com", with: "c.example.com")],
+            after: cloudB,
+            opening: "Lab now uses a new address, b.example.com. You allowed a.example.com and c.example.com before."
+        ),
+        Move(
+            testDescription: "off the server's computer", before: [here], after: cloudA,
+            opening: "Lab now uses a new address, a.example.com. It ran on your server's computer when you allowed it."
+        ),
+        Move(
+            testDescription: "onto the server's computer", before: [cloudA], after: here,
+            opening: "Lab now runs on your server's computer. You allowed a.example.com before."
+        ),
+        Move(testDescription: "never allowed", before: [], after: cloudB, opening: nil),
+        Move(testDescription: "allowed before the server named hosts", before: [silent], after: cloudB, opening: nil),
+    ])
+    func theSheetSaysWhereAnAllowedProviderMoved(_ move: Move) throws {
+        for before in move.before { consent.grant(try lab([before]), serverId: "s1") }
+        let now = consent.asked(try lab([move.after]), serverId: "s1")
+        let message = AISharingConsentSheetViewController.Copy.message(for: now)
+        if let opening = move.opening {
+            #expect(message.hasPrefix(opening + "\n\nYour server sends what you give this session to Lab"))
+        } else {
+            #expect(message.hasPrefix("Your server sends what you give this session to Lab"))
+        }
+        // Whoever runs the new address is not known, and this is the second question.
+        #expect(message.contains("under its terms") == (move.opening == nil))
+        #expect(message.contains("asks once") == (move.opening == nil))
+        #expect(message.contains("You can withdraw this in Settings"))
+    }
+
+    @Test func theTitlesSheetSaysAllThatAllowCovers() throws {
+        var mistral = try #require(AISharingConsent.Recipient.modelProvider("mistral", host: "api.mistral.ai", destination: nil))
+        mistral.isSideModel = true
+        #expect(AISharingConsentSheetViewController.Copy.title(for: mistral) == "Use Mistral for Titles and Suggestions?")
+        #expect(AISharingConsentSheetViewController.Copy.message(for: mistral).contains("Allow also covers chats that use Mistral."))
+    }
+
+    @Test func aiServicesNamesTheHostsAPermissionIsFor() throws {
+        func caption() -> String? {
+            consent.grants.first.map { SettingsPrivacyCopy.aiServiceCaption($0, serverName: "Studio") }
+        }
+        consent.grant(try lab([Self.silent]), serverId: "s1")
+        #expect(caption() == "Model provider, through Studio")
+        consent.grant(try lab([Self.here]), serverId: "s1")
+        #expect(caption() == "Model provider on your server's computer, through Studio")
+        consent.grant(try lab([Self.cloudA]), serverId: "s1")
+        #expect(caption() == "Model provider at a.example.com and your server's computer, through Studio")
+    }
+
+    /// The recipient of `lab`'s model number `model`, from `GET /models` rows with these fields.
+    private func lab(_ rows: [String], model: Int = 0) throws -> AISharingConsent.Recipient {
+        try #require(AISharingConsent.Recipient.modelProvider(modelId: "lab/m\(model)", catalog: try labCatalog(rows)))
+    }
+
+    private func labCatalog(_ rows: [String]) throws -> [ModelInfo] {
+        let json = rows.enumerated().map { index, fields in
+            #"{"id":"lab/m\#(index)","name":"M","provider":"lab","contextWindow":1000,\#(fields)}"#
+        }
+        return try JSONDecoder().decode([ModelInfo].self, from: Data("[\(json.joined(separator: ","))]".utf8))
+    }
+
     /// A `GET /models` row, as the app decodes it.
     private func catalogModel(_ id: String, _ provider: String, isDefault: Bool = false) -> ModelInfo {
         ModelInfo(id: id, name: id, provider: provider, contextWindow: 200_000, isDefault: isDefault)
@@ -587,6 +859,78 @@ struct AISharingConsentGateTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { fixture.navigations.count == 1 })
         #expect(fixture.navigations.first?.summarize == true)
         #expect(fixture.navigations.first?.instructions == "Keep the TODOs")
+    }
+
+    /// The chat's provider first, then the model for titles and suggestions; neither again.
+    @Test(arguments: [true, false])
+    func aSideModelIsAskedAboutOnceAndNeverHoldsTheSend(allows: Bool) async throws {
+        let serverId = "sha256:consent-side-\(UUID().uuidString)"
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "consent-side.test"))
+        let connection = root.coordinator.activeConnection
+        connection.chatState.apply(try JSONDecoder().decode(APIClient.ModelCatalog.self, from: Data(#"""
+        {"models":[{"id":"lab/m","name":"M","provider":"lab","contextWindow":1000,"endpointHost":"a.example.com"}],
+         "sideModels":[
+           {"use":"titles","provider":"tiny","name":"Tiny","host":"tiny.example.com","destination":{"kind":"cloud","name":"Tiny"}},
+           {"use":"suggestions","provider":"tiny","name":"Tiny","host":"tiny.example.com","destination":{"kind":"cloud","name":"Tiny"}}]}
+        """#.utf8)))
+        let window = ConsentWindow(UIViewController())
+        defer { window.close() }
+        let send = Task {
+            await AISharingConsentPrompt.requestModelSharing(
+                modelId: "lab/m", serverId: serverId, connection: connection, from: window.presenter
+            )
+        }
+        let chat = try #require(await window.consentSheet())
+        #expect(chat.message?.contains("Lab (a.example.com)") == true)
+        chat.answer(.allow)
+        // The next question follows at once.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.presentedConsentSheet.map { $0 !== chat.controller } ?? false
+        })
+        let side = try #require(await window.consentSheet())
+        #expect(side.message?.contains("Tiny (tiny.example.com) for chat titles and suggestions") == true)
+        side.answer(allows ? .allow : .notNow)
+
+        #expect(await send.value, "the message goes either way")
+        #expect(AISharingConsentPrompt.allowsModelSharing(modelId: "lab/m", serverId: serverId, connection: connection))
+        let sharing = AISharingConsent.device.sharing(serverId: serverId)
+        #expect(sharing.providers.map(\.id) == (allows ? ["lab", "tiny"] : ["lab"]), "the server learns only the yeses")
+    }
+
+    /// Titles and suggestions on two hosts of one provider: Not Now to each is the end of it.
+    @Test func notNowToTwoSideModelsOfOneProviderAsksTwiceOnly() async throws {
+        let serverId = "sha256:consent-side-hosts-\(UUID().uuidString)"
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "consent-side.test"))
+        let connection = root.coordinator.activeConnection
+        connection.chatState.apply(try JSONDecoder().decode(APIClient.ModelCatalog.self, from: Data(#"""
+        {"models":[{"id":"lab/m","name":"M","provider":"lab","contextWindow":1000}],
+         "sideModels":[
+           {"use":"titles","provider":"tiny","name":"Tiny","host":"a.example.com"},
+           {"use":"suggestions","provider":"tiny","name":"Tiny","host":"b.example.com"}]}
+        """#.utf8)))
+        AISharingConsent.device.grant(try #require(.modelProvider("lab")), serverId: serverId)
+        let window = ConsentWindow(UIViewController())
+        defer { window.close() }
+        let send = Task {
+            await AISharingConsentPrompt.requestModelSharing(
+                modelId: "lab/m", serverId: serverId, connection: connection, from: window.presenter
+            )
+        }
+        var last: AISharingConsentSheetViewController?
+        for host in ["a.example.com", "b.example.com"] {
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                window.presentedConsentSheet.map { $0 !== last } ?? false
+            }, "no question for \(host)")
+            let sheet = try #require(await window.consentSheet())
+            #expect(sheet.message?.contains(host) == true)
+            last = sheet.controller
+            sheet.answer(.notNow)
+        }
+        #expect(await window.consentSheetCloses())
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { window.presentedConsentSheet == nil })
+        #expect(await send.value)
     }
 
     @Test func serverModelClaimingHostDestinationStillAsksConsent() async throws {

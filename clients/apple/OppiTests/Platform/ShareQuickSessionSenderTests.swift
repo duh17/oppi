@@ -223,6 +223,46 @@ struct ShareQuickSessionSenderTests {
         }
     }
 
+    /// The server refuses a provider this device has not allowed. A text share makes no session
+    /// there; a share with files made one for them, which goes again.
+    @Test(arguments: [false, true])
+    func aShareThatIsNotAllowedLeavesNoSession(hasFile: Bool) async throws {
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("shared file".utf8).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let required = #""code":"ai_sharing_required","sharingRequired":{"provider":"lab","name":"Lab","host":"b.example.com","destination":{"kind":"cloud","name":"Lab"}}"#
+        let transport = ShareSenderStubTransport(responses: hasFile ? [
+            .json(201, #"{"session":{"id":"session-5"}}"#),
+            .json(200, #"{"session":{"id":"session-5"}}"#),
+            .json(201, #"{"uploadId":"upload-5","contentUrl":"/content","maxFileBytes":1000,"expiresAt":0}"#),
+            .json(200, #"{"attachment":{"type":"file","id":"upload-5","source":"upload","name":"notes.txt","mimeType":"text/plain","sizeBytes":11,"sha256":null,"kind":"text","workspacePath":null}}"#),
+            .json(200, #"{"messages":[{"type":"command_result","command":"prompt","requestId":"share-5","success":false,"error":"no",\#(required)}]}"#),
+            .json(200, "{}"),
+        ] : [.json(409, #"{"error":"no",\#(required)}"#)])
+        let server = try #require(PairedServer(
+            from: ServerCredentials(
+                host: "mac.example", port: 7749, token: "device-token", name: "Mac", serverFingerprint: "server-1"
+            ),
+            sortOrder: 0
+        ))
+        do {
+            _ = try await ShareQuickSessionSender(transport: transport).send(
+                payloadID: "share-5",
+                text: "Summarize",
+                attachments: hasFile
+                    ? [ShareQuickSessionDraftAttachment(name: "notes.txt", mimeType: "text/plain", fileURL: fileURL)] : [],
+                workspace: ShareQuickSessionWorkspace(id: "ws-1", name: "Oppi", server: server),
+                sharing: AISharing(providers: [], dictation: nil, liveVoice: nil)
+            )
+            Issue.record("A share that is not allowed must fail")
+        } catch let error as ShareQuickSessionSendError {
+            #expect(error.localizedDescription.contains("Lab"))
+        }
+        let last = try #require(await transport.requests.last)
+        #expect(last.httpMethod == (hasFile ? "DELETE" : "POST"))
+        #expect(last.url?.path == (hasFile ? "/workspaces/ws-1/sessions/session-5" : "/workspaces/ws-1/sessions"))
+    }
+
     @Test func mapsServerSizeRejectionWithoutUploadingBytes() async throws {
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("too large".utf8).write(to: fileURL)

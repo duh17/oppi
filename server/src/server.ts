@@ -10,6 +10,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { type Socket } from "node:net";
 import { type Duplex } from "node:stream";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +30,12 @@ import { WsConnectionRegistry } from "./ws-connection-registry.js";
 import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request-gate.js";
 import { RouteHandler } from "./routes/index.js";
 import type { ServerMetricsControl } from "./routes/types.js";
-import { SdkBackend } from "./sdk-backend.js";
+import { resolveSessionSeedModel, SdkBackend } from "./sdk-backend.js";
+import { modelRecipient } from "./ai-sharing.js";
+import { seedModel } from "./durable-seed-model.js";
+import { listSideModels } from "./side-models.js";
+import type { AgentScheduleAction } from "./agent-schedules.js";
+import type { AiSharingRecipient, ModelInfo, SideModel } from "./shared/types/protocol.js";
 import { normalizeRegisteredPathPattern } from "./routes/registry.js";
 import { defaultModelRefFromGlobalSettings, ModelCatalog } from "./model-catalog.js";
 import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
@@ -507,18 +513,24 @@ export class Server {
       mobileRenderers: this.sessions.mobileRenderer,
       isOppiSessionActive: (sessionId) => this.sessions.getActiveSession(sessionId) !== undefined,
       stopOppiSession: (sessionId) => this.sessions.stopSession(sessionId),
+      modelRecipient: async (id) => {
+        const model = resolveSessionSeedModel(this.modelRegistry, id);
+        return model && modelRecipient(this.modelRuntime, model);
+      },
     });
     this.sessionRuntimes = new SessionRuntimes(this.storage, this.sessions, this.mirrorRuntime);
 
     this.voiceCallController = new VoiceCallController({
       nextCallId: () => randomUUID(),
       persistence: new FileVoiceCallStore(voiceCallStorePath(dataDir)),
-      dispatchDelegation: (sessionId, delegation) => liveVoice.dispatch(sessionId, delegation),
+      dispatchDelegation: (sessionId, delegation, sharing) =>
+        liveVoice.dispatch(sessionId, delegation, sharing),
     });
     // What a caller says arrives in the call's session as their message (steering a busy run);
     // its agent answers with the `speak` tool.
-    const liveVoice = new LiveVoiceSessionLink((sessionId, delegation) =>
+    const liveVoice = new LiveVoiceSessionLink((sessionId, delegation, sharing) =>
       this.sessionRuntimes.sendPrompt(sessionId, delegation.request, {
+        ...(sharing ? { sharing } : {}),
         streamingBehavior: "steer",
         timestamp: delegation.createdAt,
       }),
@@ -551,6 +563,7 @@ export class Server {
       ownerStop: (session) => this.ownerStop(session),
       voiceCalls: this.voiceCallController,
       voiceMedia: this.voiceMediaCoordinator,
+      liveVoiceTarget: () => this.voiceBackendHealth.target("liveVoice"),
     });
 
     this.sockets = new WsConnectionRegistry({
@@ -819,6 +832,50 @@ export class Server {
     await this.models.refresh();
   }
 
+  private async listModels(): Promise<{ models: ModelInfo[]; sideModels?: SideModel[] }> {
+    const [models, sideModels] = await Promise.all([
+      this.models.getListed(),
+      // The list stands without them: a plugin that cannot load uses no model either.
+      this.sessions
+        .listPlugins()
+        .then(({ plugins }) => listSideModels(this.modelRuntime, plugins))
+        .catch((error: unknown) => {
+          log.warn("models.side_models_failed", { error: safeErrorMessage(error) });
+          return [];
+        }),
+    ]);
+    return { models, ...(sideModels.length ? { sideModels } : {}) };
+  }
+
+  /**
+   * Who a new session's prompt goes to, before the session is made: with `model`, or without one
+   * as a session of either engine starts, on the server's own runtime.
+   */
+  private async newSessionRecipient(model?: string): Promise<AiSharingRecipient | undefined> {
+    const seed = (await seedModel(this.modelRuntime, homedir(), { model } as Session)).model;
+    const found = seed && this.modelRuntime.getModel(seed.provider, seed.modelId);
+    return found && modelRecipient(this.modelRuntime, found);
+  }
+
+  /** Who a schedule's run sends its prompt to, before the run is recorded (Run Now). */
+  private async scheduleRecipient(
+    action: AgentScheduleAction,
+  ): Promise<AiSharingRecipient | undefined> {
+    if (action.type === "existing_session") {
+      const live = await this.sessionRuntimes.modelRecipient(action.sessionId);
+      if (live) return live;
+    }
+    return this.newSessionRecipient(
+      action.type === "existing_session"
+        ? this.storage.getSession(action.sessionId)?.model
+        : (action.model ??
+            (action.agentId
+              ? this.storage.getAgentDefinitionStore().resolveAgent(action.agentId)?.definition
+                  .sessionDefaults?.model
+              : undefined)),
+    );
+  }
+
   private async initializeModelServices(): Promise<void> {
     const agentDir = getAgentDir();
     this.modelRuntime = await ModelRuntime.create({
@@ -832,6 +889,7 @@ export class Server {
       this.storage,
       () => SettingsManager.create(process.cwd(), agentDir).getEnabledModels(),
       () => defaultModelRefFromGlobalSettings(SettingsManager.create(process.cwd(), agentDir)),
+      this.modelRuntime,
     );
 
     // Discover custom provider extensions (e.g. kiro/antigravity) and register
@@ -1033,6 +1091,9 @@ export class Server {
       resolveWorkspaceForSession: (session) => this.resolveWorkspaceForSession(session),
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
       getModelCatalog: () => this.models.getAll(),
+      listModels: () => this.listModels(),
+      newSessionRecipient: (model) => this.newSessionRecipient(model),
+      scheduleRecipient: (action) => this.scheduleRecipient(action),
       modelCatalog: this.models,
       getProviderQuotasStatus: () => this.providerQuotas.status(),
       getProviderAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
@@ -1471,6 +1532,7 @@ export class Server {
     return new DictationManager(
       createSttProvider(config, { ...this.voiceProviders, voice: this.storage.getConfig() }),
       this.opsMetrics,
+      () => this.voiceBackendHealth.target("dictation"),
     );
   }
 

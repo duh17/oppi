@@ -292,13 +292,18 @@ extension APIClient {
             let messages: [ServerMessage]
         }
 
-        let response = try await post(
-            "\(focusedSessionPath(scope: scope, sessionId: sessionId))/command",
-            body: message,
-            as: Response.self
-        )
-        for case .commandResult(_, _, false, _, let error, let code) in response.messages {
-            throw SessionCommandRejectedError(message: error ?? "Session command failed", code: code)
+        try await AISharingGate.sending(with: aiSharing) {
+            let response = try await post(
+                "\(focusedSessionPath(scope: scope, sessionId: sessionId))/command",
+                body: SharedClientMessage(message: message, sharing: aiSharing?.sharing()),
+                as: Response.self
+            )
+            for case .sharingRequired(_, _, let required) in response.messages {
+                throw AISharingRequiredError(required: required)
+            }
+            for case .commandResult(_, _, false, _, let error, let code) in response.messages {
+                throw SessionCommandRejectedError(message: error ?? "Session command failed", code: code)
+            }
         }
     }
 
@@ -537,7 +542,9 @@ extension APIClient {
     ///
     /// When `prompt` is provided, the server auto-resumes the session and delivers
     /// the first message — no WebSocket round-trip needed. The response includes
-    /// `prompted: true` on success.
+    /// `prompted: true` on success. A server that needs a permission this device has not given
+    /// keeps no session: the person is asked, and a yes creates it again. Without one it throws
+    /// `AISharingRequiredError`.
     func createWorkspaceSession(
         workspaceId: String,
         name: String? = nil,
@@ -562,22 +569,30 @@ extension APIClient {
             /// Omitted starts the session on the server's default engine
             /// (`capabilities.sessionEngines.default`); Quick Session names its pill's choice.
             let engine: SessionEngine?
+            let sharing: AISharing?
         }
-        let (data, response) = try await request(
-            "POST",
-            path: "/workspaces/\(workspaceId)/sessions",
-            body: Body(
-                name: name,
-                model: model,
-                prompt: prompt,
-                thinking: thinking,
-                ephemeral: ephemeral,
-                worktreeId: worktreeId,
-                attachments: attachments,
-                launchIdempotencyKey: launchIdempotencyKey,
-                engine: engine
+        return try await AISharingGate.sending(with: aiSharing) {
+            let (data, response) = try await request(
+                "POST",
+                path: "/workspaces/\(workspaceId)/sessions",
+                body: Body(
+                    name: name,
+                    model: model,
+                    prompt: prompt,
+                    thinking: thinking,
+                    ephemeral: ephemeral,
+                    worktreeId: worktreeId,
+                    attachments: attachments,
+                    launchIdempotencyKey: launchIdempotencyKey,
+                    engine: engine,
+                    sharing: try prompt.map { _ in try sharingToSend() }
+                )
             )
-        )
+            return try createdSession(response, data: data)
+        }
+    }
+
+    private func createdSession(_ response: URLResponse, data: Data) throws -> CreateSessionResponse {
         if let http = response as? HTTPURLResponse, http.statusCode == 409 {
             struct ConflictBody: Decodable {
                 let error: String?

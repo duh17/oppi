@@ -948,6 +948,8 @@ final class LiveVoiceCallController {
 final class ServerConnectionLiveVoiceChannel: LiveVoiceCallChannel {
     private let connection: ServerConnection
     private var client: WebSocketClient?
+    /// The call's start, to send again after a yes the server asked for.
+    private var startMessage: ClientMessage?
     private var consumeTask: Task<Void, Never>?
     var onInboundAudio: (@MainActor (Data) -> Void)?
 
@@ -969,9 +971,22 @@ final class ServerConnectionLiveVoiceChannel: LiveVoiceCallChannel {
         }
         let frames = client.connect()
         return AsyncStream { continuation in
-            let task = Task {
+            let task = Task { [weak self] in
+                var allowed: AISharingRequired?
                 for await frame in frames {
-                    continuation.yield(frame.message)
+                    guard case .sharingRequired(let command, let requestId, let required) = frame.message else {
+                        continuation.yield(frame.message)
+                        continue
+                    }
+                    if let start = self?.startMessage, let gate = client.aiSharing,
+                       await gate.allows(required, after: allowed) {
+                        allowed = required
+                        if (try? await client.send(start)) != nil { continue }
+                    }
+                    continuation.yield(.commandResult(
+                        command: command, requestId: requestId, success: false, data: nil,
+                        error: AISharingRequiredError(required: required).localizedDescription
+                    ))
                 }
                 continuation.finish()
             }
@@ -983,6 +998,7 @@ final class ServerConnectionLiveVoiceChannel: LiveVoiceCallChannel {
     }
 
     func send(_ message: ClientMessage) async throws {
+        if case .voiceCallStart = message { startMessage = message }
         try await client?.send(message)
     }
 

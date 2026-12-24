@@ -263,11 +263,13 @@ func makeTestURLProtocolClient(
 ) -> APIClient {
     let configuration = URLSessionConfiguration.ephemeral
     TestURLProtocol.install(in: configuration)
-    return APIClient(
+    let client = APIClient(
         baseURL: URL(string: "\(scheme)://\(host):\(port)") ?? URL(fileURLWithPath: "/"),
         token: "sk_test",
         configuration: configuration
     )
+    client.aiSharing = AISharingGate(serverId: "sha256:test-url-protocol")
+    return client
 }
 
 /// The answer to one request: `json` with `status`, so a handler says what a route

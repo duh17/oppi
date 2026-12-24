@@ -16,6 +16,8 @@ import {
   modelUnavailableMessage,
   resolveModelRequest,
 } from "./model-resolution.js";
+import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./ai-sharing.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import { runtimeLogTag } from "./session-runtime-capabilities.js";
 import { composeModelId } from "./session-state.js";
 import type { VoiceCallController, VoiceCallFrontendConnection } from "./continuous-voice-call.js";
@@ -39,6 +41,14 @@ interface TurnCommandMessage {
   context?: PromptContextItem[];
   clientTurnId?: string;
   requestId?: string;
+  sharing?: AiSharing;
+}
+
+/** `code`, and who has to be allowed, of a refusal the client answers in its own words. */
+function refusal(error: unknown): { code?: string; sharingRequired?: AiSharingRecipient } {
+  if (error instanceof AiSharingRequiredError)
+    return { code: error.code, sharingRequired: error.required };
+  return error instanceof ModelProviderRequiredError ? { code: error.code } : {};
 }
 
 export type WsSessionCommands = AgentRuntimeCommandTransport &
@@ -63,6 +73,8 @@ export interface WsMessageHandlerDeps {
   ownerStop: (session: Session) => Promise<void>;
   voiceCalls?: VoiceCallController;
   voiceMedia?: VoiceCallMediaCoordinator;
+  /** Where a Live Voice call's audio goes now (`voiceBackends[].target`). */
+  liveVoiceTarget?: () => Promise<string | undefined>;
 }
 
 export interface WsCommandMeta {
@@ -91,6 +103,17 @@ export class WsMessageHandler {
     send: (msg: ServerMessage) => void,
     meta: WsCommandMeta = {},
   ): Promise<void> {
+    try {
+      await this.requireCommandSharing(session.id, msg);
+    } catch (error) {
+      const { code, sharingRequired } = refusal(error);
+      const requestId = "requestId" in msg ? msg.requestId : undefined;
+      if (!requestId && !sharingRequired) throw error;
+      send(
+        runtimeCommandFailure(msg.type, requestId, safeErrorMessage(error), code, sharingRequired),
+      );
+      return;
+    }
     switch (msg.type) {
       case "prompt":
         await this.handleTurnCommand(
@@ -207,7 +230,8 @@ export class WsMessageHandler {
         // a server-side correlation id; otherwise its broadcast result could not be matched.
         const requestId =
           msg.requestId ?? (meta.captureRuntimeResult ? `http-${randomUUID()}` : undefined);
-        const command = requestId === msg.requestId ? msg : { ...msg, requestId };
+        // Checked above; a terminal session's Pi and its log have no use for the permissions.
+        const { sharing: _sharing, ...command } = { ...msg, requestId };
 
         // Heartbeat pair: received/completed are debug. Failures stay warn.
         log.debug("ws.command.received", {
@@ -291,6 +315,34 @@ export class WsMessageHandler {
     }
   }
 
+  /**
+   * The check of everything but a turn that gives a person's words or the conversation to a model:
+   * a turn is checked where its runtime admits it (`SessionInputCoordinator`).
+   */
+  private async requireCommandSharing(sessionId: string, msg: ClientMessage): Promise<void> {
+    const { sharing } = msg;
+    if (!sharing) return;
+    switch (msg.type) {
+      case "navigate_tree":
+        if (!msg.summarize) return;
+        break;
+      case "extension_ui_response":
+        // A yes, a no or a dismissal has none of the person's words.
+        if (msg.value === undefined) return;
+        break;
+      case "voice_call_start":
+        requireSharing(sharing, voiceRecipient("liveVoice", await this.deps.liveVoiceTarget?.()));
+        break;
+      case "compact":
+      case "run_card_action":
+        break;
+      default:
+        return;
+    }
+    const model = msg.type === "run_card_action" ? msg.model : undefined;
+    requireSharing(sharing, await this.deps.sessions.modelRecipient(sessionId, model));
+  }
+
   private async handleVoiceCommand(
     session: Session,
     msg: Extract<
@@ -326,7 +378,7 @@ export class WsMessageHandler {
           throw new Error("Live Voice works in sessions Oppi runs, not terminal mirrors");
         }
         const result = voiceCalls.startCall(
-          { controlSessionId: session.id, clientCallId: msg.clientCallId },
+          { controlSessionId: session.id, clientCallId: msg.clientCallId, sharing: msg.sharing },
           frontend,
         );
         await this.attachVoiceMedia(
@@ -544,6 +596,7 @@ export class WsMessageHandler {
         context?: PromptContextItem[];
         clientTurnId?: string;
         requestId?: string;
+        sharing?: AiSharing;
       },
     ) => Promise<void | HeldTurnInput>,
     meta: WsCommandMeta,
@@ -596,6 +649,7 @@ export class WsMessageHandler {
         ...(context ? { context } : {}),
         clientTurnId: msg.clientTurnId,
         requestId,
+        ...(msg.sharing ? { sharing: msg.sharing } : {}),
       });
 
       if (requestId) {
@@ -613,8 +667,8 @@ export class WsMessageHandler {
       });
     } catch (err: unknown) {
       const message = safeErrorMessage(err);
-      // A refusal the client answers in its own words; the text stays for the CLI and logs.
-      const code = err instanceof ModelProviderRequiredError ? err.code : undefined;
+      // The text stays for the CLI and logs.
+      const { code, sharingRequired } = refusal(err);
 
       log.warn("ws.turn_command.failed", {
         connId: meta.connId,
@@ -629,7 +683,7 @@ export class WsMessageHandler {
       });
 
       if (requestId) {
-        send(runtimeCommandFailure(command, requestId, message, code));
+        send(runtimeCommandFailure(command, requestId, message, code, sharingRequired));
         return;
       }
       throw err;

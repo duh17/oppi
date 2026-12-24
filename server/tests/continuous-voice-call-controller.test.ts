@@ -223,6 +223,40 @@ describe("continuous voice call controller", () => {
     expect(controller.activeCallIdForControlSession("voice-session-1")).toBe("call-1");
   });
 
+  it("sends the caller's words with what the device allows now, not when the call started", () => {
+    const sent: unknown[] = [];
+    const controller = new VoiceCallController({
+      now: () => 1_000,
+      nextCallId: () => "call-1",
+      dispatchDelegation: (_sessionId, _delegation, sharing) => sent.push(sharing),
+    });
+    const { connection } = new DeterministicVoiceCallFrontend({
+      connectionId: "connection-1",
+      authenticatedDeviceId: "paired-device-a",
+    });
+    const before = { providers: [{ id: "anthropic" }] };
+    const now = { providers: [{ id: "mistral" }] };
+    const call = controller.startCall(
+      { controlSessionId: "voice-1", clientCallId: "client-1", sharing: before },
+      connection,
+    ).state;
+    const say = (id: string) =>
+      controller.commitFrontendUtterance({
+        callId: call.callId,
+        controllerLeaseEpoch: call.controllerLeaseEpoch,
+        frontendConnectionId: connection.connectionId,
+        utteranceId: id,
+        delegationId: id,
+        request: "list open sessions",
+      });
+    say("1");
+    controller.keepAlive({ ...call, sharing: now }, connection);
+    say("2");
+    controller.keepAlive(call, connection);
+    say("3");
+    expect(sent).toEqual([before, now, now]);
+  });
+
   it("keeps the control call and independent delegations across media loss and reconnect", () => {
     const harness = makeHarness();
     const first = harness.frontend("connection-1");

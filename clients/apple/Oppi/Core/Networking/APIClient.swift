@@ -60,6 +60,19 @@ private final class DeviceAuthSessionBox: @unchecked Sendable {
     }
 }
 
+private final class AISharingGateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var gate: AISharingGate?
+
+    func set(_ gate: AISharingGate?) {
+        lock.withLock { self.gate = gate }
+    }
+
+    func get() -> AISharingGate? {
+        lock.withLock { self.gate }
+    }
+}
+
 /// REST client for oppi server.
 ///
 /// This file owns the transport: auth and its 401 refresh, URL building, status
@@ -96,6 +109,7 @@ actor APIClient: ClientLogUploading {
     /// Device-key auth session. When set, the bearer comes from this session and
     /// a 401 triggers a single-flight refresh with exactly one retry.
     nonisolated private let authSessionBox = DeviceAuthSessionBox()
+    nonisolated private let aiSharingBox = AISharingGateBox()
     let tlsCertFingerprint: String?
     private let session: URLSession
     private let trustDelegate: PinnedServerTrustDelegate
@@ -769,6 +783,18 @@ actor APIClient: ClientLogUploading {
         authSessionBox.set(session)
     }
 
+    /// This device's permissions for the server, on every send that takes them.
+    nonisolated var aiSharing: AISharingGate? {
+        get { aiSharingBox.get() }
+        set { aiSharingBox.set(newValue) }
+    }
+
+    /// The permissions a request must carry (`AISharingMissingError`).
+    nonisolated func sharingToSend() throws -> AISharing {
+        guard let aiSharing else { throw AISharingMissingError() }
+        return aiSharing.sharing()
+    }
+
     func checkStatus(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
@@ -776,6 +802,9 @@ actor APIClient: ClientLogUploading {
         guard (200 ... 299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
             if let parsed = try? JSONDecoder().decode(ServerError.self, from: data) {
+                if parsed.code == AISharingRequired.code, let required = parsed.sharingRequired {
+                    throw AISharingRequiredError(required: required)
+                }
                 if let rawCode = parsed.code,
                    !rawCode.isEmpty {
                     let error = APIError.codedServer(
@@ -808,5 +837,6 @@ actor APIClient: ClientLogUploading {
     struct ServerError: Decodable {
         let error: String
         let code: String?
+        let sharingRequired: AISharingRequired?
     }
 }

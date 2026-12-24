@@ -229,6 +229,54 @@ export interface VoiceDelegationUpdateMessage {
   createdAt: number;
 }
 
+/** A voice feature that takes a person's audio or text, as `voiceBackends[].feature` names it. */
+export type AiVoiceFeature = "dictation" | "liveVoice" | "speech";
+
+/**
+ * What the person sending has allowed on this device for this server. An app puts it on every
+ * message that carries their words or voice; the server refuses one it does not cover with
+ * `ai_sharing_required`. A message without it is not checked: schedules, agents, the CLI and
+ * older apps.
+ */
+export interface AiSharing {
+  /** Model providers, each with the hosts allowed (`endpointHost`); without hosts, any host. */
+  providers: { id: string; hosts?: string[] }[];
+  /** Voice services by `voiceBackends[].target`. */
+  dictation?: string[];
+  liveVoice?: string[];
+  /** Read aloud (`POST /speech`). */
+  speech?: string[];
+}
+
+/** A model provider at the host a request would go to. */
+export interface ModelRecipient {
+  /** The provider id a permission names (`AiSharing.providers[].id`). */
+  provider: string;
+  name: string;
+  /** As `ModelInfo.endpointHost`; absent when unknown. */
+  host?: string;
+  destination: ModelDestination;
+}
+
+/** The voice service that would get a person's audio, or the text to read aloud. */
+export interface VoiceRecipient {
+  feature: AiVoiceFeature;
+  /** As `voiceBackends[].target`. */
+  target: string;
+  name: string;
+  host?: string;
+  destination: ModelDestination;
+}
+
+/** Who has to be allowed before what is sent goes on. */
+export type AiSharingRecipient = ModelRecipient | VoiceRecipient;
+
+/** A model a plugin on the server is set to use beside the chat's own (`GET /models`). */
+export interface SideModel extends ModelRecipient {
+  /** What it gets the chat's text for. */
+  use: "titles" | "suggestions";
+}
+
 /**
  * Client → Server messages.
  *
@@ -376,6 +424,12 @@ export type ClientMessage =
      * Focused session streams bind this in the URL.
      */
     sessionId?: string;
+    /**
+     * On `prompt`, `steer`, `follow_up`, `compact`, a summarizing `navigate_tree`,
+     * `run_card_action`, an `extension_ui_response` with a `value`, `voice_call_start`,
+     * `voice_call_keepalive` (what the call sends from then on) and `dictation_start`.
+     */
+    sharing?: AiSharing;
   };
 
 /** Structured option for the ask extension UI. */
@@ -840,9 +894,12 @@ export type ServerMessage =
          * On a failure a client can act on, a stable name for it beside `error`:
          * `model_provider_required` when a prompt's model has no signed-in provider. A client
          * shows its own words and action for a code it knows, never `error`, which is the
-         * runtime's text for the CLI and logs. Absent on every other failure.
+         * runtime's text for the CLI and logs. `ai_sharing_required` when the message's `sharing`
+         * does not cover who would get it (`sharingRequired`): the app asks, then sends it again
+         * with the same `clientTurnId`. Absent on every other failure.
          */
         code?: string;
+        sharingRequired?: AiSharingRecipient;
       }
     // ── Compaction ──
     | { type: "compaction_start"; reason: string }
@@ -941,7 +998,14 @@ export type ServerMessage =
         /** The text may miss part of the take; older apps ignore it and keep the text. */
         incomplete?: true;
       }
-    | { type: "dictation_error"; error: string; fatal: boolean }
+    | {
+        type: "dictation_error";
+        error: string;
+        fatal: boolean;
+        /** As on `command_result`. */
+        code?: string;
+        sharingRequired?: AiSharingRecipient;
+      }
     | StreamAuthRenewResultMessage
   ) & {
     seq?: number;
@@ -1245,6 +1309,11 @@ export interface ModelInfo {
   thinkingLevels?: ThinkingLevel[];
   isDefault?: boolean;
   destination?: ModelDestination;
+  /**
+   * The host its requests go to, without port or path; `localhost` for the server's own machine.
+   * Absent when unknown. An app's permission to send names it (`AiSharing`).
+   */
+  endpointHost?: string;
 }
 
 // ── Server info capabilities (GET /server/info) ──

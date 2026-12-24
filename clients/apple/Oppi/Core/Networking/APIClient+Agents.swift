@@ -351,13 +351,17 @@ extension APIClient {
     func runAgentSchedule(_ scheduleId: String) async throws -> AgentScheduleRunSummary {
         struct Body: Encodable {
             let requestId: String
+            let sharing: AISharing
         }
         let encodedScheduleId = try percentEncodePathSegment(scheduleId)
-        return try await post(
-            "/schedules/\(encodedScheduleId)/run",
-            body: Body(requestId: "ios-manual-\(UUID().uuidString)"),
-            as: AgentScheduleRunResponse.self
-        ).run
+        let requestId = "ios-manual-\(UUID().uuidString)"
+        return try await AISharingGate.sending(with: aiSharing) {
+            try await post(
+                "/schedules/\(encodedScheduleId)/run",
+                body: Body(requestId: requestId, sharing: sharingToSend()),
+                as: AgentScheduleRunResponse.self
+            ).run
+        }
     }
 
     /// Brings back the put-away session of a run that has an `archivedSessionId`; the answer has its

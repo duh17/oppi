@@ -8,6 +8,7 @@ import type {
   VoiceCallStateSnapshot,
   VoiceDelegationUpdateMessage,
 } from "./types.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 
 const log = createLogger({ base: { component: "voice_call_store" } });
 
@@ -74,6 +75,8 @@ export interface PersistedVoiceCall {
   controlSessionId: string;
   clientCallId: string;
   ownerDeviceId: string;
+  /** What the caller's device last said it allows: their words are sent with it. */
+  sharing?: AiSharing;
   lifecycle: "active" | "ended";
   detachedAt?: number;
   controllerLeaseEpoch: number;
@@ -113,6 +116,8 @@ interface MutableVoiceCall {
   controlSessionId: string;
   clientCallId: string;
   ownerDeviceId: string;
+  /** As in `PersistedVoiceCall`. */
+  sharing?: AiSharing;
   lifecycle: "active" | "ended";
   frontendConnection?: VoiceCallFrontendConnection;
   detachedAt?: number;
@@ -160,7 +165,11 @@ export class VoiceCallController {
       /** Runs `run` every `intervalMs` until the returned function is called. Default: an unref'd timer. */
       schedule?: (run: () => void, intervalMs: number) => () => void;
       persistence?: VoiceCallPersistence;
-      dispatchDelegation?: (controlSessionId: string, delegation: VoiceDelegation) => void;
+      dispatchDelegation?: (
+        controlSessionId: string,
+        delegation: VoiceDelegation,
+        sharing: AiSharing | undefined,
+      ) => void;
     },
   ) {
     this.now = deps.now ?? Date.now;
@@ -197,7 +206,7 @@ export class VoiceCallController {
   }
 
   startCall(
-    input: { controlSessionId: string; clientCallId: string },
+    input: { controlSessionId: string; clientCallId: string; sharing?: AiSharing },
     frontend: VoiceCallFrontendConnection,
   ): VoiceCallAttachResult {
     assertIdentifier(input.controlSessionId, "controlSessionId");
@@ -216,6 +225,7 @@ export class VoiceCallController {
       if (existing.lifecycle !== "active") {
         throw new Error("Voice call identity already belongs to an ended call");
       }
+      existing.sharing = input.sharing;
       return this.attachCall({ callId: existing.callId }, frontend);
     }
 
@@ -229,6 +239,7 @@ export class VoiceCallController {
       ) {
         // A fresh clientCallId after leave/reconnect must re-enter the live
         // call. Ended identities stay reserved and still cannot be reused.
+        call.sharing = input.sharing;
         return this.attachCall({ callId: call.callId }, frontend);
       }
     }
@@ -246,6 +257,7 @@ export class VoiceCallController {
       controlSessionId: input.controlSessionId,
       clientCallId: input.clientCallId,
       ownerDeviceId: frontend.authenticatedDeviceId,
+      ...(input.sharing ? { sharing: input.sharing } : {}),
       lifecycle: "active",
       frontendConnection: frontend,
       controllerLeaseEpoch: 1,
@@ -296,11 +308,13 @@ export class VoiceCallController {
   }
 
   keepAlive(
-    input: { callId: string; controllerLeaseEpoch: number },
+    input: { callId: string; controllerLeaseEpoch: number; sharing?: AiSharing },
     frontend: Pick<VoiceCallFrontendConnection, "connectionId" | "authenticatedDeviceId">,
   ): VoiceCallStateSnapshot {
     const call = this.requireActiveCall(input.callId);
     this.assertController(call, input.controllerLeaseEpoch, frontend);
+    // The person allowed or withdrew a service during the call.
+    if (input.sharing) call.sharing = input.sharing;
     call.eventSeq += 1;
     this.renewLease(call);
     this.persist();
@@ -496,7 +510,7 @@ export class VoiceCallController {
       request,
       createdAt,
     };
-    this.deps.dispatchDelegation?.(call.controlSessionId, delegation);
+    this.deps.dispatchDelegation?.(call.controlSessionId, delegation, call.sharing);
     this.makeRoomForDelegation(call);
     call.delegations.set(input.delegationId, {
       ...delegation,
@@ -748,6 +762,7 @@ export class VoiceCallController {
       controlSessionId: call.controlSessionId,
       clientCallId: call.clientCallId,
       ownerDeviceId: call.ownerDeviceId,
+      ...(call.sharing ? { sharing: call.sharing } : {}),
       lifecycle: call.lifecycle,
       ...(call.detachedAt !== undefined ? { detachedAt: call.detachedAt } : {}),
       controllerLeaseEpoch: call.controllerLeaseEpoch,
@@ -904,6 +919,7 @@ function hydratePersistedCall(record: PersistedVoiceCall): MutableVoiceCall {
     controlSessionId: record.controlSessionId,
     clientCallId: record.clientCallId,
     ownerDeviceId: record.ownerDeviceId,
+    ...(record.sharing ? { sharing: record.sharing } : {}),
     lifecycle: record.lifecycle,
     ...(record.detachedAt !== undefined ? { detachedAt: record.detachedAt } : {}),
     controllerLeaseEpoch: record.controllerLeaseEpoch,

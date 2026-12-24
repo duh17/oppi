@@ -19,6 +19,7 @@ import {
 } from "../plugins/live-voice/contract.js";
 import type { VoiceCallController, VoiceDelegation } from "./continuous-voice-call.js";
 import { createLogger } from "./logger.js";
+import type { AiSharing } from "./shared/types/protocol.js";
 import type { SessionBackendEvent } from "./pi-events.js";
 import { speakableText, speechPassages } from "./speech-synthesis.js";
 
@@ -499,6 +500,7 @@ export class LiveVoiceSessionLink {
     private readonly sendPrompt: (
       sessionId: string,
       delegation: VoiceDelegation,
+      sharing: AiSharing | undefined,
     ) => Promise<unknown>,
   ) {
     this.speech = new LiveVoiceSpeech({
@@ -540,8 +542,8 @@ export class LiveVoiceSessionLink {
   }
 
   /** The caller's words arrive in the session as their message; they steer a busy run. */
-  dispatch(sessionId: string, delegation: VoiceDelegation): void {
-    this.sendPrompt(sessionId, delegation).catch((error: unknown) => {
+  dispatch(sessionId: string, delegation: VoiceDelegation, sharing?: AiSharing): void {
+    this.sendPrompt(sessionId, delegation, sharing).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       log.warn("live_voice.prompt_failed", {
         sessionId,

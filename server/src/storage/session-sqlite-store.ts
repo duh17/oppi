@@ -9,6 +9,7 @@ import {
 } from "../shared/icon-choice.js";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
+import type { AiSharing } from "../shared/types/protocol.js";
 import type { ChatAttachmentRef, PromptContextItem, Session } from "../types.js";
 import { openDatabase, type SqliteDatabase, type SqliteStatement } from "../sqlite-compat.js";
 import {
@@ -109,6 +110,8 @@ export interface HeldInput {
   context?: PromptContextItem[];
   /** The sender's turn id: a resend of the same turn is held once, and Durable dedupes delivery. */
   clientTurnId?: string;
+  /** What the sender's device allowed, for the side models that read the message later. */
+  sharing?: AiSharing;
   heldAt: number;
 }
 
@@ -448,8 +451,8 @@ export class SessionSqliteStore {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO session_held_input
-           (session_id, message, attachments_json, context_json, client_turn_id, held_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+           (session_id, message, attachments_json, context_json, client_turn_id, sharing_json, held_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.sessionId,
@@ -457,6 +460,7 @@ export class SessionSqliteStore {
         input.attachments?.length ? JSON.stringify(input.attachments) : null,
         input.context?.length ? JSON.stringify(input.context) : null,
         input.clientTurnId ?? null,
+        input.sharing ? JSON.stringify(input.sharing) : null,
         input.heldAt,
       ) as { changes?: number };
     return (result.changes ?? 0) > 0;
@@ -477,6 +481,7 @@ export class SessionSqliteStore {
       attachments_json: string | null;
       context_json: string | null;
       client_turn_id: string | null;
+      sharing_json: string | null;
       held_at: number;
     }>;
     return rows.map((row) => ({
@@ -488,6 +493,7 @@ export class SessionSqliteStore {
         : {}),
       ...(row.context_json ? { context: JSON.parse(row.context_json) as PromptContextItem[] } : {}),
       ...(row.client_turn_id ? { clientTurnId: row.client_turn_id } : {}),
+      ...(row.sharing_json ? { sharing: JSON.parse(row.sharing_json) as AiSharing } : {}),
       heldAt: row.held_at,
     }));
   }
@@ -552,6 +558,7 @@ export class SessionSqliteStore {
         attachments_json TEXT,
         context_json TEXT,
         client_turn_id TEXT,
+        sharing_json TEXT,
         held_at INTEGER NOT NULL
       );
 
@@ -567,9 +574,11 @@ export class SessionSqliteStore {
       INSERT OR REPLACE INTO session_state_schema (key, value)
       VALUES ('version', '${SCHEMA_VERSION}');
     `);
-    // A nullable column added after the table: a held input's context items.
-    if (!tableColumns(this.db, "session_held_input").has("context_json"))
-      this.db.exec("ALTER TABLE session_held_input ADD COLUMN context_json TEXT");
+    // Nullable columns added after the table.
+    const held = tableColumns(this.db, "session_held_input");
+    for (const column of ["context_json", "sharing_json"])
+      if (!held.has(column))
+        this.db.exec(`ALTER TABLE session_held_input ADD COLUMN ${column} TEXT`);
   }
 
   /** Normalizes historical icon values inside stored launch metadata. */

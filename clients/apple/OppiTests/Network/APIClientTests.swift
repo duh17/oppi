@@ -115,10 +115,12 @@ struct APIClientTests {
             baseURL: URL(string: "http://localhost:7749")!,
             bearerToken: "sk_test"
         )
-        return APIClient(
+        let client = APIClient(
             environment: environment,
             configuration: config
         )
+        client.aiSharing = AISharingGate(serverId: "sha256:api-client")
+        return client
     }
 
     private func cleanup() {

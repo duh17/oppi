@@ -17,6 +17,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case appLock, confirmNewServers, remoteImages, renderPreviews, diagnostics, privacyPolicy
         /// One allowed AI service on one server (`AISharingConsent`).
         case aiService(serverId: String, kind: AISharingConsent.Recipient.Kind, id: String)
+        /// A model for titles and suggestions this device answered Not Now.
+        case declinedSideModel(serverId: String, id: String)
         /// No AI service allowed yet.
         case aiServicesNone
     }
@@ -70,10 +72,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             ListSection(
                 .aiServices,
                 header: String(localized: "AI Services"),
-                footer: String(localized: "Before your prompts, attachments, or voice first go through a server to a model provider or voice service, Oppi names it and asks. Withdraw one and Oppi asks again next time. Withdrawing doesn't delete what was already sent."),
-                items: aiGrants.isEmpty
-                    ? [.aiServicesNone]
-                    : aiGrants.map { .aiService(serverId: $0.serverId, kind: $0.recipient.kind, id: $0.recipient.id) }
+                footer: String(localized: "Before your prompts, attachments, voice, or text to read aloud first go through a server to a model provider or voice service, Oppi names it and asks. Withdraw one and Oppi asks again next time. Withdrawing doesn't delete what was already sent."),
+                items: aiServiceItems.isEmpty ? [.aiServicesNone] : aiServiceItems
             ),
             ListSection(
                 .remoteImages,
@@ -114,8 +114,11 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             settingInputs(SettingsCatalog.renderPreviews)
         case .privacyPolicy, .aiServicesNone:
             AnyHashable(0)
-        case .aiService(let serverId, _, _):
-            AnyHashable([AnyHashable(grant(for: item)?.recipient.name), AnyHashable(serverName(serverId))])
+        case .aiService(let serverId, _, _), .declinedSideModel(let serverId, _):
+            AnyHashable([
+                AnyHashable(grant(for: item)?.recipient.name), AnyHashable(grant(for: item)?.allowedHosts),
+                AnyHashable(serverName(serverId)),
+            ])
         }
     }
 
@@ -155,18 +158,29 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
 
     private lazy var aiServiceRow = UICollectionView.CellRegistration<SettingsEntryRowCell, Item> { [weak self] cell, _, item in
         guard let self, let grant = grant(for: item) else { return }
+        let isDeclined = if case .declinedSideModel = item { true } else { false }
+        let caption = isDeclined
+            ? SettingsPrivacyCopy.declinedSideModelCaption(serverName: serverName(grant.serverId))
+            : SettingsPrivacyCopy.aiServiceCaption(grant, serverName: serverName(grant.serverId))
         let systemImage = switch grant.recipient.kind {
         case .modelProvider: "sparkles"
-        case .dictation, .liveVoice: "waveform"
+        case .dictation, .liveVoice, .speech: "waveform"
         }
         cell.configure(
             title: SettingsPrivacyCopy.aiServiceTitle(grant.recipient),
-            caption: SettingsPrivacyCopy.aiServiceCaption(grant.recipient, serverName: serverName(grant.serverId)),
+            caption: caption,
             systemImage: systemImage,
-            identifier: "settings.aiServices.\(grant.recipient.kind.rawValue).\(grant.recipient.id)"
+            identifier: "settings.aiServices.\(isDeclined ? "declined" : grant.recipient.kind.rawValue).\(grant.recipient.id)"
         ) { [weak self, weak cell] in
-            self?.confirmWithdraw(grant, anchor: cell)
+            if isDeclined {
+                self?.askAgain(grant)
+            } else {
+                self?.confirmWithdraw(grant, anchor: cell)
+            }
         }
+        cell.accessories = isDeclined
+            ? [.label(text: String(localized: "Not Allowed"), options: .init(tintColor: SettingsStyle.current.value))]
+            : []
     }
 
     private lazy var aiServicesNoneRow = UICollectionView.CellRegistration<SettingsStateRowCell, Item> { cell, _, _ in
@@ -181,14 +195,14 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         switch item {
         case .appLock: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .privacyPolicy: collectionView.dequeueConfiguredReusableCell(using: linkRow, for: indexPath, item: item)
-        case .aiService: collectionView.dequeueConfiguredReusableCell(using: aiServiceRow, for: indexPath, item: item)
+        case .aiService, .declinedSideModel: collectionView.dequeueConfiguredReusableCell(using: aiServiceRow, for: indexPath, item: item)
         case .aiServicesNone: collectionView.dequeueConfiguredReusableCell(using: aiServicesNoneRow, for: indexPath, item: item)
         case .confirmNewServers, .remoteImages, .renderPreviews, .diagnostics: super.dequeue(item, at: indexPath)
         }
     }
 
     override func rowActions(for item: Item) -> [ListRowAction] {
-        guard let grant = grant(for: item) else { return [] }
+        guard case .aiService = item, let grant = grant(for: item) else { return [] }
         return [ListRowAction(
             title: String(localized: "Withdraw"),
             systemImage: "hand.raised.slash",
@@ -220,7 +234,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 isOn: AppPreferences.Telemetry.isEnabled,
                 identifier: "settings.sendDiagnostics"
             ) { [weak self] in self?.setDiagnostics($0) }
-        case .appLock, .privacyPolicy, .aiService, .aiServicesNone:
+        case .appLock, .privacyPolicy, .aiService, .declinedSideModel, .aiServicesNone:
             break
         }
     }
@@ -235,10 +249,33 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         aiConsent.grants.sorted { $0.grantedAt > $1.grantedAt }
     }
 
+    private var aiServiceItems: [Item] {
+        aiGrants.map { .aiService(serverId: $0.serverId, kind: $0.recipient.kind, id: $0.recipient.id) }
+            + aiConsent.declinedSideModels.map { .declinedSideModel(serverId: $0.serverId, id: $0.recipient.id) }
+    }
+
+    /// The permission a row shows, or the Not Now it can take back.
     private func grant(for item: Item) -> AISharingConsent.Grant? {
-        guard case .aiService(let serverId, let kind, let id) = item else { return nil }
-        return aiConsent.grants.first {
-            $0.serverId == serverId && $0.recipient.kind == kind && $0.recipient.id == id
+        switch item {
+        case .aiService(let serverId, let kind, let id):
+            aiConsent.grants.first {
+                $0.serverId == serverId && $0.recipient.kind == kind && $0.recipient.id == id
+            }
+        case .declinedSideModel(let serverId, let id):
+            aiConsent.declinedSideModels.first { $0.serverId == serverId && $0.recipient.id == id }
+        default: nil
+        }
+    }
+
+    /// The sheet of the first question again; only Allow changes anything.
+    private func askAgain(_ declined: AISharingConsent.Grant) {
+        var recipient = declined.recipient
+        recipient.hosts = declined.allowedHosts
+        recipient.isSideModel = true
+        Task { [recipient] in
+            guard await AISharingConsentPrompt.answer(about: recipient, from: self) == true else { return }
+            aiConsent.grant(recipient, serverId: declined.serverId)
+            setNeedsUpdateProperties()
         }
     }
 
@@ -318,15 +355,29 @@ enum SettingsPrivacyCopy {
         case .modelProvider: recipient.name
         case .dictation: String(localized: "Dictation: \(recipient.name)")
         case .liveVoice: String(localized: "Live Voice: \(recipient.name)")
+        case .speech: String(localized: "Read Aloud: \(recipient.name)")
         }
     }
 
-    static func aiServiceCaption(_ recipient: AISharingConsent.Recipient, serverName: String?) -> String {
+    /// A model provider with the hosts the permission is for, when the server named them; a voice
+    /// service's title is its host.
+    static func aiServiceCaption(_ grant: AISharingConsent.Grant, serverName: String?) -> String {
         let server = serverName ?? String(localized: "a removed server")
-        return switch recipient.kind {
+        let own = AISharingConsent.Recipient.serverComputer
+        let hosts = grant.allowedHosts.map { $0 == own ? String(localized: "your server's computer") : $0 }
+        return switch grant.recipient.kind {
+        case .modelProvider where grant.allowedHosts == [own]:
+            String(localized: "Model provider on your server's computer, through \(server)")
+        case .modelProvider where !hosts.isEmpty:
+            String(localized: "Model provider at \(hosts.formatted(.list(type: .and))), through \(server)")
         case .modelProvider: String(localized: "Model provider, through \(server)")
-        case .dictation, .liveVoice: String(localized: "Voice, through \(server)")
+        case .dictation, .liveVoice, .speech: String(localized: "Voice, through \(server)")
         }
+    }
+
+    static func declinedSideModelCaption(serverName: String?) -> String {
+        let server = serverName ?? String(localized: "a removed server")
+        return String(localized: "Not used for titles and suggestions, through \(server). Tap to allow.")
     }
 
     static func authenticationPhrase(method: DeviceOwnerAuthentication.Method, deviceName: String) -> String {

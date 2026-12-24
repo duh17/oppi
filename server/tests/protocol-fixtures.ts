@@ -567,6 +567,21 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
       "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key.",
     code: "model_provider_required",
   },
+  // What the sender's device allowed does not cover who would get the message now.
+  command_result_sharing_required: {
+    type: "command_result",
+    command: "prompt",
+    requestId: "req-005",
+    success: false,
+    error: "This device has not allowed sending to Lab (moved.example.com). Nothing was sent.",
+    code: "ai_sharing_required",
+    sharingRequired: {
+      provider: "lab",
+      name: "Lab",
+      host: "moved.example.com",
+      destination: { kind: "cloud", name: "Lab" },
+    },
+  },
 
   // Compaction
   compaction_start: {
@@ -765,6 +780,19 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
     type: "dictation_error",
     error: "STT backend unavailable",
     fatal: true,
+  },
+  dictation_error_sharing_required: {
+    type: "dictation_error",
+    error: "This device has not allowed sending to proxy.example.com. Nothing was sent.",
+    fatal: true,
+    code: "ai_sharing_required",
+    sharingRequired: {
+      feature: "dictation",
+      target: "wss://proxy.example.com",
+      name: "proxy.example.com",
+      host: "proxy.example.com",
+      destination: { kind: "cloud", name: "proxy.example.com" },
+    },
   },
   auth_renew_result_renewed: {
     type: "auth_renew_result",
@@ -970,6 +998,7 @@ const SERVER_MESSAGE_ORDER = [
   "command_result_success",
   "command_result_error",
   "command_result_refused",
+  "command_result_sharing_required",
   "command_result_remove_queued_message",
   "command_result_take_queue",
   "compaction_start",
@@ -988,6 +1017,7 @@ const SERVER_MESSAGE_ORDER = [
   "dictation_final",
   "dictation_final_incomplete",
   "dictation_error",
+  "dictation_error_sharing_required",
   "auth_renew_result_renewed",
   "auth_renew_result_rejected",
 ] as const satisfies readonly (

@@ -23,6 +23,9 @@ final class MessageSender {
     /// WebSocket client — set/cleared by ServerConnection on connect/disconnect.
     weak var wsClient: WebSocketClient?
 
+    /// This device's permissions for the server, and the question when it refuses a send.
+    var aiSharing: AISharingGate?
+
     /// Focused session context used for session envelope framing.
     var focusedSessionProvider: (() -> FocusedSessionContext?)?
 
@@ -32,6 +35,19 @@ final class MessageSender {
     /// Fences retries when ServerConnection replaces the underlying transport.
     /// A mutation started on one generation must never retry on another.
     private var transportGeneration: UInt64 = 0
+
+    /// A message that takes this device's permissions and that nothing here waits for (an
+    /// extension answer, a compact), to send again after a yes.
+    private struct Unawaited {
+        let requestId: String
+        let message: ClientMessage
+        let sessionId: String?
+        /// The yes it was sent again after.
+        let allowed: AISharingRequired?
+    }
+
+    /// The last of each kind.
+    private var unawaited: [String: Unawaited] = [:]
 
     private var targetSessionId: String? {
         focusedSessionProvider?()?.sessionId
@@ -88,8 +104,13 @@ final class MessageSender {
         try await dispatchSend(message)
     }
 
-    func dispatchSend(_ message: ClientMessage, sessionIdOverride: String? = nil) async throws {
+    func dispatchSend(
+        _ message: ClientMessage,
+        sessionIdOverride: String? = nil,
+        allowed: AISharingRequired? = nil
+    ) async throws {
         if let sendHook = _sendMessageForTesting {
+            noteUnawaited(message, sessionId: sessionIdOverride ?? targetSessionId, allowed: allowed)
             try await sendHook(message)
             return
         }
@@ -109,7 +130,37 @@ final class MessageSender {
             throw WebSocketError.notConnected
         }
 
+        noteUnawaited(message, sessionId: resolvedSessionId, allowed: allowed)
         try await wsClient.send(message, sessionId: resolvedSessionId)
+    }
+
+    // MARK: - AI Sharing
+
+    private func noteUnawaited(_ message: ClientMessage, sessionId: String?, allowed: AISharingRequired?) {
+        switch message {
+        case .extensionUIResponse(_, _, _, _, let requestId?) where message.takesSharing,
+             .compact(_, let requestId?):
+            unawaited[message.typeLabel] = Unawaited(
+                requestId: requestId, message: message, sessionId: sessionId, allowed: allowed
+            )
+        default: break
+        }
+    }
+
+    /// The server refused a send this device has not allowed. A send something waits for throws
+    /// there, asks and goes again (`AISharingGate.sending`); any other asks here. `declined` runs
+    /// when it stays refused.
+    func sharingRefused(requestId: String, required: AISharingRequired, declined: @escaping @MainActor () -> Void) {
+        let error = AISharingRequiredError(required: required)
+        if commands.refuse(requestId: requestId, error: error) { return }
+        guard let sent = unawaited.values.first(where: { $0.requestId == requestId }) else { return declined() }
+        unawaited[sent.message.typeLabel] = nil
+        Task {
+            guard let aiSharing, await aiSharing.allows(required, after: sent.allowed),
+                  (try? await dispatchSend(sent.message, sessionIdOverride: sent.sessionId, allowed: required)) != nil else {
+                return declined()
+            }
+        }
     }
 
     /// Standard timeout policy for command requests.
@@ -145,14 +196,13 @@ final class MessageSender {
     /// Send a turn message (prompt/steer/follow_up) and await server ack.
     ///
     /// Retries on reconnectable send errors up to `turnSendMaxAttempts`.
-    /// Uses request/response correlation (`requestId`) plus `clientTurnId`
-    /// idempotency so reconnect retries do not duplicate work.
+    /// Uses request/response correlation (the `requestId` that `message` gets) plus
+    /// `clientTurnId` idempotency so reconnect retries do not duplicate work.
     func sendTurnWithAck(
-        requestId: String,
         clientTurnId: String,
         command: String,
         sessionIdOverride: String? = nil,
-        message: () -> ClientMessage
+        message: (_ requestId: String) -> ClientMessage
     ) async throws {
         if _sendMessageForTesting == nil {
             guard wsClient != nil else { throw WebSocketError.notConnected }
@@ -162,6 +212,24 @@ final class MessageSender {
             }
         }
 
+        // The same turn goes again after a yes, on the stream of that moment. Its new request id
+        // keeps a late refusal of the first send away from it.
+        try await AISharingGate.sending(with: aiSharing) {
+            let requestId = UUID().uuidString
+            try await sendTurnOnce(
+                requestId: requestId, clientTurnId: clientTurnId, command: command,
+                sessionIdOverride: sessionIdOverride
+            ) { message(requestId) }
+        }
+    }
+
+    private func sendTurnOnce(
+        requestId: String,
+        clientTurnId: String,
+        command: String,
+        sessionIdOverride: String?,
+        message: () -> ClientMessage
+    ) async throws {
         let generation = transportGeneration
         let pending = PendingTurnSend(
             command: command,
@@ -288,6 +356,19 @@ final class MessageSender {
         command: String,
         timeout: Duration? = nil,
         sessionIdOverride: String? = nil,
+        message: (String) -> ClientMessage
+    ) async throws -> JSONValue? {
+        try await AISharingGate.sending(with: aiSharing) {
+            try await sendCommandOnce(
+                command: command, timeout: timeout, sessionIdOverride: sessionIdOverride, message: message
+            )
+        }
+    }
+
+    private func sendCommandOnce(
+        command: String,
+        timeout: Duration?,
+        sessionIdOverride: String?,
         message: (String) -> ClientMessage
     ) async throws -> JSONValue? {
         if _sendMessageForTesting == nil, wsClient == nil {
@@ -445,7 +526,6 @@ final class MessageSender {
         clientTurnId providedClientTurnId: String? = nil,
         sessionIdOverride: String? = nil
     ) async throws {
-        let requestId = UUID().uuidString
         let clientTurnId = providedClientTurnId ?? UUID().uuidString
         let queueMetricIntent: TelemetryTag.Intent? = switch streamingBehavior {
         case .steer: .steer
@@ -458,11 +538,10 @@ final class MessageSender {
 
         do {
             try await sendTurnWithAck(
-                requestId: requestId,
                 clientTurnId: clientTurnId,
                 command: "prompt",
                 sessionIdOverride: sessionIdOverride
-            ) {
+            ) { requestId in
                 .prompt(
                     message: text,
                     attachments: attachments,
@@ -910,7 +989,7 @@ final class MessageSender {
         if let ackError = error as? SendAckError, case .rejected = ackError {
             return true
         }
-        return false
+        return error is AISharingRequiredError
     }
 
     static func isRetryableStopError(_ error: Error) -> Bool {

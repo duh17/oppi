@@ -206,6 +206,17 @@ final class CommandTracker {
         return true
     }
 
+    /// The server refused `requestId`'s send before it stored anything. True when a waiter took it.
+    func refuse(requestId: String, error: AISharingRequiredError) -> Bool {
+        if let pending = pendingTurnSendsByRequestId[requestId] {
+            pending.waiter.resolve(.failure(error))
+            return true
+        }
+        guard let pending = pendingCommandsByRequestId[requestId] else { return false }
+        pending.waiter.resolve(.failure(error))
+        return true
+    }
+
     // MARK: - Helpers
 
     static func isReconnectableSendError(_ error: Error) -> Bool {

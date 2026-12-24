@@ -31,6 +31,8 @@ final class DictationStreamClient: DictationSocket {
     /// Cleared once the server accepts, completes, or fatally rejects the take
     /// so a later 4001 cannot start a phantom second recording.
     private var pendingDictationStart: ClientMessage?
+    /// This device's permissions, which the start of a take carries.
+    var aiSharing: AISharingGate?
     /// True only while a 401 refresh or leftover-token rotate is replacing the
     /// current socket. sendDictation may requeue dictation_start in that window.
     private var isRecoveringFromAuthFailure = false
@@ -227,7 +229,7 @@ final class DictationStreamClient: DictationSocket {
     }
 
     private func sendEncoded(_ message: ClientMessage, on task: PersistentWebSocketTransport) async throws {
-        let data = try JSONEncoder().encode(message)
+        let data = try message.jsonData(sharing: aiSharing?.sharing())
         guard let text = String(data: data, encoding: .utf8) else {
             throw WebSocketError.encodingFailed
         }
@@ -237,7 +239,7 @@ final class DictationStreamClient: DictationSocket {
 
     private func clearPendingStartIfAcceptedOrCompleted(_ message: ServerMessage) {
         switch message {
-        case .dictationReady, .dictationFinal:
+        case .dictationReady, .dictationFinal, .sharingRequired:
             pendingDictationStart = nil
         case .dictationError(_, let fatal) where fatal:
             pendingDictationStart = nil

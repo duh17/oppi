@@ -2,6 +2,7 @@ import type { ShareSessionAction, ShareSessionRedactionPolicyInput } from "./ses
 import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 import { readOptionalRequestId } from "./shared/conversation-stream-parse.js";
 import type { ClientMessage } from "./types.js";
+import { readAiSharing } from "./ai-sharing.js";
 import { asRecord } from "./shared/json-shape.js";
 import { readPromptContext } from "./shared/prompt-context.js";
 
@@ -191,8 +192,10 @@ export function parseClientCommand(body: unknown): ClientCommandParseResult {
     };
   }
 
+  let sharing: ClientMessage["sharing"];
   try {
     validateKnownCommand(type, record);
+    sharing = readAiSharing(record.sharing);
   } catch (error) {
     if (error instanceof UnknownCommandTypeError) {
       return {
@@ -212,5 +215,5 @@ export function parseClientCommand(body: unknown): ClientCommandParseResult {
     };
   }
 
-  return { ok: true, message: record as ClientMessage };
+  return { ok: true, message: (sharing ? { ...record, sharing } : record) as ClientMessage };
 }

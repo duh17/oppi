@@ -3,7 +3,7 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { asRecord } from "./json-shape.js";
 import { utf8ByteLength } from "./utf8.js";
-import type { PromptContextItem, PromptContextSource } from "./types/protocol.js";
+import type { AiSharing, PromptContextItem, PromptContextSource } from "./types/protocol.js";
 
 /** Most items one message carries. */
 export const PROMPT_CONTEXT_MAX_ITEMS = 20;
@@ -385,11 +385,39 @@ export function recordedPromptContext(
 export function userInputEntry(
   textOffset: number,
   items: readonly PromptContextItem[],
+  sharing?: AiSharing,
 ): { kind: string; data: { [key: string]: JsonValue } } {
   return {
     kind: USER_INPUT_ENTRY_KIND,
-    data: { textOffset, context: items.map(shownItem) as unknown as JsonValue },
+    data: {
+      textOffset,
+      context: items.map(shownItem) as unknown as JsonValue,
+      ...(sharing ? { sharing: sharing as unknown as JsonValue } : {}),
+    },
   };
+}
+
+/** A plain user input that keeps what its sender's device allowed, for `entrySharing`. */
+export function sharedUserEntry(sharing: AiSharing): {
+  kind: string;
+  data: { [key: string]: JsonValue };
+} {
+  return { kind: "pi.user", data: { sharing: sharing as unknown as JsonValue } };
+}
+
+/** What the sender of a stored user input had allowed; undefined when no app sent it. */
+export function entrySharing(data: unknown): AiSharing | undefined {
+  return asRecord(data)?.sharing as AiSharing | undefined;
+}
+
+/**
+ * Entry data as traces, trees and exports may have it: without the sender's permissions, which
+ * name private hosts and never leave this server.
+ */
+export function withoutSharing(data: JsonValue | undefined): JsonValue | undefined {
+  if (!entrySharing(data)) return data;
+  const { sharing: _sharing, ...shown } = data as { [key: string]: JsonValue };
+  return shown;
 }
 
 /** The stored data of an entry, if it is a well-formed user input with context. */

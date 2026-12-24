@@ -10,6 +10,7 @@ import type {
   ServerMessage,
   Session,
 } from "./types.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
 import { asRecord } from "./shared/json-shape.js";
 
 /**
@@ -51,6 +52,8 @@ export interface RuntimePromptOptions {
   requestId?: string;
   streamingBehavior?: "steer" | "followUp";
   timestamp: number;
+  /** What the sender's device allowed (`requireSharing`). */
+  sharing?: AiSharing;
 }
 
 export interface RuntimeQueuedInputOptions {
@@ -58,6 +61,7 @@ export interface RuntimeQueuedInputOptions {
   context?: PromptContextItem[];
   clientTurnId?: string;
   requestId?: string;
+  sharing?: AiSharing;
 }
 
 export type RuntimeCommandResultMessage = Extract<ServerMessage, { type: "command_result" }>;
@@ -90,6 +94,7 @@ export function runtimeCommandFailure(
   requestId: string | undefined,
   error: string,
   code?: string,
+  sharingRequired?: AiSharingRecipient,
 ): RuntimeCommandResultMessage {
   return {
     type: "command_result",
@@ -98,6 +103,7 @@ export function runtimeCommandFailure(
     success: false,
     error,
     ...(code ? { code } : {}),
+    ...(sharingRequired ? { sharingRequired } : {}),
   };
 }
 
@@ -228,6 +234,11 @@ export interface AgentRuntimeCommandTransport {
   isSessionConnected(sessionId: string): boolean;
   getActiveSession(sessionId: string): Session | undefined;
   respondToUIRequest(sessionId: string, response: ExtensionUIResponse): boolean | Promise<boolean>;
+  /**
+   * Who gets what is sent to `model`, or without one to the session's own model now, as its
+   * runtime would send it. Undefined for a session that is not live or has no model yet.
+   */
+  modelRecipient(sessionId: string, model?: string): Promise<AiSharingRecipient | undefined>;
   forwardClientCommand(
     sessionId: string,
     message: RuntimeClientCommand,

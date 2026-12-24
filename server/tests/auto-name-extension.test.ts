@@ -280,6 +280,32 @@ describe("default model", () => {
   });
 });
 
+// A message an app sent: `allows` is what the person allowed on that device.
+describe("a model the person has not allowed", () => {
+  const small = model({ id: "acme-mini", provider: "acme" });
+  const own = model({ id: "acme-large", provider: "acme" });
+  const session = { provider: "acme", id: "acme-large" };
+
+  it.each([
+    ["the set model, allowed", [HAIKU, small, own], HAIKU],
+    ["the chat's own provider instead of the set model", [small, own], small],
+    ["the chat's own model when its small one is at another host", [own], own],
+    ["the chat's own model even so: it has the text already", [], own],
+  ])("%s", async (_name, allowed, chosen) => {
+    const all = [HAIKU, small, own];
+    const choice = await chooseModel(
+      {
+        find: (provider, id) => all.find((m) => m.provider === provider && m.id === id),
+        available: () => all,
+        allows: async (m) => allowed.includes(m),
+      },
+      `${HAIKU.provider}/${HAIKU.id}`,
+      session,
+    );
+    expect(choice).toBe(chosen);
+  });
+});
+
 // The default over pi-ai's own catalogs, which is what a real session's registry lists.
 describe("default model over pi-ai's catalogs", () => {
   async function catalog(file: string, exportName: string): Promise<Model<Api>[]> {
@@ -396,11 +422,19 @@ function classic(
     history?: unknown[];
     mode?: string;
     complete?: TitleModels["complete"];
+    /** The server's answer to the side-model question; none in terminal Pi. */
+    allows?: TitleModels["allows"];
   } = {},
 ) {
   const handlers = new Map<string, Handler>();
   const state = { name: options.name, history: options.history ?? [] };
   const pi = {
+    events: {
+      emit: (channel: string, ask: object) => {
+        if (channel === "oppi:side-model" && options.allows)
+          Object.assign(ask, { allows: options.allows });
+      },
+    },
     on: (event: string, handler: Handler) => handlers.set(event, handler),
     getSessionName: () => state.name,
     setSessionName: vi.fn((name: string) => {
@@ -410,7 +444,7 @@ function classic(
   const notify = vi.fn();
   const registry = {
     find: (provider: string, id: string) =>
-      provider === "anthropic" && id === "claude-haiku-5" ? HAIKU : undefined,
+      [HAIKU, SONNET].find((m) => m.provider === provider && m.id === id),
     getAvailable: () => [HAIKU, SONNET],
     streamSimple: (selected: Model<Api>, context: unknown, opts: unknown) => ({
       result: () =>
@@ -462,6 +496,18 @@ describe("classic entry", () => {
     await settle();
     expect(pi.setSessionName).toHaveBeenCalledExactlyOnceWith("Fix WebSocket Reconnect Drift");
     expect(state.name).toBe("Fix WebSocket Reconnect Drift");
+  });
+
+  it.each([
+    ["any model in terminal Pi", undefined, HAIKU],
+    ["a model the sender's device allowed", async () => true, HAIKU],
+    ["the session's own model when it allowed no other", async () => false, SONNET],
+  ])("titles with %s", async (_name, allows, expected) => {
+    const complete = vi.fn(async () => reply("Fix WebSocket Reconnect Drift"));
+    const { prompt, settle } = classic({ complete, allows });
+    prompt(FIRST);
+    await settle();
+    expect((complete.mock.calls[0] as unknown[])[0]).toBe(expected);
   });
 
   it("names a session once", async () => {

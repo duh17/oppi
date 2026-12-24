@@ -155,7 +155,9 @@ SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents ima
 
 ## AI sharing consent
 
-`AISharingConsent` (`Shared/AIConsent`, also in the Share extension) is the one owner of this device's permission to send content through a server to an AI service (App Review 5.1.2(i)). Every send path asks `decide(_:serverId:canAsk:)` first, never a second store; Siri/Shortcuts and the Share extension pass `canAsk: false`, and removing a server drops its grants. In the app, a send on a server's connection asks through `AISharingConsentPrompt.requestModelSharing` (`Oppi/Core/Services/AISharingConsentRequests.swift`), which names the provider from that connection's catalog and shows the sheet.
+`AISharingConsent` (`Shared/AIConsent`, also in the Share extension) alone owns this device's permission to send content to an AI service (App Review 5.1.2(i)). Send paths ask `decide(_:serverId:canAsk:)` first; Siri and Share pass `canAsk: false`. In-app sends ask through `AISharingConsentPrompt.requestModelSharing`, which also asks once about `sideModels`.
+
+The server decides: each send carries the permissions (`AISharing`), and a refusal (`ai_sharing_required`, `server/src/ai-sharing.ts`) asks and resends through `AISharingGate`. Never decide from a cached model list alone.
 
 ## Document editing
 

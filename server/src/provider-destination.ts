@@ -39,6 +39,26 @@ export function isLoopbackBaseUrl(baseUrl: string | undefined): boolean {
   }
 }
 
+/** AWS's own Bedrock hosts: its region setting picks among them, so they are one recipient. */
+const BEDROCK_HOST = /^bedrock-runtime(?:-fips)?\.[a-z0-9-]+\.(amazonaws\.com(?:\.cn)?)$/;
+
+/**
+ * The host a request to `baseUrl` goes to, without port or path: `localhost` for this machine,
+ * undefined when Pi names no base URL or only a template (Vertex's `{location}`). Apps bind
+ * AI-sharing consent to it.
+ */
+export function endpointHost(baseUrl: string | undefined): string | undefined {
+  if (isLoopbackBaseUrl(baseUrl)) return "localhost";
+  try {
+    const { hostname } = new URL(baseUrl ?? "");
+    if (!hostname || /[{}]|%7[bd]/i.test(hostname)) return undefined;
+    const bedrock = BEDROCK_HOST.exec(hostname);
+    return bedrock ? `bedrock-runtime.${bedrock[1]}` : hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Server-side data mapping of routing providers whose requests forward to the model's host. */
 const FORWARDING_PROVIDERS: Readonly<Record<string, ModelDestinationForwarding>> = {
   openrouter: "modelHost",

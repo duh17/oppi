@@ -258,6 +258,12 @@ struct ModelInfoCodableTests {
         #expect(yuwp.detail == nil)
         #expect(fixture.local.services.last?.detail?.hasPrefix("Fish Realtime is not running") == true)
 
+        #expect(fixture.models.map(\.endpointHost) == ["api.anthropic.com", "openrouter.ai", "localhost", "mac-studio.local"])
+        let sideModels = try JSONDecoder().decode(
+            APIClient.ModelCatalog.self, from: ProtocolFixtures.data("model-providers.json")
+        ).sideModels
+        #expect(sideModels?.map(\.use) == ["titles", "suggestions"])
+        #expect(sideModels?.compactMap(\.recipient).map(\.hosts) == [["api.anthropic.com"], ["localhost"]])
         let modelKinds = Set(fixture.models.compactMap { $0.destination?.kind })
         let providerKinds = Set(fixture.providers.compactMap { $0.destination?.kind })
         #expect(modelKinds == [.host, .network, .cloud])

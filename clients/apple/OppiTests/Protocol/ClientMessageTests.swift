@@ -100,7 +100,7 @@ struct ClientMessageTests {
 
     @Test func jsonStringProducesValidUTF8() throws {
         let msg = ClientMessage.prompt(message: "hello")
-        let str = try msg.jsonString()
+        let str = try msg.jsonString(sharing: AISharing(providers: [], dictation: nil, liveVoice: nil))
         #expect(str.contains("\"type\":\"prompt\""))
         #expect(str.contains("\"message\":\"hello\""))
     }
@@ -313,7 +313,7 @@ struct ClientMessageTests {
     }
 
     private func decode(_ msg: ClientMessage) throws -> [String: Any] {
-        let data = try msg.jsonData()
+        let data = try msg.jsonData(sharing: AISharing(providers: [], dictation: nil, liveVoice: nil))
         let object = try JSONSerialization.jsonObject(with: data)
 
         guard let dictionary = object as? [String: Any] else {

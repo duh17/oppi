@@ -152,6 +152,7 @@ struct AskOppiIntent: AppIntent {
                 : "Nothing was sent, and your message could not be kept. Open Oppi and write it in the new chat."
         } catch {
             recordCreate(status: .error, errorKind: TelemetryErrorKind.classify(error))
+            if let refusal = IntentAISharingGate.refusal(of: error) { return refusal }
             logger.error("Quick dispatch failed: \(error)")
             return "Failed to create session: \(error.localizedDescription)"
         }

@@ -338,6 +338,7 @@ struct StartOppiSessionIntent: AppIntent {
         } catch let conflict as CreateWorkspaceSessionConflict {
             return .opened(sessionId: conflict.sessionId, session: nil, unsentPrompt: prompt)
         } catch {
+            if let refusal = IntentAISharingGate.refusal(of: error) { return .failed(refusal) }
             if Self.isUnconfirmedCreateError(error) {
                 logger.error("Start-session create was unconfirmed: \(error.localizedDescription, privacy: .public)")
                 return .unconfirmed

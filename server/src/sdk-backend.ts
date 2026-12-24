@@ -159,6 +159,8 @@ import {
   SANDBOX_RESOURCE_MAX_BYTES,
   type GondolinVm,
 } from "./gondolin-ops.js";
+import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
+import { answerSideModelAsks, modelRecipient } from "./ai-sharing.js";
 import type { PromptContextItem, ServerConfig, Session, Workspace } from "./types.js";
 import { callerSessionIdentityShellPrefix } from "./session-caller-identity.js";
 import {
@@ -1047,6 +1049,8 @@ export class SdkBackend implements AgentBackend {
   private readonly pendingWake: PendingWakeTracker;
   /** This session's extension load, whose prompt declarations end when the backend does. */
   private readonly providerPrompts?: ProviderPromptSource;
+  /** What the sender of the newest message allowed; undefined when no app sent it. */
+  private messageSharing?: AiSharing;
   private readonly promptContextJournal?: { current?: PromptContextJournal };
 
   private constructor(
@@ -1191,6 +1195,10 @@ export class SdkBackend implements AgentBackend {
     // keeps reporting pending wakes to the same listener.
     const extensionEvents = createEventBus();
     const pendingWake = trackPendingWake(extensionEvents);
+    answerSideModelAsks(extensionEvents, () => {
+      const backend = backendRef.current;
+      return { sharing: backend?.messageSharing, models: backend?.runtime.services.modelRuntime };
+    });
     // Above the loader: a provider's stream code declares what it sends as its extension loads, and
     // the source keeps this session's declaration apart from another session's.
     const providerPrompts = trackProviderPromptReporters(extensionEvents);
@@ -2054,6 +2062,12 @@ export class SdkBackend implements AgentBackend {
     return this.piSession.exportToHtml(outputPath);
   }
 
+  /** Who a prompt to `model`, or to this session's model now, goes to on its own runtime. */
+  async modelRecipient(model?: string): Promise<AiSharingRecipient | undefined> {
+    const found = model ? resolveSessionSeedModel(this.modelRegistry, model) : this.piSession.model;
+    return found && modelRecipient(this.runtime.services.modelRuntime, found);
+  }
+
   compact(customInstructions?: string): ReturnType<AgentBackend["compact"]> {
     return this.piSession.compact(customInstructions);
   }
@@ -2360,11 +2374,7 @@ export class SdkBackend implements AgentBackend {
   /** Resolve after Pi accepts prompt preflight; model events continue through subscribe(). */
   async prompt(
     message: string,
-    opts?: {
-      images?: Array<{ type: "image"; data: string; mimeType: string }>;
-      streamingBehavior?: "steer" | "followUp";
-      onPreflightAccepted?: () => void;
-    },
+    opts?: Parameters<AgentBackend["prompt"]>[1],
     permit?: SessionRuntimeTransactionPermit,
   ): Promise<void> {
     const commandType =
@@ -2446,12 +2456,9 @@ export class SdkBackend implements AgentBackend {
 
   private async promptWithoutTransaction(
     message: string,
-    opts?: {
-      images?: Array<{ type: "image"; data: string; mimeType: string }>;
-      streamingBehavior?: "steer" | "followUp";
-      onPreflightAccepted?: () => void;
-    },
+    opts?: Parameters<AgentBackend["prompt"]>[1],
   ): Promise<void> {
+    this.messageSharing = opts?.sharing;
     const images: ImageContent[] | undefined = opts?.images?.map((img) => ({
       type: "image" as const,
       data: img.data,
