@@ -633,15 +633,24 @@ final class ChatActionHandler {
                     modelId = model.id
                 }
 
-                try await connection.setModel(provider: model.provider, modelId: modelId, persist: persist)
-                try? await connection.requestState()
+                try await connection.setModel(
+                    provider: model.provider, modelId: modelId, sessionId: sessionId, persist: persist
+                )
             } catch {
-                if var rollback = sessionStore.sessions.first(where: { $0.id == sessionId }) {
+                // Another device can have switched while the AI sharing question was up.
+                if var rollback = sessionStore.sessions.first(where: { $0.id == sessionId }),
+                   rollback.model == fullModelId {
                     rollback.model = previousModel
                     sessionStore.upsert(rollback)
                 }
-                reducer.process(.error(sessionId: sessionId, message: "Failed to set model: \(error.localizedDescription)"))
+                // Not Now: the person chose to stay on the old model.
+                let declined = (error as? AISharingRequiredError).map { !$0.afterAllow } ?? false
+                if !declined {
+                    reducer.process(.error(sessionId: sessionId, message: "Failed to set model: \(error.localizedDescription)"))
+                }
             }
+            // After a failure too: the model rolled back to can be one an earlier switch only hoped for.
+            try? await connection.requestState()
         }
     }
 

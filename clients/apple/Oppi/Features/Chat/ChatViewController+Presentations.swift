@@ -129,10 +129,12 @@ extension ChatViewController {
             guard let self else { return }
             guard let api = self.connection.apiClient else { throw QuickSessionError.noConnection }
             try await ModelDefaultPersistence.save(model, agentId: self.session?.launch?.agentId, api: api)
-            self.applyModelSelection(model)
             if self.session?.launch?.agentId == nil, let models = try? await api.listModels() {
                 self.chatState.cachedModels = models
             }
+            // Last: the picker closes after this, and would take the switch's AI sharing question
+            // with it.
+            self.applyModelSelection(model)
         } : nil
         return .liveController({ [weak self] in
             ModelPickerViewController(

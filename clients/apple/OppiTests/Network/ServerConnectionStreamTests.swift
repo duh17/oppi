@@ -805,7 +805,7 @@ struct ServerConnectionStreamTests {
         // The server's `connected` bootstrap marks a live runtime; set_model needs it.
         conn.sessionStreamCoordinator.noteSessionBootstrapped(sessionId: "s1")
 
-        try await conn.setModel(provider: "openai", modelId: "gpt-5.4")
+        try await conn.setModel(provider: "openai", modelId: "gpt-5.4", sessionId: "s1")
         try await conn.setThinkingLevel(.medium)
 
         #expect(sentTypes.contains("set_model"))

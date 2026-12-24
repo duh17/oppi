@@ -51,6 +51,8 @@ struct AISharingMissingError: LocalizedError {
 /// A send the server refused because this device has not allowed who would get it.
 struct AISharingRequiredError: LocalizedError, Equatable {
     let required: AISharingRequired
+    /// The person had just allowed it, so this is a failure and not their Not Now.
+    var afterAllow = false
 
     var errorDescription: String? {
         guard let recipient = required.recipient else { return AISharingConsent.unknownProviderMessage }
@@ -89,7 +91,8 @@ struct AISharingGate: Sendable {
         while true {
             do {
                 return try await send()
-            } catch let refusal as AISharingRequiredError {
+            } catch var refusal as AISharingRequiredError {
+                refusal.afterAllow = refusal.required == allowed
                 guard let gate, await gate.allows(refusal.required, after: allowed) else { throw refusal }
                 allowed = refusal.required
             }

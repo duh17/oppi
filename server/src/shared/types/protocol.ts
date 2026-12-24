@@ -244,9 +244,9 @@ export type AiVoiceFeature = "dictation" | "liveVoice" | "speech";
 
 /**
  * What the person sending has allowed on this device for this server. An app puts it on every
- * message that carries their words or voice; the server refuses one it does not cover with
- * `ai_sharing_required`. A message without it is not checked: schedules, agents, the CLI and
- * older apps.
+ * message that carries their words or voice, and on a model switch; the server refuses one it
+ * does not cover with `ai_sharing_required`. A message without it is not checked: schedules,
+ * agents, the CLI and older apps.
  */
 export interface AiSharing {
   /** Model providers, each with the hosts allowed (`endpointHost`); without hosts, any host. */

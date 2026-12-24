@@ -451,10 +451,11 @@ extension ClientMessage {
 
     /// Whether it gives a person's words or voice, or the conversation, to an AI service: the
     /// server checks this device's permissions on it (`AISharing`). A call's keepalive has the
-    /// ones for what the caller says next. A yes, a no or a dismissal has none of their words.
+    /// ones for what the caller says next. A yes, a no or a dismissal has none of their words. A
+    /// model switch gives the new model the running answer and what waits.
     var takesSharing: Bool {
         switch self {
-        case .prompt, .runCardAction, .compact, .voiceCallStart, .voiceCallKeepAlive, .dictationStart: true
+        case .prompt, .setModel, .runCardAction, .compact, .voiceCallStart, .voiceCallKeepAlive, .dictationStart: true
         case .navigateTree(_, let summarize, _, _, _, _): summarize
         case .extensionUIResponse(_, let value, _, _, _): value != nil
         default: false

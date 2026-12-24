@@ -65,6 +65,8 @@ export interface RouteContext {
   resolveWorkspaceForSession: (session: Session) => Workspace | undefined;
   refreshModelCatalog: (options?: { force?: boolean }) => Promise<void>;
   getModelCatalog: () => ModelInfo[];
+  /** Who a switch to exactly this model gives the session to, on the server's own runtime. */
+  switchRecipient: (provider: string, id: string) => Promise<AiSharingRecipient>;
   /** Who a new session's prompt goes to, with `model` or the server's default. */
   newSessionRecipient: (model?: string) => Promise<AiSharingRecipient | undefined>;
   /** Who a schedule's run sends its prompt to. */

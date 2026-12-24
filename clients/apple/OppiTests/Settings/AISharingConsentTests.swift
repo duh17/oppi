@@ -827,6 +827,53 @@ struct AISharingConsentGateTests {
 
     }
 
+    /// The star saves the default, closes the picker and switches the chat: the switch's question
+    /// must not close with the picker, and Not Now leaves the default saved.
+    @Test func theStarsQuestionOutlivesThePickerAndNotNowKeepsTheDefault() async throws {
+        let fixture = try await ConsentChat()
+        defer { fixture.close() }
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let routes = TestURLProtocol.routeScope { request in
+            let route = "\(request.httpMethod ?? "GET") \(request.url?.lastPathComponent ?? "")"
+            requests.withLock { $0.append(route) }
+            let json = switch route {
+            case "GET models": #"{"models":[{"id":"lab/m","name":"M","provider":"lab","contextWindow":1000}]}"#
+            case "POST command": #"{"messages":[{"type":"command_result","command":"set_model","requestId":"r","success":false,"error":"no","code":"ai_sharing_required","sharingRequired":{"provider":"lab","name":"Lab","host":"b.example.com","destination":{"kind":"cloud","name":"Lab"}}}]}"#
+            default: "{}"
+            }
+            return try mockJSONResponse(json: json, for: request)
+        }
+        defer { routes.end() }
+        let api = makeTestURLProtocolClient(host: "consent-star.test")
+        fixture.connection.setAPIClientForTesting(api)
+        let window = fixture.window
+        let serverId = fixture.serverId
+        api.aiSharing = AISharingGate(serverId: serverId) { recipient in
+            await AISharingConsentPrompt.request([recipient], serverId: serverId, from: window.presenter)
+        }
+        fixture.connection._sessionBootstrapWaitTimeoutForTesting = .milliseconds(50)
+        fixture.connection.sessionStore.upsert(
+            makeTestSession(id: fixture.sessionId, workspaceId: "w1", model: "anthropic/claude-sonnet-5")
+        )
+
+        fixture.chat.model.openModelPicker(from: fixture.chat.view)
+        _ = try #require(await window.presented(ModelPickerViewController.self))
+        try #require(await window.view(UIButton.self, "model.picker.star.lab/m")).sendActions(for: .primaryActionTriggered)
+
+        let sheet = try #require(await window.consentSheet())
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { window.presentedConsentSheet != nil })
+        sheet.answer(.notNow)
+        #expect(await window.consentSheetCloses())
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            fixture.connection.sessionStore.session(id: fixture.sessionId)?.model == "anthropic/claude-sonnet-5"
+        })
+        // The last thing before the picker closes: the question then has nothing left to close under it.
+        let sent = requests.withLock { $0 }
+        let saved = try #require(sent.firstIndex(of: "PUT default-model"), "the default is saved")
+        let after = sent[saved...].filter { ["GET models", "POST command"].contains($0) }
+        #expect(after == ["GET models", "POST command"])
+    }
+
     @Test func aBranchSummaryWaitsForConsentAndNotNowKeepsItsInstructions() async throws {
         let fixture = try await ConsentChat()
         defer { fixture.close() }

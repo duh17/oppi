@@ -5,6 +5,7 @@ import {
   type RuntimeClientCommand,
   type RuntimeCommand,
 } from "./agent-runtime-transport.js";
+import { AiSharingRequiredError } from "./shared/ai-sharing.js";
 import type { ServerMessage } from "./types.js";
 
 export interface RuntimeCommandExecutionContext {
@@ -81,12 +82,15 @@ export class RuntimeCommandCoordinator {
     error: unknown,
   ): void {
     const rawError = error instanceof Error ? error.message : String(error);
+    const sharing = error instanceof AiSharingRequiredError ? error : undefined;
     this.deps.broadcast(
       sessionId,
       runtimeCommandFailure(
         commandType,
         requestId,
-        this.deps.normalizeError(commandType, rawError),
+        sharing ? rawError : this.deps.normalizeError(commandType, rawError),
+        sharing?.code,
+        sharing?.required,
       ),
     );
   }

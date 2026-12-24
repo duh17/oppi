@@ -270,7 +270,6 @@ describe("the other commands that give a model a person's words", () => {
     ["an answer to an extension", { type: "extension_ui_response", id: "q", value: "x" }, true],
     ["a dismissed question", { type: "extension_ui_response", id: "q", cancelled: true }, false],
     ["a yes or no", { type: "extension_ui_response", id: "q", confirmed: true }, false],
-    ["a model change alone", { type: "set_model", provider: "lab", modelId: "m" }, false],
   ])("%s", async (_name, message, isChecked) => {
     const sent: ServerMessage[] = [];
     const forwardClientCommand = vi.fn(async () => {});
@@ -316,6 +315,94 @@ describe("the other commands that give a model a person's words", () => {
     expect(ran()).toBe(before + 2);
     // A terminal session's own Pi would get it with the command.
     expect(JSON.stringify(forwardClientCommand.mock.calls)).not.toContain("a.example.com");
+  });
+});
+
+describe("a model switch", () => {
+  const switchModel = async (
+    session: Partial<Session>,
+    modelId: string,
+    sharing?: AiSharing,
+    connected = true,
+    provider = "lab",
+  ) => {
+    const sent: ServerMessage[] = [];
+    const forwardClientCommand = vi.fn(async () => {});
+    const setInactiveSessionModel = vi.fn(async (id: string, picked: string) => ({
+      id,
+      model: picked,
+    }));
+    const switchRecipient = vi.fn(async (provider: string, id: string) =>
+      modelRecipient(runtime(), model({ provider, id })),
+    );
+    const handler = new WsMessageHandler({
+      sessions: {
+        forwardClientCommand,
+        setInactiveSessionModel,
+        isSessionConnected: () => connected,
+      },
+      switchRecipient,
+      // `lab/gone` has left the list, and a router lists the same model under that very id.
+      getModelCatalog: () => [
+        { id: "lab/m", name: "M", provider: "lab" },
+        { id: "router/lab/gone", name: "Gone", provider: "router" },
+        { id: "my/prov/x", name: "X", provider: "my/prov" },
+      ],
+    } as unknown as WsMessageHandlerDeps);
+    await handler.handleClientMessage(
+      { id: "s1", workspaceId: "w1", ...session } as Session,
+      {
+        type: "set_model",
+        provider,
+        modelId,
+        requestId: "r1",
+        ...(sharing ? { sharing } : {}),
+      },
+      (reply) => sent.push(reply),
+    );
+    return { sent, forwardClientCommand, setInactiveSessionModel, switchRecipient };
+  };
+  const REFUSED = [
+    expect.objectContaining({
+      command: "set_model",
+      requestId: "r1",
+      code: "ai_sharing_required",
+      sharingRequired: expect.objectContaining({ provider: "lab", host: "a.example.com" }),
+    }),
+  ];
+
+  it("of a terminal session is refused here, and its Pi never gets the permissions", async () => {
+    const refused = await switchModel({ runtime: "pi-tui" }, "m", NOTHING);
+    expect(refused.sent).toEqual(REFUSED);
+    expect(refused.forwardClientCommand).not.toHaveBeenCalled();
+    const allowed = await switchModel({ runtime: "pi-tui" }, "m", lab("a.example.com"));
+    expect(allowed.forwardClientCommand).toHaveBeenCalledOnce();
+    expect(JSON.stringify(allowed.forwardClientCommand.mock.calls)).not.toContain("a.example.com");
+  });
+
+  it("of a stopped session is refused, or takes the exact model", async () => {
+    const refused = await switchModel({}, "m", NOTHING, false);
+    expect(refused.sent).toEqual(REFUSED);
+    expect(refused.setInactiveSessionModel).not.toHaveBeenCalled();
+    const allowed = await switchModel({}, "m", lab("a.example.com"), false);
+    expect(allowed.setInactiveSessionModel).toHaveBeenCalledWith("s1", "lab/m");
+  });
+
+  it("of a stopped session finds the host of a provider with a slash in its id", async () => {
+    const moved = { providers: [{ id: "my/prov", hosts: ["old.example.com"] }] };
+    const refused = await switchModel({}, "x", moved, false, "my/prov");
+    expect(refused.switchRecipient).toHaveBeenCalledWith("my/prov", "x");
+    expect(refused.setInactiveSessionModel).not.toHaveBeenCalled();
+  });
+
+  it("of a stopped session never takes another provider's near match unasked", async () => {
+    const gone = await switchModel({}, "gone", lab("a.example.com"), false);
+    expect(gone.setInactiveSessionModel).not.toHaveBeenCalled();
+    expect(gone.sent).toEqual([expect.objectContaining({ success: false })]);
+    expect(gone.sent[0]).not.toHaveProperty("code");
+    // As before for what sends no permissions: the near match.
+    const older = await switchModel({}, "gone", undefined, false);
+    expect(older.setInactiveSessionModel).toHaveBeenCalledWith("s1", "router/lab/gone");
   });
 });
 

@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import {
   AgentDoc,
@@ -9,7 +10,7 @@ import {
 import {
   modelCandidatesFromRegistry,
   modelUnavailableMessage,
-  resolveModelRequest,
+  resolveModelSwitch,
 } from "./model-resolution.js";
 import { type ThinkingLevel } from "./shared/thinking-levels.js";
 
@@ -35,18 +36,21 @@ export class DurableModels {
   }
 
   /**
-   * Select `provider/modelId` (or a unique id) from the picker catalog Pi's enabledModels scope,
-   * which is the one `SdkBackend.setModel` uses; `error` when no catalog model matches.
+   * Select `provider/modelId` (or, without `check`, a unique id) from the picker catalog Pi's enabledModels scope,
+   * which is the one `SdkBackend.setModel` uses; `error` when no catalog model matches. `check`
+   * gets the very model it takes and throws to keep the old one.
    */
   async select(
     modelId: string,
     enabledModels?: readonly string[],
+    check?: (model: Model<Api>) => Promise<void>,
   ): Promise<
     { provider: string; id: string; name: string; thinkingLevel?: string } | { error: string }
   > {
     const candidates = modelCandidatesFromRegistry(this.registry, enabledModels);
-    const model = resolveModelRequest(modelId, candidates)?.candidate.model;
+    const model = resolveModelSwitch(modelId, candidates, check !== undefined)?.model;
     if (!model) return { error: modelUnavailableMessage(modelId, candidates) };
+    await check?.(model);
     await this.conversation.configure(
       { model: { provider: model.provider, modelId: model.id } },
       BACKGROUND_CONTEXT,

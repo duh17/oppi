@@ -197,9 +197,13 @@ export interface AgentBackend {
   queuedMessages(): { steering: readonly string[]; followUp: readonly string[] };
   respondToExtensionUIRequest(response: ExtensionUIResponsePayload): boolean | Promise<boolean>;
   reloadResources(reloadRuntimeConfig?: () => void): Promise<{ success: true }>;
+  /**
+   * With `sharing`, takes the exact model only, and throws `AiSharingRequiredError` before it
+   * changes anything when that does not cover it.
+   */
   setModel(
     modelId: string,
-    options?: { persist?: boolean },
+    options?: { persist?: boolean; sharing?: AiSharing },
   ): Promise<{
     success: boolean;
     provider?: string;

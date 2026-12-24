@@ -26,7 +26,7 @@ struct ServerConnectionModelCommandsTests {
             )
         }
 
-        try await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4")
+        try await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4", sessionId: "s1")
 
         let messages = await sink.messages
         let modelMessages = messages.compactMap { message -> (String, String, String)? in
@@ -62,7 +62,7 @@ struct ServerConnectionModelCommandsTests {
             )
         }
 
-        try await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4", persist: true)
+        try await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4", sessionId: "s1", persist: true)
 
         let messages = await sink.messages
         guard case .setModel(_, _, _, let persist) = messages[0] else {
@@ -91,14 +91,14 @@ struct ServerConnectionModelCommandsTests {
         }
 
         await #expect(throws: CommandRequestError.self) {
-            try await connection.setModel(provider: "anthropic", modelId: "missing")
+            try await connection.setModel(provider: "anthropic", modelId: "missing", sessionId: "s1")
         }
     }
 
     /// A reconnect sends `stream_connected`, then the runtime fails to start and
     /// `connected` never follows. The switch must go over HTTP, not into the dropped stream.
     @Test func setModelUsesHTTPWhenTheSessionNeverBootstraps() async throws {
-        let (connection, _) = await makeTestConnection()
+        let (connection, _) = await makeTestConnection(fingerprint: "sha256:model-switch")
         connection._sessionBootstrapWaitTimeoutForTesting = .milliseconds(200)
         await markFocusedSessionFullySubscribed(connection)
         defer {
@@ -134,7 +134,7 @@ struct ServerConnectionModelCommandsTests {
             return (body, response)
         }
 
-        try await connection.setModel(provider: "openai", modelId: "gpt-6.1-sol")
+        try await connection.setModel(provider: "openai", modelId: "gpt-6.1-sol", sessionId: "s1")
 
         let streamedModelSwitches = await streamSink.messages.filter {
             if case .setModel = $0 { return true }
@@ -151,6 +151,111 @@ struct ServerConnectionModelCommandsTests {
         #expect(payload["provider"] as? String == "openai")
         #expect(payload["modelId"] as? String == "gpt-6.1-sol")
         #expect((payload["requestId"] as? String)?.isEmpty == false)
+        #expect(payload["sharing"] != nil, "without it the server takes this for an older app's")
+    }
+
+    /// The question comes at the switch: Allow makes it and settles the next send too, Not Now
+    /// leaves the chat on its model. A server that refuses what was just allowed is a failure, said once.
+    @Test(arguments: [(allows: true, refusesAll: false), (allows: false, refusesAll: false), (allows: true, refusesAll: true)])
+    func aSwitchToANewProviderAsksThenAndNotAtTheNextSend(allows: Bool, refusesAll: Bool) async throws {
+        let shown = allows && !refusesAll ? "lab/m" : "old/m"
+        let defaults = try #require(UserDefaults(suiteName: "AISharingSwitch.\(UUID().uuidString)"))
+        let consent = AISharingConsent(defaults: defaults)
+        let serverId = "sha256:switch"
+        let required = AISharingRequired(
+            provider: "lab", feature: nil, target: nil, host: "b.example.com",
+            destination: .init(kind: "cloud", name: "Lab")
+        )
+        let (connection, _) = await makeTestConnection()
+        await markFocusedSessionFullySubscribed(connection)
+        defer { connection.streamConsumptionTask?.cancel() }
+        let model = ModelInfo(id: "lab/m", name: "M", provider: "lab", contextWindow: 1000, endpointHost: "b.example.com")
+        connection.chatState.cachedModels = [model]
+        var asked = 0
+        connection.sender.aiSharing = AISharingGate(serverId: serverId) { recipient in
+            asked += 1
+            if allows { consent.grant(recipient, serverId: serverId) }
+            return allows
+        }
+        var switches: [String] = []
+        connection._sendMessageForTesting = { [weak connection] message in
+            guard case .setModel(let provider, let modelId, let requestId, _) = message else { return }
+            switches.append("\(provider)/\(modelId)")
+            let reply: ServerMessage = refusesAll || consent.sharing(serverId: serverId).providers.isEmpty
+                ? .sharingRequired(command: "set_model", requestId: requestId, required: required)
+                : .commandResult(command: "set_model", requestId: requestId, success: true, data: nil, error: nil)
+            connection?.routeStreamMessage(StreamFrameEvent(sessionId: "s1", message: reply, meta: nil))
+        }
+        let store = SessionStore()
+        store.upsert(makeTestSession(id: "s1", model: "old/m"))
+        let reducer = TimelineReducer()
+
+        ChatActionHandler().setModel(model, connection: connection, reducer: reducer, sessionStore: store, sessionId: "s1")
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            asked == 1 && switches.count == (allows ? 2 : 1) && store.session(id: "s1")?.model == shown
+        })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) {
+            asked == 1 && switches == Array(repeating: "lab/m", count: allows ? 2 : 1)
+                && store.session(id: "s1")?.model == shown
+        })
+        let errors = reducer.items.count { if case .error = $0 { true } else { false } }
+        #expect(errors == (refusesAll ? 1 : 0), "Not Now is an answer, not a failure")
+        #expect(AISharingConsentPrompt.allowsModelSharing(
+            modelId: "lab/m", serverId: serverId, connection: connection, consent: consent
+        ) == allows, "after Allow the next send has nothing to ask")
+    }
+
+    /// The star saves a default first, and a question can wait: another chat can be open by then.
+    @Test(arguments: [true, false])
+    func setModelReachesItsOwnChatOnceAnotherIsOpen(duringTheQuestion: Bool) async throws {
+        let (connection, _) = await makeTestConnection(fingerprint: "sha256:model-switch")
+        await markFocusedSessionFullySubscribed(connection)
+        defer {
+            connection.streamConsumptionTask?.cancel()
+            ModelSwitchURLProtocol.handler = nil
+        }
+        connection.sessionStore.upsert(makeTestSession(id: "s1", workspaceId: "w1"))
+        connection.sessionStore.upsert(makeTestSession(id: "s2", workspaceId: "w1"))
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ModelSwitchURLProtocol.self]
+        connection.setAPIClientForTesting(APIClient(
+            baseURL: URL(string: "http://localhost:7749")!,
+            token: "sk_test",
+            configuration: config
+        ))
+        connection.sender.aiSharing = AISharingGate(serverId: "sha256:model-switch") { _ in
+            connection._setActiveSessionIdForTesting("s2")
+            return true
+        }
+        if !duringTheQuestion { connection._setActiveSessionIdForTesting("s2") }
+        var streamed = 0
+        connection._sendMessageForTesting = { [weak connection] message in
+            guard let connection, case .setModel(_, _, let requestId, _) = message else { return }
+            // The socket is bound to one session.
+            guard connection.isFocusedSession("s1") else { throw WebSocketError.notConnected }
+            streamed += 1
+            connection.routeStreamMessage(StreamFrameEvent(
+                sessionId: "s1",
+                message: .sharingRequired(
+                    command: "set_model", requestId: requestId,
+                    required: AISharingRequired(provider: "lab", feature: nil, target: nil, host: nil, destination: nil)
+                ),
+                meta: nil
+            ))
+        }
+        let requests = CapturedRequests()
+        ModelSwitchURLProtocol.handler = { request in
+            requests.append(request)
+            return try mockJSONResponse(
+                json: #"{"messages":[{"type":"command_result","command":"set_model","success":true}]}"#, for: request
+            )
+        }
+
+        try await connection.setModel(provider: "lab", modelId: "m", sessionId: "s1")
+
+        #expect(streamed == (duringTheQuestion ? 1 : 0))
+        #expect(requests.all.map { $0.url?.path } == ["/workspaces/w1/sessions/s1/command"])
     }
 
     /// A rename can finish after the user opened another session. Renaming an

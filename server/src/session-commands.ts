@@ -123,7 +123,12 @@ export class SessionCommandCoordinator {
       const model = composeModelId(cmd.provider.trim(), cmd.modelId.trim());
       const result = await backend.setModel(
         model,
-        cmd.persist === true ? { persist: true } : undefined,
+        cmd.persist === true || cmd.sharing
+          ? {
+              ...(cmd.persist === true ? { persist: true } : {}),
+              ...(cmd.sharing ? { sharing: cmd.sharing } : {}),
+            }
+          : undefined,
       );
       if (!result.success) {
         throw new Error(result.error);

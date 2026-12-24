@@ -83,6 +83,7 @@ import {
   modelUnavailableMessage,
   RequiredModelUnavailableError,
   resolveModelRequest,
+  resolveModelSwitch,
   stripModelThinkingLevel,
   typedProviderRefusal,
 } from "./model-resolution.js";
@@ -160,7 +161,7 @@ import {
   type GondolinVm,
 } from "./gondolin-ops.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
-import { answerSideModelAsks, modelRecipient } from "./shared/ai-sharing.js";
+import { answerSideModelAsks, modelRecipient, requireModelAllowed } from "./shared/ai-sharing.js";
 import type { PromptContextItem, ServerConfig, Session, Workspace } from "./types.js";
 import { callerSessionIdentityShellPrefix } from "./session-caller-identity.js";
 import {
@@ -2558,7 +2559,7 @@ export class SdkBackend implements AgentBackend {
 
   async setModel(
     modelId: string,
-    options?: { persist?: boolean },
+    options?: { persist?: boolean; sharing?: AiSharing },
   ): Promise<{
     success: boolean;
     provider?: string;
@@ -2574,17 +2575,18 @@ export class SdkBackend implements AgentBackend {
         this.modelRegistry,
         this.runtime.services.settingsManager.getEnabledModels(),
       );
-      const resolution = resolveModelRequest(modelId, candidates);
-      if (!resolution) {
+      const model = resolveModelSwitch(modelId, candidates, options?.sharing !== undefined)?.model;
+      if (!model) {
         return { success: false, error: modelUnavailableMessage(modelId, candidates) };
       }
+      await requireModelAllowed(options?.sharing, this.runtime.services.modelRuntime, model);
 
       try {
         if (options?.persist === true) {
-          this.keepPersistedModelInSessionScope(resolution.candidate.model);
-          await this.piSession.setModel(resolution.candidate.model, { persist: true });
+          this.keepPersistedModelInSessionScope(model);
+          await this.piSession.setModel(model, { persist: true });
         } else {
-          await this.piSession.setModel(resolution.candidate.model);
+          await this.piSession.setModel(model);
         }
 
         const activeModel = this.piSession.model;

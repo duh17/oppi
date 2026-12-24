@@ -302,12 +302,16 @@ export function candidateFromModelInfo(
   const parts = splitCanonicalModelId(model.id);
   if (!parts) return undefined;
   const provider = model.provider?.trim() || parts.provider;
+  // A provider's own id can contain a slash.
+  const modelId = model.id.startsWith(`${provider}/`)
+    ? model.id.slice(provider.length + 1)
+    : parts.modelId;
   return {
     model,
     canonicalId: model.id,
     provider,
-    modelId: parts.modelId,
-    name: model.name || parts.modelId,
+    modelId,
+    name: model.name || modelId,
     contextWindow: model.contextWindow,
     authKind: model.authKind,
     index,
@@ -448,6 +452,26 @@ export function resolveModelRequest<TModel>(
     thinkingLevel: parsed.thinkingLevel,
     alternatives: scored.slice(1, 6).map((entry) => entry.candidate),
   };
+}
+
+/**
+ * The model a switch to `requested` (`provider/id`) takes. `exact`, for a switch checked against
+ * what a person allowed, takes the one they picked or none: a near match can be another provider's.
+ */
+export function resolveModelSwitch<TModel>(
+  requested: string,
+  candidates: readonly ModelResolutionCandidate<TModel>[],
+  exact: boolean,
+): ModelResolutionCandidate<TModel> | undefined {
+  if (!exact) return resolveModelRequest(requested, candidates)?.candidate;
+  return (
+    candidates.find((candidate) => candidate.canonicalId === requested) ??
+    // `composeModelId` leaves an id alone that starts with its provider's name (`openrouter/auto`).
+    candidates.find(
+      (candidate) =>
+        candidate.modelId === requested && requested.startsWith(`${candidate.provider}/`),
+    )
+  );
 }
 
 export function exactModelIdsForDisplay(

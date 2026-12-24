@@ -56,21 +56,29 @@ enum ShareSessionRequestError: LocalizedError {
 extension ServerConnection {
     // ── Model ──
 
-    func setModel(provider: String, modelId: String, persist: Bool = false) async throws {
-        guard let sessionId = focusedSessionId else {
-            throw WebSocketError.notConnected
-        }
+    /// Switches `sessionId`, the chat the person picked in. Its stream carries the switch while
+    /// that chat is focused; once another one is, also while the AI sharing question was up, the
+    /// session-addressed HTTP command does.
+    func setModel(provider: String, modelId: String, sessionId: String, persist: Bool = false) async throws {
         let bootstrapTimeout = _sessionBootstrapWaitTimeoutForTesting ?? .seconds(3)
-        if await waitForFocusedSessionBootstrap(sessionId: sessionId, timeout: bootstrapTimeout) {
-            _ = try await sendCommandAwaitingResult(command: "set_model") { requestId in
-                .setModel(
-                    provider: provider,
-                    modelId: modelId,
-                    requestId: requestId,
-                    persist: persist ? true : nil
-                )
+        if isFocusedSession(sessionId),
+           await waitForFocusedSessionBootstrap(sessionId: sessionId, timeout: bootstrapTimeout) {
+            do {
+                _ = try await sender.sendCommandAwaitingResult(
+                    command: "set_model", timeout: MessageSender.commandRequestTimeoutDefault, sessionIdOverride: sessionId
+                ) { requestId in
+                    .setModel(
+                        provider: provider,
+                        modelId: modelId,
+                        requestId: requestId,
+                        persist: persist ? true : nil
+                    )
+                }
+                return
+            } catch {
+                // Not Now stands wherever the person is.
+                if isFocusedSession(sessionId) || error is AISharingRequiredError { throw error }
             }
-            return
         }
 
         // A session whose runtime cannot start (e.g. its model lost provider auth)

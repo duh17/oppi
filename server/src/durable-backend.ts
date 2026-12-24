@@ -83,7 +83,7 @@ import { durableCacheMissHistory, readDurableHistoryEntries } from "./cache-miss
 import { isRecoveredPartial, readCacheMissSeed } from "./durable-history-rules.js";
 import { readDurableSessionEntries } from "./durable-history.js";
 import { seedModel } from "./durable-seed-model.js";
-import { modelRecipient } from "./shared/ai-sharing.js";
+import { modelRecipient, requireModelAllowed } from "./shared/ai-sharing.js";
 import { modelProviderRequired } from "./model-resolution.js";
 import type { AiSharingRecipient } from "./shared/types/protocol.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";
@@ -1657,10 +1657,18 @@ export class DurableBackend implements AgentBackend {
     this.assertOpen();
     return this.host.models(this.conversation.id);
   }
-  async setModel(modelId: string): Promise<Awaited<ReturnType<AgentBackend["setModel"]>>> {
+  async setModel(
+    modelId: string,
+    options?: Parameters<AgentBackend["setModel"]>[1],
+  ): Promise<Awaited<ReturnType<AgentBackend["setModel"]>>> {
+    const sharing = options?.sharing;
     const selected = await (
       await this.models()
-    ).select(modelId, this.piSettings.getEnabledModels());
+    ).select(
+      modelId,
+      this.piSettings.getEnabledModels(),
+      sharing && ((model) => requireModelAllowed(sharing, this.modelRuntime, model)),
+    );
     return "error" in selected
       ? { success: false, error: selected.error }
       : { success: true, ...selected };

@@ -100,3 +100,8 @@ export function attachmentWorkspaceErrorMessage(session: Pick<Session, "runtime"
     ? "Attachments require a workspace-backed pi-tui session"
     : "Attachments require a workspace-backed session";
 }
+
+/** Whether a session's own runtime checks a model switch; a terminal's Pi knows no permissions. */
+export function checksOwnModelSwitch(session: Pick<Session, "runtime">): boolean {
+  return !isPiTuiSession(session);
+}

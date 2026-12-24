@@ -7,8 +7,9 @@
  * no permission covers it. The app asks and sends again. Schedules, agents, the CLI and older apps
  * send no `sharing`, so nothing of theirs is checked.
  *
- * The check is at the send: a message that waits, or an answer that runs, goes to the address of
- * its own moment.
+ * The check is at the send: a message that waits, or an answer that runs, goes to the model and
+ * address of its own moment. So a model switch carries `sharing` too, and is refused the same way,
+ * by the code that resolves the model it takes.
  */
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { resolveAzureBaseUrl } from "@earendil-works/pi-ai/api/azure-openai-config";
@@ -166,6 +167,15 @@ export async function modelRecipient(
   };
 }
 
+/** Who gets what is sent to a model of `provider` this server cannot find: its host is unknown. */
+export function providerRecipient(provider: string): ModelRecipient {
+  return {
+    provider,
+    name: prettifyProviderName(provider),
+    destination: destinationForProvider(provider),
+  };
+}
+
 /** A voice service by its `voiceBackends[].target`; undefined when the server cannot name it. */
 export function voiceRecipient(
   feature: AiVoiceFeature,
@@ -237,4 +247,13 @@ export function requireSharing(
 ): void {
   if (sharing && recipient && !sharingCovers(sharing, recipient))
     throw new AiSharingRequiredError(recipient);
+}
+
+/** `requireSharing` for `model` on `models`, the runtime that would send it. */
+export async function requireModelAllowed(
+  sharing: AiSharing | undefined,
+  models: RequestModels,
+  model: Model<Api>,
+): Promise<void> {
+  if (sharing) requireSharing(sharing, await modelRecipient(models, model));
 }

@@ -104,6 +104,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     sessions: ctx.sessionRuntimes,
     ensureSessionContextWindow: ctx.ensureSessionContextWindow,
     getModelCatalog: ctx.getModelCatalog,
+    switchRecipient: ctx.switchRecipient,
     emitSessionSummary: (session) => ctx.appEvents?.emitSessionSummary(session),
     ownerStop: async (session) => {
       await ownerStop(session);

@@ -31,7 +31,7 @@ import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request
 import { RouteHandler } from "./routes/index.js";
 import type { ServerMetricsControl } from "./routes/types.js";
 import { resolveSessionSeedModel, SdkBackend } from "./sdk-backend.js";
-import { modelRecipient } from "./shared/ai-sharing.js";
+import { modelRecipient, providerRecipient } from "./shared/ai-sharing.js";
 import { seedModel } from "./durable-seed-model.js";
 import { listSideModels } from "./side-models.js";
 import type { AgentScheduleAction } from "./agent-schedules.js";
@@ -560,6 +560,7 @@ export class Server {
       ownerStop: (session) => this.ownerStop(session),
       voiceCalls: this.voiceCallController,
       voiceMedia: this.voiceMediaCoordinator,
+      switchRecipient: (provider, id) => this.switchRecipient(provider, id),
       liveVoiceTarget: () => this.voiceBackendHealth.target("liveVoice"),
     });
 
@@ -844,6 +845,12 @@ export class Server {
     return { models, ...(sideModels.length ? { sideModels } : {}) };
   }
 
+  /** Who a switch to exactly this model gives the session to, on the server's own runtime. */
+  private async switchRecipient(provider: string, id: string): Promise<AiSharingRecipient> {
+    const model = this.modelRegistry.find(provider, id);
+    return model ? modelRecipient(this.modelRuntime, model) : providerRecipient(provider);
+  }
+
   /**
    * Who a new session's prompt goes to, before the session is made: with `model`, or without one
    * as a session of either engine starts, on the server's own runtime. Nobody gets it when the
@@ -1101,6 +1108,7 @@ export class Server {
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
       getModelCatalog: () => this.models.getAll(),
       listModels: () => this.listModels(),
+      switchRecipient: (provider, id) => this.switchRecipient(provider, id),
       newSessionRecipient: (model) => this.newSessionRecipient(model),
       scheduleRecipient: (action) => this.scheduleRecipient(action),
       modelCatalog: this.models,

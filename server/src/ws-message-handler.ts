@@ -14,11 +14,11 @@ import {
   modelCandidatesFromModelInfo,
   ModelProviderRequiredError,
   modelUnavailableMessage,
-  resolveModelRequest,
+  resolveModelSwitch,
 } from "./model-resolution.js";
 import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./shared/ai-sharing.js";
 import type { AiSharing, AiSharingRecipient } from "./shared/types/protocol.js";
-import { runtimeLogTag } from "./session-runtime-capabilities.js";
+import { checksOwnModelSwitch, runtimeLogTag } from "./session-runtime-capabilities.js";
 import { composeModelId } from "./session-state.js";
 import type { VoiceCallController, VoiceCallFrontendConnection } from "./continuous-voice-call.js";
 import type { VoiceCallMediaCoordinator } from "./continuous-voice-media.js";
@@ -73,6 +73,8 @@ export interface WsMessageHandlerDeps {
   ownerStop: (session: Session) => Promise<void>;
   voiceCalls?: VoiceCallController;
   voiceMedia?: VoiceCallMediaCoordinator;
+  /** Who a switch to exactly this model gives a stopped or terminal session to. */
+  switchRecipient: (provider: string, id: string) => Promise<AiSharingRecipient>;
   /** Where a Live Voice call's audio goes now (`voiceBackends[].target`). */
   liveVoiceTarget?: () => Promise<string | undefined>;
 }
@@ -104,7 +106,9 @@ export class WsMessageHandler {
     meta: WsCommandMeta = {},
   ): Promise<void> {
     try {
-      await this.requireCommandSharing(session.id, msg);
+      await this.requireCommandSharing(session, msg);
+      if (msg.type === "set_model" && (await this.setInactiveSessionModel(session, msg, send)))
+        return;
     } catch (error) {
       const { code, sharingRequired } = refusal(error);
       const requestId = "requestId" in msg ? msg.requestId : undefined;
@@ -222,16 +226,18 @@ export class WsMessageHandler {
       case "reload":
       case "set_session_name":
       case "compact": {
-        if (msg.type === "set_model" && (await this.setInactiveSessionModel(session, msg, send))) {
-          return;
-        }
         const commandStart = Date.now();
         // HTTP callers read results only from the response, so a requestless command gets
         // a server-side correlation id; otherwise its broadcast result could not be matched.
         const requestId =
           msg.requestId ?? (meta.captureRuntimeResult ? `http-${randomUUID()}` : undefined);
-        // Checked above; a terminal session's Pi and its log have no use for the permissions.
-        const { sharing: _sharing, ...command } = { ...msg, requestId };
+        // Checked above, but for a live session's model switch, which its own runtime checks. A
+        // terminal session's Pi and its log have no use for the permissions.
+        const { sharing, ...rest } = { ...msg, requestId };
+        const command =
+          sharing && msg.type === "set_model" && checksOwnModelSwitch(session)
+            ? { ...rest, sharing }
+            : rest;
 
         // Heartbeat pair: received/completed are debug. Failures stay warn.
         log.debug("ws.command.received", {
@@ -317,9 +323,11 @@ export class WsMessageHandler {
 
   /**
    * The check of everything but a turn that gives a person's words or the conversation to a model:
-   * a turn is checked where its runtime admits it (`SessionInputCoordinator`).
+   * a turn is checked where its runtime admits it (`SessionInputCoordinator`). A model switch is
+   * one, since a running answer and waiting messages go on with the new model: it is checked where
+   * its model is resolved, here for a terminal's Pi, which takes the named one or none.
    */
-  private async requireCommandSharing(sessionId: string, msg: ClientMessage): Promise<void> {
+  private async requireCommandSharing(session: Session, msg: ClientMessage): Promise<void> {
     const { sharing } = msg;
     if (!sharing) return;
     switch (msg.type) {
@@ -333,6 +341,10 @@ export class WsMessageHandler {
       case "voice_call_start":
         requireSharing(sharing, voiceRecipient("liveVoice", await this.deps.liveVoiceTarget?.()));
         break;
+      case "set_model":
+        if (!checksOwnModelSwitch(session))
+          requireSharing(sharing, await this.deps.switchRecipient(msg.provider, msg.modelId));
+        return;
       case "compact":
       case "run_card_action":
         break;
@@ -340,7 +352,7 @@ export class WsMessageHandler {
         return;
     }
     const model = msg.type === "run_card_action" ? msg.model : undefined;
-    requireSharing(sharing, await this.deps.sessions.modelRecipient(sessionId, model));
+    requireSharing(sharing, await this.deps.sessions.modelRecipient(session.id, model));
   }
 
   private async handleVoiceCommand(
@@ -546,7 +558,7 @@ export class WsMessageHandler {
 
     const requested = composeModelId(msg.provider, msg.modelId);
     const candidates = modelCandidatesFromModelInfo(this.deps.getModelCatalog());
-    const resolved = resolveModelRequest(requested, candidates)?.candidate;
+    const resolved = resolveModelSwitch(requested, candidates, msg.sharing !== undefined);
     if (!resolved) {
       send(
         runtimeCommandFailure(
@@ -558,6 +570,11 @@ export class WsMessageHandler {
       return true;
     }
 
+    if (msg.sharing)
+      requireSharing(
+        msg.sharing,
+        await this.deps.switchRecipient(resolved.provider, resolved.modelId),
+      );
     const updated = await this.deps.sessions.setInactiveSessionModel(
       session.id,
       resolved.canonicalId,

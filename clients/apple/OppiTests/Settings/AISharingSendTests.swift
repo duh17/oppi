@@ -64,7 +64,7 @@ struct AISharingSendTests {
         if refusal.arrives {
             try await connection.sendPrompt("hello", clientTurnId: "turn-1")
         } else {
-            await #expect(throws: AISharingRequiredError(required: Self.moved)) {
+            await #expect(throws: AISharingRequiredError(required: Self.moved, afterAllow: refusal.sends > 1)) {
                 try await connection.sendPrompt("hello", clientTurnId: "turn-1")
             }
         }
@@ -156,7 +156,7 @@ struct AISharingSendTests {
             try #require(JSONSerialization.jsonObject(with: message.jsonData(sharing: sharing)) as? [String: Any])
         }
         let carriers: [ClientMessage] = [
-            .prompt(message: "hi", clientTurnId: "t"), .compact(), .navigateTree(targetId: "1", summarize: true),
+            .prompt(message: "hi", clientTurnId: "t"), .setModel(provider: "lab", modelId: "m"), .compact(), .navigateTree(targetId: "1", summarize: true),
             .runCardAction(entry: 1, action: "a"), .extensionUIResponse(id: "q", value: "x"),
             .voiceCallStart(clientCallId: "c"), .voiceCallKeepAlive(callId: "c", controllerLeaseEpoch: 1), .dictationStart(),
         ]
@@ -171,7 +171,7 @@ struct AISharingSendTests {
         let others: [ClientMessage] = [
             .navigateTree(targetId: "1", summarize: false), .extensionUIResponse(id: "q", cancelled: true),
             .extensionUIResponse(id: "q", confirmed: true),
-            .setModel(provider: "lab", modelId: "m"), .stop(), .getQueue(),
+            .stop(), .getQueue(),
         ]
         for message in others { #expect(try sent(message, sharing)["sharing"] == nil, "\(message.typeLabel)") }
     }

@@ -92,7 +92,7 @@ struct ChatActionHandlerRecoveryTests {
         }
 
         let modelTask = Task { @MainActor in
-            try? await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4")
+            try? await connection.setModel(provider: "anthropic", modelId: "claude-sonnet-4", sessionId: sessionId)
         }
         #expect(await waitForMainActorCondition { modelRequestId != nil })
         #expect(await waitForMainActorCondition { !connection.commands.pendingCommandsByRequestId.isEmpty })
