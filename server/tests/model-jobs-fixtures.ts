@@ -8,7 +8,7 @@ import type {
   ModelJobsCapability,
   ModelJobsResponse,
   PutModelJobRequest,
-} from "../src/types/protocol.js";
+} from "../src/shared/types/protocol.js";
 import type { LiveVoiceBackend } from "../src/types/config.js";
 import type { VoiceBackendHealthEntry } from "../src/voice-backend-health.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
@@ -184,7 +184,7 @@ export async function serializeModelJobsFixture(): Promise<string> {
       {
         _meta: {
           description: MODEL_JOBS_FIXTURE_DESCRIPTION,
-          source: "server/src/types/protocol.ts, server/src/model-jobs.ts",
+          source: "server/src/shared/types/protocol.ts, server/src/model-jobs.ts",
         },
         ...payload,
       },

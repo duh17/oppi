@@ -28,7 +28,7 @@ import { Server } from "../src/server.js";
 import type { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
 import type { ServerMessage, Workspace } from "../src/types.js";
-import { durableNestedCalls } from "../src/tool-nested-calls.js";
+import { durableNestedCalls } from "../src/shared/tool-nested-calls.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { PHONE_EVENTS_RESULT, PHONE_PROVIDER_FRAME, PHONE_TOOLS } from "./phone-tools-fixtures.js";

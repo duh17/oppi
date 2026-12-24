@@ -13,10 +13,10 @@ import {
 } from "../server-resource-failures.js";
 import { isRevision } from "../settings/revision.js";
 import { validateSetting, type SettingKey } from "../settings/registry.js";
-import { SettingValidationError } from "../settings/validation-error.js";
+import { SettingValidationError } from "../shared/settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
-import { isRecord } from "../json-shape.js";
-import { decodePathSegment } from "../path-utils.js";
+import { isRecord } from "../shared/json-shape.js";
+import { decodePathSegment } from "../shared/path-utils.js";
 import { clearStaleOwnerPluginOff, findTrackedOwnerPluginOff } from "../plugin-crashes.js";
 import {
   isOppiPromptTextName,

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { translatePiEvent, type TranslationContext } from "../src/session-protocol.js";
 import { createSessionTraceRouteHandlers } from "../src/routes/session-trace-handlers.js";
 import { SessionTraceService } from "../src/session-trace-service.js";

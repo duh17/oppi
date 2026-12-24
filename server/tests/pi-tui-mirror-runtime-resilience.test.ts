@@ -1,4 +1,4 @@
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, type FSWatcher, mkdirSync, watch, writeFileSync } from "node:fs";

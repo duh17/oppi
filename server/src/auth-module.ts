@@ -13,25 +13,10 @@ import { pathToFileURL } from "node:url";
 
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
-import type { DevicePublicKey } from "./types.js";
-import { isRecord } from "./json-shape.js";
+import type { CustomPairingDecision, CustomPairingRequest } from "./shared/device-pairing.js";
+import { isRecord } from "./shared/json-shape.js";
 
 const log = createLogger({ base: { component: "auth_module" } });
-
-export interface CustomPairingRequest {
-  method: "custom";
-  deviceName: string;
-  devicePublicKey: DevicePublicKey;
-  /** RFC 7638 SHA-256 thumbprint of `devicePublicKey`, base64url. */
-  keyThumbprint: string;
-  /** `credential` from the `POST /pair` body, unparsed. */
-  credential: unknown;
-  clientIp?: string;
-  headers: IncomingHttpHeaders;
-}
-
-export type CustomPairingDecision =
-  { allow: true; source?: string } | { allow: false; reason?: string };
 
 export interface AuthGateRequest {
   transport: "http" | "ws";

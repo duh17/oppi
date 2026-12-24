@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Push envelope v1 vectors sealed and signed by server/src/push/envelope.ts. The top-level valid and invalid envelopes use byte 0 = 0x02 (X25519, AES-256-GCM) and the top-level recipient; xwing holds 0x03 (X-Wing, AES-256-GCM) envelopes sealed to its own recipient, whose privateKey is the 32-byte X-Wing seed. A phone holding both recipients' keys rejects every invalid case of either section for its reason. The app still opens 0x01 (ChaCha20-Poly1305) envelopes captured before the switch in canary-capture.json. Test keys only.",
+    "description": "Push envelope v1 vectors sealed and signed by server/src/shared/push/envelope.ts. The top-level valid and invalid envelopes use byte 0 = 0x02 (X25519, AES-256-GCM) and the top-level recipient; xwing holds 0x03 (X-Wing, AES-256-GCM) envelopes sealed to its own recipient, whose privateKey is the 32-byte X-Wing seed. A phone holding both recipients' keys rejects every invalid case of either section for its reason. The app still opens 0x01 (ChaCha20-Poly1305) envelopes captured before the switch in canary-capture.json. Test keys only.",
     "generator": "server/scripts/generate-push-vectors.ts",
     "reasons": {
       "size": "not exactly the length byte 0's suite has: 641 bytes for 0x01 and 0x02, 1729 for 0x03",

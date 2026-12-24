@@ -49,8 +49,8 @@ import {
   LIVE_ACTIVITY_STALE_AFTER_SECONDS,
   LiveActivityNotifier,
 } from "../src/live-activity-notifier.js";
-import { PushSender } from "../src/push/push-sender.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
+import { PushSender } from "../src/shared/push/push-sender.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/shared/security.js";
 import { SessionPushNotifier } from "../src/session-push-notifier.js";
 import { Storage } from "../src/storage.js";
 import type { Session } from "../src/types.js";

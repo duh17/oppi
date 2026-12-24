@@ -23,7 +23,7 @@ import {
   type Tx,
 } from "oppi/v1";
 import { DurableJobs, endsOnItsOwn } from "../background-jobs/contract.js";
-import { sentBy, type MessageOrigin } from "./agent-message.js";
+import { sentBy, type MessageOrigin } from "../../src/shared/agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
 import { ChildChanged, childState, isLive, liveTasks, type ChildOutside } from "./wakers.js";
 import { SubagentWidget } from "./widget.js";

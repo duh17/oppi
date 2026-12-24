@@ -15,7 +15,6 @@
     "supervise.ts",
     "server.ts",
     "contract.ts",
-    "agent-message.ts",
     "wakers.ts",
     "widget.ts",
     "view.ts",

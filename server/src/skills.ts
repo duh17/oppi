@@ -17,7 +17,7 @@ import {
   type FSWatcher,
 } from "node:fs";
 import { join } from "node:path";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import {

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { mintSessionId } from "../id.js";
+import { mintSessionId } from "../shared/id.js";
 import { ICON_ASSET_ID_PATTERN, migrateIconChoice, validateIconChoice } from "../icon-choice.js";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
@@ -25,7 +25,7 @@ import {
   backfillCostFromTokens,
   normalizeSessionTokens,
 } from "./session-repair.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 const log = createLogger({ base: { component: "session_sqlite_store" } });
 const SCHEMA_VERSION = "10";

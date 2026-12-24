@@ -177,7 +177,7 @@ struct PushEnvelopeTests {
         #expect(try Self.suite(of: xwing) == .xwingAes256Gcm)
         let openedXWing = try PushEnvelopeOpener.open(base64url: xwing, now: Self.now(vectors), key: try Self.keyLookup(vectors))
         #expect(openedXWing.plaintext.v == 1)
-        // The wire names the server knows (server/src/push/suites.ts). The X25519 suites stay
+        // The wire names the server knows (server/src/shared/push/suites.ts). The X25519 suites stay
         // listed: a server that cannot seal X-Wing falls back to AES-256-GCM only for a phone
         // that named it.
         #expect(Set(PushEnvelope.suites) == ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"])

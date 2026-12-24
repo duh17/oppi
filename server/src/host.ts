@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 
 import { execGit, HOST_GIT_TRUST } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { expandHome, isPathWithinRoot } from "./path-utils.js";
+import { expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 
 // ─── Types ───
 

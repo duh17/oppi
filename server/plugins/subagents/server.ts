@@ -28,7 +28,7 @@ import {
   type Tx,
   type SubagentWorktreeRequest,
 } from "oppi/v1";
-import { agentMessageOrigin, sentBy } from "./agent-message.js";
+import { agentMessageOrigin, sentBy } from "../../src/shared/agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
 import {
   ANSWER_SEPARATOR,

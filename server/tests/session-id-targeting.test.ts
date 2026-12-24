@@ -1,4 +1,4 @@
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

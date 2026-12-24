@@ -12,7 +12,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { Subagents } from "../plugins/subagents/contract.js";
 import { createWorkspaceWorktree, listWorkspaceWorktrees } from "../src/worktrees.js";
-import { CONTEXT_NOTE_ENTRY_KIND } from "../src/transcript-card.js";
+import { CONTEXT_NOTE_ENTRY_KIND } from "../src/shared/transcript-card.js";
 import { DurableThreads } from "../src/durable-threads.js";
 import { DurableRuntime } from "../src/durable-harness.js";
 import { BasePromptDoc } from "../plugins/project-context/contract.js";

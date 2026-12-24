@@ -12,7 +12,7 @@ import {
   validatePushEvents,
   validatePushLiveActivity,
   validatePushSuites,
-} from "../push/registration-settings.js";
+} from "../shared/push/registration-settings.js";
 import { validateDictionaryPhrases } from "../storage/dictation-dictionary-store.js";
 import { validatePinOrder, type PinOrderEntry } from "../storage/pins-store.js";
 import {
@@ -21,8 +21,8 @@ import {
   type ServerFeaturePatch,
 } from "../server-features.js";
 import type { IconChoice, WorkspaceSandboxConfig } from "../types.js";
-import { isRecord } from "../json-shape.js";
-import { SettingValidationError } from "./validation-error.js";
+import { isRecord } from "../shared/json-shape.js";
+import { SettingValidationError } from "../shared/settings/validation-error.js";
 
 export type SettingScope = "server" | "workspace" | "device";
 export type SettingStorage = "config" | "settings-file" | "workspace" | "pi" | "push-registration";

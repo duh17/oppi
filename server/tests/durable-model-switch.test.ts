@@ -15,7 +15,7 @@ import {
 } from "../src/durable-failure-cards.js";
 import { MODEL_SWITCH_ENTRY_KIND } from "../src/durable-model-switch.js";
 import type { ProgramStatusSync } from "../src/program-status.js";
-import { sanitizeTranscriptCard } from "../src/transcript-card.js";
+import { sanitizeTranscriptCard } from "../src/shared/transcript-card.js";
 import { projectCustomEntry } from "../src/trace.js";
 import type { ServerMessage, Session } from "../src/types.js";
 import { fixture, installServerDurableHooks, observe } from "./helpers/server-durable-harness.js";

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { resolveContainedPath } from "./directory-listing.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { workspaceMountRoot } from "./session-work-root.js";
 import {
   PinsError,

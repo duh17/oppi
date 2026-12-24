@@ -1,8 +1,8 @@
 import { listModelJobs, saveModelJob, type ModelJobsHost } from "../model-jobs.js";
-import { decodePathSegment } from "../path-utils.js";
+import { decodePathSegment } from "../shared/path-utils.js";
 import { errorForPiConfig } from "../server-resource-failures.js";
 import { ServerResourceServiceError } from "../server-resource-service.js";
-import type { PutModelJobRequest } from "../types/protocol.js";
+import type { PutModelJobRequest } from "../shared/types/protocol.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 

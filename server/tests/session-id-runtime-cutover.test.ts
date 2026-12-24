@@ -1,4 +1,4 @@
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

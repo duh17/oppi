@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { generateId } from "./id.js";
+import { generateId } from "./shared/id.js";
 import {
   DEFAULT_ICON_CHOICE,
   migrateIconChoice,
@@ -11,7 +11,7 @@ import {
 } from "./icon-choice.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
-import { isThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel } from "./shared/thinking-levels.js";
 import { isAgentDefinitionV1, type AgentDefinition } from "./agent-definition.js";
 import { isAgentDiscoveryTool } from "./agent-capabilities.js";
 import {
@@ -23,7 +23,7 @@ import {
   type AgentMigrationCatalogs,
 } from "./agent-definition-migration.js";
 import { migrateWithBackup } from "./storage/session-state-cleanup-migration.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 
 export type AgentDefinitionStatus = "active" | "archived";
 

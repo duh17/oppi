@@ -10,7 +10,7 @@ Part of [Oppi server architecture](../architecture-server.md). Replicates one du
 
 ## Messages
 
-Types: `server/src/types/protocol.ts`; fixtures: `protocol/conversation-stream.json`.
+Types: `server/src/shared/types/protocol.ts`; fixtures: `protocol/conversation-stream.json`.
 
 ```ts
 // client → server

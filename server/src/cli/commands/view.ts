@@ -1,7 +1,7 @@
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { WebSocket } from "ws";
 import * as c from "../../ansi.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 import { localApiSocketPath } from "../../local-api-socket.js";
 import { SCREENS_VERSION, screenPageText } from "../../plugin-screens.js";
 import type {

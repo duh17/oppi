@@ -41,18 +41,15 @@ import {
   type TaskId,
   type ToolSlot,
 } from "@earendil-works/pi-durable";
-import {
-  AGENT_MESSAGE_ENTRY_KIND,
-  agentMessageOrigin,
-} from "../plugins/subagents/agent-message.js";
-import { USER_INPUT_ENTRY_KIND, userInputData } from "./prompt-context.js";
+import { AGENT_MESSAGE_ENTRY_KIND, agentMessageOrigin } from "./shared/agent-message.js";
+import { USER_INPUT_ENTRY_KIND, userInputData } from "./shared/prompt-context.js";
 import type { BackendCompactionEnd, BackendRunState } from "./agent-backend.js";
 import { continuesAfter, runFailureText } from "./durable-failure-cards.js";
 import { willFallbackSwitch, type ModelFallback } from "./durable-model-switch.js";
 import { compactionSummary, isRecoveredPartial } from "./durable-history-rules.js";
 import { durableContextTokens } from "./durable-session-stats.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
-import { clientToolResult } from "./durable-tool-result-content.js";
+import { clientToolResult } from "./shared/durable-tool-result-content.js";
 import { hideStreamFromRows, showStreamOnRow } from "./durable-conversation-stream.js";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
 

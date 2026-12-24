@@ -3,7 +3,7 @@
  * where it comes from, and turning an owner plugin off and on.
  */
 import { basename, join } from "node:path";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import type { PluginCatalog, PluginListing } from "./plugin-host.js";
 import type { ServerExtensionSummary, ServerPluginSummary } from "./server-resource-service.js";
 import { canonicalServerResourcePath as canonicalPath } from "./server-resource-id.js";

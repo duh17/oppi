@@ -7,15 +7,15 @@ import {
   PUSH_ENVELOPE_LAYOUTS,
   PUSH_ENVELOPE_SUITE_BYTES,
   type SealedPushEnvelope,
-} from "../src/push/envelope.js";
+} from "../src/shared/push/envelope.js";
 import {
   OPPI_PUSH_RELAY,
   PUSH_DEVICE_BUDGET,
   pushCollapseId,
   PushSender,
   XWING_RELAY_RETRY_MS,
-} from "../src/push/push-sender.js";
-import { RelayClient } from "../src/push/relay-client.js";
+} from "../src/shared/push/push-sender.js";
+import { RelayClient } from "../src/shared/push/relay-client.js";
 import { Storage } from "../src/storage.js";
 import type { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
 import { openPushEnvelopeForTest } from "./helpers/push-envelope-open.js";

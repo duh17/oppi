@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { HttpStatusError } from "../http-status-error.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import { LIVE_STREAM_NAME_PATTERN } from "../live-streams/store.js";
 import type { Pin, PinRoute } from "../types.js";
 import { writeFileAtomic } from "./atomic-file.js";

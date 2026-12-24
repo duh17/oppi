@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isCredentialPath, type ProtectedRoots } from "../src/credential-paths.js";
+import { isCredentialPath, type ProtectedRoots } from "../src/shared/credential-paths.js";
 
 describe("isCredentialPath", () => {
   const macHome = "/Users/alex";

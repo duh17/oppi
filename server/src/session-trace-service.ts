@@ -2,14 +2,14 @@ import { resolve } from "node:path";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 
 import { openVerifiedFile, resolveCurrentFilePath } from "./current-file.js";
-import { canonicalFilePath, isPathWithinRoot } from "./path-utils.js";
+import { canonicalFilePath, isPathWithinRoot } from "./shared/path-utils.js";
 import {
   collectFileMutations,
   computeDiffLines,
   computeLineDiffStatsFromLines,
   reconstructBaselineFromCurrent,
 } from "./diff-core.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { hasUrlScheme } from "./tool-mutations.js";
@@ -35,7 +35,7 @@ import {
 } from "./trace-outline.js";
 import type { Session, WorkspaceReviewDiffResponse } from "./types.js";
 import { buildDiffHunks } from "./workspace-review-diff.js";
-import { sanitizeToolResultDetails } from "./visual-schema.js";
+import { sanitizeToolResultDetails } from "./shared/visual-schema.js";
 
 const MAX_SESSION_FILE_BYTES = 10 * 1024 * 1024;
 

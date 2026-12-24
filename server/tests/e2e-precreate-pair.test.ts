@@ -5,8 +5,8 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pairingApprovalMessage } from "../src/device-pairing.js";
-import { REFRESH_AUDIENCE, verifyDeviceSignature } from "../src/storage/device-auth.js";
+import { pairingApprovalMessage } from "../src/shared/device-pairing.js";
+import { REFRESH_AUDIENCE, verifyDeviceSignature } from "../src/shared/storage/device-auth.js";
 import {
   approvalSignature,
   createApprover,

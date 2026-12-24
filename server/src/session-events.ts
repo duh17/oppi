@@ -17,7 +17,7 @@ import {
 } from "./program-status.js";
 import { resolveWorkspaceWorktree } from "./worktrees.js";
 import { splitCanonicalModelId } from "./canonical-model-id.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type { EventTags } from "./telemetry/catalog.js";
 import { classifyTurnError } from "./telemetry/turn-error-kind.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -32,7 +32,7 @@ import { extractQueuedUserText } from "./session-queue-utils.js";
 import { applyLifecycle } from "./session-lifecycle-state.js";
 import { sessionMetricRuntime } from "./session-runtime-capabilities.js";
 import type { Storage } from "./storage.js";
-import { isThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel } from "./shared/thinking-levels.js";
 import { normalizeMutationToolName } from "./tool-mutations.js";
 import type { Session, ServerMessage } from "./types.js";
 

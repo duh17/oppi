@@ -25,7 +25,7 @@ enum PhoneTool: String, CaseIterable, Sendable, Codable {
     var isWrite: Bool { self == .calendarCreateEvent }
 
     /// What the tool does, on top of its approval sheet. A server names the role's SF Symbol in the call's
-    /// `ToolDisplay.icon` (`server/src/mobile-renderer-display.ts`, `PHONE_TOOL_ICONS`), so both draw the same art;
+    /// `ToolDisplay.icon` (`server/src/shared/mobile-renderer-display.ts`, `PHONE_TOOL_ICONS`), so both draw the same art;
     /// `PhoneToolsWireTests` checks both against `protocol/phone-tools.json`.
     var icon: IconRole {
         switch self {

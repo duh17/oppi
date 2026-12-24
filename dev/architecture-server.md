@@ -54,7 +54,7 @@ A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the d
 
 ## Push
 
-Push is relay-only and end-to-end encrypted ([protocol/push/spec.md](../protocol/push/spec.md)); the server holds no APNs key. `server/src/push/` owns sealing and delivery:
+Push is relay-only and end-to-end encrypted ([protocol/push/spec.md](../protocol/push/spec.md)); the server holds no APNs key. `server/src/shared/push/` owns sealing and delivery:
 
 - `envelope.ts` is the only way to make a `SealedPushEnvelope`; `hpke.ts` implements RFC 9180, and X-Wing, from `node:crypto` and WebCrypto only (no third-party crypto package).
 - `relay-client.ts` prunes a registration only on a primary `410`. `push-sender.ts` keeps no per-push state and never writes config; the phone deduplicates on the envelope's HPKE `enc` (its SHA-256 for X-Wing).
@@ -83,7 +83,7 @@ While speech is audible (`playbackEndsAt`), three paths cancel via `cancelAssist
 
 ## Protocol boundary
 
-Server protocol types live in `server/src/types/protocol.ts`; `server/src/types.ts` is a barrel that only re-exports type modules. When changing protocol messages:
+Server protocol types live in `server/src/shared/types/protocol.ts`; `server/src/types.ts` is a barrel that only re-exports type modules. When changing protocol messages:
 
 1. Update server protocol types.
 2. Update Apple models: `ClientMessage.swift`, `ServerMessage.swift`, `AppEventMessage.swift`, `RenderPreviewWire.swift` (render preview's device side), and stream wrappers.
@@ -93,7 +93,7 @@ Server protocol types live in `server/src/types/protocol.ts`; `server/src/types.
 
 The durable conversation stream types sit outside the `ServerMessage`/`ClientMessage` unions (fixtures `protocol/conversation-stream.json`, `protocol/conversation-stream-golden.json`; Apple `OppiCore/Models/ConversationStream.swift`). See [Durable conversation stream](architecture-server/durable-conversation-stream.md).
 
-Untrusted JSON (parsed files, wire payloads, Pi and provider events) narrows through `isRecord` / `asRecord` in `server/src/json-shape.ts`: an array is never a record, and `asRecord` misses with `undefined`. Import them; do not keep a local copy.
+Untrusted JSON (parsed files, wire payloads, Pi and provider events) narrows through `isRecord` / `asRecord` in `server/src/shared/json-shape.ts`: an array is never a record, and `asRecord` misses with `undefined`. Import them; do not keep a local copy.
 
 ### Settings registry
 
@@ -118,11 +118,12 @@ Pi resource failures (Skills, Extensions) map to HTTP by error class through `ht
 - Server tests live under `server/tests/**`, not `server/src/**`.
 - `server/src/server.ts` is the single composition root; lower layers never import it.
 - Core modules never import `server/src/routes/**`. Route modules never import each other; compose in `routes/index.ts` and share only through the approved helper modules.
-- `server/src/types.ts` only re-exports `server/src/types/`.
+- `server/src/types.ts` only re-exports `server/src/types/` and `server/src/shared/types.ts`.
+- `server/src/shared/` (package `oppi-shared`) is what the server and `pi-extensions/oppi-roam` both use. It imports only itself, `node:*`, and the packages its `package.json` lists, types included; the plugin imports nothing else from `server/`. When a file needs more, split it or pass that in; never widen the rule.
 - `session-*` modules never import the `sessions.ts` facade.
 - `.updateConfig(` only in `server/src/storage/**` and `server/src/settings/**`; declared settings save through the registry and `applySetting`, other locked writes use `Storage.mutateConfig`.
 - `server/src/storage/**` is an infrastructure leaf: no routes, streams, or session runtime imports.
-- Host-loaded plugins import `@earendil-works/*` only via `oppi/v1`; exceptions in `architecture-layer-rules.mjs`. A plugin's `server.ts` imports only `oppi/v1`, `oppi/v1/schema`, `node:*`, its own files, and other plugins' `contract.ts`.
+- Host-loaded plugins import `@earendil-works/*` only via `oppi/v1`; exceptions in `architecture-layer-rules.mjs`. A plugin's `server.ts` imports only `oppi/v1`, `oppi/v1/schema`, `node:*`, its own files, and other plugins' `contract.ts`; `subagents` also `server/src/shared/agent-message.ts`.
 - No `@earendil-works/pi-ai/compat`: model/auth requests use `ModelRuntime`; static pricing reads `@earendil-works/pi-ai/providers/all`.
 - `mirror-session-resume.ts` is imported only by `session-lifecycle-service.ts`.
 - `runtime == "pi-tui"` checks live only in runtime, lifecycle, mirror-resume, and input-command boundary modules; others consume typed results or capabilities.

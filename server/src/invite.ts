@@ -17,12 +17,16 @@ import {
   hashPairingCode,
   MAX_PAIRING_CODE_USES,
 } from "./pairing-code.js";
-import { generateId } from "./id.js";
-import { generatePairingToken, MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
-import { MAX_DEVICE_NAME_CODE_POINTS, sanitizeDisplayText } from "./storage/device-auth.js";
+import { generateId } from "./shared/id.js";
+import { generatePairingToken } from "./storage/auth-store.js";
+import {
+  MAX_DEVICE_NAME_CODE_POINTS,
+  MAX_PAIRING_TOKEN_TTL_MS,
+  sanitizeDisplayText,
+} from "./shared/storage/device-auth.js";
 import { getLocalHostname, getLocalIp, getTailscaleIp, lookUpHostNames } from "./cli/status.js";
 import { parsePublicUrl } from "./proxy-config.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "./shared/security.js";
 import {
   isTailnetHostname,
   isTailscaleSaasHostname,

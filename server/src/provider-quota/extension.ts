@@ -1,6 +1,6 @@
 import type { ModelAuth } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { asRecord } from "../json-shape.js";
+import { asRecord } from "../shared/json-shape.js";
 import { emptyProviderQuota, makeProviderQuotaWindow, UPSTREAM_TIMEOUT_MS } from "./shared.js";
 import type { ProviderQuota, ProviderQuotaAdapter, ProviderQuotaWindow } from "./types.js";
 

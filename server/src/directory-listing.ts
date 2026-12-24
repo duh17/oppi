@@ -2,8 +2,8 @@ import type { Dirent, Stats } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { compareDirEntryNames } from "./dir-order.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { compareDirEntryNames } from "./shared/dir-order.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import type { DirectoryListingResponse, FileEntry } from "./types.js";
 
 /** Entries in one page of a listing; `next` names where the following page starts. */

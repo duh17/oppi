@@ -7,7 +7,7 @@ import {
 } from "../settings/config-settings.js";
 import { DurableOnlyError } from "../server-profile.js";
 import { validateSetting } from "../settings/registry.js";
-import { SettingValidationError } from "../settings/validation-error.js";
+import { SettingValidationError } from "../shared/settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /**

@@ -1,5 +1,5 @@
 import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { SessionEventProcessor, type EventProcessorSessionState } from "../src/session-events.js";

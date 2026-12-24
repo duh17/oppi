@@ -340,7 +340,7 @@ struct TokenUsage: Codable, Sendable, Equatable {
     var cacheWrite: Int?
 }
 
-/// Mirrors `SessionChangeStats` in `server/src/types/session.ts`.
+/// Mirrors `SessionChangeStats` in `server/src/shared/types/session.ts`.
 /// `filesChanged`/`changedFiles` are the files this session's own edit/write
 /// calls touched (approximate: bash and other tools are not seen).
 struct SessionChangeStats: Codable, Sendable, Equatable {

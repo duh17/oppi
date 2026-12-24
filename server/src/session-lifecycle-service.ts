@@ -13,7 +13,7 @@ import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { RuntimeDisconnectedError, type RuntimeCommand } from "./agent-runtime-transport.js";
 import { KeyedMutex } from "./keyed-mutex.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import {
   canResumeStoppedMirrorAsOppi,
   promoteStoppedMirrorToOppi,

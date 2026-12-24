@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as c from "../../ansi.js";
-import { expandHome } from "../../path-utils.js";
+import { expandHome } from "../../shared/path-utils.js";
 import type { Session } from "../../types.js";
 import {
   localApiRequest,
@@ -60,7 +60,7 @@ import {
   type WaitProgressSnapshot,
 } from "./session-watch.js";
 import { ProgramStatusEmitter, type ProgramStatusStream } from "../program-status-osc.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 
 type SessionListApiCall = <T>(path: string, options?: LocalApiRequestOptions) => Promise<T>;
 type SessionCliOutput = (data: Record<string, unknown>, human: () => void) => void;

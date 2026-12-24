@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { PHONE_TOOL_ICONS } from "../src/mobile-renderer-display.js";
+import { PHONE_TOOL_ICONS } from "../src/shared/mobile-renderer-display.js";
 import { phoneToolsError } from "../src/phone-tools.js";
 import type { PhoneMcpClientFrame, PhoneToolsProviderFrame } from "../src/types.js";
 import { PHONE_TOOLS_APP_EVENTS, PROTOCOL_DIR } from "./protocol-fixtures.js";
@@ -154,7 +154,7 @@ export function buildPhoneToolsFixture(): Record<string, unknown> {
       description:
         "Phone tools (v1). capability: capabilities.phoneTools of /server/info. provider: the `phone_tools_provider` frame on /app/events/stream (localClients: the app tells local MCP clients' calls apart). events: phone_mcp, one JSON-RPC message from the server's MCP client, sent to one phone's socket only (a forwarded tools/call with params._meta[\"oppi/caller\"], a session's or a local MCP client's, kind local_client). clientFrames: the phone's phone_mcp frames (a tools/list answer with inputSchema, outputSchema and annotations; tools/call answers). errors: the CallToolResult of each typed failure (isError, structuredContent.error.code and .message, the message as text). icons: the SF Symbol the server names in each phone tool's display.icon, equal to the app's PhoneTool.symbol. Built by server/tests/phone-tools-fixtures.ts; server/tests/phone-tools-fixtures.test.ts fails when the committed bytes differ.",
       source:
-        "server/src/phone-tools.ts, server/src/types/phone-tools.ts, server/src/mobile-renderer-display.ts",
+        "server/src/phone-tools.ts, server/src/types/phone-tools.ts, server/src/shared/mobile-renderer-display.ts",
     },
     capability: { version: 1 },
     provider: PHONE_PROVIDER_FRAME,

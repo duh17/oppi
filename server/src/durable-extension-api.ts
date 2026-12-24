@@ -23,7 +23,7 @@ import type { OppiSessionStreams } from "./live-streams/session-streams.js";
 import type { OppiPinsHost } from "./pins-service.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
-import type { IconChoice } from "./types/icon.js";
+import type { IconChoice } from "./shared/types/icon.js";
 import type { ComposerSuggestion, ComposerSuggestionsOptions, UIRequest } from "./durable-ui.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";

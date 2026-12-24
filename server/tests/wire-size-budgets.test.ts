@@ -38,7 +38,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { AppEventStreamMux } from "../src/app-event-stream.js";
-import { DevicePairing } from "../src/device-pairing.js";
+import { DevicePairing } from "../src/shared/device-pairing.js";
 import { DurableClassicEvents, tellClassicFrame } from "../src/durable-classic-events.js";
 import {
   CONVERSATION_FRAME_INTERVAL_MS,
@@ -49,7 +49,7 @@ import {
 } from "../src/durable-conversation-stream.js";
 import { EventRing } from "../src/event-ring.js";
 import { DEFAULT_ICON_CHOICE } from "../src/icon-choice.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
 import { ProviderAuthManager } from "../src/provider-auth/provider-auth-manager.js";
 import { RouteHandler } from "../src/routes/index.js";

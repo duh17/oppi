@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost }. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
-    "source": "server/src/types/protocol.ts, server/src/provider-auth/types.ts",
+    "source": "server/src/shared/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
     "providerCount": 8
   },

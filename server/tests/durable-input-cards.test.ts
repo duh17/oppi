@@ -11,7 +11,7 @@ import {
   readDurableTracePage,
   readDurableTraceOutline,
 } from "../src/durable-history.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 
 const harnesses: Harness[] = [];
 afterEach(async () => {

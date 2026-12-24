@@ -37,7 +37,7 @@ import {
   writeJsonEnvelope,
 } from "./output.js";
 import { cmdStatus } from "./status.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 export type CliRunOptions = Readonly<{
   dataDir?: string;

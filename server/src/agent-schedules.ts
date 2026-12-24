@@ -4,11 +4,11 @@ import { join, resolve } from "node:path";
 
 import { validateCronExpression, validateScheduleTimeZone } from "./agent-schedule-cron.js";
 import type { ThinkingLevel } from "./agent-launch-service.js";
-import { generateId } from "./id.js";
+import { generateId } from "./shared/id.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
-import { isThinkingLevel } from "./thinking-levels.js";
-import { isRecord } from "./json-shape.js";
+import { isThinkingLevel } from "./shared/thinking-levels.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { SessionEngine } from "./types.js";
 
 export const SCHEDULE_IDEMPOTENCY_CONFLICT_CODE = "SCHEDULE_IDEMPOTENCY_CONFLICT";

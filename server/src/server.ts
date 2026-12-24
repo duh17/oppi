@@ -102,13 +102,13 @@ import {
 } from "./session-restart-resume.js";
 import { ServerDrain } from "./server-drain.js";
 
-import { PushSender } from "./push/push-sender.js";
+import { PushSender } from "./shared/push/push-sender.js";
 
 import type { Session, Workspace, ServerMessage, ClientMessage } from "./types.js";
 import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { registerE2EFauxProvider } from "./e2e-faux-provider.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "./shared/security.js";
 import { applySetting, onSettingApplied, readConfigSetting } from "./settings/config-settings.js";
 import { BonjourAdvertisement } from "./bonjour-dns-sd.js";
 import {
@@ -139,7 +139,7 @@ import {
   parseHttpRequestTarget,
 } from "./request-trust.js";
 import { AuthModule, type AuthGateRequest } from "./auth-module.js";
-import { DevicePairing } from "./device-pairing.js";
+import { DevicePairing } from "./shared/device-pairing.js";
 import { RenderPreviewBroker } from "./render-preview.js";
 import { PhoneTools } from "./phone-tools.js";
 import {

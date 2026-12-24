@@ -1,6 +1,6 @@
 /** Session stats helpers shared by the SDK and durable backends. */
 
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export interface SessionModelUsageSnapshot {
   provider?: string;

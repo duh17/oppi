@@ -25,7 +25,7 @@ import {
   writeJsonEnvelope,
 } from "../output.js";
 import { apiStatus } from "../resources.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 
 const AGENT_VERSION_CONFLICT_CODE = "AGENT_VERSION_CONFLICT";
 const AGENT_IDEMPOTENCY_CONFLICT_CODE = "AGENT_IDEMPOTENCY_CONFLICT";

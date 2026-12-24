@@ -7,7 +7,7 @@
  */
 
 /**
- * A saved Agent's icon, in the shape of Oppi's `IconChoice` (`server/src/types/icon.ts`) without
+ * A saved Agent's icon, in the shape of Oppi's `IconChoice` (`server/src/shared/types/icon.ts`) without
  * `default`: an emoji, an SF Symbol, a Genmoji or an imported image. Declared here because this
  * file is also the classic Pi extension's and imports nothing of Oppi's.
  */

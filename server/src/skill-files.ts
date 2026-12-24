@@ -10,7 +10,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 
 export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 export const MAX_SKILL_LISTED_FILES = 500;

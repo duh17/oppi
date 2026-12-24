@@ -9,7 +9,7 @@ import {
   writeHumanLineRaw,
   writeJsonEnvelope,
 } from "../output.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 import { forgetAutoChosenTlsMode } from "../first-run-tls.js";
 import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURES } from "../../server-features.js";
 

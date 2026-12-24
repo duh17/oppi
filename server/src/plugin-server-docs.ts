@@ -1,7 +1,7 @@
 import { defineRegistry } from "@earendil-works/chord";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 
 /**

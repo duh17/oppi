@@ -1,7 +1,7 @@
 /** `oppi pair --code`: mint, print, or clear the pairing code (`server/src/pairing-code.ts`). */
 
 import * as c from "../../ansi.js";
-import { SHORT_INVITE_MAX_TTL_MS } from "../../device-pairing.js";
+import { SHORT_INVITE_MAX_TTL_MS } from "../../shared/device-pairing.js";
 import { mintPairingCode, resolveInviteHost } from "../../invite.js";
 import { DEFAULT_PAIRING_CODE_TTL_MS, MAX_PAIRING_CODE_USES } from "../../pairing-code.js";
 import type { CliConfigStorage } from "../connection-config.js";

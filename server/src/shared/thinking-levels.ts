@@ -1,9 +1,8 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
-// pi's own union, read from the runtime API — no new dep, no version skew.
-// Deriving from AgentSession.setThinkingLevel pins the type to the pi package
-// that actually runs, so a pi-level change becomes a compile error here.
-export type ThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
+// pi's own union, so a pi-level change becomes a compile error here. `sdk-backend.ts` checks that
+// the running AgentSession takes the same levels.
+export type ThinkingLevel = ModelThinkingLevel;
 
 // Bidirectional: errors if pi ADDS a level we lack, and if we list a bogus one.
 const THINKING_LEVEL_SET = {

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { bytesLookBinary, readGitBlob } from "./git-blobs.js";
 import type { GitTrust } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { isPathWithinRoot, expandHome } from "./path-utils.js";
+import { isPathWithinRoot, expandHome } from "./shared/path-utils.js";
 import {
   computeDiffLines,
   computeLineDiffStatsFromLines,

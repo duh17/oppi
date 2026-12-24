@@ -2,7 +2,7 @@ import Foundation
 
 /// The sole client tool-identity exception: older servers omit inspection facts.
 /// Never mix inferred roles with producer facts, and never normalize tool names.
-/// Keep these five declarations aligned with server/src/mobile-renderer-facts.ts.
+/// Keep these five declarations aligned with server/src/shared/mobile-renderer-facts.ts.
 enum BuiltInToolFacts {
     static func resolve(tool: String, context: ToolContentDescriptorBuilder.Context) -> ToolContentDescriptorBuilder.Context {
         guard context.inputPresentation == nil, context.outputPresentation == nil else { return context }

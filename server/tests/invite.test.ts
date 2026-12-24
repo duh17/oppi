@@ -31,7 +31,7 @@ const {
   mockValidateTailscaleMaterial: vi.fn(),
 }));
 
-vi.mock("../src/security.js", () => ({
+vi.mock("../src/shared/security.js", () => ({
   ensureIdentityMaterial: (...args: unknown[]) => mockEnsureIdentityMaterial(...args),
   identityConfigForDataDir: (...args: unknown[]) => mockIdentityConfigForDataDir(...args),
 }));

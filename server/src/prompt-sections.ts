@@ -14,7 +14,7 @@ import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { EventBus, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp-extension.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 import type { OppiAppend } from "./oppi-docs.js";
 
 export type PromptSectionSourceKind =

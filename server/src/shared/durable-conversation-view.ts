@@ -14,17 +14,16 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { OppiToolLiveStream } from "./durable-extension-api.js";
 import {
   DURABLE_FAILURE_ENTRY_KIND,
   entryDisplay,
   sanitizeTranscriptCard,
 } from "./transcript-card.js";
-import { agentMessageOrigin } from "../plugins/subagents/agent-message.js";
+import { agentMessageOrigin } from "./agent-message.js";
 import { userInputData } from "./prompt-context.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
-import { formatCacheMissNotice, type CacheMissNotice } from "./cache-miss.js";
+import { formatCacheMissNotice, type CacheMissNotice } from "./cache-miss-notice.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { resolveToolArguments } from "./tool-call-arguments.js";
 import { durableNestedCalls } from "./tool-nested-calls.js";
@@ -63,7 +62,7 @@ export interface DocPresenter extends ToolPresenter {
    * The live stream an extension named on running call `callId`'s row
    * (`oppiHost().sessionLiveStreams`), which its `pi.live` slot shows as `details.liveStream`.
    */
-  rowStream(callId: string): OppiToolLiveStream | undefined;
+  rowStream(callId: string): { readonly name: string; readonly label?: string } | undefined;
   /**
    * When running task `taskId` started (its record's `startedAt`), once the room has read it;
    * a nested call's live record shows it as `startedAt`.

@@ -7,7 +7,7 @@ import type {
   ServerMessage,
 } from "./types.js";
 import { terminalLineToTextSpans, terminalLineVisibleText } from "./ansi.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { isExtensionUISurfaceIconName } from "./extension-surface-icons.js";
 
 export const EXTENSION_UI_FIRE_AND_FORGET_METHODS = new Set([

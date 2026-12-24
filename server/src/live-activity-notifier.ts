@@ -1,6 +1,10 @@
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import type { LiveActivityCardPush, PushNotification, PushSender } from "./push/push-sender.js";
+import type {
+  LiveActivityCardPush,
+  PushNotification,
+  PushSender,
+} from "./shared/push/push-sender.js";
 import type { LiveActivityStateStore, PersistedCard } from "./live-activity-state-store.js";
 import type { PushRegistration, Session } from "./types.js";
 

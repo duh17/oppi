@@ -33,7 +33,7 @@
  *   calls `publishStarted`, which sends the owner a push once per session and stream.
  */
 import type { WebSocket } from "ws";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import { createLogger } from "../logger.js";
 import { startServerPing } from "../stream.js";
 import {

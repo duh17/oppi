@@ -11,7 +11,7 @@ import { closeSync, openSync, readSync } from "node:fs";
 
 import { extractQueuedUserText } from "./session-queue-utils.js";
 import { composeModelId } from "./session-state.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 /** Default head budget for catalog/import. Mirror uses a larger caller budget. */
 export const DEFAULT_SESSION_JSONL_META_READ_BYTES = 16_384;

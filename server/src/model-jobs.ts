@@ -36,7 +36,7 @@ import {
 import type { PiGlobalSettings, ServerResourceService } from "./server-resource-service.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import { isSpeechEnabled, resolveTtsProvider } from "./speech-synthesis.js";
-import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./shared/thinking-levels.js";
 import type { ServerConfig } from "./types.js";
 import { LIVE_VOICE_BACKENDS, type LiveVoiceBackend } from "./types/config.js";
 import type {
@@ -46,7 +46,7 @@ import type {
   ModelJobOption,
   ModelJobSection,
   ModelJobsResponse,
-} from "./types/protocol.js";
+} from "./shared/types/protocol.js";
 import type { VoiceBackendHealth, VoiceBackendHealthEntry } from "./voice-backend-health.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 

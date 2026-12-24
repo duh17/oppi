@@ -1,6 +1,6 @@
 import { defineRegistry } from "@earendil-works/chord";
 import type { Schema, Static } from "@earendil-works/pi-schema";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { DataSourceKind } from "./types/sources.js";
 
 /**

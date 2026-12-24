@@ -11,7 +11,7 @@ import {
   PiSettingsOperationError,
   WorkspaceResourceScopeError,
 } from "../src/settings/pi-resource-errors.js";
-import { SettingValidationError } from "../src/settings/validation-error.js";
+import { SettingValidationError } from "../src/shared/settings/validation-error.js";
 
 describe("httpStatusForPiResourceError", () => {
   it.each([

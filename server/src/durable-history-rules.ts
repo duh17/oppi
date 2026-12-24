@@ -17,9 +17,9 @@ import {
   durableCacheMissHistory,
   replayCacheMissHistory,
   type CacheMissModelPriceSource,
-  type CacheMissNotice,
   type CacheMissTrackerState,
 } from "./cache-miss.js";
+import type { CacheMissNotice } from "./shared/cache-miss-notice.js";
 
 /** Hide only interrupted attempts whose SAME generation retries, never a user Stop.
  * A later assistant entry attributed to the same generation proves a retry even

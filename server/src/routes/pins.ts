@@ -1,4 +1,4 @@
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import { isRevision } from "../settings/revision.js";
 import { validateSetting } from "../settings/registry.js";
 import { PinsError } from "../storage/pins-store.js";

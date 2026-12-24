@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { utf8ByteLength, utf8Prefix } from "../src/utf8.js";
+import { utf8ByteLength, utf8Prefix } from "../src/shared/utf8.js";
 
 describe("utf8ByteLength", () => {
   it("counts as Node encodes, surrogates included", () => {

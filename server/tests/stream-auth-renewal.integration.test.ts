@@ -14,7 +14,7 @@ import { WebSocket, type RawData } from "ws";
 
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import { CLOCK_SKEW_MS, REFRESH_AUDIENCE } from "../src/storage/device-auth.js";
+import { CLOCK_SKEW_MS, REFRESH_AUDIENCE } from "../src/shared/storage/device-auth.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 type Device = { id: string; token: string; privateKey: KeyObject };

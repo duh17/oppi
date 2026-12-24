@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { canonicalFilePath, expandHome, isPathWithinRoot } from "../src/path-utils.js";
+import { canonicalFilePath, expandHome, isPathWithinRoot } from "../src/shared/path-utils.js";
 
 describe("isPathWithinRoot(candidate, root)", () => {
   it.each([

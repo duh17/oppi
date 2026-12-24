@@ -14,7 +14,7 @@
  * (`routes/provider-auth.ts`), for a server whose providers are set up outside Oppi.
  */
 import type { ServerConfig, ServerFeature } from "./types.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 
 /** Every switch, in the order Server Settings lists them. */
 export const SERVER_FEATURES = [

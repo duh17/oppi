@@ -2,7 +2,7 @@ import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 
 import { estimateUsageCostFromModel, normalizePiUsage } from "../token-usage.js";
 import type { Session } from "../types.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 const TRACE_TAIL_INITIAL_BYTES = 256 * 1024;
 const TRACE_TAIL_MAX_BYTES = 2 * 1024 * 1024;

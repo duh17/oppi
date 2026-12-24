@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { serializeSessionTree } from "../src/session-tree.js";
-import { withPromptContext } from "../src/prompt-context.js";
+import { withPromptContext } from "../src/shared/prompt-context.js";
 
 /** The outline's preview of one user message, read through the tree serializer. */
 function previewFor(content: string): string | undefined {

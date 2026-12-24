@@ -30,7 +30,7 @@ import {
 } from "../src/gondolin-manager.js";
 import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
 import { createGondolinBashOps, type GondolinVm } from "../src/gondolin-ops.js";
-import { isCredentialPath } from "../src/credential-paths.js";
+import { isCredentialPath } from "../src/shared/credential-paths.js";
 import type { Workspace } from "../src/types.js";
 
 const SANDBOX_PI_OVERLAY_HOST_DIR = join(tmpdir(), "oppi-sandbox-pi-overlay");

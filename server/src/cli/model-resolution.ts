@@ -7,7 +7,7 @@ import {
   resolveModelRequest,
   type ModelResolutionInfo,
 } from "../model-resolution.js";
-import type { ThinkingLevel } from "../thinking-levels.js";
+import type { ThinkingLevel } from "../shared/thinking-levels.js";
 import { localApiRequest, type LocalApiConnection } from "./local-api-client.js";
 import { writeHumanLine } from "./output.js";
 

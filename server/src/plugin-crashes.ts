@@ -8,9 +8,9 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import { isPathWithinRoot } from "./path-utils.js";
-import { fitPushBody } from "./push/envelope.js";
-import type { PushNotification, PushSender } from "./push/push-sender.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
+import { fitPushBody } from "./shared/push/envelope.js";
+import type { PushNotification, PushSender } from "./shared/push/push-sender.js";
 import type {
   CrashDisabledPluginRecord,
   DeviceRecord,

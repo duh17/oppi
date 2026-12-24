@@ -15,7 +15,7 @@ import type {
   VM as SdkVm,
 } from "@earendil-works/gondolin";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { isCredentialPath, type ProtectedRoots } from "./credential-paths.js";
+import { isCredentialPath, type ProtectedRoots } from "./shared/credential-paths.js";
 import type { Workspace } from "./types.js";
 import {
   GUEST_WORKSPACE,
@@ -28,7 +28,7 @@ import { probeQemu } from "./host-facilities.js";
 import { resolveHostPath } from "./host.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
-import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
+import { canonicalRealPath, isPathWithinRoot } from "./shared/path-utils.js";
 
 /** Stop an idle sandbox workspace VM after 15 minutes with no busy session. */
 export const WORKSPACE_VM_IDLE_TEARDOWN_MS = 15 * 60 * 1000;

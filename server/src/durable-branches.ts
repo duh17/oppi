@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { SessionHost } from "./durable-harness.js";
 import { readDurableSessionEntries } from "./durable-history.js";
-import { userInputData, userInputText } from "./prompt-context.js";
+import { userInputData, userInputText } from "./shared/prompt-context.js";
 import {
   sessionTreeManagerFromTree,
   type SessionTreeEntry,

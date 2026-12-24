@@ -3,7 +3,10 @@
  * (`MessageMediaStore`): user-message and tool-result images and tool audio clips move into it at
  * projection time, so the stream carries references and never the bytes.
  */
-import type { MessageMediaStore, MessageMediaStoreScope } from "./durable-conversation-view.js";
+import type {
+  MessageMediaStore,
+  MessageMediaStoreScope,
+} from "./shared/durable-conversation-view.js";
 import {
   sessionAttachmentMediaDetailsForToolResult,
   storeMessageImages,

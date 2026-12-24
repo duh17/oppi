@@ -1,6 +1,6 @@
 import Foundation
 
-// The Models page's wire types (`ModelJob*` in `server/src/types/protocol.ts`): `GET /model-jobs`
+// The Models page's wire types (`ModelJob*` in `server/src/shared/types/protocol.ts`): `GET /model-jobs`
 // and `PUT /model-jobs/{id}`. The host words every section, row and option; a client renders them
 // from these fields alone and never branches on a job's or an option's id.
 

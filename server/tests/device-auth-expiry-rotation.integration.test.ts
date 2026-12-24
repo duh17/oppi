@@ -14,7 +14,7 @@ import { WebSocket, type RawData } from "ws";
 
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import { CLOCK_SKEW_MS } from "../src/storage/device-auth.js";
+import { CLOCK_SKEW_MS } from "../src/shared/storage/device-auth.js";
 import type { DevicePublicKey } from "../src/types.js";
 import { startSilentRealtimeAsr } from "./helpers/silent-realtime-asr.js";
 

@@ -1,5 +1,5 @@
-import { asRecord } from "./json-shape.js";
-import { stripPromptContext, userInputData, userInputText } from "./prompt-context.js";
+import { asRecord } from "./shared/json-shape.js";
+import { stripPromptContext, userInputData, userInputText } from "./shared/prompt-context.js";
 
 export type SessionTreeFilterMode = "default" | "no-tools" | "user-only" | "labeled-only" | "all";
 

@@ -16,7 +16,7 @@ import {
   replaceUnpairedSurrogates,
 } from "../src/trace.js";
 import { extractAssistantText, projectAssistantTextRuns } from "../src/session-protocol.js";
-import { promptContextEntry, withPromptContext } from "../src/prompt-context.js";
+import { promptContextEntry, withPromptContext } from "../src/shared/prompt-context.js";
 import type { SessionEntry } from "../src/trace.js";
 
 // ─── parseJsonl unit tests ───

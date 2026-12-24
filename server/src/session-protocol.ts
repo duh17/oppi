@@ -20,18 +20,18 @@ import type {
   SessionMessage,
   ToolOutputAvailability,
 } from "./types.js";
-import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
-import { validatedNestedCalls } from "./tool-nested-calls.js";
+import { normalizeAudioPresentationDetails } from "./shared/audio-presentation.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
+import { validatedNestedCalls } from "./shared/tool-nested-calls.js";
 import type { PiMessage } from "./pi-events.js";
-import { sanitizeToolResultDetails } from "./visual-schema.js";
+import { sanitizeToolResultDetails } from "./shared/visual-schema.js";
 import { stripAnsiEscapes } from "./ansi-strip.js";
-import { utf8ByteLength } from "./utf8.js";
+import { utf8ByteLength } from "./shared/utf8.js";
 import { normalizePiUsage, type NormalizedUsage } from "./token-usage.js";
 import { createLogger } from "./logger.js";
 import { stripImageMediaFromDetails } from "./session-media-sanitization.js";
 import { extractToolMutations, normalizeMutationToolName } from "./tool-mutations.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 const log = createLogger({ base: { component: "session_protocol" } });
 

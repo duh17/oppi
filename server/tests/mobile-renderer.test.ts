@@ -2,7 +2,7 @@
  * Tests for MobileRendererRegistry and built-in tool renderers.
  */
 import { describe, expect, it } from "vitest";
-import { MobileRendererRegistry, type StyledSegment } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry, type StyledSegment } from "../src/shared/mobile-renderer.js";
 
 function textOf(segs: StyledSegment[] | undefined): string {
   return (segs || []).map((s) => s.text).join("");

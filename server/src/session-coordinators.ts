@@ -1,7 +1,7 @@
 import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import { applyHostEnv } from "./host-env.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type { BackendRunState } from "./agent-backend.js";
 import type { SessionBackendEvent } from "./pi-events.js";
 import type { ProgramStatusChangeListener } from "./program-status.js";

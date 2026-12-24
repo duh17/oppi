@@ -1,6 +1,6 @@
 import type { ResolveModelScopeResult } from "@earendil-works/pi-coding-agent";
 
-import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 
 /**
  * Turn Pi enabledModels patterns such as `anthropic/*:high` into createAgentSession

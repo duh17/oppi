@@ -7,7 +7,7 @@
  * had without naming them (background jobs included), and every MCP server.
  */
 import { AGENT_TOGGLE_TOOLS } from "./agent-capabilities.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { ServerExtensionSummary } from "./server-resource-service.js";
 
 /** What omission gave an Agent on this server, read from what is installed at that moment. */

@@ -21,19 +21,19 @@ import {
   DURABLE_FAILURE_ENTRY_KIND,
   sanitizeTranscriptCard,
   type TranscriptCardAction,
-} from "./transcript-card.js";
+} from "./shared/transcript-card.js";
 import {
   agentMessageOrigin,
   agentMessageText,
   type MessageOrigin,
-} from "../plugins/subagents/agent-message.js";
+} from "./shared/agent-message.js";
 import {
   promptContextRecords,
   recordedPromptContext,
   userInputData,
   userInputText,
   type PromptContextRecord,
-} from "./prompt-context.js";
+} from "./shared/prompt-context.js";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -42,7 +42,7 @@ import {
   COLLAPSED_SNAPSHOT_WIDTH,
   sanitizeCollapsedSnapshotLines,
 } from "./ansi.js";
-import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
+import { normalizeAudioPresentationDetails } from "./shared/audio-presentation.js";
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "./lifecycle-journal-extension.js";
 import { createLogger } from "./logger.js";
 import type {
@@ -54,8 +54,8 @@ import type {
   NestedToolCalls,
   ToolDisplay,
 } from "./types.js";
-import { resolveToolArguments } from "./tool-call-arguments.js";
-import { validatedNestedCalls } from "./tool-nested-calls.js";
+import { resolveToolArguments } from "./shared/tool-call-arguments.js";
+import { validatedNestedCalls } from "./shared/tool-nested-calls.js";
 import {
   sessionAttachmentDetailsForToolCall,
   sessionAttachmentMediaDetailsForToolResult,
@@ -65,10 +65,10 @@ import {
 import { projectAssistantTimelineBlocks } from "./session-protocol.js";
 import {
   asCacheMissAssistantMessage,
-  formatCacheMissNotice,
   replayCacheMissHistory,
   shouldShowAnswerNotice,
 } from "./cache-miss.js";
+import { formatCacheMissNotice } from "./shared/cache-miss-notice.js";
 import {
   detectReasoningDrop,
   formatCacheWarmingNotice,
@@ -79,7 +79,7 @@ import {
   type ReasoningDropSummary,
   type SessionNotice,
 } from "./notices.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export type TraceViewMode = "context" | "full";
 

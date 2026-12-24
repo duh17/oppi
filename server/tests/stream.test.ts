@@ -10,7 +10,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import { AgentConfigurationError } from "../src/agent-launch-errors.js";
-import { CLOCK_SKEW_MS } from "../src/storage/device-auth.js";
+import { CLOCK_SKEW_MS } from "../src/shared/storage/device-auth.js";
 import { BoundSessionStreamMux, DictationStreamMux, type StreamContext } from "../src/stream.js";
 import type { SessionCatchUpResponse } from "../src/session-broadcast.js";
 import { SessionLifecycleService } from "../src/session-lifecycle-service.js";
@@ -20,7 +20,7 @@ import { SdkUiBridge } from "../src/sdk-ui-bridge.js";
 import { buildExtensionUIRequestMessage } from "../src/extension-ui-contract.js";
 import { SessionManager } from "../src/sessions.js";
 import { SessionRestartHold } from "../src/session-restart-hold.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { SdkBackend } from "../src/sdk-backend.js";
 import { makeSdkBackendStub } from "./sdk-backend.helpers.js";
 

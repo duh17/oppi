@@ -36,8 +36,8 @@ import {
   userInputEntry,
   userInputText,
   withPromptContext,
-} from "./prompt-context.js";
-import { agentMessageEntry } from "../plugins/subagents/agent-message.js";
+} from "./shared/prompt-context.js";
+import { agentMessageEntry } from "./shared/agent-message.js";
 import { buildDurableSessionStats, readDurablePromptRows } from "./durable-session-stats.js";
 import { durableUnsupportedFeature, type AgentDefinition } from "./agent-launch-service.js";
 import {
@@ -108,7 +108,7 @@ import {
   SessionRuntimeTransaction,
   type SessionRuntimeTransactionPermit,
 } from "./session-runtime-transaction.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import type { MessageQueueState, ServerConfig, Session, Workspace } from "./types.js";
 import {
   DURABLE_QUEUE_REQUEST_ID_PREFIX,

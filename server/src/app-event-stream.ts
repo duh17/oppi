@@ -18,7 +18,7 @@ import type { RenderProviderPort } from "./render-preview.js";
 import { MAX_PHONE_MCP_FRAME_BYTES, type PhoneToolsPort } from "./phone-tools.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { Storage } from "./storage.js";
-import type { PairingApprovalEvents } from "./device-pairing.js";
+import type { PairingApprovalEvents } from "./shared/device-pairing.js";
 import type {
   AppEventMessage,
   AppEventSessionLifecycleType,

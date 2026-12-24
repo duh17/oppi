@@ -1,8 +1,8 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { NestedCallDoc, type Extension } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
-import { utf8ByteLength } from "./utf8.js";
-import { sanitizeToolResultDetails } from "./visual-schema.js";
+import { utf8ByteLength } from "./shared/utf8.js";
+import { sanitizeToolResultDetails } from "./shared/visual-schema.js";
 
 /** One call's details larger than this as JSON stay out of the result: clients show none either. */
 const MAX_CALL_DETAILS_BYTES = 8 * 1024;

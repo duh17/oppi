@@ -50,11 +50,11 @@ import { messageMediaStore } from "../src/durable-message-media.js";
 import {
   previewToolOutput,
   type MessageMediaStoreScope,
-} from "../src/durable-conversation-view.js";
-import { parseConversationStreamAttach } from "../src/session-command-parse.js";
-import { utf8Prefix } from "../src/utf8.js";
+} from "../src/shared/durable-conversation-view.js";
+import { parseConversationStreamAttach } from "../src/shared/conversation-stream-parse.js";
+import { utf8Prefix } from "../src/shared/utf8.js";
 import { withNestedCallDetails } from "../src/durable-nested-call-details.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import type { ConversationEntryView, ConversationStreamServerMessage } from "../src/types.js";
 import {
   conversationReference,

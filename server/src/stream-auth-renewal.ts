@@ -11,7 +11,7 @@ import type { AuthGateRequest, AuthGateResult } from "./auth-module.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "./request-principal.js";
-import { CLOCK_SKEW_MS, type AccessTokenValidation } from "./storage/device-auth.js";
+import { CLOCK_SKEW_MS, type AccessTokenValidation } from "./shared/storage/device-auth.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type {
   StreamAuthRenewMessage,

@@ -48,7 +48,7 @@ import {
   type DocPresenter,
   type ToolPresenter,
   type MessageMediaStore,
-} from "./durable-conversation-view.js";
+} from "./shared/durable-conversation-view.js";
 import {
   isAbortedAttempt,
   isRecoveredPartial,
@@ -56,13 +56,14 @@ import {
   readRetryEvidence,
   trackDurableCacheMisses,
 } from "./durable-history-rules.js";
-import type { CacheMissNotice, CacheMissTrackerState } from "./cache-miss.js";
+import type { CacheMissTrackerState } from "./cache-miss.js";
+import type { CacheMissNotice } from "./shared/cache-miss-notice.js";
 import type { NoticeSource } from "./notices.js";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type {
   ConversationDocOp,
   ConversationEntryCard,

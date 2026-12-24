@@ -11,7 +11,7 @@ import type {
   ServerMessage,
   Session,
 } from "./types.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export interface QueueImageContent {
   type: "image";

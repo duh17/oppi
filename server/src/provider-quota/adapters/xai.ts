@@ -1,4 +1,4 @@
-import { asRecord } from "../../json-shape.js";
+import { asRecord } from "../../shared/json-shape.js";
 import type {
   FetchLike,
   FetchProviderQuotasOptions,

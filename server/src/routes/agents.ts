@@ -31,7 +31,7 @@ import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
 import { durableOnlyCreateRefusal } from "../server-profile.js";
 import { normalizeSessionWorktreeId } from "../worktrees.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 const log = createLogger({ base: { component: "agent_routes" } });
 

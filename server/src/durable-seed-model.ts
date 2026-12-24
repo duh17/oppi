@@ -18,7 +18,7 @@ import {
   resolveEnabledScopedModels,
   resolveInitialScopedSessionPins,
 } from "./session-scoped-models.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import type { Session } from "./types.js";
 
 const log = createLogger({ base: { component: "durable-seed-model" } });

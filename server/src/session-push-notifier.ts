@@ -6,8 +6,8 @@ import {
 } from "../plugins/notify/contract.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
-import { fitPushBody } from "./push/envelope.js";
-import type { PushNotification, PushSender } from "./push/push-sender.js";
+import { fitPushBody } from "./shared/push/envelope.js";
+import type { PushNotification, PushSender } from "./shared/push/push-sender.js";
 import type { ProgramStatusSync } from "./program-status.js";
 import type { Storage } from "./storage.js";
 import type {

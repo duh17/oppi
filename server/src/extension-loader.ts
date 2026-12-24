@@ -7,7 +7,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 
 import {
   DefaultPackageManager,

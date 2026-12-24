@@ -3,11 +3,11 @@ import { createReadStream, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { performance } from "node:perf_hooks";
 import { projectCustomEntry, type LiveEntryRendererSet, type SessionEntry } from "./trace.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import { projectAssistantTimelineBlocks } from "./session-protocol.js";
-import { resolveToolArguments } from "./tool-call-arguments.js";
+import { resolveToolArguments } from "./shared/tool-call-arguments.js";
 import type { ToolInputPresentation, ToolOutputPresentation, ToolDisplay } from "./types.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export type TraceOutlineEntryKind =
   "user" | "assistant" | "thinking" | "tool" | "system" | "compaction" | "custom";

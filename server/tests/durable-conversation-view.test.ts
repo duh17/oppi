@@ -12,8 +12,8 @@ import {
   renderToolCall,
   type DocPresenter,
   type ToolPresenter,
-} from "../src/durable-conversation-view.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+} from "../src/shared/durable-conversation-view.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { getSessionAttachment } from "../src/session-attachments.js";
 import { messageMediaStore } from "../src/durable-message-media.js";
 

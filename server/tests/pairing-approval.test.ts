@@ -22,15 +22,15 @@ import {
   PAIRING_APPROVAL_CLAIM_MS,
   PAIRING_APPROVAL_TTL_MS,
   type PairingApprovalEvents,
-} from "../src/device-pairing.js";
+} from "../src/shared/device-pairing.js";
 import { createLogger } from "../src/logger.js";
-import { pushCollapseId, PushSender } from "../src/push/push-sender.js";
+import { pushCollapseId, PushSender } from "../src/shared/push/push-sender.js";
 import type { RequestPrincipal } from "../src/request-principal.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { markLocalRequest } from "../src/request-trust.js";
-import { REFRESH_AUDIENCE } from "../src/storage/device-auth.js";
+import { REFRESH_AUDIENCE } from "../src/shared/storage/device-auth.js";
 import { Storage } from "../src/storage.js";
 import type { DevicePublicKey, PendingPairingApproval } from "../src/types.js";
 import { openPushEnvelopeForTest } from "./helpers/push-envelope-open.js";

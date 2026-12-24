@@ -36,7 +36,7 @@ import type { Storage } from "./storage.js";
 import { recordOwnerStop } from "./durable-ui.js";
 import { WorkspaceRuntime, resolveRuntimeLimits } from "./workspace-runtime.js";
 import { type SessionBackendEvent } from "./pi-events.js";
-import { MobileRendererRegistry } from "./mobile-renderer.js";
+import { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import { discoverMobileRenderers } from "./mobile-renderer-files.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {

@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
-import { isCredentialPath } from "../credential-paths.js";
+import { isCredentialPath } from "../shared/credential-paths.js";
 import {
   CREDENTIAL_EXCLUDED,
   EXCLUDE_CREDENTIALS_HEADER,
@@ -16,19 +16,19 @@ import {
   PAGE_FOLDER_REFUSED,
   PAGE_ROOT_QUERY,
 } from "../page-folder-read.js";
-import { canonicalRealPath, expandHome, isPathWithinRoot } from "../path-utils.js";
+import { canonicalRealPath, expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 
 import { serveGitBlob } from "../git-blobs.js";
 import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
 import { gitTrustForWorkspace } from "../git-safe.js";
 import { getGitStatus } from "../git-status.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { resolveInitialChatModel } from "../session-model-selection.js";
 import { isPiTuiTaskRecordSession } from "../pi-tui-session-classification.js";
 import { validateSetting } from "../settings/registry.js";
-import { SettingValidationError } from "../settings/validation-error.js";
+import { SettingValidationError } from "../shared/settings/validation-error.js";
 import {
   assertWorkspaceSupportsWorktrees,
   claimInFlightWorkspaceCreate,

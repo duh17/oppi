@@ -12,6 +12,14 @@ const SERVER_COMPOSITION_ROOT = "server/src/server.ts";
 const SERVER_ENTRY_FILE = "server/src/cli.ts";
 const SERVER_TYPES_CONTRACT_FILE = "server/src/types.ts";
 const SERVER_TYPES_CONTRACT_BARREL_PREFIX = "./types/";
+const SERVER_TYPES_CONTRACT_SHARED_BARREL = "./shared/types.js";
+
+// `server/src/shared/` is the package `oppi-shared`: what the server and the oppi-roam plugin both
+// use. It imports only itself, `node:*`, and the packages its package.json lists, types included,
+// so it can be used without the server; the plugin takes nothing else from the server's source.
+const SERVER_SHARED_ROOT = "server/src/shared/";
+const OPPI_ROAM_ROOT = "pi-extensions/oppi-roam/";
+const OPPI_ROAM_BUNDLE = "pi-extensions/oppi-roam/core/oppi.js"; // generated from core/entry.ts
 const SERVER_SESSION_FACADE_FILE = "server/src/sessions.ts";
 const SERVER_MIRROR_SESSION_RESUME_FILE = "server/src/mirror-session-resume.ts";
 const SERVER_CLI_APP_STATE_API_FIRST_FILES = new Set([
@@ -71,7 +79,6 @@ const SERVER_PLUGIN_UPSTREAM_IMPORT_ALLOWED_FILES = new Set([
   "server/plugins/background-jobs/contract.ts",
   "server/plugins/project-context/contract.ts",
   "server/plugins/subagents/contract.ts",
-  "server/plugins/subagents/agent-message.ts",
   "server/plugins/working-words/contract.ts",
 ]);
 
@@ -83,9 +90,19 @@ const SERVER_PLUGIN_UPSTREAM_IMPORT_ALLOWED_FILES = new Set([
 const SERVER_PLUGIN_FACET = /^server\/plugins\/([^/]+)\/server\.ts$/;
 const SERVER_PLUGIN_FACET_MODULES = new Set(["oppi/v1", "oppi/v1/schema"]);
 
+/** The one shared module a built-in plugin imports: `subagents` writes the entries it defines. */
+function isSubagentsAgentMessageImport(importer, specifier) {
+  return (
+    importer.startsWith("server/plugins/subagents/") &&
+    path.posix.join(path.posix.dirname(importer), specifier) ===
+      `${SERVER_SHARED_ROOT}agent-message.js`
+  );
+}
+
 function isAllowedPluginFacetImport(importer, specifier) {
   if (SERVER_PLUGIN_FACET_MODULES.has(specifier) || specifier.startsWith("node:")) return true;
   if (!specifier.startsWith(".")) return false;
+  if (isSubagentsAgentMessageImport(importer, specifier)) return true;
   const pluginDir = path.posix.dirname(importer);
   const target = path.posix.normalize(path.posix.join(pluginDir, specifier));
   if (target.startsWith(`${pluginDir}/`)) return true;
@@ -94,7 +111,7 @@ function isAllowedPluginFacetImport(importer, specifier) {
 
 /** A relative import from plugin code into the server's own source, types included. */
 function reachesServerSource(importer, specifier) {
-  if (!specifier.startsWith(".")) return false;
+  if (!specifier.startsWith(".") || isSubagentsAgentMessageImport(importer, specifier)) return false;
   const target = path.posix.normalize(path.posix.join(path.posix.dirname(importer), specifier));
   return target.startsWith("server/src/");
 }
@@ -387,6 +404,15 @@ function readImportEntriesFromFile(filePath) {
       }
     }
 
+    // `import("./x.js").Name` in a type.
+    if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteralLike(node.argument.literal)
+    ) {
+      pushImport(node.argument.literal, node.argument.literal.text);
+    }
+
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const expression = node.moduleReference.expression;
       if (expression && ts.isStringLiteralLike(expression)) {
@@ -493,7 +519,8 @@ function isServerCliAppStateApiFirstFile(filePath) {
 function isServerCliAppStateDbImportTarget(filePath) {
   return (
     SERVER_CLI_APP_STATE_DB_IMPORT_TARGETS.has(filePath) ||
-    filePath.startsWith("server/src/storage/")
+    filePath.startsWith("server/src/storage/") ||
+    filePath.startsWith(`${SERVER_SHARED_ROOT}storage/`)
   );
 }
 
@@ -814,6 +841,72 @@ export function findServerPluginImportViolations(repoRoot, files = undefined) {
   return violations;
 }
 
+/** Holds `server/src/shared/` to itself, and the oppi-roam plugin to `server/src/shared/`. */
+export function findSharedPackageViolations(repoRoot) {
+  const listSources = (root) =>
+    [".ts", ".mts", ".js", ".mjs"]
+      .flatMap((extension) => listFilesRecursively(path.join(repoRoot, root), extension))
+      .map((absolutePath) => normalizeRepoPath(path.relative(repoRoot, absolutePath)))
+      .filter((file) => !file.includes("/node_modules/") && file !== OPPI_ROAM_BUNDLE);
+
+  const violations = [];
+  const push = (rule, importer, target, entry, reason, remediation) =>
+    violations.push(
+      makeServerViolation({
+        rule,
+        importer,
+        target,
+        line: entry.line,
+        column: entry.column,
+        reason,
+        remediation,
+      }),
+    );
+
+  const sharedFiles = listSources(SERVER_SHARED_ROOT);
+  const packages =
+    sharedFiles.length === 0
+      ? {}
+      : JSON.parse(readFileSync(path.join(repoRoot, SERVER_SHARED_ROOT, "package.json"), "utf8"))
+          .peerDependencies;
+  for (const importer of sharedFiles) {
+    for (const entry of readImportEntriesFromFile(path.join(repoRoot, importer))) {
+      const { specifier } = entry;
+      const target = resolveRelativeModule(repoRoot, importer, specifier);
+      const allowed =
+        target === null
+          ? specifier.startsWith("node:") ||
+            Object.hasOwn(packages, /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? "")
+          : target.startsWith(SERVER_SHARED_ROOT);
+      if (allowed) continue;
+      push(
+        "shared-standalone",
+        importer,
+        target ?? specifier,
+        entry,
+        "server/src/shared/ imports only itself, node:*, and the packages its package.json lists, types included.",
+        "Move the module into server/src/shared/ when it stands alone too; otherwise split it, or pass what is needed in behind a small interface.",
+      );
+    }
+  }
+
+  for (const importer of listSources(OPPI_ROAM_ROOT)) {
+    for (const entry of readImportEntriesFromFile(path.join(repoRoot, importer))) {
+      const target = resolveRelativeModule(repoRoot, importer, entry.specifier);
+      if (!target?.startsWith("server/") || target.startsWith(SERVER_SHARED_ROOT)) continue;
+      push(
+        "roam-shared-only",
+        importer,
+        target,
+        entry,
+        "The oppi-roam plugin takes only server/src/shared/ from the server.",
+        "Move the module into server/src/shared/, split first if it needs the rest of the server.",
+      );
+    }
+  }
+  return sortArchitectureViolations(violations);
+}
+
 export function findServerLayerViolations(repoRoot, files = undefined) {
   const candidateFiles = (
     files ??
@@ -931,7 +1024,10 @@ export function findServerLayerViolations(repoRoot, files = undefined) {
 
     if (importer === SERVER_TYPES_CONTRACT_FILE) {
       for (const entry of importEntries) {
-        if (entry.specifier.startsWith(SERVER_TYPES_CONTRACT_BARREL_PREFIX)) {
+        if (
+          entry.specifier.startsWith(SERVER_TYPES_CONTRACT_BARREL_PREFIX) ||
+          entry.specifier === SERVER_TYPES_CONTRACT_SHARED_BARREL
+        ) {
           continue;
         }
 

@@ -10,7 +10,7 @@
 import type { ServerConfig } from "../types.js";
 import { isRevision } from "./revision.js";
 import type { EnabledPatch } from "./registry.js";
-import { SettingValidationError } from "./validation-error.js";
+import { SettingValidationError } from "../shared/settings/validation-error.js";
 
 /** A setting as the API returns it: its value and the revision that saved it. */
 export interface RevisionedEnabled {

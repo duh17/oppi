@@ -10,7 +10,7 @@ import * as c from "./ansi.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { renderTerminal as renderQR } from "./qr.js";
-import { isLoopbackHostname } from "./loopback-host.js";
+import { isLoopbackHostname } from "./shared/loopback-host.js";
 import { listenerHostLabel } from "./network-listeners.js";
 import { existsSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -18,8 +18,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { printServeListeners, getTailscaleIp } from "./cli/status.js";
 import type { Storage } from "./storage.js";
 import { guardPluginCrashes, printAutoDisabledPluginNotices } from "./cli/plugin-crash-guard.js";
-import { MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
-import { SHORT_INVITE_MAX_TTL_MS } from "./device-pairing.js";
+import { MAX_PAIRING_TOKEN_TTL_MS } from "./shared/storage/device-auth.js";
+import { SHORT_INVITE_MAX_TTL_MS } from "./shared/device-pairing.js";
 import type { Server } from "./server.js";
 import type { StateMirror } from "./state-store/state-mirror.js";
 import {
@@ -28,7 +28,7 @@ import {
   resolveExecutableOnPath,
   resolveHostEnv,
 } from "./host-env.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "./shared/security.js";
 import { isTailnetAddress, readTailnetNames, tailnetHttpsCerts } from "./tailnet-names.js";
 import {
   prepareTlsForServer,
@@ -52,7 +52,7 @@ import {
   pairCodeRequest,
   type PairCodeFlags,
 } from "./cli/commands/pair-code.js";
-import { activePushRelays, releasePushPermissions } from "./push/push-sender.js";
+import { activePushRelays, releasePushPermissions } from "./shared/push/push-sender.js";
 import { parsePublicUrl } from "./proxy-config.js";
 import { getPackageInfo } from "./version.js";
 import { stabilizePiPackageDir } from "./pi-package-dir.js";

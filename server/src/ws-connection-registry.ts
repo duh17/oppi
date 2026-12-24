@@ -7,7 +7,10 @@
 import { WebSocket } from "ws";
 import type { AuthGateRequest } from "./auth-module.js";
 import type { RequestPrincipal } from "./request-principal.js";
-import { WS_CLOSE_AUTH_EXPIRED, WS_CLOSE_REASON_AUTH_EXPIRED } from "./storage/device-auth.js";
+import {
+  WS_CLOSE_AUTH_EXPIRED,
+  WS_CLOSE_REASON_AUTH_EXPIRED,
+} from "./shared/storage/device-auth.js";
 import {
   SocketAccessDeadlines,
   type RenewStreamAccess,

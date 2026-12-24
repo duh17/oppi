@@ -235,18 +235,18 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `POST /sessions/{id}/dismiss`: clears the error a session stopped on, which the server keeps
         /// until then. Missing means the app offers no Dismiss.
         var sessionDismiss: CapabilityVersion? = nil
-        /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/types/protocol.ts`).
+        /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/shared/types/protocol.ts`).
         /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
         var surfaces: ServerSurfacesCapability? = nil
-        /// The Models page (`ModelJobsCapability` in `server/src/types/protocol.ts`): the host serves
+        /// The Models page (`ModelJobsCapability` in `server/src/shared/types/protocol.ts`): the host serves
         /// `GET /model-jobs` and `PUT /model-jobs/{id}`. Nil means the app shows no Models page.
         var modelJobs: CapabilityVersion? = nil
-        /// The session commands the host runs (`SessionCommandsCapability` in `server/src/types/protocol.ts`).
+        /// The session commands the host runs (`SessionCommandsCapability` in `server/src/shared/types/protocol.ts`).
         /// Nil from Oppi servers, which run every command.
         var sessionCommands: SessionCommandsCapability? = nil
 
         /// The host's sessions live in a tree of places (`PlacesCapability` in
-        /// `server/src/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
+        /// `server/src/shared/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil
         var hasPlaces: Bool { places?.version ?? 0 >= 1 }
 

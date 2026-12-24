@@ -1,7 +1,7 @@
 import Foundation
 
 /// Staged review comments as one Markdown block, in the layout the server gives a model
-/// (`renderPromptContext` in `server/src/prompt-context.ts`) under a `## Review comments`
+/// (`renderPromptContext` in `server/src/shared/prompt-context.ts`) under a `## Review comments`
 /// heading. The terminal pastes it into the program in front.
 enum ReviewCommentsMarkdown {
     static func block(_ items: [PromptContextItem]) -> String {

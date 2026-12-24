@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { createSessionTraceRouteHandlers } from "../src/routes/session-trace-handlers.js";
 import type { SessionBackendEvent } from "../src/pi-events.js";
 import {

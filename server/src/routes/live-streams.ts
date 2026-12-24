@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import type { LiveStreamWatchersLine } from "../types.js";
 import { LIVE_STREAMS_PATH, type LiveStreams } from "../live-streams/live-streams.js";
 import type { StreamOrigin } from "../live-streams/store.js";

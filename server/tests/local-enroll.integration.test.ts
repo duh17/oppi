@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
-import { DevicePairing } from "../src/device-pairing.js";
+import { DevicePairing } from "../src/shared/device-pairing.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import { REFRESH_AUDIENCE } from "../src/storage/device-auth.js";
+import { REFRESH_AUDIENCE } from "../src/shared/storage/device-auth.js";
 import type { DevicePublicKey } from "../src/types.js";
 
 interface DeviceKeyPair {

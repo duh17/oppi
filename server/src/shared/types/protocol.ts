@@ -2,7 +2,7 @@ import type {
   NestedToolCallRecord as PiNestedToolCallRecord,
   NestedToolCalls as PiNestedToolCalls,
 } from "@earendil-works/pi-ai";
-import type { PairingMethod } from "./config.js";
+import type { PairingMethod } from "./device.js";
 import type { GitStatus } from "./git.js";
 import type { RenderSettledOutcome } from "./render-preview.js";
 import type { Session, SessionSummary } from "./session.js";

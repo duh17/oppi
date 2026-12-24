@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 

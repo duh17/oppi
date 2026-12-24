@@ -11,9 +11,9 @@ import {
   pushKeyId,
   sealPushEnvelope,
   type PushPlaintext,
-} from "../src/push/envelope.js";
-import { hpkeOpen, hpkeOpenXWing, xwingPublicKey } from "../src/push/hpke.js";
-import type { PushSealSuite } from "../src/push/suites.js";
+} from "../src/shared/push/envelope.js";
+import { hpkeOpen, hpkeOpenXWing, xwingPublicKey } from "../src/shared/push/hpke.js";
+import type { PushSealSuite } from "../src/shared/push/suites.js";
 import { openPushEnvelopeForTest } from "./helpers/push-envelope-open.js";
 
 const vectorsDir = path.resolve(

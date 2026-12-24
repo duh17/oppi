@@ -11,8 +11,8 @@ import {
   PUSH_HPKE_INFO,
   pushEnvelopeSuite,
   type PushPlaintext,
-} from "../../src/push/envelope.js";
-import { hpkeOpen, hpkeOpenXWing } from "../../src/push/hpke.js";
+} from "../../src/shared/push/envelope.js";
+import { hpkeOpen, hpkeOpenXWing } from "../../src/shared/push/hpke.js";
 
 const SIGNATURE_LABEL = Buffer.from("oppi-push-envelope-v1-sig\0", "utf8");
 

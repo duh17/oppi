@@ -39,7 +39,7 @@ import {
   type View,
   type ViewHost,
 } from "./plugin-views.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import { contributionOf, evaluateFacet } from "./plugin-facet-eval.js";
 import { facetImportProblem } from "./plugin-facet-imports.js";
 import { notePluginImport } from "./plugin-crashes.js";

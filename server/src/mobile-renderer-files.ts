@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { readdirSyncSorted } from "./dir-order.js";
+import { readdirSyncSorted } from "./shared/dir-order.js";
 
 /** Default directory for user-provided mobile renderers. */
 export const MOBILE_RENDERERS_DIR = join(homedir(), ".pi", "agent", "mobile-renderers");

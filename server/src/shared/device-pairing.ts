@@ -17,19 +17,18 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { IncomingHttpHeaders } from "node:http";
 
-import type { AuthModule, CustomPairingRequest } from "./auth-module.js";
+import type { EventLog } from "./event-log.js";
 import { generateId } from "./id.js";
-import type { Logger } from "./logger.js";
 import { fitPushBody } from "./push/envelope.js";
 import type { PushNotification, PushSender } from "./push/push-sender.js";
-import type { EnrollResult, LocalEnrollResult } from "./storage/device-auth.js";
+import type { DeviceAuthStore, EnrollResult, LocalEnrollResult } from "./storage/device-auth.js";
 import {
   MAX_DEVICE_NAME_CODE_POINTS,
   sanitizeDisplayText,
   verifyDeviceSignature,
 } from "./storage/device-auth.js";
-import type { Storage } from "./storage.js";
 import type {
   DevicePublicKey,
   PairingApprovalOutcome,
@@ -88,16 +87,37 @@ export interface PairingApprovalEvents {
   emitPairingApprovalSettled(approvalId: string, outcome: PairingApprovalOutcome): void;
 }
 
+export interface CustomPairingRequest {
+  method: "custom";
+  deviceName: string;
+  devicePublicKey: DevicePublicKey;
+  /** RFC 7638 SHA-256 thumbprint of `devicePublicKey`, base64url. */
+  keyThumbprint: string;
+  /** `credential` from the `POST /pair` body, unparsed. */
+  credential: unknown;
+  clientIp?: string;
+  headers: IncomingHttpHeaders;
+}
+
+export type CustomPairingDecision =
+  { allow: true; source?: string } | { allow: false; reason?: string };
+
+/** Decides custom pairings: in the server, the owner's `auth.module` (`AuthModule`). */
+export interface PairingApprover {
+  readonly pairingApproverAvailable: boolean;
+  approvePairing: (request: CustomPairingRequest) => Promise<CustomPairingDecision>;
+}
+
 export interface DevicePairingDeps {
   storage: Pick<
-    Storage,
+    DeviceAuthStore,
     "consumePairingToken" | "enrollDevice" | "enrollLocalDevice" | "listDevices"
   >;
   push?: Pick<PushSender, "registrations" | "send">;
   events?: PairingApprovalEvents;
-  authModule?: AuthModule;
+  authModule?: PairingApprover;
   /** Redacts what it writes: a failed push is logged in the error's own words. */
-  log?: Pick<Logger, "info" | "warn">;
+  log?: EventLog;
   now?: () => number;
 }
 

@@ -7,9 +7,9 @@ import type {
   InputSubmissionDraft,
   Tx,
 } from "@earendil-works/pi-durable";
-import { agentMessageEntry, viewMessageHeader } from "../plugins/subagents/agent-message.js";
+import { agentMessageEntry, viewMessageHeader } from "./shared/agent-message.js";
 import { oppiHost } from "./durable-extension-api.js";
-import type { MessageOrigin } from "./types/protocol.js";
+import type { MessageOrigin } from "./shared/types/protocol.js";
 
 /** What a view action sends to its chat's agent through `ViewConversation.submit`. */
 export interface ViewSubmitDraft {

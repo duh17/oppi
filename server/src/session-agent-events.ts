@@ -2,13 +2,13 @@ import type { AgentSessionEvent, SessionEntry } from "@earendil-works/pi-coding-
 
 import {
   asCacheMissAssistantMessage,
-  formatCacheMissNotice,
   observeCacheMiss,
   resetCacheMissTracker,
   shouldShowAnswerNotice,
   type CacheMissModelPriceSource,
   type CacheMissTrackerState,
 } from "./cache-miss.js";
+import { formatCacheMissNotice } from "./shared/cache-miss-notice.js";
 import {
   handleExtensionUIRequest as handleExtensionUIRequestState,
   settleExtensionUIRequest,
@@ -41,14 +41,14 @@ import {
   type ReasoningDropSummary,
   type SessionNotice,
 } from "./notices.js";
-import { agentMessageText, type AgentMessageData } from "../plugins/subagents/agent-message.js";
+import { agentMessageText, type AgentMessageData } from "./shared/agent-message.js";
 import {
   userInputText,
   stripPromptContext,
   recordedPromptContext,
   promptContextRecords,
   type UserInputData,
-} from "./prompt-context.js";
+} from "./shared/prompt-context.js";
 import type { EventProcessorSessionState, SessionEventProcessor } from "./session-events.js";
 import type { AgentBackend, BackendRunState } from "./agent-backend.js";
 import type { SessionStopCoordinator } from "./session-stop.js";

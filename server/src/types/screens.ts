@@ -19,9 +19,9 @@
 // server from before chat views ends that watch `gone`, so the chat has none either way.
 
 import type { ServerFeature } from "./config.js";
-import type { IconChoice } from "./icon.js";
-import type { ConversationDocOp } from "./protocol.js";
-import type { SessionSummary } from "./session.js";
+import type { IconChoice } from "../shared/types/icon.js";
+import type { ConversationDocOp } from "../shared/types/protocol.js";
+import type { SessionSummary } from "../shared/types/session.js";
 
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
 export type ScreenTone = "secondary" | "accent" | "success" | "warning" | "danger";

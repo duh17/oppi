@@ -11,7 +11,7 @@ import {
   modelUnavailableMessage,
   resolveModelRequest,
 } from "./model-resolution.js";
-import { type ThinkingLevel } from "./thinking-levels.js";
+import { type ThinkingLevel } from "./shared/thinking-levels.js";
 
 /**
  * Model and thinking choice of one conversation, persisted through `configure()`.

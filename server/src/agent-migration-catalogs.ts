@@ -13,7 +13,7 @@ import { readMcpDocument } from "./mcp-config.js";
 import { workspaceMountRoot } from "./session-work-root.js";
 import type { ServerExtensionSummary } from "./server-resource-service.js";
 import type { Workspace } from "./types.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 
 export async function buildAgentMigrationCatalogs(input: {
   extensions: readonly ServerExtensionSummary[];

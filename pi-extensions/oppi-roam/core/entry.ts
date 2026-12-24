@@ -2,9 +2,9 @@
 // built only from its own package's files. One source, so the app gets the frames and the sign-in it gets from Oppi.
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
-export { isCredentialPath, type ProtectedRoots } from "../../../server/src/credential-paths.ts";
-export { compareDirEntryNames } from "../../../server/src/dir-order.ts";
-export { isPathWithinRoot } from "../../../server/src/path-utils.ts";
+export { isCredentialPath, type ProtectedRoots } from "../../../server/src/shared/credential-paths.ts";
+export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
+export { isPathWithinRoot } from "../../../server/src/shared/path-utils.ts";
 export {
   liveView,
   previewToolOutput,
@@ -12,23 +12,23 @@ export {
   queueView,
   renderToolCall,
   toolCallsOf,
-} from "../../../server/src/durable-conversation-view.ts";
-export { DevicePairing, pairingApprovalMessage } from "../../../server/src/device-pairing.ts";
-export { MobileRendererRegistry } from "../../../server/src/mobile-renderer.ts";
-export { PushSender } from "../../../server/src/push/push-sender.ts";
-export { checkPushRegistration } from "../../../server/src/push/registration.ts";
-export { parseRelayOrigin } from "../../../server/src/push/relay-origin.ts";
-export { ensureIdentityMaterial, identityConfigForDataDir } from "../../../server/src/security.ts";
+} from "../../../server/src/shared/durable-conversation-view.ts";
+export { DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
+export { MobileRendererRegistry } from "../../../server/src/shared/mobile-renderer.ts";
+export { PushSender } from "../../../server/src/shared/push/push-sender.ts";
+export { checkPushRegistration } from "../../../server/src/shared/push/registration.ts";
+export { parseRelayOrigin } from "../../../server/src/shared/push/relay-origin.ts";
+export { ensureIdentityMaterial, identityConfigForDataDir } from "../../../server/src/shared/security.ts";
 export {
   parseConversationStreamAttach,
   parseConversationStreamOlder,
-} from "../../../server/src/session-command-parse.ts";
-export { SourceRateLimiter } from "../../../server/src/source-rate-limit.ts";
+} from "../../../server/src/shared/conversation-stream-parse.ts";
+export { SourceRateLimiter } from "../../../server/src/shared/source-rate-limit.ts";
 export {
   DeviceAuthStore,
   normalizeDeviceName,
   parseDevicePublicKey,
-} from "../../../server/src/storage/device-auth.ts";
+} from "../../../server/src/shared/storage/device-auth.ts";
 
 declare const OPPI_SERVER_VERSION: string;
 /** The Oppi server release this bundle speaks for: the app asks for at least a certain one. */

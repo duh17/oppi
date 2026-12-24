@@ -24,7 +24,7 @@ import {
   type DurableBasePrompt,
 } from "./pi-global-config.js";
 import { piToolNameMatcher } from "./pi-mcp-internals.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
 import type { BasePrompt } from "../plugins/project-context/contract.js";
 import type { DurableToolPolicy, OppiAgentState } from "./durable-agent-doc.js";

@@ -17,7 +17,7 @@ afterAll(() => {
   else process.env.OPPI_LOG_LEVEL = previousLogLevel;
 });
 
-import { DevicePairing } from "../src/device-pairing.js";
+import { DevicePairing } from "../src/shared/device-pairing.js";
 import { mintPairingCode } from "../src/invite.js";
 import { createLogger } from "../src/logger.js";
 import { normalizePairingCode } from "../src/pairing-code.js";

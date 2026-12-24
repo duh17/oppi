@@ -55,7 +55,7 @@ import {
   type McpTransportMessageListener,
 } from "@earendil-works/pi-mcp";
 
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import type { McpTool } from "./pi-mcp-internals.js";

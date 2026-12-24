@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseRelayOrigin } from "../src/push/relay-origin.js";
+import { parseRelayOrigin } from "../src/shared/push/relay-origin.js";
 
 describe("parseRelayOrigin", () => {
   it("accepts https on any host", () => {

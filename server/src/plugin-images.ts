@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineRegistry } from "@earendil-works/chord";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { iconAssetIdOf, sniffIconAsset } from "./storage/icon-asset-store.js";
 
 /**

@@ -24,7 +24,7 @@ import {
 } from "./internal-urls.js";
 import { heldConversation } from "./plugin-view-conversation.js";
 import { readDurableInputCardOutputByRequest } from "./durable-input-cards.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { TraceEvent } from "./trace.js";
 import type { InternalUrlView, Session } from "./types.js";
 

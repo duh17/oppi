@@ -6,7 +6,7 @@ import type {
   ConversationStreamOlder,
   ConversationStreamServerMessage,
 } from "../src/types.js";
-import { previewToolOutput } from "../src/durable-conversation-view.js";
+import { previewToolOutput } from "../src/shared/durable-conversation-view.js";
 import { serializeProtocolFixture } from "./protocol-fixtures.js";
 
 // Experimental durable conversation stream (capabilities.conversationStream v3).

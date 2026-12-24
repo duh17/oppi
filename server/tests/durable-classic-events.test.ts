@@ -20,7 +20,7 @@ import {
   type LiveState,
 } from "@earendil-works/pi-durable";
 import { DurableClassicEvents, type ClassicFrame } from "../src/durable-classic-events.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { translatePiEvent, type TranslationContext } from "../src/session-protocol.js";
 import { SessionEventProcessor } from "../src/session-events.js";
 import { ToolOutputSnapshots } from "../src/tool-output-snapshots.js";

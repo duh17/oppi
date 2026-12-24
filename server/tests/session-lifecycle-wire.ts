@@ -15,7 +15,7 @@ import { WebSocket } from "ws";
 import { DurableBackend } from "../src/durable-backend.js";
 import { AppEventStreamMux } from "../src/app-event-stream.js";
 import { runSessionWatch } from "../src/cli/commands/session-watch.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import { SdkBackend } from "../src/sdk-backend.js";

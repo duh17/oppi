@@ -37,7 +37,7 @@ import type { IncomingMessage } from "node:http";
 import { dirname, isAbsolute, join, resolve, basename } from "node:path";
 
 import { isWorkspaceEditorTextPath, MAX_WORKSPACE_FILE_EDIT_BYTES } from "./file-serving-policy.js";
-import { canonicalFilePath, isPathWithinRoot } from "./path-utils.js";
+import { canonicalFilePath, isPathWithinRoot } from "./shared/path-utils.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 import type { Workspace, WorkspaceFileEditWriteResponse } from "./types.js";
 import { resolveWorkspaceUserPath } from "./workspace-user-path.js";

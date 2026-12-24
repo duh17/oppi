@@ -38,8 +38,8 @@ import {
   resolveFileEditOwner,
   workspaceFileEditTarget,
 } from "../file-edit-owner.js";
-import { hasHomeCredentialName, isCredentialPath } from "../credential-paths.js";
-import { canonicalFilePath } from "../path-utils.js";
+import { hasHomeCredentialName, isCredentialPath } from "../shared/credential-paths.js";
+import { canonicalFilePath } from "../shared/path-utils.js";
 import { decodeWorkspaceRoutePath, getContentType } from "../file-serving-policy.js";
 import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";

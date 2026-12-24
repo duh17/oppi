@@ -28,8 +28,8 @@ import type {
   ServerMessage,
   Session,
 } from "./types.js";
-import { asRecord } from "./json-shape.js";
-import { readPromptContext } from "./prompt-context.js";
+import { asRecord } from "./shared/json-shape.js";
+import { readPromptContext } from "./shared/prompt-context.js";
 
 const log = createLogger({ base: { component: "ws_message_handler" } });
 

@@ -6,7 +6,7 @@ import type { LocalApiConnection } from "../local-api-client.js";
 import { formatQuotaPacing, formatQuotaRemaining, isProviderQuotaPacing } from "../quota.js";
 import { exitCli, setCapturedCliExitCode, writeHumanLine, writeJsonEnvelope } from "../output.js";
 import { apiStatus } from "../resources.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 
 type ModelListRow = {
   id: string;

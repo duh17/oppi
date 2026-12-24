@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, realpathSync, statSync, readdirSync } from "no
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { expandHome, isPathWithinRoot } from "../path-utils.js";
+import { expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 
 import {
   CONFIG_DIR_NAME,

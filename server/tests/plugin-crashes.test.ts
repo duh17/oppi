@@ -29,7 +29,7 @@ import {
   discoveredOwnerPluginNames,
   isInstalledOwnerPlugin,
 } from "../src/owner-plugin-discovery.js";
-import { PushSender } from "../src/push/push-sender.js";
+import { PushSender } from "../src/shared/push/push-sender.js";
 import { RouteHandler } from "../src/routes/index.js";
 import { Storage } from "../src/storage.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";

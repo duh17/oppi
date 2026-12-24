@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { AuthStore, MAX_PAIRING_TOKEN_TTL_MS } from "../src/storage/auth-store.js";
+import { AuthStore } from "../src/storage/auth-store.js";
 import { ConfigStore } from "../src/storage/config-store.js";
+import { MAX_PAIRING_TOKEN_TTL_MS } from "../src/shared/storage/device-auth.js";
 
 describe("AuthStore.issuePairingToken lifetime bounds", () => {
   let dataDir: string;

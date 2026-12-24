@@ -3,7 +3,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 import type { ExtensionUIProtocolRequest } from "./extension-ui-contract.js";
 import type { ExtensionUINotifyType, ExtensionUIWidgetPlacement } from "./types.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export interface PiMessageUsage {
   input?: number;

@@ -1,4 +1,4 @@
-import type { IconChoice } from "./icon.js";
+import type { IconChoice } from "../shared/types/icon.js";
 
 // ─── Workspaces ───
 

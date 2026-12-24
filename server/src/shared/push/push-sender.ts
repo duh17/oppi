@@ -5,12 +5,8 @@
  */
 
 import { createHash, createHmac, type KeyObject } from "node:crypto";
-import type { Logger } from "../logger.js";
-import type { EventTags } from "../telemetry/catalog.js";
-import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
-
-type PushNotificationKind = EventTags<"server.push">["notification"];
-import type { PushEvent, PushRegistration, ServerConfig } from "../types.js";
+import type { EventLog } from "../event-log.js";
+import type { PushConfig, PushEvent, PushRegistration } from "../types.js";
 import {
   type PushPlaintext,
   type PushSubject,
@@ -25,6 +21,23 @@ import {
   RelayClient,
   type RelaySendResult,
 } from "./relay-client.js";
+
+/** What a push was, as the metric names it. */
+type PushNotificationKind = PushEvent | `live_activity_${LiveActivityPush["event"]}`;
+
+/** Where the outcome of each push is counted: in the server, its telemetry. */
+export interface PushMetrics {
+  /** A property, not a method, so TypeScript compares its parameters strictly. */
+  record: (
+    name: "server.push",
+    fields: { send_ms?: number },
+    tags: {
+      result: (RelaySendResult | LiveActivitySendResult)["status"] | "failed" | "throttled";
+      notification: PushNotificationKind;
+      suite?: PushSealSuite;
+    },
+  ) => void;
+}
 
 /** Alerts expire at the relay's maximum TTL. */
 const PUSH_TTL_SECONDS = 3600;
@@ -200,7 +213,7 @@ export type PushNotification = {
 export type LiveActivityCardPush = Omit<LiveActivityPush, "top"> & { top?: PushNotification };
 
 export interface PushSenderStorage {
-  getConfig(): Pick<ServerConfig, "push">;
+  getConfig(): { push?: PushConfig };
   getPushRegistrations(): PushRegistration[];
   removePushRegistration(deviceId: string, sendToken?: string): PushRegistration | null;
 }
@@ -208,8 +221,8 @@ export interface PushSenderStorage {
 export interface PushSenderOptions {
   /** The server's Ed25519 identity key. */
   signingKey: KeyObject;
-  metrics?: ServerTelemetry;
-  log?: Pick<Logger, "info" | "warn">;
+  metrics?: PushMetrics;
+  log?: EventLog;
   fetch?: typeof fetch;
   now?: () => number;
   /** How many pruned send tokens to remember (default GONE_SEND_TOKENS_MAX). */
@@ -226,7 +239,7 @@ export const OPPI_PUSH_RELAY = "https://push.oppi.chaosdonkey.dev";
  * `[primary, standby]` unless the operator set `push.mode` to `off`. Relay mode is the default
  * because the server sends nothing until a phone turns push on for it.
  */
-export function activePushRelays(config: Pick<ServerConfig, "push">): string[] | undefined {
+export function activePushRelays(config: { push?: PushConfig }): string[] | undefined {
   const push = config.push;
   if (push?.mode === "off") return undefined;
   return push?.relays && push.relays.length > 0 ? push.relays : [OPPI_PUSH_RELAY];

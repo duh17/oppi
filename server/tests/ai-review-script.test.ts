@@ -52,8 +52,8 @@ describe("ai-review script", () => {
     expect(ciCheck?.details).toEqual({ files: ["server/package.json"] });
   });
 
-  it("passes protocol lockstep for non-wire server/src/types/protocol.ts-only edits", () => {
-    const checks = buildChecks(["server/src/types/protocol.ts"], [], "", {
+  it("passes protocol lockstep for non-wire server/src/shared/types/protocol.ts-only edits", () => {
+    const checks = buildChecks(["server/src/shared/types/protocol.ts"], [], "", {
       serverTypesWireContractChanged: false,
     });
 
@@ -63,7 +63,7 @@ describe("ai-review script", () => {
   });
 
   it("fails protocol lockstep for server-to-client wire changes without ServerMessage.swift", () => {
-    const checks = buildChecks(["server/src/types/protocol.ts"], [], "", {
+    const checks = buildChecks(["server/src/shared/types/protocol.ts"], [], "", {
       serverMessageChanged: true,
       clientMessageChanged: false,
     });
@@ -71,13 +71,13 @@ describe("ai-review script", () => {
     const protocolCheck = checks.find((check) => check.id === "protocol-lockstep");
     expect(protocolCheck?.status).toBe("fail");
     expect(protocolCheck?.details).toEqual({
-      touched: ["server/src/types/protocol.ts"],
+      touched: ["server/src/shared/types/protocol.ts"],
       missing: ["clients/apple/OppiCore/Models/ServerMessage.swift"],
     });
   });
 
   it("fails protocol lockstep for client-to-server wire changes without ClientMessage.swift", () => {
-    const checks = buildChecks(["server/src/types/protocol.ts"], [], "", {
+    const checks = buildChecks(["server/src/shared/types/protocol.ts"], [], "", {
       serverMessageChanged: false,
       clientMessageChanged: true,
     });
@@ -85,14 +85,14 @@ describe("ai-review script", () => {
     const protocolCheck = checks.find((check) => check.id === "protocol-lockstep");
     expect(protocolCheck?.status).toBe("fail");
     expect(protocolCheck?.details).toEqual({
-      touched: ["server/src/types/protocol.ts"],
+      touched: ["server/src/shared/types/protocol.ts"],
       missing: ["clients/apple/OppiCore/Models/ClientMessage.swift"],
     });
   });
 
   it("passes protocol lockstep for server-to-client changes with ServerMessage.swift", () => {
     const checks = buildChecks(
-      ["server/src/types/protocol.ts", "clients/apple/OppiCore/Models/ServerMessage.swift"],
+      ["server/src/shared/types/protocol.ts", "clients/apple/OppiCore/Models/ServerMessage.swift"],
       [],
       "",
       { serverMessageChanged: true, clientMessageChanged: false },
@@ -109,7 +109,7 @@ describe("ai-review script", () => {
     expect(protocolCheck?.status).toBe("fail");
     expect(protocolCheck?.details).toEqual({
       touched: ["clients/apple/OppiCore/Models/ServerMessage.swift"],
-      missing: ["server/src/types/protocol.ts"],
+      missing: ["server/src/shared/types/protocol.ts"],
     });
   });
 
@@ -132,7 +132,7 @@ describe("ai-review script", () => {
     expect(protocolCheck?.status).toBe("fail");
     expect(protocolCheck?.details).toEqual({
       touched: ["clients/apple/OppiCore/Models/ClientMessage.swift"],
-      missing: ["server/src/types/protocol.ts"],
+      missing: ["server/src/shared/types/protocol.ts"],
     });
   });
 

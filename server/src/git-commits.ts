@@ -7,7 +7,7 @@
  */
 
 import { execGit, SandboxGitRefusedError, type GitTrust } from "./git-safe.js";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 import { computeDiffLines, computeLineDiffStatsFromLines } from "./diff-core.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { bytesLookBinary, readGitBlob } from "./git-blobs.js";

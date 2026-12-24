@@ -27,7 +27,7 @@ import { admitSessionRoute } from "../session-route-scope.js";
 import { parseClientCommand } from "../session-command-parse.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
 import { durableOnlyCreateRefusal } from "../server-profile.js";
-import { isThinkingLevel } from "../thinking-levels.js";
+import { isThinkingLevel } from "../shared/thinking-levels.js";
 import { piToolListError } from "../pi-global-config.js";
 
 const log = createLogger({ base: { component: "route_sessions" } });

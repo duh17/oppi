@@ -27,10 +27,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import { compareDirEntryNames } from "../src/dir-order.js";
+import { compareDirEntryNames } from "../src/shared/dir-order.js";
 import { listDirectoryEntries } from "../src/directory-listing.js";
 import { discoverLocalSessions, invalidateLocalSessionsCache } from "../src/local-sessions.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { discoverMobileRenderers } from "../src/mobile-renderer-files.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createThemeRoutes } from "../src/routes/themes.js";

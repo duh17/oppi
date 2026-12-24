@@ -12,10 +12,10 @@ import type { PiMessage, PiStateSnapshot } from "./pi-events.js";
 import type { QueuedModelTurnBatch, SdkBackendDisposeResult } from "./sdk-backend.js";
 import type { SessionRuntimeTransactionPermit } from "./session-runtime-transaction.js";
 import type { SessionTreeManager } from "./session-tree.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import type { LiveEntryRendererSet } from "./trace.js";
 import type { ChatAttachmentRef, MessageQueueState, PromptContextItem } from "./types.js";
-import type { AgentMessageData } from "../plugins/subagents/agent-message.js";
+import type { AgentMessageData } from "./shared/agent-message.js";
 
 type BackendToolDefinition = { label?: string; namespace?: { name: string } };
 

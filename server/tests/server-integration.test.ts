@@ -28,8 +28,8 @@ import {
   listCatalogedLocalSessions,
 } from "../src/local-sessions.js";
 import { Storage } from "../src/storage.js";
-import { pushRegistrationMessage, pushRegistrationPqMessage } from "../src/push/registration.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
+import { pushRegistrationMessage, pushRegistrationPqMessage } from "../src/shared/push/registration.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/shared/security.js";
 import { structuralHeifFixture } from "./harness/heic-fixture.js";
 import { gifFixture, pngFixture, webpFixture } from "./harness/image-fixtures.js";
 import { runCli } from "../src/cli/runner.js";

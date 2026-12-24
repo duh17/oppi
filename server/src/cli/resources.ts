@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { expandHome, isPathWithinRoot } from "../path-utils.js";
+import { expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 import { localApiRequest, type LocalApiConnection } from "./local-api-client.js";
 
 export type CliWorkspace = {

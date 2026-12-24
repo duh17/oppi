@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { toHostPath } from "./gondolin-ops.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import type { Workspace } from "./types.js";
 import { resolveSandboxGuestCwd } from "./workspace-folder.js";
 

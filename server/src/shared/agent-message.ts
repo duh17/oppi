@@ -1,6 +1,6 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { MessageOrigin } from "../../src/types/protocol.js";
+import type { MessageOrigin } from "./types/protocol.js";
 
 export type { MessageOrigin };
 

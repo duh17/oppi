@@ -12,7 +12,7 @@ import {
 import { HttpStatusError } from "./http-status-error.js";
 import { resolveHostPath } from "./host.js";
 import { KeyedMutex, KeyedReadWriteLock } from "./keyed-mutex.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import { DEFAULT_DATA_DIR } from "./storage/config-store.js";
 import type {
   CreateWorkspaceWorktreeRequest,

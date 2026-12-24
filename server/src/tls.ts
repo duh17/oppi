@@ -16,7 +16,7 @@ import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { createSecureContext } from "node:tls";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import { isTailnetHostname, readTailnetNames, tailscaleBinary } from "./tailnet-names.js";
 import type { ServerConfig, TlsMode } from "./types.js";

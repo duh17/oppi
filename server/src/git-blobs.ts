@@ -9,7 +9,7 @@ import {
 import { execGit, SandboxGitRefusedError, type GitTrust } from "./git-safe.js";
 import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 
 /**
  * File bytes as Git stores them at a revision, for a diff of a file that has no

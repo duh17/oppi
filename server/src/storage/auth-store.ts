@@ -1,11 +1,9 @@
 import { hostname } from "node:os";
-import { generateId } from "../id.js";
+import { generateId } from "../shared/id.js";
 import { pairingCodeMatches } from "../pairing-code.js";
 import type { PairingCodeSlot, PairingTokenOrigin, PushRegistration } from "../types.js";
 import type { ConfigStore } from "./config-store.js";
-
-/** Longest pairing invite life. Bounds how long a leaked single-use link can pair a device. */
-export const MAX_PAIRING_TOKEN_TTL_MS = 30 * 86_400_000;
+import { MAX_PAIRING_TOKEN_TTL_MS } from "../shared/storage/device-auth.js";
 
 export function generatePairingToken(): string {
   return `pt_${generateId(24)}`;

@@ -14,8 +14,8 @@ import type {
   LiveActivityCardPush,
   PushNotification,
   PushSender,
-} from "../src/push/push-sender.js";
-import type { LiveActivitySendResult } from "../src/push/relay-client.js";
+} from "../src/shared/push/push-sender.js";
+import type { LiveActivitySendResult } from "../src/shared/push/relay-client.js";
 import type { ProgramStatusState, PushRegistration, Session } from "../src/types.js";
 
 const phone: PushRegistration = {

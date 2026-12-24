@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { SessionRuntimes } from "../src/runtime-router.js";

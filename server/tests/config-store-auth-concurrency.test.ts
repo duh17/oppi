@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { AuthStore } from "../src/storage/auth-store.js";
 import { ConfigStore } from "../src/storage/config-store.js";
-import { DeviceAuthStore } from "../src/storage/device-auth.js";
+import { DeviceAuthStore } from "../src/shared/storage/device-auth.js";
 import type { DevicePublicKey, ServerConfig } from "../src/types.js";
 
 function devicePublicKey(): DevicePublicKey {

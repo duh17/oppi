@@ -1,6 +1,6 @@
 import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import type { AuthResult, Credential } from "@earendil-works/pi-ai";
-import { asRecord } from "../json-shape.js";
+import { asRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import type {
   FetchProviderQuotasOptions,

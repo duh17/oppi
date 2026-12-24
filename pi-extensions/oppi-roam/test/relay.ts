@@ -6,7 +6,7 @@ import { createHash, createPublicKey, type KeyObject, sign, verify } from "node:
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { hpkeOpen, hpkeOpenXWing } from "../../../server/src/push/hpke.ts";
+import { hpkeOpen, hpkeOpenXWing } from "../../../server/src/shared/push/hpke.ts";
 import type { JsonRecord } from "../core/oppi.js";
 
 const bytes = (words: string) => Buffer.from(words, "base64url");

@@ -46,7 +46,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { isPathWithinRoot, expandHome } from "./path-utils.js";
+import { isPathWithinRoot, expandHome } from "./shared/path-utils.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import type { Workspace } from "./types.js";
 

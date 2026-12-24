@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { PassThrough, Readable } from "node:stream";
-import { MobileRendererRegistry } from "../../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../../src/shared/mobile-renderer.js";
 import { VoiceBackendHealth } from "../../src/voice-backend-health.js";
 
 /**

@@ -30,7 +30,7 @@ import { DurableBranchesDoc } from "../src/durable-branches.js";
 import { shareAvailability } from "../src/session-share.js";
 import { queueOrphanedSessionsForRestart } from "../src/session-restart-resume.js";
 import type { PromptContextItem, Session } from "../src/types.js";
-import { renderPromptContext } from "../src/prompt-context.js";
+import { renderPromptContext } from "../src/shared/prompt-context.js";
 import type { ProgramStatusSync } from "../src/program-status.js";
 import type { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
 import { DurableClassicEvents, type ClassicFrame } from "../src/durable-classic-events.js";

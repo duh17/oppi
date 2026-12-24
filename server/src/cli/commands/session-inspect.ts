@@ -2,7 +2,7 @@ import type { Session } from "../../types.js";
 import type { LocalApiRequestOptions } from "../local-api-client.js";
 import { printList } from "../output.js";
 import { clipListCell } from "./session-list.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 
 export type SessionTraceEvent = {
   id?: string;

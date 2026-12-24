@@ -7,8 +7,8 @@
  * that turns this into a session, for both engines.
  */
 import type { IconChoice } from "./types.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
-import { isRecord } from "./json-shape.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
+import { isRecord } from "./shared/json-shape.js";
 
 /** One MCP server's tools: `"all"`, or the exact tool names it may call. */
 export type AgentMcpTools = "all" | readonly string[];

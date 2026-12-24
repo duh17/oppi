@@ -22,7 +22,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { ClassicParams } from "../plugins/classic-params.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 
 /**
  * Minimal VM interface consumed by the operations layer.

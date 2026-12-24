@@ -22,7 +22,7 @@ import {
   DURABLE_FAILURE_REQUEST_ID_PREFIX,
   DURABLE_SWITCH_REQUEST_ID_PREFIX,
 } from "./durable-request-ids.js";
-import { DURABLE_FAILURE_ENTRY_KIND, type TranscriptCardAction } from "./transcript-card.js";
+import { DURABLE_FAILURE_ENTRY_KIND, type TranscriptCardAction } from "./shared/transcript-card.js";
 
 /** Display-only transcript row. Not a model message, and not `oppi-` (that prefix is hidden). */
 export { DURABLE_FAILURE_ENTRY_KIND };

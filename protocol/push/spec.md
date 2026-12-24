@@ -1,6 +1,6 @@
 # Oppi Push: Envelope v1 and Relay API v1
 
-Status: v1, unreleased. Implemented by `server/src/push/`, `relay/`, and
+Status: v1, unreleased. Implemented by `server/src/shared/push/`, `relay/`, and
 `clients/apple/OppiCore/Push/` with the `OppiNotificationService` extension. The
 Live Activity (section 3.6) rides the same registrations and send tokens; its counts and timer
 are not encrypted, and its one line of text is a sealed envelope like any alert.
@@ -957,7 +957,7 @@ another cloud, and the independent cryptographic review.
 
 Ordinary tests never rewrite them.
 
-The server's HPKE code (`server/src/push/hpke.ts`, Node's built-in `crypto` only) is also
+The server's HPKE code (`server/src/shared/push/hpke.ts`, Node's built-in `crypto` only) is also
 checked against the CFRG's published vector for this suite in base mode, mode 0, kem 32, kdf
 1, aead 2 (`server/tests/fixtures/hpke-cfrg-x25519-aes256gcm.json`). RFC 9180 Appendix A
 carries no X25519/AES-256-GCM vector (A.1 is X25519/AES-128-GCM, A.6 is P-521/AES-256-GCM);

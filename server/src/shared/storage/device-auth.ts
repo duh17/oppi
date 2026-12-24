@@ -12,11 +12,31 @@ import type {
   DevicePairingInfo,
   DevicePublicKey,
   DeviceRecord,
+  PairingCodeSlot,
   PairingMethod,
   PairingTokenOrigin,
+  PushRegistration,
 } from "../types.js";
-import { MAX_PAIRING_TOKEN_TTL_MS } from "./auth-store.js";
-import type { ConfigStore } from "./config-store.js";
+
+/** The config fields device pairing and authentication own. */
+export interface DeviceAuthConfig {
+  authDevices?: DeviceRecord[];
+  authAccessTokens?: AccessTokenRecord[];
+  pairingToken?: string;
+  pairingTokenExpiresAt?: number;
+  pairingTokenOrigin?: PairingTokenOrigin;
+  pairingCode?: PairingCodeSlot;
+  pushRegistrations?: PushRegistration[];
+}
+
+/** Where those fields are kept. `mutate` reads the latest, changes and writes under one lock. */
+export interface DeviceAuthConfigStore {
+  getConfig: () => DeviceAuthConfig;
+  mutate: (mutator: (latest: DeviceAuthConfig) => Partial<DeviceAuthConfig>) => unknown;
+}
+
+/** Longest pairing invite life. Bounds how long a leaked single-use link can pair a device. */
+export const MAX_PAIRING_TOKEN_TTL_MS = 30 * 86_400_000;
 
 export const REFRESH_AUDIENCE = "oppi:refresh:v1";
 export const ACCESS_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -197,7 +217,7 @@ export class DeviceAuthStore {
   private readonly challenges = new Map<string, ChallengeNonceState>();
   private readonly refreshesByDevice = new Map<string, number[]>();
 
-  constructor(private readonly configStore: ConfigStore) {}
+  constructor(private readonly configStore: DeviceAuthConfigStore) {}
 
   private unexpiredAccessTokens(records: AccessTokenRecord[], now: number): AccessTokenRecord[] {
     return records.filter((record) => now - CLOCK_SKEW_MS <= record.expiresAt);

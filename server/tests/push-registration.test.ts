@@ -7,7 +7,7 @@ import {
   checkPushRegistration,
   pushRegistrationMessage,
   pushRegistrationPqMessage,
-} from "../src/push/registration.js";
+} from "../src/shared/push/registration.js";
 import { Storage } from "../src/storage.js";
 import type { DevicePublicKey } from "../src/types.js";
 

@@ -55,7 +55,7 @@ import {
   type UIRequest,
   type UIResponse,
 } from "./durable-ui.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { createLogger } from "./logger.js";
 import {
   askQuestions,

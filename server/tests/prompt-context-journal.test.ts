@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { PromptContextJournal } from "../src/prompt-context-journal.js";
 import { readSessionTracePageFromFiles } from "../src/trace-paging.js";
-import { PROMPT_CONTEXT_ENTRY_TYPE, withPromptContext } from "../src/prompt-context.js";
+import { PROMPT_CONTEXT_ENTRY_TYPE, withPromptContext } from "../src/shared/prompt-context.js";
 import type { PromptContextItem } from "../src/types.js";
 
 const items: PromptContextItem[] = [

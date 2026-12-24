@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateId } from "../src/id.js";
+import { generateId } from "../src/shared/id.js";
 
 const ALPHABET = /^[A-Za-z0-9_-]+$/;
 

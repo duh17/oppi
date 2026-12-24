@@ -10,6 +10,7 @@ import {
   findIosLayerViolations,
   findServerLayerViolations,
   findServerPluginImportViolations,
+  findSharedPackageViolations,
 } from "../scripts/architecture-layer-rules.mjs";
 
 function write(path: string, content: string): void {
@@ -661,6 +662,102 @@ describe("architecture layer rule helpers", () => {
         [facet, 10, "../subagents/view.js", "plugin-facet-imports"],
         [facet, 11, "./../demo/../../src/escape.js", "plugin-facet-imports"],
         [facet, 12, "../../src/helper.js", "plugin-facet-imports"],
+      ]);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("holds the shared package to itself, Node and its listed packages, types included", () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-shared-"));
+    try {
+      write(
+        join(repoRoot, "server/src/shared/package.json"),
+        JSON.stringify({ peerDependencies: { "@earendil-works/pi-ai": "*" } }),
+      );
+      write(
+        join(repoRoot, "server/src/shared/push/sender.ts"),
+        [
+          'import { createHash } from "node:crypto";',
+          'import type { Message } from "@earendil-works/pi-ai/types";',
+          'import { generateId } from "../id.js";',
+          'import { createLogger } from "../../logger.js";',
+          'import type { Storage } from "../../storage.js";',
+          'export type Config = import("../../types/config.js").ServerConfig;',
+          'import WebSocket from "ws";',
+          'import { sentBy } from "../../../plugins/subagents/reporter.js";',
+        ].join("\n"),
+      );
+      expect(
+        findSharedPackageViolations(repoRoot).map((v) => [v.rule, v.line, v.target]),
+      ).toEqual([
+        ["shared-standalone", 4, "server/src/logger.js"],
+        ["shared-standalone", 5, "server/src/storage.js"],
+        ["shared-standalone", 6, "server/src/types/config.js"],
+        ["shared-standalone", 7, "ws"],
+        ["shared-standalone", 8, "server/plugins/subagents/reporter.js"],
+      ]);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("lets the oppi-roam plugin take only the shared package from the server's source", () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-roam-"));
+    try {
+      write(
+        join(repoRoot, "pi-extensions/oppi-roam/core/entry.ts"),
+        [
+          'export { PushSender } from "../../../server/src/shared/push/push-sender.ts";',
+          'export { createLogger } from "../../../server/src/logger.ts";',
+          'export type Config = import("../../../server/src/types/config.ts").ServerConfig;',
+          'export { SubagentReporter } from "../../../server/plugins/subagents/reporter.ts";',
+        ].join("\n"),
+      );
+      // The bundle built from entry.ts is not a source; a hand-written .js file is.
+      const plain = 'export { createLogger } from "../../../server/src/logger.js";\n';
+      write(join(repoRoot, "pi-extensions/oppi-roam/core/oppi.js"), plain);
+      write(join(repoRoot, "pi-extensions/oppi-roam/phone/log.js"), plain);
+      expect(
+        findSharedPackageViolations(repoRoot).map((v) => [v.rule, v.line, v.target]),
+      ).toEqual([
+        ["roam-shared-only", 2, "server/src/logger.ts"],
+        ["roam-shared-only", 3, "server/src/types/config.ts"],
+        ["roam-shared-only", 4, "server/plugins/subagents/reporter.ts"],
+        ["roam-shared-only", 1, "server/src/logger.js"],
+      ]);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses the shared package to built-in plugins and CLI commands, but for subagents' agent-message", () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-shared-plugins-"));
+    try {
+      const imports = [
+        'import { sentBy } from "../../src/shared/agent-message.js";',
+        'import { PushSender } from "../../src/shared/push/push-sender.js";',
+      ].join("\n");
+      for (const file of ["demo/server.ts", "demo/pages.ts", "subagents/server.ts", "subagents/reporter.ts"]) {
+        write(join(repoRoot, "server/plugins", file), imports);
+      }
+      expect(
+        findServerPluginImportViolations(repoRoot).map((v) => [v.file, v.line, v.rule]),
+      ).toEqual([
+        ["server/plugins/demo/pages.ts", 1, "plugin-server-imports"],
+        ["server/plugins/demo/pages.ts", 2, "plugin-server-imports"],
+        ["server/plugins/demo/server.ts", 1, "plugin-facet-imports"],
+        ["server/plugins/demo/server.ts", 2, "plugin-facet-imports"],
+        ["server/plugins/subagents/reporter.ts", 2, "plugin-server-imports"],
+        ["server/plugins/subagents/server.ts", 2, "plugin-facet-imports"],
+      ]);
+
+      write(
+        join(repoRoot, "server/src/cli/commands/devices.ts"),
+        'import { DeviceAuthStore } from "../../shared/storage/device-auth.js";\nexport { DeviceAuthStore };\n',
+      );
+      expect(findServerLayerViolations(repoRoot).map((v) => v.rule)).toEqual([
+        "cli-app-state-api-first",
       ]);
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });

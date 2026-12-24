@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { listedExtensions, withAgentChoices } from "./agent-selectable-plugins.js";
-import { canonicalRealPath, expandHome, isPathWithinRoot } from "./path-utils.js";
+import { canonicalRealPath, expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 
 import {
   DefaultPackageManager,

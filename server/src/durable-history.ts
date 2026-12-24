@@ -33,12 +33,12 @@ import {
   type TracePageResult,
 } from "./trace-paging.js";
 import { readSessionTraceOutlineFromEntries, type TraceOutlineResult } from "./trace-outline.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import {
   DURABLE_FAILURE_ENTRY_KIND,
   entryDisplay,
   sanitizeTranscriptCard,
-} from "./transcript-card.js";
+} from "./shared/transcript-card.js";
 import type { NoticeSource } from "./notices.js";
 import {
   compactionSummary,
@@ -47,8 +47,8 @@ import {
   isRecoveredPartial,
   readRetryEvidence,
 } from "./durable-history-rules.js";
-import { durableNestedCalls } from "./tool-nested-calls.js";
-import { clientToolResult } from "./durable-tool-result-content.js";
+import { durableNestedCalls } from "./shared/tool-nested-calls.js";
+import { clientToolResult } from "./shared/durable-tool-result-content.js";
 
 import { readDurableInputCards } from "./durable-input-cards.js";
 

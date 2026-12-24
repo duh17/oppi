@@ -2,7 +2,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 
 import { localApiSocketPath } from "../local-api-socket.js";
 import type { ServerConfig } from "../types.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 export type LocalApiRequestOptions = {
   method?: string;

@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
+import { canonicalRealPath, isPathWithinRoot } from "./shared/path-utils.js";
 
 /**
  * Reads an HTML page makes of its own folder. The app sends the page's folder

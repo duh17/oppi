@@ -27,7 +27,7 @@ import { shareSession } from "./session-share.js";
 import { composeModelId, type SessionStateActiveSession } from "./session-state.js";
 import { readSessionTreeFilterMode, serializeSessionTree } from "./session-tree.js";
 import type { AgentBackend } from "./agent-backend.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 import type { Session, ServerMessage } from "./types.js";
 import type { SessionRuntimeTransactionPermit } from "./session-runtime-transaction.js";
 

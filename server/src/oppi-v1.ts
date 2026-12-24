@@ -509,7 +509,7 @@ export {
 /** Images a plugin ships, which its view rows show as their `icon`. */
 export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
-export { stripPromptContext } from "./prompt-context.js";
+export { stripPromptContext } from "./shared/prompt-context.js";
 
 /** A durable extension with the runtimes whose sessions may select it, how it is selected, and any slash commands or UI-request hooks it declares. */
 export interface PluginExtension<

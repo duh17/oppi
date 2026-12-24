@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { asRecord } from "../src/json-shape.ts";
+import { asRecord } from "../src/shared/json-shape.ts";
 import { deviceFamily, parseDeviceFamily, type DeviceFamily } from "./device-family.ts";
 import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./review-cli.ts";
 

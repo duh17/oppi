@@ -27,8 +27,8 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { DurableInputCards } from "../src/durable-ui.js";
-import { agentMessageEntry } from "../plugins/subagents/agent-message.js";
-import { userInputEntry, withPromptContext } from "../src/prompt-context.js";
+import { agentMessageEntry } from "../src/shared/agent-message.js";
+import { userInputEntry, withPromptContext } from "../src/shared/prompt-context.js";
 import {
   CONVERSATION_FRAME_INTERVAL_MS,
   attachConversationStream,
@@ -37,7 +37,7 @@ import {
 } from "../src/durable-conversation-stream.js";
 import { readDurableTrace } from "../src/durable-history.js";
 import { messageMediaStore } from "../src/durable-message-media.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { withMobileRenderSegments } from "../src/session-trace-service.js";
 import type { ConversationStreamServerMessage } from "../src/types.js";
 

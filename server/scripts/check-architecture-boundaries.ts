@@ -10,6 +10,7 @@ import {
   findRelayLayerViolations,
   findServerLayerViolations,
   findServerPluginImportViolations,
+  findSharedPackageViolations,
 } from "./architecture-layer-rules.mjs"; // kept as .mjs — also imported by eslint.config.js under Node
 
 function parseArgs(argv) {
@@ -152,6 +153,7 @@ function run(options) {
   if (options.scope === "all" || options.scope === "server") {
     checks.push(...findServerLayerViolations(repoRoot));
     checks.push(...findServerPluginImportViolations(repoRoot));
+    checks.push(...findSharedPackageViolations(repoRoot));
     const budget = findFileLineBudgetViolations(repoRoot, "server");
     checks.push(...budget.violations);
     notices.push(...budget.notices);

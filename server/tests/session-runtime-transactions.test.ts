@@ -6,7 +6,7 @@ import { SessionTurnCoordinator } from "../src/session-turns.js";
 import { SessionRuntimeTransaction } from "../src/session-runtime-transaction.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
 import type { PromptContextItem, ServerConfig, ServerMessage, Session } from "../src/types.js";
-import { withPromptContext } from "../src/prompt-context.js";
+import { withPromptContext } from "../src/shared/prompt-context.js";
 
 const TEST_CONFIG: ServerConfig = {
   port: 7749,

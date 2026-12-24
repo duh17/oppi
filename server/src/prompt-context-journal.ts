@@ -4,7 +4,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { extractText } from "./trace.js";
-import { promptContextEntry } from "./prompt-context.js";
+import { promptContextEntry } from "./shared/prompt-context.js";
 import type { PromptContextItem } from "./types.js";
 
 /** A message the coordinator sent with the rendered block in its text, waiting for Pi to start it. */

@@ -21,7 +21,7 @@ import { DurableInputCards } from "../src/durable-ui.js";
 import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
 import { SANDBOX_RESOURCE_MAX_BYTES } from "../src/gondolin-ops.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { properLockfile } from "../src/pi-lockfile.js";
 import type { ConversationStreamServerMessage } from "../src/types.js";
 import { SessionManager } from "../src/sessions.js";

@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { MobileRendererRegistry, type StyledSegment } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry, type StyledSegment } from "../src/shared/mobile-renderer.js";
 
 function expectIdempotent(render: () => StyledSegment[] | undefined, message: string): void {
   const first = render();

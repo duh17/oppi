@@ -1,4 +1,4 @@
-import { mintSessionId } from "./id.js";
+import { mintSessionId } from "./shared/id.js";
 import type { AgentDefinition } from "./agent-definition.js";
 import { AgentConfigurationError, type AgentConfigurationFailure } from "./agent-launch-errors.js";
 import {
@@ -10,7 +10,7 @@ import { resolveInitialChatModel } from "./session-model-selection.js";
 import type { Storage } from "./storage.js";
 import type { ChatAttachmentRef, Session, SessionEngine, Workspace } from "./types.js";
 
-export type { ThinkingLevel } from "./thinking-levels.js";
+export type { ThinkingLevel } from "./shared/thinking-levels.js";
 export type { AgentDefinition };
 
 export interface AgentLaunchTarget {

@@ -11,7 +11,7 @@
 
 import { accessSync, constants, existsSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 import type { ServerConfig } from "./types.js";
 
 const initialHostEnv = { ...process.env } as Record<string, string>;

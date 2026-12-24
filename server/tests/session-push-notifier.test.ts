@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProgramStatusSync } from "../src/program-status.js";
 import { SessionPushNotifier } from "../src/session-push-notifier.js";
-import { encodePushPlaintextJSON } from "../src/push/envelope.js";
-import type { PushNotification, PushSender } from "../src/push/push-sender.js";
+import { encodePushPlaintextJSON } from "../src/shared/push/envelope.js";
+import type { PushNotification, PushSender } from "../src/shared/push/push-sender.js";
 import type { Storage } from "../src/storage.js";
 import type { ProgramStatus, PushRegistration, Session } from "../src/types.js";
 

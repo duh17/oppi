@@ -13,7 +13,7 @@ import {
 
 export { readImportsFromFile } from "./architecture-layer-rules.mjs";
 
-const SERVER_PROTOCOL_TYPES = "server/src/types/protocol.ts";
+const SERVER_PROTOCOL_TYPES = "server/src/shared/types/protocol.ts";
 const APPLE_PROTOCOL_FILES = [
   "clients/apple/OppiCore/Models/ServerMessage.swift",
   "clients/apple/OppiCore/Models/ClientMessage.swift",
@@ -293,7 +293,7 @@ function checkProtocolLockstep(files, context) {
       context.appleServerMessageChanged ??
       true;
     if (appleWireChanged) {
-      return fail("protocol-lockstep", "Apple protocol model changed without server/src/types/protocol.ts lockstep", {
+      return fail("protocol-lockstep", "Apple protocol model changed without server/src/shared/types/protocol.ts lockstep", {
         touched: appleProtocolTouched,
         missing: [SERVER_PROTOCOL_TYPES],
       });
@@ -303,7 +303,7 @@ function checkProtocolLockstep(files, context) {
   return pass(
     "protocol-lockstep",
     serverTypesTouched && !serverWireChanged
-      ? "server/src/types/protocol.ts changed, but ClientMessage/ServerMessage wire contract shapes did not"
+      ? "server/src/shared/types/protocol.ts changed, but ClientMessage/ServerMessage wire contract shapes did not"
       : appleProtocolTouched.length > 0 && !serverTypesTouched
         ? "Apple protocol model changed, but ClientMessage/ServerMessage wire contract shapes did not"
         : "protocol files are unchanged or changed in lockstep",

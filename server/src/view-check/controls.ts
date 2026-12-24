@@ -15,7 +15,7 @@
  */
 import { parse as parseYaml } from "yaml";
 
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import type { SourceDescription } from "../types.js";
 import { loadLiveDocuments, readSourcePath } from "./sources.js";
 

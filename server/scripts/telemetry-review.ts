@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { isRecord } from "../src/json-shape.ts";
+import { isRecord } from "../src/shared/json-shape.ts";
 import {
   EVENT_DEFS,
   FOREGROUND_CLOCK,

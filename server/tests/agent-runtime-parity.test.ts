@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import type { SessionBackendEvent } from "../src/pi-events.js";
 import {
   SessionAgentEventCoordinator,

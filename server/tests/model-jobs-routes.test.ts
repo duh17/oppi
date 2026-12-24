@@ -16,7 +16,7 @@ import { prettifyProviderName } from "../src/provider-destination.js";
 import { ServerResourceService } from "../src/server-resource-service.js";
 import { Storage } from "../src/storage.js";
 import type { ServerConfig } from "../src/types.js";
-import type { ModelInfo, ModelJob, ModelJobsResponse } from "../src/types/protocol.js";
+import type { ModelInfo, ModelJob, ModelJobsResponse } from "../src/shared/types/protocol.js";
 import { VoiceBackendHealth } from "../src/voice-backend-health.js";
 import { makeRequest, makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";

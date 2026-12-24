@@ -3,11 +3,11 @@ import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { MobileRendererRegistry, resolveToolDisplay } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry, resolveToolDisplay } from "../src/shared/mobile-renderer.js";
 import { translatePiEvent, type TranslationContext } from "../src/session-protocol.js";
 import { SessionTraceService } from "../src/session-trace-service.js";
 import { McpService } from "../src/mcp-service.js";
-import { durableNestedCalls, validatedNestedCalls } from "../src/tool-nested-calls.js";
+import { durableNestedCalls, validatedNestedCalls } from "../src/shared/tool-nested-calls.js";
 import type { Session } from "../src/types.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 

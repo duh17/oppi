@@ -8,7 +8,7 @@ import {
   x25519PublicKey,
   xwingDecapsulate,
   xwingPublicKey,
-} from "../src/push/hpke.js";
+} from "../src/shared/push/hpke.js";
 
 interface KnownAnswer {
   mode: number;

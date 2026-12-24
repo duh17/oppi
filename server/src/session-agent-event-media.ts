@@ -5,7 +5,7 @@ import {
   materializeToolMediaDetails,
 } from "./session-attachments.js";
 import { stripImageMediaFromDetails } from "./session-media-sanitization.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export function hasToolMediaDetails(details: unknown): boolean {
   if (!details || typeof details !== "object" || Array.isArray(details)) {

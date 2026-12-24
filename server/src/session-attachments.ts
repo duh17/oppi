@@ -16,16 +16,16 @@ import {
 } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 
 import { isNotModified, sendNotModified } from "./http-conditional.js";
 import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
-import { generateId } from "./id.js";
+import { generateId } from "./shared/id.js";
 import { restoreMirroredFile } from "./state-store/state-mirror.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 const MANIFEST_VERSION = 1;
 const MAX_SESSION_ATTACHMENT_BYTES = 50 * 1024 * 1024;

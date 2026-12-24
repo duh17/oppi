@@ -39,8 +39,8 @@ import {
   hasHomeCredentialName,
   isCredentialPath,
   type ProtectedRoots,
-} from "./credential-paths.js";
-import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
+} from "./shared/credential-paths.js";
+import { canonicalRealPath, isPathWithinRoot } from "./shared/path-utils.js";
 import { piAgentCreatesIn, piAgentEditablePath } from "./pi-agent-files.js";
 import { OPPI_PROMPTS_DIRECTORY, oppiPromptEditablePath } from "./oppi-prompt-texts.js";
 import { workspaceMountRoot } from "./session-work-root.js";

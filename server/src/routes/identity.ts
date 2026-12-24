@@ -3,14 +3,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname } from "node:os";
 
 import { generateInvite } from "../invite.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "../security.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "../shared/security.js";
 import { createLogger } from "../logger.js";
 import { normalizeIp, trustConfigFromServerConfig } from "../proxy-config.js";
 import { isLocalRequest, requestClientIp, resolveRequestProvenance } from "../request-trust.js";
-import { deviceKeyThumbprint } from "../device-pairing.js";
-import { normalizeDeviceName, parseDevicePublicKey } from "../storage/device-auth.js";
+import { deviceKeyThumbprint } from "../shared/device-pairing.js";
+import { normalizeDeviceName, parseDevicePublicKey } from "../shared/storage/device-auth.js";
 import { inviteHostForTlsMode, proveSameTailscaleUser } from "../tailscale-whois.js";
-import { SourceRateLimiter } from "../source-rate-limit.js";
+import { SourceRateLimiter } from "../shared/source-rate-limit.js";
 import { internalUrlViewSchemes } from "../internal-urls.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
@@ -20,7 +20,7 @@ import { loadedViews, viewListings } from "../plugin-views.js";
 import { serverFeatures } from "../server-features.js";
 import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
-import { checkPushRegistration } from "../push/registration.js";
+import { checkPushRegistration } from "../shared/push/registration.js";
 import type {
   ModelJobsCapability,
   PushRegistrationRequest,

@@ -1,6 +1,6 @@
 // Display names and destinations of model providers.
-import { isLoopbackHostname } from "./loopback-host.js";
-import type { ModelDestination, ModelDestinationForwarding } from "./types/protocol.js";
+import { isLoopbackHostname } from "./shared/loopback-host.js";
+import type { ModelDestination, ModelDestinationForwarding } from "./shared/types/protocol.js";
 
 const PROVIDER_NAME_OVERRIDES: Record<string, string> = {
   anthropic: "Anthropic",

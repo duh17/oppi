@@ -17,11 +17,11 @@ import {
 } from "../extension-ui-contract.js";
 import { discoverLocalSessions, getPiSessionsRoot } from "../local-sessions.js";
 import { validateIconChoice } from "../icon-choice.js";
-import { asRecord } from "../json-shape.js";
+import { asRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { hasToolMediaDetails } from "../session-agent-event-media.js";
 import { splitCanonicalModelId } from "../canonical-model-id.js";
-import { safePathSegment } from "../path-utils.js";
+import { safePathSegment } from "../shared/path-utils.js";
 import { materializeToolMediaDetails } from "../session-attachments.js";
 import { applyLifecycle } from "../session-lifecycle-state.js";
 import type { AskQuestion, IconChoice, ServerMessage, Session, StyledSegment } from "../types.js";

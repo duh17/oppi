@@ -19,7 +19,7 @@ import {
   type TelemetryEventUploadResponse,
 } from "../types.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 
 const TELEMETRY_DIR = "telemetry";
 

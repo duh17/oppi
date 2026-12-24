@@ -15,10 +15,10 @@ import type { DurableToolRows } from "./durable-classic-events.js";
 import type { DurableHarness } from "./durable-harness.js";
 import { messageMediaStore } from "./durable-message-media.js";
 import type { PiSessionHistory } from "./durable-pi-import.js";
-import { CONTEXT_NOTE_ENTRY_KIND } from "./transcript-card.js";
+import { CONTEXT_NOTE_ENTRY_KIND } from "./shared/transcript-card.js";
 import { createDurableSearchSource } from "./durable-search-source.js";
 import { HttpStatusError } from "./http-status-error.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type { NoticeSource } from "./notices.js";
 import type { DurableSearchSource } from "./search-index.js";
 import {

@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HttpStatusError } from "../http-status-error.js";
-import { isRecord } from "../json-shape.js";
+import { isRecord } from "../shared/json-shape.js";
 import { writeFileAtomic } from "../storage/atomic-file.js";
 
 export const LIVE_STREAM_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;

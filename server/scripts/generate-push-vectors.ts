@@ -24,9 +24,9 @@ import {
   sealPaddedPlaintext,
   sealPushEnvelope,
   type PushPlaintext,
-} from "../src/push/envelope.js";
-import { xwingPublicKey } from "../src/push/hpke.js";
-import type { PushSealSuite } from "../src/push/suites.js";
+} from "../src/shared/push/envelope.js";
+import { xwingPublicKey } from "../src/shared/push/hpke.js";
+import type { PushSealSuite } from "../src/shared/push/suites.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const vectorsDir = path.join(repoRoot, "protocol/push/vectors");
@@ -383,7 +383,7 @@ const registrationPqMessage = [
 const output = {
   _meta: {
     description:
-      "Push envelope v1 vectors sealed and signed by server/src/push/envelope.ts. The top-level valid and invalid envelopes use byte 0 = 0x02 (X25519, AES-256-GCM) and the top-level recipient; xwing holds 0x03 (X-Wing, AES-256-GCM) envelopes sealed to its own recipient, whose privateKey is the 32-byte X-Wing seed. A phone holding both recipients' keys rejects every invalid case of either section for its reason. The app still opens 0x01 (ChaCha20-Poly1305) envelopes captured before the switch in canary-capture.json. Test keys only.",
+      "Push envelope v1 vectors sealed and signed by server/src/shared/push/envelope.ts. The top-level valid and invalid envelopes use byte 0 = 0x02 (X25519, AES-256-GCM) and the top-level recipient; xwing holds 0x03 (X-Wing, AES-256-GCM) envelopes sealed to its own recipient, whose privateKey is the 32-byte X-Wing seed. A phone holding both recipients' keys rejects every invalid case of either section for its reason. The app still opens 0x01 (ChaCha20-Poly1305) envelopes captured before the switch in canary-capture.json. Test keys only.",
     generator: "server/scripts/generate-push-vectors.ts",
     reasons: {
       size: `not exactly the length byte 0's suite has: ${x25519Layout.envelopeBytes} bytes for 0x01 and 0x02, ${xwingLayout.envelopeBytes} for 0x03`,

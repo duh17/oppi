@@ -10,9 +10,9 @@ import { createIdentityRoutes } from "../src/routes/identity.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { RequestPrincipal } from "../src/request-principal.js";
 import { markLocalRequest } from "../src/request-trust.js";
-import { PushSender } from "../src/push/push-sender.js";
-import { pushRegistrationMessage } from "../src/push/registration.js";
-import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
+import { PushSender } from "../src/shared/push/push-sender.js";
+import { pushRegistrationMessage } from "../src/shared/push/registration.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/shared/security.js";
 import { Storage } from "../src/storage.js";
 import {
   makeRawRequest,

@@ -17,8 +17,8 @@ import {
   DEFAULT_SESSION_JSONL_META_READ_BYTES,
   readSessionJsonlMeta,
 } from "./session-jsonl-meta.js";
-import { compareDirEntryNames } from "./dir-order.js";
-import { expandHome, isPathWithinRoot } from "./path-utils.js";
+import { compareDirEntryNames } from "./shared/dir-order.js";
+import { expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
 import type { LocalSession, Session } from "./types.js";

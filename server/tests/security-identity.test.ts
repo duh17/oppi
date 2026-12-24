@@ -29,7 +29,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
+import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/shared/security.js";
 
 describe("ensureIdentityMaterial", () => {
   const dirs: string[] = [];

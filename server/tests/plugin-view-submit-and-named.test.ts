@@ -17,13 +17,13 @@ import {
   agentMessageOrigin,
   agentMessageText,
   viewMessageHeader,
-} from "../plugins/subagents/agent-message.js";
+} from "../src/shared/agent-message.js";
 import { defineExtension } from "../src/oppi-v1.js";
 import { SessionHost } from "../src/durable-harness.js";
 import { DurableSessionDoc } from "../src/durable-session-doc.js";
-import { projectEntry } from "../src/durable-conversation-view.js";
+import { projectEntry } from "../src/shared/durable-conversation-view.js";
 import { readDurableTrace } from "../src/durable-history.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { bindViewSender, heldConversation } from "../src/plugin-view-conversation.js";
 import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";

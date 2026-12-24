@@ -5,7 +5,7 @@ import { compile, type CoercingValidator } from "@earendil-works/pi-schema";
 import { sanitizeText } from "./audio-tags.js";
 import { statServableFile } from "./current-file.js";
 import { fileKindOfContentType } from "./file-serving-policy.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {

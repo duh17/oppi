@@ -13,7 +13,7 @@ import {
 } from "../plugins/composer-suggestions/contract.js";
 import { createLogger } from "./logger.js";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
-import { stripPromptContext } from "./prompt-context.js";
+import { stripPromptContext } from "./shared/prompt-context.js";
 
 const log = createLogger({ base: { component: "e2e_faux_provider" } });
 

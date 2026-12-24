@@ -1,4 +1,4 @@
-import type { TranscriptCard } from "./transcript-card.js";
+import type { TranscriptCard } from "./shared/transcript-card.js";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
@@ -18,7 +18,7 @@ import {
 
 // Structural Pi/Oppi UI payloads. No classic factory or server runtime is loaded.
 // Re-export the pure helper; classic trace imports it without loading Durable.
-export { sanitizeTranscriptCard, type TranscriptCard } from "./transcript-card.js";
+export { sanitizeTranscriptCard, type TranscriptCard } from "./shared/transcript-card.js";
 
 export type UIRequest = {
   id: string;

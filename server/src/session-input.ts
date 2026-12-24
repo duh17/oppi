@@ -4,7 +4,7 @@ import type { SessionTurnCoordinator, TurnSessionState } from "./session-turns.j
 import type { ChatAttachmentRef, PromptContextItem, ServerConfig, Session } from "./types.js";
 import { createLogger } from "./logger.js";
 import { materializeChatAttachments } from "./chat-attachments.js";
-import { withPromptContext } from "./prompt-context.js";
+import { withPromptContext } from "./shared/prompt-context.js";
 import {
   resolveUploadStoreConfig,
   type UploadStoreConfigResolved,
@@ -20,7 +20,7 @@ import {
 } from "./session-runtime-capabilities.js";
 
 import type { AgentBackend } from "./agent-backend.js";
-import type { AgentMessageData } from "../plugins/subagents/agent-message.js";
+import type { AgentMessageData } from "./shared/agent-message.js";
 
 export interface SessionInputSessionState extends TurnSessionState {
   session: Session;

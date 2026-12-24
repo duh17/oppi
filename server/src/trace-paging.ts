@@ -2,7 +2,7 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "./lifecycle-journal-extension.js";
-import { PROMPT_CONTEXT_ENTRY_TYPE } from "./prompt-context.js";
+import { PROMPT_CONTEXT_ENTRY_TYPE } from "./shared/prompt-context.js";
 import {
   buildSessionContext,
   projectCustomEntry,
@@ -11,8 +11,8 @@ import {
   type TraceEvent,
 } from "./trace.js";
 import type { NoticeSource } from "./notices.js";
-import { asRecord } from "./json-shape.js";
-import { utf8Prefix } from "./utf8.js";
+import { asRecord } from "./shared/json-shape.js";
+import { utf8Prefix } from "./shared/utf8.js";
 
 export interface TracePageOptions {
   cursor?: string;

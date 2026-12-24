@@ -78,10 +78,10 @@ import {
   type ConversationStreamSubscription,
 } from "./durable-conversation-stream.js";
 import type { NoticeSource } from "./notices.js";
-import type { MessageMediaStore } from "./durable-conversation-view.js";
+import type { MessageMediaStore } from "./shared/durable-conversation-view.js";
 import { DurableModels } from "./durable-models.js";
 import { createLogger } from "./logger.js";
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { DurableThreads } from "./durable-threads.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";

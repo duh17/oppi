@@ -108,7 +108,7 @@ enum ConversationTraceProjector {
 
     // MARK: - Entry kinds
 
-    /// `agentMessageText` in `server/plugins/subagents/agent-message.ts`: the text after
+    /// `agentMessageText` in `server/src/shared/agent-message.ts`: the text after
     /// the model-only header (`offset` in UTF-16 units), or the whole text when that is empty.
     private static func agentMessageText(_ text: String, offset: Int?) -> String {
         let units = text.utf16
@@ -118,7 +118,7 @@ enum ConversationTraceProjector {
         return body.isEmpty ? text : body
     }
 
-    /// `userInputText` in `server/src/prompt-context.ts`: the typed text after the context
+    /// `userInputText` in `server/src/shared/prompt-context.ts`: the typed text after the context
     /// block (`offset` in UTF-16 units), which may be empty.
     private static func userInputText(_ text: String, offset: Int?) -> String {
         let units = text.utf16

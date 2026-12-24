@@ -1,5 +1,5 @@
-import type { GitFileChange } from "./git.js";
-import type { Session } from "./session.js";
+import type { GitFileChange } from "../shared/types/git.js";
+import type { Session } from "../shared/types/session.js";
 
 export interface WorkspaceReviewFile extends GitFileChange {
   /** Two-char status code derived from `git status --porcelain`. */

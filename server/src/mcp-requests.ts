@@ -5,7 +5,7 @@ import type {
   McpPatchServerRequest,
 } from "./types/mcp.js";
 import type { ProviderAuthLaunchMode } from "./provider-auth/types.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { McpError, MCP_ELICITATIONS, MCP_EXPOSURES } from "./mcp-config.js";
 
 function object(value: unknown, allowed: string[]): Record<string, unknown> {

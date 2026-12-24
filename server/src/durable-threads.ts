@@ -42,7 +42,7 @@ import { enabledTools } from "./durable-direct-tools.js";
 import { piBaseSystemPrompt, piToolNames, readPiDefaultTools } from "./pi-global-config.js";
 import { durableStoreId } from "./session-runtime-capabilities.js";
 import { DURABLE_THREAD_KEY_PREFIX } from "./reserved-launch-keys.js";
-import { mintSessionId } from "./id.js";
+import { mintSessionId } from "./shared/id.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
   modelCandidatesFromRegistry,
@@ -50,7 +50,7 @@ import {
   resolveModelRequest,
 } from "./model-resolution.js";
 import type { Storage } from "./storage.js";
-import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 import type { SubagentWorktree, SubagentWorktreeState } from "../plugins/subagents/contract.js";
 import { resolveSessionWorkRoot } from "./session-work-root.js";
 import type { TraceEvent } from "./trace.js";

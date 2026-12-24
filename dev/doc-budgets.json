@@ -30,8 +30,8 @@
       "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, workspace file editing, and launch intake (~870 words; headroom max(15%, 100 words))."
     },
     "dev/architecture-server.md": {
-      "words": 1820,
-      "reason": "Server map and cross-cutting owners: engines, session lifecycle, program status, push, Live Voice, protocol boundary, settings/route registries, and boundary rules (~1,575 words; headroom max(15%, 100 words))."
+      "words": 1980,
+      "reason": "Server map and cross-cutting owners: engines, session lifecycle, program status, push, Live Voice, protocol boundary, settings/route registries, and boundary rules, now with the shared package's (~1,875 words; headroom 100 words)."
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
       "words": 820,

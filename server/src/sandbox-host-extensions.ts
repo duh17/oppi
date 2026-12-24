@@ -5,7 +5,7 @@ import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-
 
 import { BUILTIN_EXTENSION_PATH_PREFIX, type McpBuiltinName } from "./host-mcp-extensions.js";
 import { createLogger } from "./logger.js";
-import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
+import { canonicalRealPath, isPathWithinRoot } from "./shared/path-utils.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import { piPackageRoot } from "./plugin-discovery.js";

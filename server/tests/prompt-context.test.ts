@@ -12,7 +12,7 @@ import {
   userInputEntry,
   userInputText,
   withPromptContext,
-} from "../src/prompt-context.js";
+} from "../src/shared/prompt-context.js";
 import { parseClientCommand } from "../src/session-command-parse.js";
 import type { PromptContextItem } from "../src/types.js";
 

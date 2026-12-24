@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { basename, dirname, join, posix, resolve as resolvePath } from "node:path";
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot } from "./shared/path-utils.js";
 
 import {
   createAgentSession,
@@ -86,7 +86,7 @@ import {
   stripModelThinkingLevel,
   typedProviderRefusal,
 } from "./model-resolution.js";
-import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 import { applyPendingProviderRegistrations } from "./extension-model-discovery.js";
 import {
   managedProjectTrustContext,
@@ -440,6 +440,12 @@ export function enforceLaunchModelPolicy(
   if (resolvedModel && (requested === resolvedCanonical || requested === resolvedModel.id)) return;
   throw new RequiredModelUnavailableError(session.model);
 }
+
+type PiThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
+// Fails to compile when AgentSession's levels and ours differ in either direction.
+true satisfies [PiThinkingLevel, ThinkingLevel] extends [ThinkingLevel, PiThinkingLevel]
+  ? true
+  : false;
 
 export function normalizeThinkingLevel(level: string | undefined): ThinkingLevel | undefined {
   if (level === undefined) return undefined;

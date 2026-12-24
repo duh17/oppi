@@ -41,18 +41,17 @@ import { safeErrorMessage } from "./log-utils.js";
 import { admitSessionRoute } from "./session-route-scope.js";
 import { restatedByConversationStream } from "./session-protocol.js";
 import {
-  parseClientCommand,
   parseConversationStreamAttach,
   parseConversationStreamDetach,
   parseConversationStreamOlder,
-  type ClientCommandParseErrorCode,
-} from "./session-command-parse.js";
+} from "./shared/conversation-stream-parse.js";
+import { parseClientCommand, type ClientCommandParseErrorCode } from "./session-command-parse.js";
 import {
   CLOCK_SKEW_MS,
   WS_CLOSE_AUTH_EXPIRED,
   WS_CLOSE_REASON_AUTH_EXPIRED,
-} from "./storage/device-auth.js";
-import { asRecord } from "./json-shape.js";
+} from "./shared/storage/device-auth.js";
+import { asRecord } from "./shared/json-shape.js";
 import {
   answerAuthRenew as answerAuthRenewFrame,
   authRenewToken,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeToolResultDetails } from "../src/visual-schema.js";
+import { sanitizeToolResultDetails } from "../src/shared/visual-schema.js";
 
 describe("sanitizeToolResultDetails", () => {
   it("preserves details that do not contain legacy ui payloads", () => {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One place a message carries from a pane: today a staged review comment. The server
-/// (`server/src/prompt-context.ts`) renders the items into a block the model reads before the
+/// (`server/src/shared/prompt-context.ts`) renders the items into a block the model reads before the
 /// typed text, and the transcript keeps them, without `anchor`, for the cards in the user's
 /// message. Limits are the server's; a message over them is refused.
 struct PromptContextItem: Codable, Equatable, Sendable {
@@ -26,7 +26,7 @@ struct PromptContextItem: Codable, Equatable, Sendable {
 
 extension PromptContextItem {
     /// The server's limit for a quote, an anchor, or a note (`PROMPT_CONTEXT_MAX_TEXT` in
-    /// `server/src/prompt-context.ts`), in UTF-16 units as JavaScript counts them.
+    /// `server/src/shared/prompt-context.ts`), in UTF-16 units as JavaScript counts them.
     static let maxTextLength = 4000
     /// The server's caps on one message (`PROMPT_CONTEXT_MAX_ITEMS`, `..._MAX_BLOCK_BYTES`).
     static let maxItems = 20

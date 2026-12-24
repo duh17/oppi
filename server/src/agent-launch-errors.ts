@@ -2,13 +2,13 @@ import type {
   AgentConfigurationFailure,
   AgentConfigurationFailureCode,
   AgentConfigurationFailureDetails,
-} from "./types/session.js";
+} from "./shared/types/session.js";
 
 export type {
   AgentConfigurationFailure,
   AgentConfigurationFailureCode,
   AgentConfigurationFailureDetails,
-} from "./types/session.js";
+} from "./shared/types/session.js";
 
 export class AgentConfigurationError extends Error {
   constructor(

@@ -1,4 +1,4 @@
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 export function stripImageMediaFromDetails(details: unknown): unknown | undefined {
   const root = asRecord(details);

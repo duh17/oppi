@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocket, type RawData } from "ws";
 
-import type { MobileRendererRegistry } from "./mobile-renderer.js";
+import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import { navigationCreatedBranchSummary, resetCacheMissTracker } from "./cache-miss.js";
 import {
@@ -83,7 +83,7 @@ import {
   type RuntimeSessionStateScaffold,
 } from "./session-runtime-state.js";
 import { hostFolderClaimsHome } from "./host.js";
-import { expandHome, isPathWithinRoot } from "./path-utils.js";
+import { expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 import {
   activeStop,
   applyLifecycle,
@@ -101,7 +101,7 @@ import type {
   Session,
   Workspace,
 } from "./types.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 const log = createLogger({ base: { component: "pi_tui_mirror_runtime" } });
 

@@ -10,7 +10,7 @@ import type {
   ServerMessage,
   Session,
 } from "./types.js";
-import { asRecord } from "./json-shape.js";
+import { asRecord } from "./shared/json-shape.js";
 
 /**
  * RPC passthrough commands forwarded through AgentRuntimeTransport.

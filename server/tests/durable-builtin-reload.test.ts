@@ -11,6 +11,14 @@ import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-b
 // that once here, on its own budget, instead of inside the first test.
 beforeAll(bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS);
 
+/** A copy of Oppi's built-in plugins, with the shared code `subagents` imports beside it as in a build. */
+function copyBuiltIns(dir: string): string {
+  const bundled = join(dir, "plugins");
+  cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+  cpSync(join(BUILT_IN_PLUGINS_DIR, "../src/shared"), join(dir, "src/shared"), { recursive: true });
+  return bundled;
+}
+
 const runtimes: DurableHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
@@ -27,9 +35,8 @@ describe("built-in plugins", () => {
     async () => {
       const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-reload-"));
       dirs.push(dir);
-      // A copy of Oppi's built-in plugins, so one can change under the runtime.
-      const bundled = join(dir, "bundled");
-      cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+      // A copy, so one can change under the runtime.
+      const bundled = copyBuiltIns(dir);
       const entry = join(bundled, "notify", "server.ts");
       const original = readFileSync(entry, "utf8");
 
@@ -84,8 +91,7 @@ describe("built-in plugins", () => {
     async () => {
       const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-broken-"));
       dirs.push(dir);
-      const bundled = join(dir, "bundled");
-      cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+      const bundled = copyBuiltIns(dir);
       writeFileSync(join(bundled, "file-tools", "server.ts"), "export default 42;\n");
       const runtime = new DurableHarness(join(dir, "data"), bundled);
       runtimes.push(runtime);

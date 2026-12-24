@@ -14,7 +14,7 @@
  * `mobile-renderer-files.ts`.
  */
 
-import type { Logger } from "./logger.js";
+import type { EventLog } from "./event-log.js";
 import type {
   StyledSegment,
   ToolDisplay,
@@ -50,7 +50,7 @@ export class MobileRendererRegistry {
   private renderers = new Map<string, MobileToolRenderer>();
 
   /** `log` hears of a renderer whose output is refused; without one the refusal is silent. */
-  constructor(private readonly log?: Pick<Logger, "warn">) {
+  constructor(private readonly log?: Pick<EventLog, "warn">) {
     // Load built-in renderers
     for (const [name, renderer] of Object.entries(BUILTIN_RENDERERS)) {
       this.renderers.set(name, {

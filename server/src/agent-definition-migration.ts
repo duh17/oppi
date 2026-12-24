@@ -31,9 +31,9 @@ import {
   AGENT_TOGGLE_TOOLS,
   agentMcpNamespace,
 } from "./agent-capabilities.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { createLogger } from "./logger.js";
-import type { ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./shared/thinking-levels.js";
 
 const log = createLogger({ base: { component: "agent_migration" } });
 

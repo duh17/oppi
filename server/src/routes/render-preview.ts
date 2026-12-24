@@ -1,8 +1,8 @@
 import type { IncomingMessage } from "node:http";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
-import { isRecord } from "../json-shape.js";
-import { canonicalRealPath, expandHome, isPathWithinRoot } from "../path-utils.js";
+import { isRecord } from "../shared/json-shape.js";
+import { canonicalRealPath, expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 import {
   MAX_RENDER_MARKDOWN_BYTES,
   MAX_RENDER_PAGE_BYTES,

@@ -1,4 +1,4 @@
-import type { AgentMessageData } from "../../plugins/subagents/agent-message.js";
+import type { AgentMessageData } from "../shared/agent-message.js";
 
 const ATTRIBUTED_PREFIX_RE = /^This is a message from session \S+:\s*/;
 const ATTRIBUTED_HEADER_RE = /^This is a message from session (\S+):\s*/;

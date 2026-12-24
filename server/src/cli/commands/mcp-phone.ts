@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 import { localApiText, type LocalApiConnection } from "../local-api-client.js";
 import { exitCli, writeStderrLine } from "../output.js";
 

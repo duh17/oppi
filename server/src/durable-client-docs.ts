@@ -7,7 +7,7 @@ import {
   type ConversationDocToken,
   type JsonObject,
 } from "@earendil-works/pi-durable";
-import { liveView, queueView, type DocPresenter } from "./durable-conversation-view.js";
+import { liveView, queueView, type DocPresenter } from "./shared/durable-conversation-view.js";
 import { DurableUIClientDoc } from "./durable-ui.js";
 
 /**

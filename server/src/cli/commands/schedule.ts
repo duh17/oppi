@@ -15,7 +15,7 @@ import {
 import { resolveModelFlagForCli } from "../model-resolution.js";
 import { resolveWorkspaceIdForCli } from "../resources.js";
 import { resolveSessionIdTargets } from "../session-id-target.js";
-import { isRecord } from "../../json-shape.js";
+import { isRecord } from "../../shared/json-shape.js";
 import { resolvePromptInput } from "./session.js";
 
 function parseDurationMs(value: string): number {

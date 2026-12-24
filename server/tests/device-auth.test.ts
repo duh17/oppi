@@ -14,7 +14,7 @@ import {
   MAX_CHALLENGES_PER_DEVICE,
   normalizeDeviceName,
   REFRESH_AUDIENCE,
-} from "../src/storage/device-auth.js";
+} from "../src/shared/storage/device-auth.js";
 import type { DevicePublicKey } from "../src/types.js";
 
 let dataDir: string;

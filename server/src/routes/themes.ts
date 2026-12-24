@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { readdirSyncSorted } from "../dir-order.js";
-import { decodePathSegment } from "../path-utils.js";
+import { readdirSyncSorted } from "../shared/dir-order.js";
+import { decodePathSegment } from "../shared/path-utils.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { convertPiTheme } from "./theme-convert.js";
 

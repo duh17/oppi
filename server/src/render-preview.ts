@@ -27,8 +27,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { HttpStatusError } from "./http-status-error.js";
-import { generateId } from "./id.js";
-import { isRecord } from "./json-shape.js";
+import { generateId } from "./shared/id.js";
+import { isRecord } from "./shared/json-shape.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import type {

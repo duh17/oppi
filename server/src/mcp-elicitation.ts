@@ -30,7 +30,7 @@
  * one address the card offers. `accept` means the person opened it, not that the sign-in worked.
  */
 import { JSON_RPC_ERROR_CODES, McpError } from "@earendil-works/pi-mcp";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { UIRequest, UIResponse } from "./durable-ui.js";
 
 type AskQuestion = NonNullable<UIRequest["questions"]>[number];

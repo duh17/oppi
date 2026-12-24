@@ -20,7 +20,7 @@ import {
 } from "../src/session-agent-events.js";
 import { SessionEventProcessor } from "../src/session-events.js";
 import { sessionAttachmentMediaDetailsForToolCall } from "../src/session-attachments.js";
-import { promptContextEntry, withPromptContext } from "../src/prompt-context.js";
+import { promptContextEntry, withPromptContext } from "../src/shared/prompt-context.js";
 import { buildSessionSummary } from "../src/session-summary.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
 import type { Session } from "../src/types.js";

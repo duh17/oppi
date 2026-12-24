@@ -36,7 +36,7 @@ import { SessionManager as ManagedSessions } from "../src/sessions.js";
 import { panelWholePrompt, type PromptRow } from "./helpers/whole-prompt.js";
 import { Storage } from "../src/storage.js";
 import { serverResourceId } from "../src/server-resource-id.js";
-import { MobileRendererRegistry } from "../src/mobile-renderer.js";
+import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import type { Session, Workspace } from "../src/types.js";
 
 const execFileAsync = promisify(execFile);

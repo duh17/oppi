@@ -30,7 +30,7 @@ import { diffRevisions } from "@earendil-works/chord/delta";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { WatchHandle } from "@earendil-works/chord/watch";
 import type { WebSocket } from "ws";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./plugin-screens.js";

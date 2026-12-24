@@ -11,9 +11,9 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { readdirSyncSorted } from "../dir-order.js";
-import { generateId } from "../id.js";
-import { isRecord } from "../json-shape.js";
+import { readdirSyncSorted } from "../shared/dir-order.js";
+import { generateId } from "../shared/id.js";
+import { isRecord } from "../shared/json-shape.js";
 import {
   DEFAULT_ICON_CHOICE,
   migrateIconChoice,

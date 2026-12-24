@@ -16,10 +16,10 @@ import { WebSocket, type RawData } from "ws";
 
 import { FlvStreamReader } from "../src/live-streams/flv-stream.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
-import { PushSender } from "../src/push/push-sender.js";
+import { PushSender } from "../src/shared/push/push-sender.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import { CLOCK_SKEW_MS } from "../src/storage/device-auth.js";
+import { CLOCK_SKEW_MS } from "../src/shared/storage/device-auth.js";
 import type {
   DevicePublicKey,
   LiveStreamListResponse,

@@ -3,7 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { splitCanonicalModelId } from "./canonical-model-id.js";
 import { importPiDist } from "./pi-private.js";
 import { isLoopbackBaseUrl } from "./provider-destination.js";
-import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
+import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js";
 
 export type ModelAuthKind = "subscription" | "local" | "apiKey";
 

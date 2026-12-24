@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { HttpStatusError } from "./http-status-error.js";
-import { isRecord } from "./json-shape.js";
+import { isRecord } from "./shared/json-shape.js";
 import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
 
 export class McpError extends HttpStatusError {}

@@ -5,7 +5,7 @@ import type {
   ProviderAuthProviderStatus,
   ProviderLocalSection,
 } from "../src/provider-auth/types.js";
-import type { ModelInfo } from "../src/types/protocol.js";
+import type { ModelInfo } from "../src/shared/types/protocol.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
@@ -205,7 +205,7 @@ export function serializeModelProvidersFixture(): string {
       {
         _meta: {
           description: MODEL_PROVIDERS_FIXTURE_DESCRIPTION,
-          source: "server/src/types/protocol.ts, server/src/provider-auth/types.ts",
+          source: "server/src/shared/types/protocol.ts, server/src/provider-auth/types.ts",
           modelCount: payload.models.length,
           providerCount: payload.providers.length,
         },

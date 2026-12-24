@@ -8,7 +8,7 @@ import {
   writeHumanLine,
   writeJsonEnvelope,
 } from "./output.js";
-import { THINKING_LEVELS } from "../thinking-levels.js";
+import { THINKING_LEVELS } from "../shared/thinking-levels.js";
 
 export type CliHelpPath = readonly string[];
 

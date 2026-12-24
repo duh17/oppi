@@ -25,7 +25,7 @@ import {
   type LocalEnrollResult,
   type PairingTokenConsumption,
   type RefreshResult,
-} from "./storage/device-auth.js";
+} from "./shared/storage/device-auth.js";
 import { ConfigStore, DEFAULT_DATA_DIR } from "./storage/config-store.js";
 import type { ConfigValidationResult } from "./storage/config-validation.js";
 import type { WorkspaceSessionSummarySnapshot } from "./storage/session-dao.js";

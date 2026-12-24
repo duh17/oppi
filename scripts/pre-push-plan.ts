@@ -60,12 +60,8 @@ export function serverBasenameCandidate(path: string): string | null {
 
 export function isProtocolBoundaryPath(path: string): boolean {
   return path.startsWith("protocol/")
-    || path === "server/src/types/protocol.ts"
-    || path === "server/src/types/session.ts"
-    || path === "server/src/types/icon.ts"
-    || path === "server/src/types/git.ts"
-    || path === "server/src/types/shared.ts"
-    || path === "server/src/thinking-levels.ts";
+    || path.startsWith("server/src/shared/types/")
+    || path === "server/src/shared/thinking-levels.ts";
 }
 
 export function isIosCriticalPath(path: string): boolean {
@@ -124,12 +120,14 @@ export function guardForPath(path: string): string | null {
   return GUARD_BASELINES[path] ?? (GUARDS.has(path) ? path : null);
 }
 
-const SERVER_CRITICAL_BASENAMES = /^(?:device-pairing|pairing-code|auth-module|stream-auth-renewal|invite|security|request-principal|request-trust|sessions|stream|event-ring|project-trust|durable-conversation-stream|sdk-backend|sdk-ui-bridge)\.ts$/;
+const SERVER_CRITICAL_BASENAMES = /^(?:pairing-code|auth-module|stream-auth-renewal|invite|request-principal|request-trust|sessions|stream|event-ring|project-trust|durable-conversation-stream|sdk-backend|sdk-ui-bridge)\.ts$/;
 const SERVER_CRITICAL_PREFIXES = ["session", "durable-session", "durable-store", "local-sessions", "storage", "credential-", "ws-", "provider-auth", "pair", "tailscale"];
 
 export function isServerCriticalSource(path: string): boolean {
   if (!path.startsWith("server/src/")) return false;
   const rel = path.slice("server/src/".length);
+  // The oppi-roam plugin runs this code too: pairing, push, credentials, chat frames.
+  if (rel.startsWith("shared/")) return true;
   const base = rel.split("/").pop() ?? rel;
   if (SERVER_CRITICAL_BASENAMES.test(base)) return true;
   if (SERVER_CRITICAL_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
@@ -137,7 +135,7 @@ export function isServerCriticalSource(path: string): boolean {
   if (rel.startsWith("storage/") || rel.startsWith("state-store")) return true;
   if (rel === "provider-auth" || rel.startsWith("provider-auth/")) return true;
   if (/^routes\/(?:identity|sessions|session-[^/]+)\.ts$/.test(rel)) return true;
-  if (rel === "app-event-stream.ts" || rel === "secret-patterns.ts" || rel === "push/registration.ts") return true;
+  if (rel === "app-event-stream.ts" || rel === "secret-patterns.ts") return true;
   if (base.endsWith("-worker.ts")) return true;
   return false;
 }

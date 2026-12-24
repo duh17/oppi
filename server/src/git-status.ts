@@ -11,7 +11,7 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { execGit, isGitRepository, type GitTrust } from "./git-safe.js";
-import { expandHome } from "./path-utils.js";
+import { expandHome } from "./shared/path-utils.js";
 import type { GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
 
 const FILE_CAP = 500;

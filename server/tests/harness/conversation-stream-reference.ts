@@ -7,10 +7,10 @@ import {
   renderToolCall,
   toolCallsOf,
   type DocPresenter,
-} from "../../src/durable-conversation-view.js";
+} from "../../src/shared/durable-conversation-view.js";
 import { isRecoveredPartial } from "../../src/durable-history-rules.js";
 import { readDurableInputCards } from "../../src/durable-input-cards.js";
-import type { MobileRendererRegistry } from "../../src/mobile-renderer.js";
+import type { MobileRendererRegistry } from "../../src/shared/mobile-renderer.js";
 import type { ConversationEntryView, MessageQueueItem } from "../../src/types.js";
 
 /**
