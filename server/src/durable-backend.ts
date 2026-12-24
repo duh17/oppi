@@ -164,10 +164,12 @@ import { safeErrorMessage } from "./log-utils.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
 import {
   managedProjectTrustContext,
+  markedNotTrusted,
   resolveManagedProjectTrust,
   syncUntrustedProjectWarning,
   untrustedProjectResourcesWarning,
 } from "./project-trust.js";
+import { mcpNeutralCwd } from "./host-mcp-extensions.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
 import { MAIN_WORKTREE_ID, managedWorktreeMainCheckout } from "./worktrees.js";
 
@@ -262,12 +264,18 @@ async function resolveProjectTrust(
   agentDir: string,
   options: DurableBackendOptions,
   inheritedTrustCwd?: string,
-): Promise<boolean> {
-  if (!hasTrustRequiringProjectResources(cwd)) return true;
+): Promise<{ projectTrusted: boolean; mcpStartsInProject: boolean }> {
+  // Nobody is asked about a folder with nothing to protect, but a saved answer still says whether
+  // its files may decide what a global MCP server's command runs.
+  if (!hasTrustRequiringProjectResources(cwd))
+    return {
+      projectTrusted: true,
+      mcpStartsInProject: !markedNotTrusted(cwd, agentDir, inheritedTrustCwd),
+    };
   const bridge = new SdkUiBridge(options.onEvent, () => false);
   options.onUIBridgeReady?.(bridge);
   try {
-    return await resolveManagedProjectTrust(
+    const projectTrusted = await resolveManagedProjectTrust(
       cwd,
       agentDir,
       SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
@@ -282,6 +290,7 @@ async function resolveProjectTrust(
       undefined,
       inheritedTrustCwd,
     );
+    return { projectTrusted, mcpStartsInProject: projectTrusted };
   } finally {
     options.onUIBridgeReady?.(undefined);
   }
@@ -394,8 +403,9 @@ export class DurableBackend implements AgentBackend {
       hostCwd,
       options.dataDir,
     );
-    const projectTrusted =
-      sandbox || (await resolveProjectTrust(hostCwd, agentDir, options, inheritedTrustCwd));
+    const { projectTrusted, mcpStartsInProject } = sandbox
+      ? { projectTrusted: true, mcpStartsInProject: true }
+      : await resolveProjectTrust(hostCwd, agentDir, options, inheritedTrustCwd);
     const trustWarning = projectTrusted ? undefined : untrustedProjectResourcesWarning(hostCwd);
     if (syncUntrustedProjectWarning(session, trustWarning) && trustWarning) {
       log.warn("durable.project_untrusted", {
@@ -571,6 +581,7 @@ export class DurableBackend implements AgentBackend {
               cwd,
               agentDir,
               projectTrusted,
+              ...(mcpStartsInProject ? {} : { startCwd: () => mcpNeutralCwd(options.dataDir) }),
               ...(sandboxMcp ? { sandbox: sandboxMcp } : {}),
               // A server the Agent does not admit is dropped before it connects or prints a
               // codemode namespace; undefined admits every configured server.

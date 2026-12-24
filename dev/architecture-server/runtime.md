@@ -24,8 +24,9 @@ Part of [Oppi server architecture](../architecture-server.md).
 
 - `session-work-root.ts` owns a session's host directory (start/attachments create; reads/cleanup never do).
 - `GondolinManager` mounts workspace `.pi/skills` read-only at VM boot (outside VM fingerprint; skips entries a guest could retarget via `ownerResolvedPath`). All VM mounts share `serializedProvider` (Gondolin does not queue host `vm.fs` calls).
-- Sandbox sessions load only VM-readable Skills (`loadSandboxSkills`, `durable-project-resources.ts`) and VM context files (`readVmTextFileWithin`, 1 MiB). Classic disables host Skill discovery (`keepSandboxSkillDiscoveryOffHost`) to avoid Pi's cycle-less `/` walk; classic `/skill:` expands via `GondolinExecutionEnv.readSkillFile` and returns VM refusals as `handled` (never throws, or Pi falls back to host `readFileSync`).
-- Sandbox host-side extensions require opt-in (Agent selection, `sandboxConfig.hostExtensions`, or package `oppi.classicRuntimes` / plugin `runtimes` declaring `"sandbox"` outside the workspace folder). Durable subagent spawns pass `agentOptsIn: false` in sandboxes. Both engines list opted-in host tools in the prompt; never branch on extension or tool names.
+- Sandbox sessions load only VM-readable Skills (`loadSandboxSkills`, `durable-project-resources.ts`) and VM context files (`readVmTextFileWithin`, 1 MiB). Classic disables host Skill discovery (`confineSandboxLoader`); classic `/skill:` expands via `GondolinExecutionEnv.readSkillFile` and returns VM refusals as `handled` (never throws, or Pi falls back to host `readFileSync`).
+- Classic reads sandbox `.pi` text through `SandboxProjectFiles`.
+- Sandbox host-side extensions require opt-in (Agent selection, `sandboxConfig.hostExtensions`, or package `oppi.classicRuntimes` / plugin `runtimes` declaring `"sandbox"` outside the workspace folder; the workspace's own need `hostExtensions`). Durable subagent spawns pass `agentOptsIn: false` in sandboxes. Both engines list opted-in host tools in the prompt; never branch on extension or tool names.
 
 ## Server durable
 

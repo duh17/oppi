@@ -39,7 +39,6 @@ import {
   type EventBus,
   SessionManager as PiSessionManager,
   createEventBus,
-  type DefaultPackageManager,
   DefaultResourceLoader,
   ModelRuntime,
   ModelRegistry,
@@ -91,6 +90,7 @@ import { isThinkingLevel, type ThinkingLevel } from "./shared/thinking-levels.js
 import { applyPendingProviderRegistrations } from "./extension-model-discovery.js";
 import {
   managedProjectTrustContext,
+  markedNotTrusted,
   resolveManagedProjectTrust,
   syncUntrustedProjectWarning,
   untrustedProjectResourcesWarning,
@@ -100,6 +100,8 @@ import {
   availableMcpBuiltinNames,
   BUILTIN_EXTENSION_PATH_PREFIX,
   createMcpBuiltinExtensions,
+  hostMcpOptions,
+  mcpNeutralCwd,
   isBuiltinExtensionPath,
   type McpBuiltinName,
 } from "./host-mcp-extensions.js";
@@ -141,11 +143,11 @@ import {
   type PromptSection,
 } from "./prompt-sections.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
-import { keepAutoDiscoveryOffHost, resolveSandboxExtensions } from "./sandbox-host-extensions.js";
+import { resolveSandboxExtensions } from "./sandbox-host-extensions.js";
+import { confineSandboxLoader, SandboxProjectFiles } from "./sandbox-project-files.js";
 import { canonicalServerResourcePath } from "./server-resource-id.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
 import { hostMountValidationError } from "./host.js";
-import { useGlobalNpmCommand } from "./installed-pi-resources.js";
 import { keepPreviousPiDefaults } from "./pi-defaults.js";
 import { resolveSessionWorkRoot } from "./session-work-root.js";
 import { resolveSandboxGuestCwd } from "./workspace-folder.js";
@@ -557,47 +559,6 @@ function isPathWithin(parent: string, child: string): boolean {
 /** Real path when it exists (symlinks followed), else the lexical path; like Pi's canonicalizePath. */
 
 /**
- * Keep a classic sandbox loader's Pi from walking the guest's `.agents/skills` on the host.
- * `noSkills` stops Pi loading Skills, not discovering them: its package manager still walks
- * (`keepAutoDiscoveryOffHost`). Extension-provided Skill paths are dropped for the same reason.
- */
-function keepSandboxSkillDiscoveryOffHost(loader: DefaultResourceLoader): void {
-  keepAutoDiscoveryOffHost((loader as unknown as { packageManager?: unknown }).packageManager);
-  const extendResources = loader.extendResources.bind(loader);
-  loader.extendResources = (paths) => extendResources({ ...paths, skillPaths: [] });
-}
-
-/**
- * Keep a classic sandbox start from installing the packages its workspace's `.pi/settings.json`
- * lists: Pi installs on the host. Installed ones load as before, and the user's own missing
- * packages still install. Call after `keepSandboxSkillDiscoveryOffHost`, which checks that this
- * Pi version has the `packageManager` field.
- */
-function skipSandboxProjectInstalls(
-  loader: DefaultResourceLoader,
-  settings: SettingsManager,
-  onSkipped: (sources: string[]) => void,
-): void {
-  const { packageManager } = loader as unknown as { packageManager: DefaultPackageManager };
-  const resolve = packageManager.resolve.bind(packageManager);
-  packageManager.resolve = async () => {
-    const listed = new Set(
-      settings
-        .getProjectSettings()
-        .packages?.map((entry) => (typeof entry === "string" ? entry : entry.source)),
-    );
-    const skipped: string[] = [];
-    const resolved = await resolve(async (source) => {
-      if (!listed.has(source)) return "install";
-      skipped.push(source);
-      return "skip";
-    });
-    if (skipped.length > 0) onSkipped(skipped);
-    return resolved;
-  };
-}
-
-/**
  * A classic sandbox's `/skill:name args`, expanded through its workspace VM. Pi's own
  * expansion reads the Skill's (guest) path on the host; this `input` handler runs before it,
  * for prompts, steers, follow-ups, and extension-sent messages alike, and inline factories
@@ -675,7 +636,7 @@ export interface SdkBackendConfig {
   /** Called when the session ends. */
   onEnd: (reason: string) => void;
   /** Oppi server data directory for session-owned tool attachments. */
-  dataDir?: string;
+  dataDir: string;
   /** Every workspace, read when a sandbox VM boots (`SdkBackend.ensureSandboxWorkspaceVm`). */
   listWorkspaces: () => readonly Workspace[];
   /** Server telemetry for SDK session setup timing. */
@@ -779,6 +740,7 @@ async function withTogglePlugins(
     cwd: string;
     agentDir: string;
     settingsManager: Parameters<typeof resolveAgentPluginPaths>[3];
+    sandboxHostExtensionIds: readonly string[] | undefined;
   },
 ): Promise<string[]> {
   if (!definition) return paths;
@@ -794,6 +756,8 @@ async function withTogglePlugins(
       where.cwd,
       where.agentDir,
       where.settingsManager,
+      undefined,
+      where.sandboxHostExtensionIds,
     );
     return [...new Set([...paths, ...(extra ?? [])])];
   } catch {
@@ -1255,11 +1219,24 @@ export class SdkBackend implements AgentBackend {
         modelsPath: join(runtimeAgentDir, "models.json"),
       });
       const trustManagedProject = managedSession && !sandboxMode;
+      const sandboxProjectFiles = sandboxMode
+        ? new SandboxProjectFiles({
+            cwd: hostCwd,
+            agentDir: runtimeAgentDir,
+            dataDir: config.dataDir,
+          })
+        : undefined;
       const settingsManager = keepPreviousPiDefaults(
-        SettingsManager.create(hostCwd, runtimeAgentDir, { projectTrusted: !trustManagedProject }),
+        SettingsManager.create(hostCwd, runtimeAgentDir, {
+          projectTrusted: !trustManagedProject && !sandboxMode,
+        }),
       );
-      // A sandbox never asks for trust, so its project settings name no command for the host.
-      if (sandboxMode) useGlobalNpmCommand(settingsManager);
+      await sandboxProjectFiles?.provideSettings(settingsManager);
+      const sandboxHostExtensionIds = sandboxMode
+        ? (workspace?.sandboxConfig?.hostExtensions ?? [])
+        : undefined;
+      // A project marked not trusted has no say in which program a global MCP server runs.
+      let mcpStartsInProject = true;
       let sessionTrust: boolean | undefined;
       // The Agent's own plugin selection decides the classic extension list; undefined is Pi
       // discovery. It is resolved before the trust decision, which bootstraps the project-trust
@@ -1275,6 +1252,7 @@ export class SdkBackend implements AgentBackend {
             builtinPluginNames(
               config.getBuiltinPluginFacts ? await config.getBuiltinPluginFacts() : undefined,
             ),
+            sandboxHostExtensionIds,
           )
         : undefined;
       const selectedAgentExtensionPaths =
@@ -1284,28 +1262,30 @@ export class SdkBackend implements AgentBackend {
               cwd: hostCwd,
               agentDir: runtimeAgentDir,
               settingsManager,
+              sandboxHostExtensionIds,
             });
       const resolveTrust = async (): Promise<void> => {
         if (!trustManagedProject) {
           syncUntrustedProjectWarning(session, undefined);
           return;
         }
+        const inheritedTrustCwd = await managedWorktreeMainCheckout(
+          workspace,
+          hostCwd,
+          config.dataDir,
+        );
         // Nothing to gate is not a decision: do not cache it. Protected files
         // added mid-session (an agent can write `.pi/mcp.json`) must reach a real
         // trust decision on the next /reload, as in Pi's own per-call check.
         if (!hasTrustRequiringProjectResources(hostCwd)) {
           syncUntrustedProjectWarning(session, undefined);
+          mcpStartsInProject = !markedNotTrusted(hostCwd, runtimeAgentDir, inheritedTrustCwd);
           settingsManager.setProjectTrusted(true);
           await settingsManager.reload();
           return;
         }
         // Remember a session-only/default-allow decision across /reload. A runtime
         // replacement gets a new cwd-bound decision through this factory.
-        const inheritedTrustCwd = await managedWorktreeMainCheckout(
-          workspace,
-          hostCwd,
-          config.dataDir,
-        );
         sessionTrust ??= await resolveManagedProjectTrust(
           hostCwd,
           runtimeAgentDir,
@@ -1329,6 +1309,7 @@ export class SdkBackend implements AgentBackend {
             warning: trustWarning,
           });
         }
+        mcpStartsInProject = sessionTrust;
         settingsManager.setProjectTrusted(sessionTrust);
         await settingsManager.reload();
       };
@@ -1352,12 +1333,12 @@ export class SdkBackend implements AgentBackend {
             agentDir: runtimeAgentDir,
             settingsManager,
             selectedPaths: selectedAgentExtensionPaths,
-            hostExtensionIds: workspace?.sandboxConfig?.hostExtensions ?? [],
+            hostExtensionIds: sandboxHostExtensionIds ?? [],
             builtinNames: mcpBuiltinNames,
           })
         : undefined;
       if (sandboxExtensions?.unavailable.length) {
-        const warning = `This sandbox's host extensions are not installed or are turned off: ${sandboxExtensions.unavailable.join(", ")}. Fix the workspace's sandboxConfig.hostExtensions.`;
+        const warning = `This sandbox's host extensions are not installed, are turned off, or have a path with a character Pi changes (a space at the end, \\ or ?): ${sandboxExtensions.unavailable.join(", ")}. Fix the workspace's sandboxConfig.hostExtensions.`;
         session.warnings = [...new Set([...(session.warnings ?? []), warning])];
       }
       if (sandboxExtensions?.inWorkspace.length) {
@@ -1365,7 +1346,7 @@ export class SdkBackend implements AgentBackend {
         const skipped = sandboxExtensions.inWorkspace
           .map((extension) => `${extension.package} (${extension.id})`)
           .join(", ");
-        const warning = `This sandbox did not load extensions that are inside its workspace folder, where the agent can change their code: ${skipped}. To load one on the host, add its ID to the workspace's sandboxConfig.hostExtensions.`;
+        const warning = `This sandbox did not load extensions that its workspace folder holds or its .pi/settings.json names: ${skipped}. To load one on the host, add its ID to the workspace's sandboxConfig.hostExtensions.`;
         session.warnings = [...new Set([...(session.warnings ?? []), warning])];
       }
       // A sandbox gets only the global servers its owner picked, with stdio servers
@@ -1389,6 +1370,12 @@ export class SdkBackend implements AgentBackend {
                   return sandboxVm;
                 },
               }),
+            )
+          : undefined;
+      const hostMcp =
+        !sandboxMode && loadedBuiltinNames.includes("mcp")
+          ? await hostMcpOptions(() =>
+              mcpStartsInProject ? undefined : mcpNeutralCwd(config.dataDir),
             )
           : undefined;
       // What this Agent may do here: one compiler answer, which the tool policy, the extension
@@ -1544,7 +1531,8 @@ export class SdkBackend implements AgentBackend {
         agentDir: runtimeAgentDir,
         settingsManager,
         eventBus: extensionEvents,
-        appendSystemPromptOverride: (base) => buildCurrentAppendSystemPrompt(base),
+        appendSystemPromptOverride: (base) =>
+          buildCurrentAppendSystemPrompt(sandboxProjectFiles?.append ?? base),
         extensionFactories: [
           createLifecycleJournalExtension(sessionManager),
           createPromptContextJournalExtension(journal),
@@ -1558,7 +1546,7 @@ export class SdkBackend implements AgentBackend {
               ]
             : []),
           ...[config.liveVoiceExtension?.(session.id)].filter((ext) => ext !== undefined),
-          ...createMcpBuiltinExtensions(loadedBuiltinNames, sandboxMcp),
+          ...createMcpBuiltinExtensions(loadedBuiltinNames, sandboxMcp ?? hostMcp),
           ...(sandboxSkillCommand ? [sandboxSkillCommand] : []),
         ],
         ...(namedSkills ? { noSkills: true, additionalSkillPaths: namedSkills.paths } : {}),
@@ -1569,9 +1557,14 @@ export class SdkBackend implements AgentBackend {
         ...(agentDefinition?.instructions?.mode === "replace"
           ? { systemPromptOverride: () => agentDefinition.instructions?.text }
           : {}),
-        ...(sandboxMode
+        ...(sandboxProjectFiles
           ? {
               systemPrompt: SANDBOX_SYSTEM_PROMPT,
+              // Pi follows links in the workspace's `.pi` on the host. `sandboxProjectFiles` reads
+              // what the session presents; no session presents Pi's themes.
+              appendSystemPrompt: [],
+              promptsOverride: sandboxProjectFiles.keepConfined,
+              noThemes: true,
               // Pi reads no context file on the host: the guest can make the workspace's
               // `AGENTS.md` a link to a file the VM hides (`.env`), or a huge one. The VM's
               // read, taken before each load, is the only text the session presents.
@@ -1591,10 +1584,8 @@ export class SdkBackend implements AgentBackend {
             }
           : {}),
       });
-      if (sandboxMode) {
-        keepSandboxSkillDiscoveryOffHost(loader);
-        skipSandboxProjectInstalls(loader, settingsManager, (sources) => {
-          const warning = `This sandbox did not load packages its workspace's .pi/settings.json lists, because they are not installed and installing runs on the server, outside the sandbox: ${sources.join(", ")}.`;
+      if (sandboxProjectFiles) {
+        confineSandboxLoader(loader, settingsManager, sandboxProjectFiles, (warning) => {
           session.warnings = [...new Set([...(session.warnings ?? []), warning])];
         });
       }

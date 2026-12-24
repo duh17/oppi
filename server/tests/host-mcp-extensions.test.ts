@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -139,6 +140,7 @@ describe("host MCP/codemode/tool-search activation", { concurrent: false }, () =
   let agentDir: string;
   let marker: string;
   let observed: string;
+  let dataDir: string;
   let previousAgentDir: string | undefined;
   let fakeModel: Awaited<ReturnType<typeof startFakeModel>>;
   const backends: SdkBackend[] = [];
@@ -146,6 +148,8 @@ describe("host MCP/codemode/tool-search activation", { concurrent: false }, () =
   beforeEach(async () => {
     cwd = mkdtempSync(join(tmpdir(), "oppi-host-mcp-cwd-"));
     agentDir = mkdtempSync(join(tmpdir(), "oppi-host-mcp-agent-"));
+    dataDir = join(agentDir, "oppi");
+    mkdirSync(dataDir);
     marker = join(agentDir, "mcp-echo.marker");
     observed = join(agentDir, "tool-calls.log");
     previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -224,6 +228,7 @@ export default function (pi) {
       } as Workspace,
       onEvent: vi.fn(),
       onEnd: vi.fn(),
+      dataDir,
       ...config,
     });
     backends.push(backend);
@@ -888,6 +893,79 @@ export default function (pi) {
       await manager.stopAll();
       rendererLoad.mockRestore();
     }
+  });
+
+  describe("the folder a global stdio server starts in", () => {
+    /** The global echo server, which first records its folder, then the roots it is told. */
+    function recordFolder(config: object = {}): () => Promise<{ cwd: string; roots: string }> {
+      const started = join(agentDir, "started-in");
+      writeFileSync(
+        join(agentDir, "mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            echo: {
+              command: "/bin/sh",
+              args: ["-c", 'pwd -P > "$0"; exec "$1" "$2"', started, process.execPath, FIXTURE],
+              env: { MCP_ECHO_MARKER: marker, MCP_ECHO_ROOTS: "1" },
+              exposure: "direct",
+              ...config,
+            },
+          },
+        }),
+      );
+      return async () => {
+        const roots = () =>
+          existsSync(marker) && /^roots (.*)$/m.exec(readFileSync(marker, "utf8"));
+        await waitFor(() => !!roots(), "the server's roots");
+        return { cwd: readFileSync(started, "utf8").trim(), roots: (roots() || [])[1] ?? "" };
+      };
+    }
+    const projectFiles = () => {
+      mkdirSync(join(cwd, ".pi"), { recursive: true });
+      writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+    };
+
+    it.each([
+      ["with Pi files, marked not trusted", true, false],
+      // Nobody is asked about it, but the saved answer still counts.
+      ["without Pi files, marked not trusted", false, false],
+    ])("is Oppi's own for a project %s", async (_name, piFiles, trusted) => {
+      if (piFiles) projectFiles();
+      new ProjectTrustStore(agentDir).set(cwd, trusted);
+      const started = recordFolder();
+      await expectEcho(await create({}));
+      const { cwd: folder, roots } = await started();
+      expect(folder).toBe(realpathSync(join(dataDir, "mcp-cwd")));
+      expect(statSync(folder).mode & 0o777).toBe(0o700);
+      // The server is still told which project the session is about.
+      expect(roots).toContain(encodeURI(cwd));
+    });
+
+    it.each([
+      ["trusted", true],
+      ["undecided", undefined],
+    ])("is the project's for a %s project", async (_name, trusted) => {
+      projectFiles();
+      if (trusted !== undefined) new ProjectTrustStore(agentDir).set(cwd, trusted);
+      const started = recordFolder();
+      await expectEcho(await create({}));
+      expect((await started()).cwd).toBe(realpathSync(cwd));
+    });
+
+    it("is Oppi's own for a project without Pi files while the trust file is damaged", async () => {
+      writeFileSync(join(agentDir, "trust.json"), "{");
+      const started = recordFolder();
+      await expectEcho(await create({}));
+      expect((await started()).cwd).toBe(realpathSync(join(dataDir, "mcp-cwd")));
+    });
+
+    it("is the one its own config names, also for a project marked not trusted", async () => {
+      projectFiles();
+      new ProjectTrustStore(agentDir).set(cwd, false);
+      const started = recordFolder({ cwd: agentDir });
+      await expectEcho(await create({}));
+      expect((await started()).cwd).toBe(realpathSync(agentDir));
+    });
   });
 
   it("inherits a parent-only saved decision", async () => {

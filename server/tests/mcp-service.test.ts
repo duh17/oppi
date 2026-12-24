@@ -59,6 +59,7 @@ function fixture(ttl?: number, cliTimeoutMs?: number, disposeDeadlineMs?: number
   } as Workspace;
   const service = new McpService({
     agentDir,
+    dataDir: agentDir,
     listWorkspaces: () => [workspace, { ...workspace, id: "sandbox", runtime: "sandbox" }],
     loginTtlMs: ttl,
     cliTimeoutMs,
@@ -474,6 +475,7 @@ describe("MCP configuration boundary", () => {
     const run = vi.spyOn(McpCli.prototype, "run").mockResolvedValue({ code: 0, stdout: "" });
     const service = new McpService({
       agentDir,
+      dataDir: agentDir,
       listWorkspaces: () => [
         { id: "loose", name: "Loose", runtime: "host", hostMount: folder } as Workspace,
       ],
@@ -626,6 +628,7 @@ describe("MCP configuration boundary", () => {
     );
     const service = new McpService({
       agentDir,
+      dataDir: agentDir,
       listWorkspaces: () => [
         {
           ...workspace,
@@ -780,7 +783,7 @@ describe("MCP routes through real bundled Pi", () => {
       const { service, project, loaded, startedIn } = projectWithBunSettings(trusted);
       const { scope } = await service.list("workspace-one");
       expect(scope).toMatchObject({ errors: [], inherited: [{ name: "probe", state: "failed" }] });
-      expect(startedIn()).toMatch(/oppi-mcp-\w+ $/);
+      expect(startedIn()).toMatch(/\/mcp-cwd $/);
       expect(startedIn()).not.toContain(realpathSync(project));
       // Adding to and removing from the project's own file still work in its folder.
       await service.add("workspace-one", { name: "own", command: "echo" });
@@ -1225,7 +1228,12 @@ describe("MCP routes through real bundled Pi", () => {
     const dir = makeTempDir("oppi-mcp-stall-");
     const agentDir = join(dir, "agent");
     mkdirSync(agentDir);
-    const service = new McpService({ agentDir, listWorkspaces: () => [], signInPrepareMs: 2000 });
+    const service = new McpService({
+      agentDir,
+      dataDir: agentDir,
+      listWorkspaces: () => [],
+      signInPrepareMs: 2000,
+    });
     services.push(service);
     // Answers nothing, as a server that hangs on the connection Pi's login opens first.
     const silent = await listen(
@@ -1326,7 +1334,12 @@ describe("MCP routes through real bundled Pi", () => {
   it("bounds dispose by a deadline when a killed child never settles", async () => {
     const { agentDir } = fixture();
     const stop = vi.fn();
-    const deadline = new McpService({ agentDir, listWorkspaces: () => [], disposeDeadlineMs: 200 });
+    const deadline = new McpService({
+      agentDir,
+      dataDir: agentDir,
+      listWorkspaces: () => [],
+      disposeDeadlineMs: 200,
+    });
     services.push(deadline);
     (deadline as unknown as { children: Set<unknown> }).children.add({
       stop,

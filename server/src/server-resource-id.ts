@@ -13,7 +13,14 @@ export function canonicalServerResourcePath(path: string): string {
 }
 
 export function serverResourceId(kind: ServerResourceIdentityKind, path: string): string {
-  const canonicalPath = canonicalServerResourcePath(path);
+  return canonicalResourceId(kind, canonicalServerResourcePath(path));
+}
+
+/** The ID of the file at `canonicalPath`, already resolved (`canonicalServerResourcePath`). */
+export function canonicalResourceId(
+  kind: ServerResourceIdentityKind,
+  canonicalPath: string,
+): string {
   const digest = createHash("sha256").update(`${kind}\0${canonicalPath}`).digest("hex");
   return `${kind}_${digest}`;
 }

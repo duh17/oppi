@@ -11,7 +11,11 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { BUILTIN_EXTENSION_PATH_PREFIX } from "./host-mcp-extensions.js";
+import { safeErrorMessage } from "./log-utils.js";
+import { createLogger } from "./logger.js";
 import type { ProjectTrustState } from "./types.js";
+
+const log = createLogger({ base: { component: "project_trust" } });
 
 /**
  * Real path when it exists (symlinks followed), else the lexical path: two spellings of one
@@ -130,6 +134,23 @@ export function projectTrustState(
     savedProjectTrust(new ProjectTrustStore(agentDir), cwd, inheritedTrustCwd),
     SettingsManager.create(cwd, agentDir, { projectTrusted: false }).getDefaultProjectTrust(),
   );
+}
+
+/**
+ * Whether the person's answer for `cwd` is no, for a folder nobody is asked about because it has
+ * nothing to protect. An answer that cannot be read counts as no; it does not stop the session.
+ */
+export function markedNotTrusted(
+  cwd: string,
+  agentDir: string,
+  inheritedTrustCwd?: string,
+): boolean {
+  try {
+    return projectTrustState(cwd, agentDir, inheritedTrustCwd) === "distrusted";
+  } catch (error) {
+    log.warn("project_trust.unreadable", { cwd, error: safeErrorMessage(error) });
+    return true;
+  }
 }
 
 function decidedTrust(

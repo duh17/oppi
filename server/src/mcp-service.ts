@@ -120,6 +120,7 @@ export class McpService {
   constructor(
     private readonly options: {
       agentDir: string;
+      dataDir: string;
       listWorkspaces: () => Workspace[];
       loginTtlMs?: number;
       /** How long a sign-in may prepare before it fails for want of a sign-in page. */
@@ -131,7 +132,7 @@ export class McpService {
       disposeDeadlineMs?: number;
     },
   ) {
-    this.cli = new McpCli(options.agentDir, (child) => {
+    this.cli = new McpCli(options.agentDir, options.dataDir, (child) => {
       this.children.add(child);
       const settled = (): void => {
         this.children.delete(child);
@@ -677,10 +678,7 @@ export class McpService {
       timer = setTimeout(resolve, this.options.disposeDeadlineMs ?? 3000);
     });
     const settled = Promise.allSettled(children.map((child) => child.done)).then(() => {});
-    this.disposal = Promise.race([settled, deadline]).finally(() => {
-      clearTimeout(timer);
-      this.cli.dispose();
-    });
+    this.disposal = Promise.race([settled, deadline]).finally(() => clearTimeout(timer));
     return this.disposal;
   }
 }

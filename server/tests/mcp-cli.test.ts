@@ -81,7 +81,7 @@ describe("MCP CLI subprocess supervision", () => {
           },
         }),
       );
-      const cli = new McpCli(agentDir);
+      const cli = new McpCli(agentDir, agentDir);
       let command: McpCliProcess | undefined;
       let pid: number | undefined;
       try {
@@ -120,7 +120,6 @@ describe("MCP CLI subprocess supervision", () => {
         // Only this test's PID, even on a red run. Keep its temp config as evidence.
         if (pid && alive(pid)) process.kill(pid, "SIGKILL");
         await command?.done.catch(() => {});
-        cli.dispose();
       }
     },
     20_000,

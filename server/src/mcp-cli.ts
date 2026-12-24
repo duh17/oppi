@@ -1,12 +1,10 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
-import { createLogger } from "./logger.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
+import { mcpNeutralCwd } from "./host-mcp-extensions.js";
 import { McpError } from "./mcp-config.js";
 import { PI_PACKAGE_ENTRY } from "./pi-private.js";
-
-const log = createLogger({ base: { component: "mcp_cli" } });
 
 /**
  * Bun takes settings from its working directory, which Node does not: `bunfig.toml`, `.env`, and
@@ -57,28 +55,16 @@ export class McpCli {
   private readonly phonePath: string;
   constructor(
     readonly agentDir: string,
+    dataDir: string,
     private readonly onStart?: (process: McpCliProcess) => void,
   ) {
     // A neutral cwd prevents global operations from resolving a project's shadowing entry.
-    this.globalCwd = mkdtempSync(join(tmpdir(), "oppi-mcp-"));
+    this.globalCwd = mcpNeutralCwd(dataDir);
     const bin = join(this.globalCwd, "bin");
-    mkdirSync(bin);
+    mkdirSync(bin, { recursive: true });
     for (const command of ["open", "xdg-open"])
       writeFileSync(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     this.phonePath = `${bin}:${process.env.PATH ?? ""}`;
-  }
-  /**
-   * Remove the neutral cwd; call once no child started by this CLI can still run. A failed
-   * removal is logged, never thrown, so shutdown still completes.
-   */
-  dispose(): void {
-    try {
-      rmSync(this.globalCwd, { recursive: true, force: true });
-    } catch (error) {
-      log.warn("mcp_cli.cwd_cleanup_failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
   }
   start(
     args: string[],

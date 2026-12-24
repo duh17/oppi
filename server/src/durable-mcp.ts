@@ -98,6 +98,7 @@ import {
   withdrawStaleQuestions,
   type EndCall,
 } from "./durable-mcp-elicitation.js";
+import { startsOutsideProject } from "./host-mcp-extensions.js";
 
 const log = createLogger({ base: { component: "durable_mcp" } });
 
@@ -159,6 +160,8 @@ export interface DurableMcpOptions {
   agentDir: string;
   /** Host sessions only; a sandbox never loads the project's `mcp.json`. */
   projectTrusted: boolean;
+  /** Where servers start instead of `cwd`: set for a project marked not trusted. */
+  startCwd?: () => string;
   /** A sandbox workspace's servers, transports, and log; host Pi defaults when absent. */
   sandbox?: SandboxMcpOptions;
   /**
@@ -753,7 +756,8 @@ export class DurableMcp {
     const lazy = this.servers.filter((server) => server.snapshot);
     const readies: Promise<void>[] = [];
     const defaultTransport =
-      this.options.sandbox?.createTransport ?? this.internals.createDefaultTransport;
+      this.options.sandbox?.createTransport ??
+      startsOutsideProject(this.internals.createDefaultTransport, () => this.options.startCwd?.());
     const phone = this.options.phone?.tools;
     const sessionId = this.options.sessionId;
     for (const server of this.servers) {

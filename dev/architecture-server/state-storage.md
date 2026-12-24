@@ -25,7 +25,7 @@ Must survive means: chats, plugin state, pins and schedules come back after the 
 | `mcp-tool-cache.json` | `mcp-tool-cache.ts` | JSON | MB | rebuilt | local |
 | `uploads/` | `local-upload-store.ts` | pending upload blobs, 24 h TTL | up to GB | no: copied into the workspace on send | local |
 | `voice-calls.json` | `voice-call-store.ts` | JSON | small | no: a restart fences active calls | local |
-| `tls/`, `run/`, logs, `diagnostics/`, `backups/`, `resource-catalog-cwd/`, `state-mirror.json` (this disk's id) | TLS, local socket, logging, telemetry, migrations, catalog, mirror | runtime files | MB | no, or regenerated | local |
+| `tls/`, `run/`, logs, `diagnostics/`, `backups/`, `resource-catalog-cwd/`, `mcp-cwd/`, `state-mirror.json` (this disk's id) | TLS, local socket, logging, telemetry, migrations, catalog, mirror | runtime files | MB | no, or regenerated | local |
 | `worktrees/`, workspace folders | `worktrees.ts`, the user | git checkouts | GB | the user's files, not server state | not covered |
 
 Outside the data directory: Pi's agent directory (`auth.json`, `models.json`, settings, user plugins, classic Pi session JSONL) belongs to Pi and the deploy, and Gondolin VM images are rebuilt. Neither is covered by the store.

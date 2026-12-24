@@ -1,12 +1,15 @@
+import { join } from "node:path";
 import {
   createCodemodeExtension,
   createMcpExtension,
   createToolSearchExtension,
   type InlineExtension,
+  type McpExtensionOptions,
+  type McpTransportFactory,
 } from "@earendil-works/pi-coding-agent";
-import type { SandboxMcpOptions } from "./sandbox-mcp.js";
-
 import { createLogger } from "./logger.js";
+import { ensureOwnerOnlyRealDirectory } from "./owner-directory.js";
+import { loadPiMcpInternals } from "./pi-mcp-internals.js";
 
 const log = createLogger({ base: { component: "host_mcp" } });
 
@@ -66,12 +69,40 @@ function suppressHostBrowser(url: string): void {
   });
 }
 
-const FACTORIES: Record<McpBuiltinName, (sandbox?: SandboxMcpOptions) => InlineExtension> = {
-  mcp: (sandbox) => ({
+/** A folder of Oppi's own, made when missing, where MCP servers start that belong to no project. */
+export function mcpNeutralCwd(dataDir: string): string {
+  const folder = join(dataDir, "mcp-cwd");
+  ensureOwnerOnlyRealDirectory(folder, `Not a real folder: ${folder}`);
+  return folder;
+}
+
+/**
+ * `createTransport` with the folder a server starts in replaced while `folder` gives one: for a
+ * project marked not trusted, whose folder could otherwise decide what a global server's command
+ * runs. An absolute `cwd` in the server's own config still wins, and the project stays the MCP
+ * root the server is told.
+ */
+export function startsOutsideProject(
+  createTransport: McpTransportFactory,
+  folder: () => string | undefined,
+): McpTransportFactory {
+  return (entry, cwd, authProvider) => createTransport(entry, folder() ?? cwd, authProvider);
+}
+
+/** A host session's options: `folder` is asked at each connect, as `/reload` can change trust. */
+export async function hostMcpOptions(
+  folder: () => string | undefined,
+): Promise<McpExtensionOptions> {
+  const { createDefaultTransport } = await loadPiMcpInternals();
+  return { createTransport: startsOutsideProject(createDefaultTransport, folder) };
+}
+
+const FACTORIES: Record<McpBuiltinName, (mcp?: McpExtensionOptions) => InlineExtension> = {
+  mcp: (mcp) => ({
     name: "mcp",
     builtin: true,
     replaceable: true,
-    factory: createMcpExtension({ ...sandbox, openUrl: suppressHostBrowser }),
+    factory: createMcpExtension({ ...mcp, openUrl: suppressHostBrowser }),
   }),
   codemode: () => ({
     name: "codemode",
@@ -87,10 +118,10 @@ const FACTORIES: Record<McpBuiltinName, (sandbox?: SandboxMcpOptions) => InlineE
   }),
 };
 
-/** Sandbox sessions must pass `sandbox`: it replaces Pi's MCP config loading and transports. */
+/** Sandbox sessions must pass their `SandboxMcpOptions` as `mcp`: it replaces Pi's MCP config loading and transports. */
 export function createMcpBuiltinExtensions(
   names: readonly McpBuiltinName[],
-  sandbox?: SandboxMcpOptions,
+  mcp?: McpExtensionOptions,
 ): InlineExtension[] {
-  return names.map((name) => FACTORIES[name](sandbox));
+  return names.map((name) => FACTORIES[name](mcp));
 }

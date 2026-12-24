@@ -30,8 +30,10 @@ for (const name of ["runCommand", "runCommandCapture"])
       },
   );
 
-// This one takes no folder. It returns only after the command has ended, so nothing else in the
-// server runs while the folder differs.
+// This one takes no folder. It returns only after the command has ended, so no other code of this
+// thread runs while the folder differs. Worker threads (the TLS worker) and file operations already
+// handed over share the process's folder and see the other one for that moment, so a relative path
+// must not reach them: the server makes its data directory absolute as it starts.
 replace(
   "runCommandSync",
   (run) =>

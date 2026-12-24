@@ -3,7 +3,12 @@ import { basename, dirname } from "node:path";
 
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { skillFolderName } from "./agent-capabilities.js";
-import { keepAutoDiscoveryOffHost } from "./sandbox-host-extensions.js";
+import {
+  keepAutoDiscoveryOffHost,
+  listSandboxExtensions,
+  extensionLoadsAsNamed,
+} from "./sandbox-host-extensions.js";
+import { canonicalResourceId, canonicalServerResourcePath } from "./server-resource-id.js";
 
 /** Scopes that can satisfy an Agent's plugin selection for a launch cwd. */
 const SELECTABLE_EXTENSION_SCOPES = new Set(["user", "project"]);
@@ -17,6 +22,10 @@ const SELECTABLE_EXTENSION_SCOPES = new Set(["user", "project"]);
  * `agent_plugins_unavailable` launch failure: silently starting without a plugin the Agent needs
  * is worse than not starting. The exception is `durableOnly`, the names of Oppi's built-in plugins:
  * a classic session has none of them, so a name of one that no Pi extension answers is skipped.
+ *
+ * `sandboxHostExtensionIds` is a sandbox workspace's `sandboxConfig.hostExtensions`, undefined on a
+ * host. The Agent opts in the person's own extensions by name; one that only the workspace names
+ * answers just when its ID is listed there.
  */
 export async function resolveAgentPluginPaths(
   pluginNames: readonly string[] | undefined,
@@ -24,21 +33,43 @@ export async function resolveAgentPluginPaths(
   agentDir: string,
   settingsManager: SettingsManager,
   durableOnly: ReadonlySet<string> = new Set(),
+  sandboxHostExtensionIds?: readonly string[],
 ): Promise<string[] | undefined> {
   if (pluginNames === undefined) return undefined;
   if (pluginNames.length === 0) return [];
 
-  const packageManager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
-  // Only Skills come from the `.agents/skills` walk, which a sandbox guest can make endless.
-  keepAutoDiscoveryOffHost(packageManager);
-  const resolved = await packageManager.resolve(async () => "skip");
   const pathsByName = new Map<string, string[]>();
-  for (const resource of resolved.extensions) {
-    if (!SELECTABLE_EXTENSION_SCOPES.has(resource.metadata.scope)) continue;
-    const name = extensionNameFromPath(resource.path);
+  const held = new Map<string, string>();
+  const offer = (path: string, name = extensionNameFromPath(path)): void => {
     const paths = pathsByName.get(name) ?? [];
-    paths.push(resource.path);
+    paths.push(path);
     pathsByName.set(name, paths);
+  };
+  if (sandboxHostExtensionIds) {
+    for (const { resource, own } of await listSandboxExtensions({
+      cwd,
+      agentDir,
+      settingsManager,
+    })) {
+      const canonical = canonicalServerResourcePath(resource.path);
+      const id = canonicalResourceId("extension", canonical);
+      const name = extensionNameFromPath(resource.path);
+      if (own) offer(own.path);
+      else if (!sandboxHostExtensionIds.includes(id))
+        held.set(
+          name,
+          `it is this sandbox workspace's own; to load it on the host, add ${id} to the workspace's sandboxConfig.hostExtensions`,
+        );
+      else if (!extensionLoadsAsNamed(canonical))
+        held.set(name, "its path has a character Pi changes, so rename it");
+      // The file the ID names, not the workspace's path to it, which can lead elsewhere later.
+      else offer(canonical, name);
+    }
+  } else {
+    const packageManager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
+    keepAutoDiscoveryOffHost(packageManager);
+    for (const resource of (await packageManager.resolve(async () => "skip")).extensions)
+      if (SELECTABLE_EXTENSION_SCOPES.has(resource.metadata.scope)) offer(resource.path);
   }
   const selected: string[] = [];
   const unavailable: string[] = [];
@@ -51,10 +82,14 @@ export async function resolveAgentPluginPaths(
     for (const path of paths) if (!selected.includes(path)) selected.push(path);
   }
   if (unavailable.length > 0) {
+    const named = unavailable.map((name) => {
+      const reason = held.get(name);
+      return reason ? `${name} (${reason})` : name;
+    });
     throw new AgentConfigurationError(
       "agent_plugins_unavailable",
       { unavailablePlugins: unavailable },
-      `Selected Agent plugin is unavailable: ${unavailable.join(", ")}`,
+      `Selected Agent plugin is unavailable: ${named.join(", ")}`,
     );
   }
   return selected;

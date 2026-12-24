@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1158,6 +1158,42 @@ describe("server durable MCP (host)", () => {
   );
 });
 
+describe("the folder a durable session's global stdio servers start in", () => {
+  it.each([
+    ["Oppi's own", "marked not trusted", true, false],
+    ["Oppi's own", "without Pi files, marked not trusted", false, false],
+    ["Oppi's own", "without Pi files, with a damaged trust file", false, "damaged"],
+    ["the project's", "trusted", true, true],
+    ["the project's", "undecided", true, undefined],
+  ])(
+    "is %s for a project %s",
+    async (folder, _name, piFiles, trusted) => {
+      const marker = join(agentDir, "echo.marker");
+      const started = join(agentDir, "started-in");
+      writeMcpJson(agentDir, {
+        echo: {
+          command: "/bin/sh",
+          args: ["-c", 'pwd -P > "$0"; exec "$1" "$2"', started, process.execPath, ECHO_SERVER],
+          env: { MCP_ECHO_MARKER: marker, MCP_ECHO_ROOTS: "1" },
+          exposure: "direct",
+        },
+      });
+      const f = await fixture([]);
+      if (piFiles) writeMcpJson(join(f.dir, ".pi"), {});
+      if (trusted === "damaged") writeFileSync(join(agentDir, "trust.json"), "{");
+      else if (trusted !== undefined) new ProjectTrustStore(agentDir).set(f.dir, trusted);
+      await f.manager.startSession(f.session.id, f.workspace);
+      await waitFor(() => read(marker).includes("roots "), "the server's roots");
+      expect(read(started).trim()).toBe(
+        realpathSync(folder === "Oppi's own" ? join(f.dir, "mcp-cwd") : f.dir),
+      );
+      // The server is still told which project the session is about.
+      expect(read(marker)).toContain(encodeURI(f.dir));
+    },
+    30_000,
+  );
+});
+
 describe("DurableMcp tool offers", () => {
   /** A conversation whose first `failures` tool-list commits throw. */
   function flakyConversation(failures: number) {
@@ -1293,8 +1329,7 @@ describe("DurableMcp built-in phone server", () => {
       const agent = { tools: [] as string[], modelTools: [] as string[] };
       mcp!.attach({
         id: "c1",
-        commit: async (run: (tx: unknown) => Promise<unknown>) =>
-          run({ doc: async () => agent }),
+        commit: async (run: (tx: unknown) => Promise<unknown>) => run({ doc: async () => agent }),
         agent: async () => ({ tools: agent.tools.map((name) => ({ name })) }),
       } as never);
       await waitFor(
@@ -1342,9 +1377,9 @@ describe("DurableMcp built-in phone server", () => {
     for (const servers of [undefined, ["phone"]]) {
       const mcp = await openWithPhone(await pairedPhone(), servers);
       try {
-        expect(phoneNamespaces(mcp).map((extension) => extension.namespace?.description)).toEqual(
-          ["My own phone bridge"],
-        );
+        expect(phoneNamespaces(mcp).map((extension) => extension.namespace?.description)).toEqual([
+          "My own phone bridge",
+        ]);
       } finally {
         await mcp?.close();
       }

@@ -321,7 +321,7 @@ describe("what an empty-created host workspace now takes part in", () => {
       "---\ndescription: Tidy\n---\nTidy $ARGUMENTS\n",
     );
 
-    const templates = await loadWorkspacePromptTemplates(ws);
+    const templates = await loadWorkspacePromptTemplates(ws, storage.getDataDir());
 
     expect(templates.map((template) => template.name)).toContain("tidy-up");
   });

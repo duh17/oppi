@@ -50,7 +50,8 @@ Pi extensions and Oppi plugins run in the server process on the host. Their tool
 | A Pi extension whose `package.json` declares `"oppi": { "classicRuntimes": ["host", "sandbox"] }`, such as `ask` | It is enabled |
 | A [plugin](extensions/plugins.md) whose extension lists `"sandbox"` in `runtimes` | It is enabled |
 | Any other enabled extension or plugin | The workspace's `sandboxConfig.hostExtensions` lists its ID |
-| A plugin an Agent names | You start that Agent's session |
+| An extension or plugin of yours that an Agent names | You start that Agent's session |
+| An extension the workspace brings: in its folder, or named by its `.pi/settings.json` | Only when `sandboxConfig.hostExtensions` lists its ID, whatever it declares and also for an Agent that names it |
 
 To opt one in, take its `id` from `oppi extensions list --json` and write the whole sandbox config:
 
@@ -64,7 +65,11 @@ oppi workspace update research --definition /tmp/sandbox.json
 
 Send `"hostExtensions": []` to clear the list. The session's prompt tells the agent which of its tools run on the host.
 
-A package inside the workspace folder, the folder's `.pi` included, loads only by opt-in, whatever it declares. Outside `.pi`, the guest can then change code that runs on the host. When a session leaves out such a package although it declares the sandbox runtime, the session's warnings name it and the ID that opts it in.
+An extension that your own Pi settings list too is yours, not the workspace's. Outside `.pi`, the guest can change the code of an extension in the workspace folder that you opted in. When a session leaves out a workspace's package although it declares the sandbox runtime, the session's warnings name it and the ID that opts it in.
+
+## The workspace's Pi files
+
+A classic sandbox session uses the workspace's `.pi/settings.json`, `.pi/APPEND_SYSTEM.md` and prompt templates when they are plain files inside the workspace folder, also through a link that stays in it. It does not read one that leads out of the folder or to a file the sandbox hides, that is over 1 MB, or whose name ends in a space; the session's warnings name it. Without the workspace's `APPEND_SYSTEM.md` your own applies. Your own prompt templates load from wherever your Pi settings have them.
 
 ## MCP servers in a sandbox
 

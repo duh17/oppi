@@ -853,7 +853,11 @@ export class Server {
     // Same object the catalog just registered. Later enable/disable resyncs stay visible
     // to durable streams; a second ModelRuntime would keep Pi's built-in Anthropic provider.
     await this.sessions.bindDurableModels(this.modelRuntime);
-    this.mcp = new McpService({ agentDir, listWorkspaces: () => this.storage.listWorkspaces() });
+    this.mcp = new McpService({
+      agentDir,
+      dataDir: this.storage.getDataDir(),
+      listWorkspaces: () => this.storage.listWorkspaces(),
+    });
     // Saved Agents written before capabilities were introduced are rewritten once, from what is
     // stored now: the extension catalog, the plugins' tools, and each scope's MCP servers. It
     // needs those three, which is why it runs here and not when the store opened.

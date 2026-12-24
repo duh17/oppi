@@ -333,7 +333,7 @@ describe("tool call document producer", () => {
         join(dir, "mcp.json"),
         JSON.stringify({ mcpServers: { "dev-radius": { command: "unused" } } }),
       );
-      mcp = new McpService({ agentDir: dir, listWorkspaces: () => [] });
+      mcp = new McpService({ agentDir: dir, dataDir: dir, listWorkspaces: () => [] });
       const configured = mcp;
       const nestedHyphenated = {
         calls: [{ ...nested.calls[0], name: "mcp__dev_radius__getActivityDetail" }],

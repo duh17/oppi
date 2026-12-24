@@ -1471,8 +1471,9 @@ export async function runCliMain(args: readonly string[] = process.argv.slice(2)
       {
         // Service managers pass --data-dir and OPPI_DATA_DIR. The flag wins, and the env takes
         // its value so every reader in this process and the sessions it starts agrees.
-        const dataDirFlag = flags["data-dir"];
-        if (dataDirFlag) process.env.OPPI_DATA_DIR = resolve(dataDirFlag);
+        // Absolute, since the process's folder changes for a moment while Pi asks npm for its root.
+        const servedDataDir = flags["data-dir"] || dataDir;
+        if (servedDataDir) process.env.OPPI_DATA_DIR = resolve(servedDataDir);
         const [{ Storage: StorageClass }, { setUpAutoNamePackage }, { openStateMirror }] =
           await Promise.all([
             import("./storage.js"),
