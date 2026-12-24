@@ -324,7 +324,7 @@ it("does to a session what a phone asks, and never to a place given in its stead
     await openSession(ctx, chat);
     await rename(ctx, chat, "Straw");
     await archive(ctx, chat);
-    await assert.rejects(sessionNow(ctx, chat));
+    assert.equal((await sessionNow(ctx, chat)).name, "Straw · Archived");
   });
   await (await pi.phone(ann)).watch("oppi.place", barn).until(({ title, sessions }) => title === "Barn" && sessions.length === 0);
 });

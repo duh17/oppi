@@ -14,6 +14,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "../core/oppi.js";
+import { archivedRow } from "../archived/chat.ts";
+import { orArchived } from "../archived/rights.ts";
 import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { lastTotals } from "./context.ts";
@@ -124,7 +126,10 @@ export async function sessionReader(ctx: Ctx): Promise<(id: string) => Promise<J
     crews.set(session, crew);
     return crew;
   };
-  return (id) => readSession(id, { places, waiting, needing, newest, crewOf }, ctx);
+  return (id) =>
+    readSession(id, { places, waiting, needing, newest, crewOf }, ctx).catch((error: unknown) =>
+      orArchived(error, () => archivedRow(ctx, id, (place) => places.get(place)?.title ?? "")),
+    );
 }
 
 /** Session `id`'s place, agent and subagents. */

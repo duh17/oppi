@@ -4,7 +4,10 @@
 import { awaitWithContext, type Context, type Ctx, isChordError, PI_WORKSPACE, QUERY_MAX, reportError, sleep, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type SearchHit, SessionSearch } from "@earendil-works/pi-roam/v1/search";
 import { ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ask, CantRead, ReadFailed } from "../archived/reader.ts";
+import { owns } from "../archived/rights.ts";
 import type { JsonRecord } from "../core/oppi.js";
+import { archivedIn } from "./archive.ts";
 import { withoutData } from "./cards.ts";
 import { isGone, refused } from "./follow.ts";
 import { openPlaces, sessionReader } from "./places.ts";
@@ -15,37 +18,40 @@ const MESSAGES = 100;
 const CHATS = 20;
 /** How long what was said is searched: the app gives a request up after 15 seconds, and then has no names either. */
 const LONGEST_MS = 10_000;
+/** How long the archive is searched for what was said: the open chats' results wait for it, for the app takes one answer. */
+const ARCHIVE_MS = 1_500;
+const MORE = "More may be there: add a word.";
 const UNSEARCHED = "Pi Roam can't search what was said right now, only names. Try again later.";
 
 /** A chat found, by its id; `snippet`: what was said in it. */
 type Found = { readonly chat: string; readonly snippet?: string };
-/** Whether a chat is gone, archived or no more the person's since it was found: only it is left out. */
-const lost = (error: unknown) => isGone(error) || refused(error) || isChordError(error, "gone");
+/** Whether a chat is gone, no more the person's since it was found, or an archived one not read: only it is left out. */
+const lost = (error: unknown) => isGone(error) || refused(error) || isChordError(error, "gone") || error instanceof CantRead || error instanceof ReadFailed;
 
-export async function searchSessions(query: URLSearchParams, ctx: Ctx, longest = LONGEST_MS): Promise<JsonRecord> {
+export async function searchSessions(query: URLSearchParams, ctx: Ctx, longest = LONGEST_MS, archiveMs = ARCHIVE_MS): Promise<JsonRecord> {
   const asked = (query.get("q") ?? "").trim();
   const limit = Math.min(Math.max(Math.trunc(Number(query.get("limit"))) || CHATS, 1), MESSAGES);
   // App builds from before `capabilities.places` know Global as `global`.
   const within = query.get("workspaceId") || undefined;
   const place = within === "global" ? PI_WORKSPACE : within;
-  const [named, said] = await Promise.all([
-    byName(asked, place, ctx),
-    byWords(asked, place, longest, ctx).catch((error: unknown) => {
-      ctx.abortSignal?.throwIfAborted();
-      // Never its message, which may have what the person asked for.
-      reportError("oppi.mobile: searching what was said", new Error(isChordError(error) ? error.code : "search failed"), ctx);
-      return undefined;
-    }),
-  ]);
-  if (said === undefined && named.length === 0) throw new Error(UNSEARCHED);
-  // A name's place in the list stays when its chat was also said something in.
-  const chats = new Map<string, string | undefined>(named.map((chat) => [chat, undefined]));
-  for (const { chat, snippet } of said ?? []) if (chats.get(chat) === undefined) chats.set(chat, snippet);
-  // The app shows no error of a search, so the first name found says it.
-  if (said === undefined) chats.set(named[0]!, UNSEARCHED);
+  const unsearched = (error: unknown) => {
+    ctx.abortSignal?.throwIfAborted();
+    // Never its message, which may have what the person asked for. A file that can't be read was reported.
+    if (!(error instanceof CantRead)) reportError("oppi.mobile: searching what was said", new Error(isChordError(error) ? error.code : "search failed"), ctx);
+    return undefined;
+  };
+  const archived = inArchive(asked, place, longest, archiveMs, unsearched, ctx);
+  const [named, said] = await Promise.all([byName(asked, place, ctx), byWords(asked, place, longest, ctx).catch(unsearched), archived]);
+  const { named: old, said: oldSaid, more } = await archived;
+  const past = listOf(old, oldSaid).slice(0, limit);
+  // Where the list ends: the app shows nothing else of an answer.
+  const end = past.at(-1);
+  if (more && end) end[1] = [MORE, end[1]].filter(Boolean).join(" ");
+  if ((said === undefined || oldSaid === undefined) && named.length + (said?.length ?? 0) + old.length + (oldSaid?.length ?? 0) === 0) throw new Error(UNSEARCHED);
   const read = await sessionReader(ctx);
   const results = await Promise.all(
-    [...chats].slice(0, limit).map(async ([chat, snippet], rank) => {
+    // The open ones first, and as many archived ones after them: neither takes the other's places.
+    [...listOf(named, said).slice(0, limit), ...past].map(async ([chat, snippet], rank) => {
       try {
         const session = await read(chat);
         return [{ sessionId: chat, workspaceId: session.workspaceId, title: session.name, ...(snippet ? { snippet } : {}), rank, session }];
@@ -56,6 +62,34 @@ export async function searchSessions(query: URLSearchParams, ctx: Ctx, longest =
     }),
   );
   return { query: asked, totalResults: results.flat().length, results: results.flat() };
+}
+
+/** The chats named so, then those something was said in, each once and with that. */
+function listOf(named: readonly string[], said: readonly Found[] | undefined): [chat: string, snippet: string | undefined][] {
+  // A name's place in the list stays when its chat was also said something in.
+  const chats = new Map<string, string | undefined>(named.map((chat) => [chat, undefined]));
+  for (const { chat, snippet } of said ?? []) if (chats.get(chat) === undefined) chats.set(chat, snippet);
+  // The app shows no error of a search, so the first name found says it.
+  if (said === undefined && named[0] !== undefined) chats.set(named[0], UNSEARCHED);
+  return [...chats];
+}
+
+/**
+ * The archived chats named so, and those something was said in: Pi Roam's own search leaves these out, and its index keeps
+ * their words. Only for an owner of the Pi (`rights.ts`), and only what Pi Roam's archive shows them.
+ */
+async function inArchive(asked: string, place: string | undefined, longest: number, ms: number, unsearched: (error: unknown) => undefined, ctx: Ctx): Promise<{ named: string[]; said: Found[] | undefined; more?: boolean | undefined }> {
+  if (asked === "" || !(await owns(ctx))) return { named: [], said: [] };
+  const { rows } = (await archivedIn(ctx, PI_WORKSPACE)).value;
+  const chats = rows.filter(({ kind, parent }) => kind === SessionWorkspace.name && (place === undefined || parent === place));
+  const named = closest(asked, chats.map(({ workspace, name, archivedAt }) => ({ workspace, name, at: archivedAt })));
+  const ways = waysOf(asked).slice(0, WAYS);
+  if (chats.length === 0 || ways.length === 0) return { named, said: [] };
+  const limited = withAbortSignal(AbortSignal.timeout(longest), ctx);
+  const found = await ask("search", { ways, sessions: chats.map(({ workspace }) => workspace), limit: MESSAGES, ms }, limited).catch(unsearched);
+  const shown = excerptOf(ways.flat().map(wordsOf));
+  // A session's main conversation is known by the session's own id.
+  return { named, said: found?.said.map(({ session, conversation, main, snippet }) => ({ chat: main ? session : `${session}.${conversation}`, snippet: shown(snippet) })), more: found?.more };
 }
 
 /** Letters and digits alone: a phone types other quotes and dashes than a name was given. */
@@ -92,6 +126,18 @@ function queryOf(terms: readonly string[]): string {
 /** The sessions whose name has every word of `asked`: that very name first, then the closest, then the one used last. */
 async function byName(asked: string, place: string | undefined, ctx: Ctx): Promise<string[]> {
   if (asked === "") return [];
+  const { rows } = await until(await openPlaces(ctx, true), () => true, ctx);
+  return closest(
+    asked,
+    rows
+      .filter(({ kind, path }) => kind === SessionWorkspace.name && (place === undefined || path.at(-2)?.workspace === place))
+      .map(({ workspace, name, activity }) => ({ workspace, name, at: activity?.touchedAt ?? 0 })),
+  );
+}
+
+type Named = { readonly workspace: string; readonly name: string; readonly at: number };
+/** Those of `rows` that `asked` names: that very name first, then the closest, then the newest. */
+function closest(asked: string, rows: readonly Named[]): string[] {
   const phrase = wordsOf(asked).join(" ");
   const ways = waysOf(asked);
   const how = (name: string) => {
@@ -101,10 +147,8 @@ async function byName(asked: string, place: string | undefined, ctx: Ctx): Promi
       : [name.trim() === asked, folded(name).includes(folded(asked))];
     return fits.indexOf(true);
   };
-  const { rows } = await until(await openPlaces(ctx, true), () => true, ctx);
   return rows
-    .filter(({ kind, path }) => kind === SessionWorkspace.name && (place === undefined || path.at(-2)?.workspace === place))
-    .map(({ workspace, name, activity }) => ({ workspace, at: activity?.touchedAt ?? 0, how: how(name) }))
+    .map(({ workspace, name, at }) => ({ workspace, at, how: how(name) }))
     .filter(({ how }) => how >= 0)
     .sort((a, b) => a.how - b.how || b.at - a.at)
     .map(({ workspace }) => workspace);

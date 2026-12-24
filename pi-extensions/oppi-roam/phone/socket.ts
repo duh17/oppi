@@ -5,6 +5,8 @@ import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/se
 import { ConversationChoice, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
 import { ChatStream, contextTokens, type Frame, Projector, type View } from "./chat.ts";
 import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "../core/oppi.js";
+import { ArchivedChat } from "../archived/chat.ts";
+import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
 import { holds, letGo } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
@@ -168,8 +170,8 @@ export async function sessionSocket(
   const sessionId = request.params.session ?? "";
   const send = (frame: JsonRecord | Frame) => sendFrame(socket, { ...frame, sessionId });
   // What the app says before the session is open waits for it, in order.
-  let ready: (chat: Chat) => void = () => {};
-  const opening = new Promise<Chat>((resolve) => {
+  let ready: (chat: Chat | ArchivedChat) => void = () => {};
+  const opening = new Promise<Chat | ArchivedChat>((resolve) => {
     ready = resolve;
   });
   let line: Promise<void> = Promise.resolve();
@@ -191,18 +193,15 @@ export async function sessionSocket(
     }
   });
   if (socket.readyState !== socket.OPEN) return;
-  const open = await openSession(ctx, sessionId);
-  if (socket.readyState !== socket.OPEN) return;
-  const chat = await Chat.open(
-    open,
-    send,
-    () => {
-      if (socket.readyState === socket.OPEN) socket.close(1011, "watch_ended");
-    },
-    ctx,
-    asServer,
-    modelsWaitMs,
+  const lost = () => {
+    if (socket.readyState === socket.OPEN) socket.close(1011, "watch_ended");
+  };
+  // The app connects again to an archived one that was restored, and has the chat itself then.
+  const chat = await openSession(ctx, sessionId).then(
+    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, modelsWaitMs) : undefined),
+    (error: unknown) => orArchived(error, () => ArchivedChat.open(ctx, sessionId, () => sessionNow(ctx, sessionId), send, lost)),
   );
+  if (chat === undefined) return;
   socket.once("close", () => void chat.close());
   if (socket.readyState !== socket.OPEN) return void chat.close();
   let session: JsonRecord;
@@ -216,6 +215,7 @@ export async function sessionSocket(
   send({ type: "stream_connected", userName: "", serverDictationAvailable: false });
   send({ type: "connected", session, currentSeq: 0, runtimeEpoch: epoch });
   ready(chat);
+  if (chat instanceof ArchivedChat) return;
   const cards = await followCards(sessionId, send, ctx);
   chat.cards = cards;
   if (socket.readyState === socket.OPEN) socket.once("close", () => cards.stop());

@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentKind, type RunState, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import { archivedCrew } from "../archived/chat.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { openInbox, questionOf, waitingNow } from "../inbox/requests.ts";
 import { Gone, isGone, keep, type Pace, type Page, refused } from "./follow.ts";
@@ -378,9 +379,32 @@ function parseSubPage(name: string): { readonly state: SubagentState | "archived
   return { state: state as SubagentState | "archived", from: Number(rawFrom) };
 }
 
+/** Page `draw` of an archived session's subagents, which don't change; it ends when the session is archived no more. */
+async function archivedPage(ctx: Ctx, sessionId: string, tell: (value: JsonRecord) => void, draw: (rows: readonly SubagentRow[]) => JsonRecord): Promise<void> {
+  if (sessionId.includes(".")) throw new Gone("Subagents have no subagents.");
+  const { mates, follow } = await archivedCrew(ctx, sessionId);
+  tell(draw(mates.map(({ conversation, name, at }) => ({ conversation: conversation as ConversationKey, name, model: null, location: null, run: { kind: "idle" }, lastActivityAt: (at || 1) as never, forked: false }))));
+  let stop = () => {};
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason), { once: true });
+      follow(resolve).then((stopped) => (stop = stopped), reject);
+    });
+  } finally {
+    stop();
+  }
+}
+/** Session `sessionId`'s agent, undefined for one that is gone or archived. */
+const liveAgent = (ctx: Ctx, sessionId: string) =>
+  openAgent(ctx, sessionId).catch((error: unknown) => {
+    if (isGone(error)) return undefined;
+    throw error;
+  });
+
 function listPage(sessionId: string, pace: Pace): Page {
   return async (ctx, tell) => {
-    const agent = await openAgent(ctx, sessionId);
+    const agent = await liveAgent(ctx, sessionId);
+    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (active) => buildListPage({ sessionId, active, archivedCount: 0, asking: new Map(), canArchive: false }));
     const inbox = await openInbox(ctx);
     const canArchive = withTicks(agent, "archive") !== undefined;
     try {
@@ -408,7 +432,8 @@ function listPage(sessionId: string, pace: Pace): Page {
 
 function statePage(sessionId: string, state: SubagentState | "archived", from: number, pace: Pace): Page {
   return async (ctx, tell) => {
-    const agent = await openAgent(ctx, sessionId);
+    const agent = await liveAgent(ctx, sessionId);
+    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (rows) => buildStatePage({ sessionId, state, from, rows: state === "archived" ? [] : rows, asking: new Map(), canArchive: false }));
     const inbox = state === "archived" ? undefined : await openInbox(ctx);
     const canArchive = withTicks(agent, "archive") !== undefined;
     const sources: NativeWatchable<unknown>[] = [

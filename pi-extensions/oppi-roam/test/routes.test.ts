@@ -8,6 +8,8 @@ import { after, before, it, mock } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ARCHIVED } from "../archived/chat.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
 
@@ -91,6 +93,21 @@ it("hands a handler the request's own words and the person, for each method", as
   }
   // Words win over a parameter, whichever comes first.
   assert.deepEqual((await get("/shelf/books/newest")).json, { newest: true });
+});
+
+it("finds and opens an archived chat for a paired phone, by the plugin as it runs", async () => {
+  const { workspace } = await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Old ledger", input: {} }, ctx));
+  await pi.at(ann, GLOBAL, (held, ctx) => held.archiveWorkspace({ workspace, archived: true }, ctx));
+  const [found] = (await get("/sessions/search?q=old%20ledger")).json.results;
+  // Without a word on what couldn't be searched: Pi Roam's index was read.
+  assert.deepEqual([found.sessionId, found.title, found.snippet], [workspace, "Old ledger · Archived", undefined]);
+  assert.equal((await get(`/sessions/${workspace}`)).json.session.name, "Old ledger · Archived");
+  assert.deepEqual((await get(`/sessions/${workspace}/dialogs`)).json.dialogs, []);
+  for (const [method, path] of [["POST", "stop"], ["POST", "attachments"], ["DELETE", ""]] as const) {
+    const refused = await ask(method, `/workspaces/global/sessions/${workspace}${path && `/${path}`}`, { body: "{}" });
+    assert.deepEqual([refused.status, refused.json.error], [400, ARCHIVED], path);
+  }
+  assert.equal((await get("/sessions/01a2a000-0000-7000-8000-000000000000")).status, 404);
 });
 
 it("answers without half a character, which the app can't read", async () => {

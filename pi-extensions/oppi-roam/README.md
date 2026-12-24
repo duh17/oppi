@@ -10,7 +10,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - A place's page: its documents and other things, all its sessions with the newest first, the places inside it.
 - Documents in the app's own reader, updating while someone edits them on the computer. Read-only for now.
 - The session list, updating live.
-- Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. Archived sessions aren't found. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
+- Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. [Archived chats](#archived-chats) come after the open ones. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
@@ -19,7 +19,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; another agent's message, comments sent from a page.
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
 - New sessions, renaming, model and thinking level, compacting. A new session's first message goes only to a model provider the app asked about: where a project has another one than Global, it waits in the chat for a second tap on Send, which asks. Deleting a session in Oppi archives it in Pi Roam.
-- The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. Nobody can open an archived chat before that. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
+- The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
 Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
@@ -35,6 +35,16 @@ A phone pairs with a one-use invite that lasts 10 minutes, and [a yes](#pairing-
 With `"pages": true`, the app opens the Pi Roam page of a thing it can't show itself, by a link that works once, within a minute. That signs one web view in as the phone: a cookie opens the gate to Pi Roam's page, and a separate token signs the page in to Pi Roam. Neither works without the other, neither is saved on this computer, and both end when the app stops renewing its access (within about 10 minutes) or at once when the phone's sign-in ends. Pi Roam's sign-in, invite and sign-out pages stay closed. A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
 
 Such a page can do what you can do in Pi Roam on this computer: use terminals, install plugins, invite people, say yes to another device. What it made outlives the phone, so after losing a phone also check your other sign-ins and invites.
+
+### Archived chats
+
+Search finds archived chats too, their subagents' as well, called "… · Archived", and a tap opens one to read. Nothing can be sent there: restore it on its project's page (Archive) to go on. One inside an archived project isn't found before the project is restored. The archive is looked through from the newest message back, for a second and a half at most: only a very common word takes longer, and then the last one listed says that there may be more.
+
+Pi Roam itself lets nobody read an archived chat and has no way for a plugin to ask. So the plugin reads three of Pi Roam's own files, never writes to them, and makes no copy: the search index, which keeps an archived chat's words, the chat's file, and the main store, for which conversation is the main one and what the subagents are called. `archived/files.ts` alone knows their shapes, which are Pi Roam 1.11's own and can change with any update. They are checked before each read. A small process of its own reads them, so that nothing slow or stuck in a file holds up Pi Roam or its restart: it starts with the first question, ends three minutes after the last, and is killed when a read takes over ten seconds. When they don't fit, search finds names only, an archived chat opens with a card that says it can't be read, and Pi Roam's log says so once.
+
+**Only owners of the Pi get this.** Pi Roam tells a plugin who may restore a chat, not who could read it, and the two can differ. So the plugin asks, before it opens a file and again before it answers, whether you are an owner now and whether Pi Roam's archive shows you that chat.
+
+If an update of Pi Roam starts its search index anew, it takes in a session's words only when that is opened. Archived chats are found by name only then, until they are restored and opened once.
 
 ### Pairing another device
 
@@ -131,13 +141,13 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-four objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-five objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`.
 - Files, and a new project's folder: `Files`, `FolderListing`, `OneThing`.
-- Signing in: `People`, `SignIns`. For a device that waits, `Things` and `RequestOutcomeOf`.
+- Signing in: `People`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
 
 And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
 

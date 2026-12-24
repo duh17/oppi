@@ -8,9 +8,12 @@ import { Files } from "@earendil-works/pi-roam/v1/files";
 import { inputMentions } from "@earendil-works/pi-roam/v1/harness";
 import type { MentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import { inChat } from "../archived/chat.ts";
+import { ask } from "../archived/reader.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
 import { messageKeyOf, streamDownload, workplaceOf } from "./browse.ts";
-import { attachmentTarget, FILE_MENTION, type FileSubject, imageTypeOf } from "./entries.ts";
+import { type AttachmentTarget, attachmentTarget, FILE_MENTION, type FileSubject, imageTypeOf } from "./entries.ts";
+import { isGone } from "./follow.ts";
 import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
 
 export type AttachmentRef = { readonly id: string; readonly name: string };
@@ -168,7 +171,13 @@ export function consumeUploads(attachments: readonly AttachmentRef[]): void {
 export async function attachmentContent(request: HttpRequest, port: number, ctx: Ctx): Promise<HttpResponse | undefined> {
   const target = attachmentTarget(request.params.attachment ?? "");
   if (target === undefined) return undefined;
-  const { session, feed } = await openSession(ctx, request.params.session ?? "");
+  const id = request.params.session ?? "";
+  const open = await openSession(ctx, id).catch((error: unknown) => {
+    if (!isGone(error)) throw error;
+    return undefined;
+  });
+  if (open === undefined) return archivedContent(request, id, target, port, ctx);
+  const { session, feed } = open;
   const read = allowed(withTicks(feed, "read"), "read it");
   const at = target.entry as never;
   const [entry] = (await read.entries({ minEntry: at, maxEntry: at, limit: 1 }, ctx)).items as Entry[];
@@ -178,10 +187,27 @@ export async function attachmentContent(request: HttpRequest, port: number, ctx:
     const bytes = await read.image({ kind: "entry", entry: at, message: target.message, part: target.part }, ctx);
     return bytesAnswer(String(content?.[target.part]?.mimeType ?? "image/png"), bytes);
   }
-  const mention = inputMentions(entry)[target.index];
+  return mentioned(request, entry, target.index, session, port, ctx);
+}
+
+/** The same of an archived chat. A file it mentions is read from the place a restore brings it back to. */
+async function archivedContent(request: HttpRequest, id: string, target: AttachmentTarget, port: number, ctx: Ctx): Promise<HttpResponse | undefined> {
+  if (target.kind === "image") {
+    const { entry, message, part } = target;
+    const picture = await inChat(ctx, id, ({ session, conversation }) => ask("picture", { session, conversation, entry, message, part }, ctx));
+    return picture && bytesAnswer(picture.mimeType, picture.bytes);
+  }
+  const { entries, parent } = await inChat(ctx, id, async ({ session, conversation, parent }) => ({ ...(await ask("page", { session, conversation, before: target.entry + 1, limit: 1, bytes: UPLOAD_MAX }, ctx)), parent }));
+  const [entry] = entries as readonly Entry[];
+  return entry?.id === target.entry ? mentioned(request, entry, target.index, parent as WorkspaceId, port, ctx) : undefined;
+}
+
+/** The file mention `index` of `entry` names, as the person may read it at `workspace`. */
+async function mentioned(request: HttpRequest, entry: Entry, index: number, workspace: WorkspaceId, port: number, ctx: Ctx): Promise<HttpResponse | undefined> {
+  const mention = inputMentions(entry)[index];
   if (mention?.type !== FILE_MENTION) return undefined;
   const { machine, path } = mention.subject as FileSubject;
-  const files = await ctx.get(Files, { workspace: session, machine: machine as never });
+  const files = await ctx.get(Files, { workspace, machine: machine as never });
   try {
     const info = await files.info({ path }, ctx);
     if (info.kind !== "file") return undefined;

@@ -1,8 +1,9 @@
 // The Archive on the phone, and a project's name: rows at the end of a place's page and the two pages they open, which
-// act as the signed-in person. Roam lets nobody read what is archived, so it shows only by name, with Restore.
+// act as the signed-in person. An archived chat opens to read for whom `archived/rights.ts` lets; all have Restore.
 
 import { ArchivedList, ArchivedPlace, type ArchivedRow, type Ctx, foldName, isChordError, Workspace, type WorkspaceId, withTicks, wordsOf } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { owns } from "../archived/rights.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
@@ -71,7 +72,7 @@ const named = (rows: readonly ArchivedRow[], query: string) => {
 const archivePage =
   (id: string, from: number, query?: string): Page =>
   async (ctx, tell) => {
-    const list = await archivedIn(ctx, id);
+    const [list, opens] = await Promise.all([archivedIn(ctx, id), owns(ctx)]);
     await keep([list], ctx, async () => {
       const rows = query === undefined ? list.value.rows : named(list.value.rows, query);
       const shown = rows.slice(from, from + PART);
@@ -87,7 +88,7 @@ const archivePage =
       const none = query === undefined ? { title: "Nothing archived", message: "Archived chats and projects show up here." } : { title: "Nothing found", message: `Nothing in the Archive is called “${query}”.` };
       return {
         title: query === undefined ? "Archive" : `“${query}”`,
-        ...(rows.length ? { note: query === undefined ? "Archived chats and projects can't be opened. Restore one to use it again." : `${rows.length} found in the Archive.` } : { state: { kind: "empty", ...none } }),
+        ...(rows.length ? { note: query === undefined ? opens ? "An archived chat opens to read. Restore it to go on in it." : "Archived chats and projects can't be opened. Restore one to use it again." : `${rows.length} found in the Archive.` } : { state: { kind: "empty", ...none } }),
         ...(rows.length && query === undefined ? { bar: [{ id: "find", title: "Search", symbol: "magnifyingglass", push: `${id}/archive/find` }] } : {}),
         sections: [
           {
@@ -99,6 +100,7 @@ const archivePage =
               subtitle: `${isChat(row) ? "Chat" : "Project"} in ${parents.get(row.parent)?.name}`,
               symbol: isChat(row) ? "bubble.left" : "folder",
               at: row.archivedAt,
+              ...(isChat(row) && opens ? { link: `oppi://session/${encodeURIComponent(row.workspace)}` } : {}),
               ...(parents.get(row.parent)?.may ? { action: { id: "restore", title: "Restore" } } : {}),
             })),
             ...([...parents.values()].every(({ may }) => may) ? {} : { footer: "Your role doesn't let you restore those without a button." }),
@@ -113,9 +115,10 @@ const archivePage =
 const findPage =
   (id: string): Page =>
   async (ctx, tell) => {
+    const opens = await owns(ctx);
     await keep([(await placeAt(ctx, id)).info], ctx, () => ({
       title: "Search the Archive",
-      sections: [{ id: "find", rows: [{ kind: "field", id: "name", placeholder: "Name of a chat or project" }], footer: "By name only: what was said in an archived chat can't be read until it is restored." }],
+      sections: [{ id: "find", rows: [{ kind: "field", id: "name", placeholder: "Name of a chat or project" }], footer: opens ? "By name. The search in All Sessions also finds what was said in archived chats." : "By name only: what was said in an archived chat can't be read until it is restored." }],
       submit: { title: "Search", action: "find", requires: ["name"] },
     }), tell);
   };

@@ -51,6 +51,8 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
 import { askedAbout, holdFirst, tellDefault } from "./consent.ts";
 import { type Address, Devices, type Phone } from "./devices.ts";
+import { inChat, refusal } from "../archived/chat.ts";
+import { ask, openReader } from "../archived/reader.ts";
 import { answerCard, cardsNow } from "../inbox/asks.ts";
 import { approvalRoutes } from "./approvals.ts";
 import { currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
@@ -424,8 +426,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
           if (value === undefined) return failed(404, "Not found");
           return whole(typeof value.kind === "string" ? (value as HttpResponse) : json(value));
         } catch (error) {
-          if (isGone(error) || refused(error)) return failed(404, "Not found");
-          return whole(failed(400, said(error)));
+          if (!isGone(error) && !refused(error)) return whole(failed(400, said(error)));
+          // What would change an archived chat says why it can't.
+          const words = request.method === "GET" || !request.params.session ? undefined : await refusal(ctx, request.params.session);
+          return words === undefined ? failed(404, "Not found") : failed(400, words);
         }
       };
 
@@ -478,6 +482,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
       }
     });
 
+    own.onLive(async (ctx) => {
+      const close = openReader(runtime.value.dataDir);
+      try {
+        await untilAborted(ctx);
+      } finally {
+        close();
+      }
+    });
     const port = () => {
       const listening = runtime.value.listening();
       if (listening === undefined) throw new Error("Pi Roam isn't listening yet.");
@@ -928,8 +940,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
         ),
         [at("GET", "/sessions/:session/dialogs")]: route(async (request, ctx) => {
           const id = request.params.session ?? "";
-          await openSession(ctx, id);
-          return { dialogs: await cardsNow(id, ctx), serverNow: Date.now() };
+          const archived = await openSession(ctx, id).then(
+            () => false,
+            async (error: unknown) => {
+              if (isGone(error) && (await refusal(ctx, id))) return true;
+              throw error;
+            },
+          );
+          return { dialogs: archived ? [] : await cardsNow(id, ctx), serverNow: Date.now() };
         }),
         // A command to a chat whose stream isn't open: the app sends only an Ask card's answer so.
         [at("POST", `${session}/command`)]: route(async (request, ctx) => {
@@ -981,24 +999,36 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
   });
 }
 
+/** The whole text of `message`, the result of tool call `call`. */
+function outputOf(message: JsonRecord, call: string): JsonRecord {
+  const blocks = Array.isArray(message.content) ? (message.content as readonly JsonRecord[]) : [];
+  const output = blocks.flatMap((block) => (block.type === "text" ? [String(block.text)] : [])).join("\n");
+  return { toolCallId: call, output, isError: message.isError === true };
+}
+
 /** Most transcript pages `toolOutput` scans (100 entries each) when searching for a tool call result. */
 const TOOL_OUTPUT_PAGES = 50;
 
 /** A tool result's whole text, for a row that got only its start. */
 export async function toolOutput(request: HttpRequest, ctx: Ctx, maxPages = TOOL_OUTPUT_PAGES): Promise<JsonRecord | undefined> {
-  const { feed } = await openSession(ctx, request.params.session ?? "");
-  const read = allowed(withTicks(feed, "read"), "read it");
+  const id = request.params.session ?? "";
+  const call = request.params.call ?? "";
+  const open = await openSession(ctx, id).catch((error: unknown) => {
+    if (!isGone(error)) throw error;
+    return undefined;
+  });
+  if (open === undefined) {
+    const message = await inChat(ctx, id, ({ session, conversation }) => ask("output", { session, conversation, call }, ctx));
+    return message && outputOf(message, call);
+  }
+  const read = allowed(withTicks(open.feed, "read"), "read it");
   let maxEntry: number | undefined;
   for (let pages = 0; pages < maxPages; pages += 1) {
     const page = await read.entries({ order: "descending", limit: 100, ...(maxEntry ? { maxEntry: maxEntry as never } : {}) }, ctx);
     const entries = page.items as Entry[];
     for (const entry of entries)
       for (const message of entry.model ?? [])
-        if (message.role === "toolResult" && message.toolCallId === request.params.call) {
-          const blocks = (message.content as readonly JsonRecord[] | undefined) ?? [];
-          const output = blocks.flatMap((block) => (block.type === "text" ? [String(block.text)] : [])).join("\n");
-          return { toolCallId: request.params.call, output, isError: message.isError === true };
-        }
+        if (message.role === "toolResult" && message.toolCallId === call) return outputOf(message, call);
     if (entries.length === 0) return undefined;
     const oldest = Math.min(...entries.map(({ id }) => id));
     if (!page.more || oldest <= 1) return undefined;

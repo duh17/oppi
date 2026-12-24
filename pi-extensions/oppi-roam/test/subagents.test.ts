@@ -623,7 +623,8 @@ describe("oppi.subagents in Pi Roam", () => {
         assert.equal((await chat.ask({ type: "prompt", message: "Run the long cut.", clientTurnId: "sub-1" })).success, true);
         await chat.until((f) => f.type === "state" && (f.session as JsonRecord)?.status === "busy");
         // Roam 1.11.0 can answer a Stop as a run begins, and start its command all the same: stop the command itself.
-        await chat.until((f) => f.type === "update" && /"name":"bash","taskId":\d+,"status":"running"/.test(JSON.stringify(f.docs ?? {})));
+        // It is told as running at once, or as pending and then as running.
+        await chat.until((f) => f.type === "update" && /"name":"bash","taskId":\d+,"status":"running"|\["tools",\d+,"status"\],"running"/.test(JSON.stringify(f.docs ?? {})));
         assert.equal((await chat.ask({ type: "stop" })).success, true);
         await chat.until((f) => f.type === "stop_confirmed");
         await chat.until((f) => f.type === "state" && (f.session as JsonRecord)?.status === "ready");

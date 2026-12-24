@@ -56,10 +56,11 @@ it("lists what is archived below a place, and restores it from there", async () 
   const { push } = rowOf(await place.until((value: Shown) => rowOf(value, "archive")?.subtitle === "2 archived"), "archive")!;
   const page = phone.watch(PAGE, push!);
   const shown: Shown = await page.until((value: Shown) => titles(value) === "Rake,Hay");
-  assert.match(shown.note ?? "", /can't be opened/);
+  assert.match(shown.note ?? "", /opens to read/);
   assert.deepEqual(shown.sections![0]!.rows.map(({ subtitle, action }) => [subtitle, action?.id]), [["Chat in Shed", "restore"], ["Chat in Farm", "restore"]]);
-  // Nobody reads an archived chat, by a link neither.
-  await assert.rejects(pi.as(ann, (ctx) => sessionNow(ctx, hay)), /not available/);
+  // Its owner opens an archived chat to read, by its row's link.
+  assert.equal((shown.sections![0]!.rows[1] as { link?: string }).link, `oppi://session/${hay}`);
+  assert.equal((await pi.as(ann, (ctx) => sessionNow(ctx, hay))).name, "Hay · Archived");
 
   assert.equal((await page.act("restore", hay)).ok, true);
   await page.until((value: Shown) => titles(value) === "Rake");

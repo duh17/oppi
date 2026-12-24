@@ -5,6 +5,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionSearch } from "@earendil-works/pi-roam/v1/search";
 import { ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { openReader } from "../archived/reader.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { sessionNow } from "../phone/places.ts";
 import { searchSessions } from "../phone/search.ts";
@@ -12,18 +13,21 @@ import { archive, openSession } from "../phone/session.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
+let close = () => {};
 let ann: PagePerson;
 let eve: PagePerson;
 let shop: string;
 let shed: string;
 before(async () => {
   pi = await roam(TEST_MODEL_PROVIDER);
+  close = openReader(pi.server.dataDir);
   ann = await owner(pi.server, context);
   shop = await place("Shop");
   shed = await place("Shed", shop);
   eve = await person(pi.server, { name: "Eve", in: [shed as never], role: "participant" }, context);
 });
 after(async () => {
+  close();
   await pi.close();
   assert.deepEqual(pi.errors(), []);
 });
@@ -101,7 +105,8 @@ it("finds chats by name, the closest first, then by what was said, each once and
 
   await pi.as(ann, (ctx) => archive(ctx as Ctx, said));
   await pi.as(ann, (ctx) => archive(ctx as Ctx, named));
-  assert.deepEqual(ids(await search("walnut hinge")), [exact, twice]);
+  // Then after the open ones.
+  assert.deepEqual(ids(await search("walnut hinge")), [exact, twice, named, said]);
 });
 
 it("finds what a subagent said, opens it, and says when it is archived", async () => {
