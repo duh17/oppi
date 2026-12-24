@@ -6,6 +6,7 @@
 import { type Ctx, type Host, type PiRoamPrincipal, reportError, sleep, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord } from "../core/oppi.js";
+import { archiveAct, archiveScreen } from "./archive.ts";
 import { CHAT_INDEX_ID, type PhoneEntry } from "./part-pages.ts";
 import { isGone, type Page } from "./follow.ts";
 import { itemPage, type Roam } from "./items.ts";
@@ -90,7 +91,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = placeRows(page, screens);
+      const found = archiveScreen(page) ?? placeRows(page, screens);
       return found ? { page: found } : { ended: "gone" };
     }
     if (entryId === "oppi.item") return { page: itemPage(page, Array.isArray(frame.draws) ? frame.draws : [], screens) };
@@ -200,7 +201,7 @@ export async function screensSocket(socket: WebSocketHandle, _request: HttpReque
     if (frame.type === "act") {
       const call = String(frame.call);
       const open = watches.get(watch);
-      const run = screens.entries().find(({ id }) => id === open?.entry)?.act;
+      const run = open?.entry === "oppi.place.page" ? archiveAct(open.page) : screens.entries().find(({ id }) => id === open?.entry)?.act;
       if (open === undefined || run === undefined) return send({ type: "result", call, ok: false, message: "This page is read-only." });
       return void act(frame, open, run)
         .then((done) => send({ ...done, type: "result", call, ok: true }))

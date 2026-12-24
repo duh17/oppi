@@ -79,7 +79,7 @@ it("draws a place as rows: its first things and sessions, and what is inside it"
   const farm = await place("Farm");
   const shed = await place("Shed", farm);
   await place("Shelf", shed);
-  const empty = await phone.watch("oppi.place.page", farm).until(({ sections }) => sections?.length === 2 && sections[1].rows[0].subtitle);
+  const empty = await phone.watch("oppi.place.page", farm).until(({ sections }) => sections?.[1]?.id === "projects" && sections[1].rows[0].subtitle);
   assert.deepEqual(empty.sections[0].rows.map(({ kind, text }: Record<string, string>) => [kind, text]), [["text", "None yet. Start one below."]]);
   assert.deepEqual(empty.sections[1].rows, [{ kind: "item", id: shed, title: "Shed", subtitle: "1 project inside", symbol: "folder", place: shed }]);
 

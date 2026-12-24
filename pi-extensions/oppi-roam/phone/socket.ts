@@ -6,6 +6,7 @@ import { ConversationChoice, type WhenBusy } from "@earendil-works/pi-roam/v1/se
 import { ChatStream, contextTokens, type Frame, Projector, type View } from "./chat.ts";
 import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "../core/oppi.js";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
+import { holds, letGo } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf } from "./files.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
@@ -533,6 +534,12 @@ class Chat {
     const message = typeof frame.message === "string" ? frame.message : "";
     const attachments = (frame.attachments as AttachmentRef[] | undefined) ?? [];
     if (message.trim() === "" && attachments.length === 0) throw new Error("The message is empty.");
+    const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
+    if (holds(this.#ctx, this.#open.id, turn)) {
+      const session = await this.session();
+      this.#send({ type: "state", session });
+      throw new Error(`Nothing was sent yet. This chat uses ${session.model ?? "another model"}, not the model shown before. Send again to use it.`);
+    }
     // Roam would keep it unanswered and say why only on its own page. Before pi.agent records a model,
     // resolve the conversation's choice (or nearest default) and require it to match what was last reported
     // to the phone so AI sharing consent always names the actual provider.
@@ -562,7 +569,6 @@ class Chat {
       }
     }
     const mentions = mentionsOf(this.#open.id, attachments);
-    const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
     const ack = (stage: string) => {
       if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
     };
@@ -603,6 +609,7 @@ class Chat {
       { conversation: this.#open.conversation, model: { provider: chosen.thing, model: chosen.model, thinking: level } as never },
       this.#ctx,
     );
+    if (asked) letGo(this.#ctx, this.#open.id);
     const session = await this.session();
     this.#reportedModel = chosen.id;
     this.#send({ type: "state", session: { ...session, model: chosen.id, contextWindow: chosen.contextWindow, thinkingLevel: level } });

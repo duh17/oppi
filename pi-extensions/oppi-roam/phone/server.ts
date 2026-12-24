@@ -49,6 +49,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
+import { askedAbout, holdFirst, tellDefault } from "./consent.ts";
 import { type Address, Devices, type Phone } from "./devices.ts";
 import { answerCard, cardsNow } from "../inbox/asks.ts";
 import { approvalRoutes } from "./approvals.ts";
@@ -854,6 +855,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
             const list = await modelsIn(root, PI_WORKSPACE, "new");
             return { models: list, fallback: await defaultModelIn(root, PI_WORKSPACE, list) };
           });
+          tellDefault(ctx, fallback?.model);
           const defaultId = fallback?.model?.id;
           return {
             // A model that can't think offers no levels: without a word of it, the app offers all.
@@ -883,10 +885,11 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
           const chosenModel = model ?? fallback?.model;
           const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
           const id = await createSession(ctx, place, { name, model: choice });
-          // Without a model in the request, the person agreed to the provider of Global's default, which /models marks: a
-          // message for another provider waits in the chat, where the app asks about that one.
-          const asked = model || !prompt.trim() ? undefined : await asServer(ctx)(async (root) => defaultModelIn(root, PI_WORKSPACE, await modelsIn(root, PI_WORKSPACE, "new")));
-          const sends = prompt.trim() !== "" && (model !== undefined || asked?.choice.provider === choice?.provider);
+          // Without a model in the request, the person was asked about the default /models marked: a message for another
+          // provider waits in the chat, where the app asks about that one.
+          const sends = prompt.trim() !== "" && (model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
+          // Quick Session's comes by the chat, as it opens and without asking again.
+          if (!prompt.trim() && !model && choice && !askedAbout(ctx, choice, chosenModel)) holdFirst(ctx, id);
           if (sends) {
             const { feed } = await openSession(ctx, id);
             const attachments = (body.attachments as { id: string; name: string }[] | undefined) ?? [];

@@ -18,10 +18,11 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
 - What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; another agent's message, comments sent from a page.
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
-- New sessions, renaming, model and thinking level, compacting. Deleting a session in Oppi archives it in Pi Roam.
+- New sessions, renaming, model and thinking level, compacting. A new session's first message goes only to a model provider the app asked about: where a project has another one than Global, it waits in the chat for a second tap on Send, which asks. Deleting a session in Oppi archives it in Pi Roam.
+- The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. Nobody can open an archived chat before that. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
-Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others), and the archive the newest 1,000 archived places and sessions.
+Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
 ## How it works
 
@@ -128,9 +129,9 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-three objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-four objects:
 
-- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ThingsList`, `TargetNames`.
+- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`.
 - Files, and a new project's folder: `Files`, `FolderListing`, `OneThing`.

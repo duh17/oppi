@@ -1,7 +1,6 @@
 // Roam's tree of places (Global, projects, other plugins' workspace kinds) as the app shows it, and one place's page.
 
 import {
-  ArchivedList,
   attention,
   type Ctx,
   compareNames,
@@ -15,6 +14,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "../core/oppi.js";
+import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { lastTotals } from "./context.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
@@ -265,21 +265,12 @@ export async function workspacesNow(ctx: Ctx): Promise<JsonRecord> {
   };
 }
 
-/** How far back the tree's archive goes: this many pages of 50 of Roam's, archived sessions among them. */
-const ARCHIVE_PAGES = 20;
-
 /** Entry `oppi.places`: every place a person sees, then the archived ones, the newest first. */
 export const treePage: Page = async (ctx, tell) => {
   // First, for its refusal: someone without any role is refused the others too.
   const places = await openPlaces(ctx);
-  const [archive, inbox] = await Promise.all([
-    ctx.get(ArchivedList, { workspace: PI_WORKSPACE, screen: oppiMobile.id("app") }),
-    openInbox(ctx),
-  ]);
-  // Followed from here on: each answer to `more` comes after the rows it added.
-  (await archive.list.watch(ctx)).start(async () => {});
-  for (let pages = 1; archive.list.value.moreAfter && pages < ARCHIVE_PAGES; pages += 1) await archive.more(ctx);
-  await keep([places, archive.list, inbox.revision], ctx, async () => {
+  const [archive, inbox] = await Promise.all([archivedIn(ctx, PI_WORKSPACE), openInbox(ctx)]);
+  await keep([places, archive, inbox.revision], ctx, async () => {
     const { rows } = places.value;
     const live = placesOf(rows);
     const [global] = live.keys();
@@ -299,7 +290,7 @@ export const treePage: Page = async (ctx, tell) => {
           ...(id === global ? { symbol: "globe" } : {}),
           ...(waiting.has(id) ? { waiting: waiting.get(id) } : {}),
         })),
-        ...archive.list.value.rows
+        ...archive.value.rows
           .filter(({ kind }) => kind !== SessionWorkspace.name)
           .map(({ workspace, name, parent }) => ({
             id: workspace,
@@ -315,9 +306,9 @@ export const treePage: Page = async (ctx, tell) => {
 /** How many of a place's sessions `oppi.place` has: this many pages of 50 of Roam's. All are sent again at each change. */
 const SESSION_PAGES = 4;
 
-/** The newest sessions right in `place`, followed: at most `pages` of Roam's pages. */
-async function sessionsIn(ctx: Ctx, place: string, pages: number) {
-  const held = await selected(ctx, SessionsHere, place);
+/** The sessions of `selection` at `place`, followed: at most `pages` of Roam's pages. */
+export async function sessionsIn(ctx: Ctx, selection: { readonly name: string }, place: string, pages: number) {
+  const held = await selected(ctx, selection, place);
   (await held.list.watch(ctx)).start(async () => {});
   for (let had = 1; held.list.value.moreAfter && had < pages; had += 1) await held.more(ctx);
   return held.list;
@@ -337,6 +328,8 @@ type Held = {
   readonly waiting: ReadonlySet<string>;
   /** The sessions that work now, here and in the places inside; none told to someone only on their way. */
   readonly working: readonly SelectionRow[];
+  /** The page's last rows: its Archive, its name. */
+  readonly foot: readonly JsonRecord[];
 };
 
 /** Place `id`, kept as what is right in it changes; `draw` makes the page of it, with sessions from `pages` of Roam's. */
@@ -349,19 +342,19 @@ const holding =
     const [things, sessions, busy] = held.here
       ? await Promise.all([
           ctx.get(ThingsList, { workspace: id as WorkspaceId, kind: "" as never, from: "here" }).then((ref) => ref.list),
-          pages > 0 ? sessionsIn(ctx, id, pages) : undefined,
+          pages > 0 ? sessionsIn(ctx, SessionsHere, id, pages) : undefined,
           openSessions(ctx, SessionsWorking, id),
         ])
       : [];
-    const inbox = await openInbox(ctx);
-    await keep([list, inbox.revision, kinds.kinds, kinds.displays, kinds.settings, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
+    const [inbox, foot] = await Promise.all([openInbox(ctx), draw === pageOf ? openFoot(ctx, id) : undefined]);
+    await keep([list, inbox.revision, ...(foot ? [foot.list] : []), kinds.kinds, kinds.displays, kinds.settings, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
       const needing = await sessionsAsking(inbox, ctx);
       const places = placesOf(list.value.rows);
       const place = places.get(id);
       if (place?.here !== held.here) return undefined;
       const items = [...(things?.value.rows ?? [])].sort(compareNames).flatMap((row) => itemOf(row, kinds) ?? []);
       const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
-      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, working: busy?.value.rows ?? [] }, ctx);
+      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
     }, tell);
   };
 
@@ -384,7 +377,7 @@ const FIRST_SESSIONS = 5;
 /** Rows of a list on the place's page, and on each part after it: `server/src/plugin-screens.ts` allows 200 and 64 KB a page. */
 const FIRST_PART = 50;
 const PART = 100;
-/** Roam's selection page size, and the most session pages `oppi.place.page` loads (matching `ARCHIVE_PAGES`). */
+/** Roam's selection page size, and the most session pages `oppi.place.page` loads. */
 const ROAM_PAGE = 50;
 const MAX_SESSION_PAGES = 20;
 const MAX_SESSIONS = MAX_SESSION_PAGES * ROAM_PAGE;
@@ -468,6 +461,7 @@ function pageOf(held: Held): JsonRecord {
         more: more(sessions.all.filter(({ mark }) => mark).length + FIRST_SESSIONS, "Load more", sessions.next),
       },
       ...(projects.length ? [{ id: "projects", header: "Projects", rows: projects }] : []),
+      ...(held.foot.length ? [{ id: "foot", rows: held.foot }] : []),
     ],
   };
 }

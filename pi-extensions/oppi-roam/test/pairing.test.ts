@@ -339,6 +339,8 @@ it("keeps a new session's first message back when it would go to another provide
     assert.equal(status, 201);
     return [json.prompted, json.session.status];
   };
+  // The app reads the models before it asks.
+  await phone.call("GET", "/models");
   assert.deepEqual(await made(barn, {}), [false, "ready"]);
   // Named in the request, it is the one the person agreed to.
   assert.deepEqual(await made(barn, { model: "faux/faux-1" }), [true, "busy"]);
