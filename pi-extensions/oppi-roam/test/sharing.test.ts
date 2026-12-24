@@ -328,6 +328,35 @@ it("asks once about a project's own default, by Quick Session's chat, and keeps 
   }
 });
 
+it("shows, checks and asks one and the same model in a project, whether it or a place above chose it", async () => {
+  const [pear, clover] = [await model("pear"), await model("clover")];
+  await setDefault(farm, null);
+  try {
+    let count = 0;
+    for (const [at, chosen, other] of [[global, pear, clover], [global, clover, pear], [farm, pear, clover]] as const) {
+      assert.equal((await call(phone, "PUT", `/workspaces/${at}/session-defaults`, { model: chosen.id, thinking: "medium" })).status, 200);
+      const { models: offered, defaults } = (await call(phone, "GET", `/models?place=${farm}`)).json;
+      assert.deepEqual([defaults.model, defaults.thinking, (offered as Listed[]).find(({ isDefault }) => isDefault)?.id], [chosen.id, "medium", chosen.id]);
+      // As the app makes it, by the model it shows, and as one that names none.
+      for (const named of [{ model: defaults.model }, {}]) {
+        const words = `Rake row ${(count += 1)}.`;
+        const { session } = (await call(phone, "POST", `/workspaces/${farm}/sessions`, { thinking: defaults.thinking, ...named })).json;
+        assert.equal(session.model, chosen.id);
+        const open = await chat(session.id);
+        refused(await open.send(words, allows([other, HOME])), chosen, HOME);
+        assert.equal((await open.send(words, allows([chosen, HOME]))).success, true);
+        const { model: answers } = await until(words, () => sentOn(words)[0]);
+        assert.equal(`${chosen.provider}/${answers}`, chosen.id);
+        await open.idle();
+        open.close();
+      }
+    }
+  } finally {
+    await setDefault(global, null);
+    await setDefault(farm, null);
+  }
+});
+
 /** A chat with `model` that said hello, open on `by`. */
 const talking = async ({ id }: Listed, by = phone) => {
   const { session } = (await call(by, "POST", `/workspaces/${farm}/sessions`, { model: id })).json;

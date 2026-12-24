@@ -165,6 +165,9 @@ extension ServerConnection {
         guard let serverCapabilities else { return heldPlaceTree?.value != nil }
         return serverCapabilities.hasPlaces
     }
+    /// Each workspace has its own model and thinking level for new sessions
+    /// (`capabilities.sessionDefaults` v2).
+    var keepsSessionDefaults: Bool { serverCapabilities?.sessionDefaults?.version ?? 0 >= 2 }
     /// The places have icons people choose (`capabilities.placeIcons`). A new route reads the
     /// capabilities again: a tree already asked for them keeps them meanwhile.
     var hasPlaceIcons: Bool {

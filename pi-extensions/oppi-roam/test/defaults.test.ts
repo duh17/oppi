@@ -219,6 +219,36 @@ it("answers the app's picker for the place asked: its models, its providers and 
   await assert.rejects(ask(ann, PUT, { place: lab, body: {} }), /Name a model or a thinking level/);
 });
 
+it("tells the app what a new session gets where a project chose no model: the nearest choice above, and no level where nobody set one", async () => {
+  await ask(ann, PUT, { place: global, body: { model: "faux/faux-thinking", thinking: "high" } });
+  // As one made before Global had a default: a new one takes Global's as its own.
+  const bare = async (name: string, inside: string) =>
+    (await pi.at(ann, inside, (held, ctx) => held.makeWorkspace({ kind: Project.name, name, input: { folder: pi.server.home, model: null } }, ctx))).workspace;
+  const barn = await bare("Barn", GLOBAL);
+  const loft = await bare("Loft", barn);
+  const told = async (at: string) => {
+    const { models, defaults } = await ask(ann, "GET /models", { place: at });
+    return [models.find(({ isDefault }: { isDefault?: true }) => isDefault)?.id, defaults.model, defaults.thinking, defaults.from];
+  };
+  for (const at of [barn, loft]) assert.deepEqual(await told(at), ["faux/faux-thinking", "faux/faux-thinking", "high", "Global"]);
+  await ask(ann, PUT, { place: barn, body: { model: "faux/faux-thinking", thinking: "low" } });
+  assert.deepEqual([await told(barn), await told(loft)], [
+    ["faux/faux-thinking", "faux/faux-thinking", "low", undefined],
+    ["faux/faux-thinking", "faux/faux-thinking", "low", "Barn"],
+  ]);
+
+  const unset = (at: string) =>
+    pi.as(ann, async (ctx) => {
+      const { list } = await ctx.get(ThingsList, { workspace: at as never, kind: SessionDefaultsKind.name, from: "here" });
+      const thing = idOf(SessionDefaultsKind, (await untilWatch(list, ({ rows }) => rows.length > 0, ctx)).rows[0]!);
+      await (await ctx.get(SessionDefaultsKind.contract, { workspace: at as never, thing: thing! })).setFields?.({ model: null }, ctx);
+    });
+  await unset(barn);
+  await unset(global);
+  assert.deepEqual(await told(loft), ["faux/faux-1", "faux/faux-1", undefined, undefined]);
+  await ask(ann, PUT, { place: global, body: { model: "faux/faux-1" } });
+});
+
 it("shows a person without the right the values alone, and one who isn't let in nothing", async () => {
   const club = await place("Club", Project.name);
   const before = await stored(club);
@@ -288,7 +318,7 @@ it("serves a paired phone, and nobody once its sign-in ended", async () => {
   token = paired.json.accessToken;
 
   const { capabilities } = (await call("GET", "/server/info")).json;
-  assert.deepEqual([capabilities.sessionDefaults, capabilities.surfaces.serverSettings], [{ version: 1 }, false]);
+  assert.deepEqual([capabilities.sessionDefaults, capabilities.surfaces.serverSettings], [{ version: 2 }, false]);
   const field = await place("Field");
   assert.deepEqual(await call("PUT", `/workspaces/${field}/session-defaults`, { model: "faux/faux-thinking", thinking: "medium" }), { status: 200, json: { ok: true } });
   assert.deepEqual((await stored(field))?.model, choice("faux-thinking", "medium"));

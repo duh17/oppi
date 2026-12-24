@@ -18,6 +18,20 @@ extension APIClient {
         try await get("/models", as: ModelCatalog.self)
     }
 
+    /// What a session made in a workspace without a choice starts with
+    /// (`ServerConnection.keepsSessionDefaults`).
+    struct SessionDefaults: Decodable, Sendable, Equatable {
+        let model: String?
+        /// Nil where neither the workspace nor a place above it sets one.
+        let thinking: ThinkingLevel?
+    }
+
+    func sessionDefaults(workspaceId: String) async throws -> SessionDefaults {
+        struct Response: Decodable { let defaults: SessionDefaults }
+        let query = try makePercentEncodedQuery([URLQueryItem(name: "place", value: workspaceId)]) ?? ""
+        return try await get("/models?\(query)", as: Response.self).defaults
+    }
+
     /// List provider auth status (OAuth/API key) from the server.
     func listProviderAuthStatus() async throws -> [ProviderAuthProviderStatus] {
         try await get("/provider-auth/status", as: ProviderAuthStatusResponse.self).providers

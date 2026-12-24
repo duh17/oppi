@@ -102,7 +102,16 @@ final class QuickSessionModel {
     var agentModelOverride: String?
     var agentThinkingOverride: ThinkingLevel?
     private var selectedModelId: String?
-    private(set) var thinkingLevel: ThinkingLevel = AppPreferences.QuickSession.lastThinkingLevel
+    /// The level picked in this composer.
+    private var selectedThinkingLevel: ThinkingLevel?
+    private let lastThinkingLevel = AppPreferences.QuickSession.lastThinkingLevel
+    /// What the selected workspace's new sessions start with, where the server keeps
+    /// that by workspace; nil until it is loaded.
+    var workspaceDefaults: APIClient.SessionDefaults?
+    /// The level picked here, else the one the workspace sets, else the last one picked on this device.
+    var thinkingLevel: ThinkingLevel {
+        selectedThinkingLevel ?? workspaceDefaults?.thinking ?? lastThinkingLevel
+    }
     /// The engine the user picked with the pill for this one launch; `nil` follows the default.
     private var chosenEngine: SessionEngine?
     /// The Incognito pill's choice for this one launch. Applies to plain Pi only:
@@ -144,6 +153,10 @@ final class QuickSessionModel {
 
     @ObservationIgnored var slashCommandTask: (key: QuickSessionSlashCommandLoadKey, task: Task<Void, Never>)?
     @ObservationIgnored var worktreeTask: Task<Void, Never>?
+    @ObservationIgnored var workspaceDefaultsTask: (key: QuickSessionSlashCommandLoadKey, task: Task<Void, Never>)?
+    var isLoadingWorkspaceDefaults = false
+    /// A Send waiting for `workspaceDefaults`.
+    @ObservationIgnored var launchWaitTask: Task<Void, Never>?
     @ObservationIgnored var fileIndexTask: (key: QuickSessionFileIndexLoadKey, task: Task<Void, Never>)?
 
     init(root: AppRootEnvironment) {
@@ -225,12 +238,13 @@ final class QuickSessionModel {
             : "\(selectedAgent?.name ?? "This Agent") requires a compatible workspace. Edit the Agent or add one, then try again."
     }
 
-    /// Plain Pi and Agent launches send a model only after an explicit picker choice.
+    /// Plain Pi and Agent launches send a model only after an explicit picker choice, or the
+    /// one the workspace's own defaults name, so the launch gets the model shown here.
     var modelPresentation: NewSessionModelPresentation {
         NewSessionModelPresentation.resolve(
             explicitlySelectedModelId: selectedAgentId != nil
                 ? agentModelOverride
-                : selectedModelId,
+                : selectedModelId ?? workspaceDefaults?.model,
             isAgent: selectedAgentId != nil,
             catalogModels: selectedChatState.cachedModels,
             agentConfiguredModelId: selectedAgent?.sessionDefaults?.model
@@ -349,6 +363,8 @@ final class QuickSessionModel {
     func tearDown() {
         slashCommandTask?.task.cancel()
         worktreeTask?.cancel()
+        workspaceDefaultsTask?.task.cancel()
+        launchWaitTask?.cancel()
         fileIndexTask?.task.cancel()
         let manager = voiceInputManager
         textBeforeRecording = nil
@@ -407,7 +423,7 @@ final class QuickSessionModel {
         if selectedAgentId != nil {
             agentThinkingOverride = level
         } else {
-            thinkingLevel = level
+            selectedThinkingLevel = level
             AppPreferences.QuickSession.saveThinkingLevel(level)
         }
     }

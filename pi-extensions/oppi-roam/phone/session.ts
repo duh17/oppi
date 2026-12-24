@@ -263,22 +263,36 @@ export async function defaultModelIn(ctx: Ctx, workspace: WorkspaceId, models: r
   return startingModel((await nearestDefaults(workspace, ctx as Ctx<PiRoamPrincipal>)).model, models, thinking);
 }
 
+/** What the Session defaults set at one place choose; `from` is null for those of the place asked about itself. */
+export type ChosenAt = { readonly from: string | null; readonly choice: ModelChoice | null };
+
 /**
- * The model of a session made on the phone at `workspace` without one named. As `defaultModelIn`, but a place whose own
- * defaults choose none goes by the nearest one above that chooses one offered here, not by the first model offered: that
- * is the model the app shows before it makes the session, and the one it asks about.
+ * The model of a session made on the phone at a place without one named, of what is `chosen` there and above it, the
+ * nearest first. As `startingModel`, but a place whose own defaults choose none goes by the nearest one above that
+ * chooses one offered here, not by the first model offered: that is the model the app shows before it makes the session,
+ * and the one it asks about. `from` is where it is chosen, undefined for the first model offered, which nobody chose.
  */
-export async function modelForNew(ctx: Ctx, workspace: WorkspaceId, models: readonly Model[], thinking?: string) {
-  const { list } = await ctx.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from: "" });
-  const { rows } = await until(list, () => true, ctx);
-  for (const { from } of rows.filter(({ hidden }) => !hidden).reverse()) {
-    const { model: choice } = await nearestDefaults((from ?? workspace) as WorkspaceId, ctx as Ctx<PiRoamPrincipal>);
+export function choiceForNew(chosen: readonly ChosenAt[], models: readonly Model[], thinking?: string) {
+  for (const { from, choice } of chosen) {
     if (choice === null) continue;
     const model = models.find((each) => each.thing === choice.provider && each.model === choice.model);
     // Its own choice stands also when it isn't offered any more: the app says so.
-    if (model || from === null) return { choice: thinking === undefined ? choice : { ...choice, thinking }, model };
+    if (model || from === null) return { from, choice: thinking === undefined ? choice : { ...choice, thinking }, model };
   }
-  return defaultModelIn(ctx, workspace, models, thinking);
+  const nearest = chosen[0];
+  const start = startingModel(nearest?.choice ?? null, models, thinking);
+  return start && { ...start, from: nearest?.choice ? nearest.from : undefined };
+}
+
+/** `choiceForNew` at `workspace`, its Session defaults read as the server. */
+export async function modelForNew(ctx: Ctx, workspace: WorkspaceId, models: readonly Model[], thinking?: string) {
+  const { list } = await ctx.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from: "" });
+  const { rows } = await until(list, () => true, ctx);
+  const chosen = rows.filter(({ hidden }) => !hidden).reverse().map(async ({ from }) => ({
+    from,
+    choice: (await nearestDefaults((from ?? workspace) as WorkspaceId, ctx as Ctx<PiRoamPrincipal>)).model,
+  }));
+  return choiceForNew(await Promise.all(chosen), models, thinking);
 }
 
 /**

@@ -1411,6 +1411,17 @@ export interface PlacesCapability {
 }
 
 /**
+ * Places keep what their new sessions start with (`capabilities.sessionDefaults`): `GET /models?place=<id>` answers
+ * the models offered there and `defaults`, what a session made there without a choice gets. `defaults.thinking` is
+ * there only when the place, or one above it, sets it; else the app's own last choice applies. Version 1 always named
+ * one, and could name another model than new sessions got, so the app reads it from 2 on. Oppi servers have none.
+ * @public
+ */
+export interface SessionDefaultsCapability {
+  version: 2;
+}
+
+/**
  * Git by the folder a chat works in (`capabilities.sessionGit`), on a host whose chats may each work in a folder
  * of their own. The app names the chat (`selectedSessionId`) in every Git request a chat makes, and lists that
  * folder's whole status: the host keeps no list of the files a session touched. Such a host says

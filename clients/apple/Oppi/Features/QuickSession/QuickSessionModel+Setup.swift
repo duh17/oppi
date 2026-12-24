@@ -167,7 +167,7 @@ extension QuickSessionModel {
     }
 
     /// Returns once `condition` holds or `timeout` passes; closing the sheet ends it at once.
-    private func waitUntil(
+    func waitUntil(
         timeout: Duration,
         _ condition: @escaping @MainActor @Sendable () -> Bool
     ) async {

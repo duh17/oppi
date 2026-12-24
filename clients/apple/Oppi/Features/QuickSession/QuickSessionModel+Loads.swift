@@ -66,6 +66,15 @@ extension QuickSessionModel {
                 await self?.loadWorktrees(for: workspace)
             }
         }
+        let defaultsKey = selectedServerConnection()?.keepsSessionDefaults == true && slashKey.workspaceId != nil ? slashKey : nil
+        if workspaceDefaultsTask?.key != defaultsKey {
+            workspaceDefaultsTask?.task.cancel()
+            workspaceDefaults = nil
+            isLoadingWorkspaceDefaults = defaultsKey != nil
+            workspaceDefaultsTask = defaultsKey.map { key in
+                (key, Task { [weak self] in await self?.loadWorkspaceDefaults(for: key) })
+            }
+        }
         let indexKey = fileIndexLoadKey
         if fileIndexTask?.key != indexKey {
             fileIndexTask?.task.cancel()
@@ -73,6 +82,22 @@ extension QuickSessionModel {
                 await self?.ensureFileIndex(for: indexKey)
             })
         }
+    }
+
+    // MARK: Workspace defaults
+
+    private func loadWorkspaceDefaults(for key: QuickSessionSlashCommandLoadKey) async {
+        var loaded: APIClient.SessionDefaults?
+        if let workspaceId = key.workspaceId, let api = selectedServerConnection()?.apiClient {
+            do {
+                loaded = try await api.sessionDefaults(workspaceId: workspaceId)
+            } catch {
+                logger.warning("Failed to load session defaults for quick session: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard !Task.isCancelled else { return }
+        workspaceDefaults = loaded
+        isLoadingWorkspaceDefaults = false
     }
 
     // MARK: Worktrees

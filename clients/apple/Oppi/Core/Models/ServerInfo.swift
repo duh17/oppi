@@ -250,6 +250,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// draws them, and `PUT|DELETE /workspaces/{id}/icon`. It goes while the server has them turned off.
         var placeIcons: CapabilityVersion? = nil
 
+        /// Each workspace keeps what its new sessions start with, answered by `GET /models?place=`. v2:
+        /// it names what they really get, and a thinking level only where one is set.
+        var sessionDefaults: CapabilityVersion? = nil
+
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
         var pushRelay: URL? {

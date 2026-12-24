@@ -30,7 +30,7 @@ import type { Act, Acted } from "./part-pages.ts";
 import { openPlaces, placesOf, placeRows } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";
-import { allowed, type AsServer, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn, startingModel } from "./session.ts";
+import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn, startingModel } from "./session.ts";
 
 /** Roam's thinking levels, in the app's words. */
 const LEVELS: Readonly<Record<string, string>> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -58,15 +58,18 @@ async function hold(ctx: Ctx, id: string) {
   ]);
   const makes = withTicks(at, "present")?.makes;
   await Promise.all([followed(list, ctx), followed(offers.listed, ctx)]);
-  // Nearest last. One from above that is disabled here doesn't apply.
-  const nearest = (above: boolean) => list.value.rows.findLast((row) => (row.from !== null) === above && !row.hidden);
-  const open = async (row: ThingListRow | undefined) => {
-    const thing = row && idOf(SessionDefaultsKind, row);
-    if (row === undefined || thing === undefined) return undefined;
+  // Nearest first. One from above that is disabled here doesn't apply.
+  const applying = () => list.value.rows.filter(({ hidden }) => !hidden).reverse();
+  const open = async (row: ThingListRow) => {
+    const thing = idOf(SessionDefaultsKind, row);
+    if (thing === undefined) return [];
     const ref = await ctx.get(SessionDefaultsKind.contract, { workspace, thing });
-    return { row, ref, defaults: await followed(allowed(withTicks(ref, "read"), "see its Session defaults").defaults, ctx) };
+    return [{ row, ref, defaults: await followed(allowed(withTicks(ref, "read"), "see its Session defaults").defaults, ctx) }];
   };
-  const [own, above] = await Promise.all([open(nearest(false)), open(nearest(true))]);
+  const rows = applying();
+  const all = (await Promise.all(rows.map(open))).flat();
+  const own = all.find(({ row }) => row.from === null);
+  const above = all.find(({ row }) => row.from !== null);
   const titleOf = (each: string) => placesOf(tree.value.rows).get(each)?.title;
   return {
     id,
@@ -78,14 +81,22 @@ async function hold(ctx: Ctx, id: string) {
     title: () => titleOf(id) ?? place.title,
     /** The place the ones above are set at, by its name. */
     from: () => above && (titleOf(above.row.from ?? "") ?? "a place above"),
+    /** What a session made here on the phone starts with, and the place that is set at, by its name; none for its own. */
+    start: (models: readonly Model[]) => {
+      const start = choiceForNew(all.map(({ row, defaults }) => ({ from: row.from, choice: defaults.value.model })), models);
+      return start && { ...start, isSet: start.from !== undefined, from: start.from ? (titleOf(start.from) ?? "a place above") : undefined };
+    },
     values: (): SessionDefaults => (own ?? above)?.defaults.value ?? FIRST_DEFAULTS,
     /** Whether the person may change them here: the place's own, or by making its own. */
     canSet: () => (own ? withTicks(own.ref, "edit") !== undefined : (makes?.value.includes(SessionDefaultsKind.name) ?? false)),
     /** Whether what is held is still what applies here. */
-    current: () => nearest(false)?.thing === own?.row.thing && nearest(true)?.thing === above?.row.thing,
+    current: () => {
+      const now = applying();
+      return now.length === rows.length && now.every(({ thing }, index) => thing === rows[index]?.thing);
+    },
     /** The models a new session here may use: the same for everyone let in, which `offers` was held for. */
     models: (asServer: AsServer) => asServer((root) => modelsIn(root, workspace, "new")),
-    sources: [tree, list, offers.listed, offers.complete, ...[makes, own?.defaults, above?.defaults].filter((each) => each !== undefined)] as NativeWatchable<unknown>[],
+    sources: [tree, list, offers.listed, offers.complete, ...(makes ? [makes] : []), ...all.map(({ defaults }) => defaults)] as NativeWatchable<unknown>[],
   };
 }
 type Held = Awaited<ReturnType<typeof hold>>;
@@ -413,12 +424,12 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
     const held = asked === null ? undefined : await hold(ctx, asked);
     // Without a place, as app builds from before `capabilities.sessionDefaults` ask: Global's, for whoever has a phone here.
     const models = await (held ? held.models(asServer(ctx)) : asServer(ctx)((root) => modelsIn(root, PI_WORKSPACE, "new")));
-    const start = held ? startingModel(held.values().model, models) : await asServer(ctx)((root) => defaultModelIn(root, PI_WORKSPACE, models));
+    const here = held?.start(models);
+    const start = held ? here : await asServer(ctx)((root) => defaultModelIn(root, PI_WORKSPACE, models));
     tellDefault(ctx, start?.model);
     // Roam shows a provider's address to those who configure it; here it is for whoever may send there too.
     const workspace = held?.workspace ?? PI_WORKSPACE;
     const hosts = (await mayStartIn(ctx, workspace)) ? await asServer(ctx)((root) => endpointHosts(root, { workspace, agents: "new" }, models)) : new Map<string, string>();
-    const from = held?.own ? undefined : held?.from();
     return {
       // A model that can't think offers no levels: without a word of it, the app offers all.
       models: models.map(({ id, name, provider, contextWindow, reasoning }) => ({
@@ -432,9 +443,10 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
             defaults: {
               place: held.id,
               title: held.title(),
-              ...(from ? { from } : {}),
-              ...(start?.model ? { model: start.model.id } : {}),
-              ...(start ? { thinking: start.choice.thinking } : {}),
+              ...(here?.from ? { from: here.from } : {}),
+              ...(here?.model ? { model: here.model.id } : {}),
+              // Left out where nobody set one: the app's own last choice applies.
+              ...(here?.isSet ? { thinking: here.choice.thinking } : {}),
               canSet: held.canSet(),
             },
           }

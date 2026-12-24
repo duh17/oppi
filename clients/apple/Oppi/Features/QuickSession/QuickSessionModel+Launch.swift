@@ -53,6 +53,26 @@ extension QuickSessionModel {
 
     func handleSend(startsLiveVoice: Bool = false) {
         guard !isCreating else { return }
+        guard isLoadingWorkspaceDefaults else { return launch(startsLiveVoice: startsLiveVoice) }
+        // What the workspace sets is a moment away: wait for it, so the launch takes what the
+        // composer then shows. Without it in time, the level shown goes and the server picks the
+        // workspace's own model. Closing Quick Session ends the wait and sends nothing.
+        isCreating = true
+        launchWaitTask = Task { [weak self] in
+            await self?.waitUntil(timeout: Self.workspaceDefaultsWait) { [weak self] in
+                self?.isLoadingWorkspaceDefaults != true
+            }
+            guard let self else { return }
+            isCreating = false
+            guard !Task.isCancelled else { return }
+            launch(startsLiveVoice: startsLiveVoice)
+        }
+    }
+
+    private static let workspaceDefaultsWait: Duration = .seconds(2)
+
+    private func launch(startsLiveVoice: Bool) {
+        guard !isCreating else { return }
         // A saved Agent may still be resolving; sending now would launch it as a plain session.
         if engineDecision.blocksLaunch {
             error = agentResolution == .failed
@@ -124,7 +144,7 @@ extension QuickSessionModel {
                     connection: consentConnection,
                     from: presenter
                 ) else { return }
-                handleSend(startsLiveVoice: startsLiveVoice)
+                launch(startsLiveVoice: startsLiveVoice)
             }
             return
         }
@@ -214,7 +234,6 @@ extension QuickSessionModel {
                     }
                     autoSendMessage = plan.shouldAutoSend ? transportText : nil
                     autoSendAttachments = plan.shouldAutoSend ? attachments : nil
-                    AppPreferences.QuickSession.saveThinkingLevel(thinking)
 
                 case .agent(let agentId):
                     // Keep stable launch and turn IDs until authoritative delivery is
