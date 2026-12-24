@@ -53,12 +53,15 @@ const at = (host: string) => `http://${host}:${port}/v1`;
 const got: { readonly host: string; readonly model: string; readonly text: string }[] = [];
 /** What a model answers in turn, the last again and again; an object is a call of the code tool. */
 let scripts: Record<string, readonly (string | { readonly code: string })[]> = {};
+/** While there is one, no answer comes before it is over. */
+let gate: Promise<void> | undefined;
 const provider = createServer((request: IncomingMessage, response: ServerResponse) => {
   let body = "";
   request.on("data", (part) => (body += part));
-  request.on("end", () => {
+  request.on("end", async () => {
     const { model, messages } = JSON.parse(body) as { model: string; messages: { role: string }[] };
     got.push({ host: String(request.headers.host).split(":")[0]!, model, text: body });
+    await gate;
     const script = scripts[model] ?? ["Noted."];
     const answer = script[Math.min(messages.filter(({ role }) => role === "assistant").length, script.length - 1)]!;
     const delta = typeof answer === "string" ? { content: answer } : { tool_calls: [{ index: 0, id: `call_${got.length}`, type: "function", function: { name: "codemode", arguments: JSON.stringify(answer) } }] };
@@ -188,6 +191,7 @@ before(async () => {
 });
 beforeEach(async () => {
   scripts = {};
+  gate = undefined;
   got.length = 0;
   await models(HOME);
   await until("Orchard at home", async () => (await model("pear")).endpointHost === HOME);
@@ -787,6 +791,41 @@ const as = (who: PagePerson, session: string, use: (say: (frame: object) => Prom
     socket.emit("close");
   });
 
+it("switches to no model that isn't allowed, while a message waits, and then by the same command", async () => {
+  const [pear, clover] = [await model("pear"), await model("clover")];
+  const open = await talking(pear);
+  const now = async () => (await open.say({ type: "get_state" })) && open.frames.findLast(({ type }) => type === "state")?.session.model;
+  const answers = Promise.withResolvers<void>();
+  gate = answers.promise;
+  try {
+    assert.equal((await open.send("One", allows([pear, HOME]))).success, true);
+    await until("One", () => sentOn("One").length);
+    assert.equal((await open.send("Two", allows([pear, HOME]), { type: "follow_up" })).success, true);
+    const change = { type: "set_model", model: clover.id };
+    refused(await open.say({ ...change, sharing: allows([pear, HOME], [clover, AWAY]) }), clover, HOME);
+    assert.equal(await now(), pear.id);
+    assert.match(JSON.stringify((await open.say({ type: "get_queue" })).data), /"Two"/);
+    answers.resolve();
+    assert.equal((await until("Two", () => sentOn("Two")[0])).model, "pear");
+    await open.idle();
+    assert.ok(got.every(({ model }) => model === "pear"));
+
+    // A level alone goes to nobody new, and neither does the model it has.
+    assert.equal((await open.say({ type: "set_thinking_level", level: "low", sharing: NOTHING })).success, true);
+    assert.equal((await open.say({ type: "set_model", model: pear.id, sharing: NOTHING })).success, true);
+    assert.equal((await open.say({ ...change, sharing: allows([clover, HOME]) })).success, true);
+    assert.equal((await open.send("Three", allows([clover, HOME]))).success, true);
+    assert.equal((await until("Three", () => sentOn("Three")[0])).model, "clover");
+    await open.idle();
+    // An app that says nothing of it switches as before.
+    assert.equal((await open.say({ type: "set_model", model: pear.id })).success, true);
+    await until("the switch", async () => (await now()) === pear.id);
+  } finally {
+    answers.resolve();
+    open.close();
+  }
+});
+
 it("lists hosts only for those who may start a session there", async () => {
   const vic = await person(pi.server, { name: "Vic", in: [farm as never], role: "viewer" }, context);
   const eve = await person(pi.server, { name: "Eve", in: [farm as never], role: "editor" }, context);
@@ -800,7 +839,7 @@ it("tells no address to one who may not act in a chat, and asks one who may", as
   const eve = await person(pi.server, { name: "Eve 2", in: [farm as never], role: "editor" }, context);
   const open = await talking(await model("pear"));
   await as(vic, open.session, async (say) => {
-    for (const frame of [{ type: "compact" }, { type: "prompt", message: "Hi", clientTurnId: "t" }, { type: "extension_ui_response", id: "nothing", value: "{}" }]) {
+    for (const frame of [{ type: "compact" }, { type: "set_model", model: (await model("clover")).id }, { type: "prompt", message: "Hi", clientTurnId: "t" }, { type: "extension_ui_response", id: "nothing", value: "{}" }]) {
       const { success, code, sharingRequired } = await say({ ...frame, sharing: NOTHING });
       assert.deepEqual([frame.type, success, code, sharingRequired], [frame.type, false, undefined, undefined]);
     }

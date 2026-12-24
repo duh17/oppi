@@ -600,7 +600,7 @@ class Chat {
         return undefined;
       case "set_model":
       case "set_thinking_level":
-        await this.#setModel(frame);
+        await this.#setModel(frame, stopped);
         return undefined;
       case "extension_ui_response":
         try {
@@ -767,13 +767,17 @@ class Chat {
     return undefined;
   }
 
-  async #setModel(frame: JsonRecord): Promise<void> {
+  async #setModel(frame: JsonRecord, stopped?: AbortSignal): Promise<void> {
+    const configure = allowed(withTicks(this.#open.agent, "configure"), "change its model");
+    const sharing = readAiSharing(frame.sharing);
+    const limit = checkLimit(stopped);
     let complete = true;
-    this.#models = await this.#asServer((root) =>
+    const reading = this.#asServer((root) =>
       modelsIn(root, this.#open.session, "own", this.#modelsWaitMs, () => {
         complete = false;
       }),
     );
+    this.#models = await (sharing ? inTime(limit, reading, this.#ctx) : reading);
     if (complete) this.#stopModels.abort();
     // As Roam's own picker: the conversation itself hears of a choice only later, maybe after the phone's next one.
     const { model } = await this.#ctx.get(ConversationChoice, { session: this.#open.session, conversation: this.#open.conversation });
@@ -785,7 +789,12 @@ class Chat {
     if (chosen === undefined) throw new Error(asked ? `This session can't use ${asked}.` : "Choose a model first.");
     const level = typeof frame.level === "string" ? frame.level : (now?.thinking ?? "medium");
     if (!THINKING.includes(level)) throw new Error(`No thinking level ${level}.`);
-    await allowed(withTicks(this.#open.agent, "configure"), "change its model").setModel(
+    // What waits or runs here goes to the new one too, unasked. A level alone changes nobody who gets it.
+    if (sharing && !(chosen.thing === now?.provider && chosen.model === now.model)) {
+      const choice = { provider: chosen.thing, model: chosen.model };
+      await requireAllowed(this.#asServer, sharing, { workspace: this.#open.session, agents: "own" }, () => [choice], this.#ctx, limit);
+    }
+    await configure.setModel(
       // Without its conversation Roam changes only what new ones start with. The level stays for the next model, also
       // under one that doesn't think.
       { conversation: this.#open.conversation, model: { provider: chosen.thing, model: chosen.model, thinking: level } as never },
