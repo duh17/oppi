@@ -188,7 +188,8 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
       if (!theirs) {
         await store.follow({ run, state: waits ? "waiting" : "working" }, ctx);
         // Busy: the main agent, or a subagent, whatever became of the main one.
-        if (waits || !summary || summary.busy > 0 || (summary.run === "idle" && summary.answeredAt === NO_TIME)) {
+        // Roam knows no time of an answer without a word: whether it hasn't begun or has ended so, its transcript says.
+        if (waits || !summary || summary.busy > 0 || (summary.run === "idle" && summary.answeredAt === NO_TIME && !(await sessions.story(session, summary.main, ctx)).answered)) {
           resting.delete(run);
           // Its limit counts on from the answer.
           if (waits) stopping.delete(run);

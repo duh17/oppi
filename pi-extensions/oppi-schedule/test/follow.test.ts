@@ -336,12 +336,31 @@ describe("a person who writes in a run's session", () => {
     const input = (kind: string): Line => ({ id: 1, data: { author: { kind } }, model: [{ role: "user", content: "x" }] });
     const says = (text: string, stopReason = "stop"): Line => ({ id: 1, model: [{ role: "assistant", stopReason, content: [{ type: "text", text }] }] });
     const chat: Line = { id: 1, data: { author: { kind: "person" } } };
-    assert.deepEqual(talkOf([input("plugin"), says("Looking.", "toolUse"), input("person"), says("Both done.")]), { said: "Both done.", theirs: false, open: false, now: "own" });
-    assert.deepEqual(talkOf([input("plugin"), says("Done."), chat, input("person"), says("Theirs.")]), { said: "Done.", theirs: true, open: false, now: "theirs" });
-    assert.deepEqual(talkOf([says("Looking.", "toolUse"), input("person")], true), { said: "", theirs: false, open: true, now: "own" });
+    assert.deepEqual(talkOf([input("plugin"), says("Looking.", "toolUse"), input("person"), says("Both done.")]), { said: "Both done.", theirs: false, open: false, answered: true, now: "own" });
+    assert.deepEqual(talkOf([input("plugin"), says("Done."), chat, input("person"), says("Theirs.")]), { said: "Done.", theirs: true, open: false, answered: true, now: "theirs" });
+    assert.deepEqual(talkOf([says("Looking.", "toolUse"), input("person")], true), { said: "", theirs: false, open: true, answered: false, now: "own" });
     // Before the schedule's own message came: its answer is still to come.
-    assert.deepEqual(talkOf([input("person"), says("Hello."), input("plugin")]), { said: "Hello.", theirs: false, open: true, now: "own" });
+    assert.deepEqual(talkOf([input("person"), says("Hello."), input("plugin")]), { said: "Hello.", theirs: false, open: true, answered: false, now: "own" });
   });
+});
+
+describe("an answer without a word", () => {
+  for (const [key, how, steps] of [
+    ["silent", "at once", [{ say: "" }]],
+    ["silent-work", "after its work", [{ code: "return 1;" }, { say: "" }]],
+  ] as const)
+    it(`ends the run, ${how}, and the next one starts`, async () => {
+      r.model.plan(key, ...steps);
+      const schedule = await r.schedule(key);
+      const due = hour();
+      await r.at(due);
+      const run = await started(schedule, "done");
+      assert.deepEqual([run.said, run.reason], ["", "none"]);
+      await r.at(due + HOUR);
+      const next = await eventually("the next run", async () => (await r.look(), (await schedule.runs()).find((each) => each.at === due + HOUR && each.state !== "due" && each.state !== "starting")));
+      assert.notEqual(next.state, "skipped");
+      await pause(schedule);
+    });
 });
 
 describe("what happens at the limit", () => {

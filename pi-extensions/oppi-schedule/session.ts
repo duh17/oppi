@@ -90,10 +90,10 @@ const byPerson = ({ data }: Line) => data?.author?.kind === "person";
 /**
  * What went on in a conversation, from its entries: the last answer before a person's own message began a turn
  * (`said`), whether one did (`theirs`; what counts for the run ends there), whether an input waits for its answer
- * (`open`), and whether a person's message began the last turn (`now`). A person who writes in the middle of a turn, or
+ * (`open`) or the run's own has had one, with words or without (`answered`), and whether a person's message began the last turn (`now`). A person who writes in the middle of a turn, or
  * before the run's own message came, has begun none. `begun`: the first entry stands in the middle of a turn.
  */
-export function talkOf(lines: readonly Line[], begun = false): { said: string; theirs: boolean; open: boolean; now: "own" | "theirs" } {
+export function talkOf(lines: readonly Line[], begun = false): { said: string; theirs: boolean; open: boolean; answered: boolean; now: "own" | "theirs" } {
   let said = "";
   let open = begun;
   let theirs = false;
@@ -113,7 +113,7 @@ export function talkOf(lines: readonly Line[], begun = false): { said: string; t
         if (!theirs) said = (typeof content === "string" ? content : content.map(({ text }) => text ?? "").join("")).trim() || said;
       }
     }
-  return { said, theirs, open, now };
+  return { said, theirs, open, answered: heard && !open, now };
 }
 
 /** Where sessions are, for one person; one in neither is gone, or not theirs to bring back. */
