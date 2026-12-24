@@ -1,0 +1,862 @@
+/* The calendar, on Elanor's tokens only. What ran stands on a quiet fill with its outcome's icon; only what needs
+   somebody, or is at work, has a colour of its own, so that a week of fine days stays calm. What comes is an outline, no
+   stronger than the hours' own lines. Now is the accent's line: red already says "failed" here. */
+
+.calendar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.bar,
+.controls,
+.steps,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.bar {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  min-block-size: 2.25rem;
+}
+
+.steps {
+  gap: 0;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.loading {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  /* Most answers are here before anybody could read it. */
+  animation: late 0s 500ms backwards;
+}
+
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.muted,
+.more {
+  color: var(--semantic-color-text-secondary);
+}
+
+.muted {
+  font: var(--semantic-typography-ui-secondary);
+}
+
+/* Every button that is a part of the calendar itself. */
+.dayName,
+.dayNumber,
+.cell,
+.monthCell,
+.run,
+.rest,
+.fold,
+.line,
+.rowItem,
+.agendaRow,
+.stripDay,
+.monthButton,
+.needs {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: var(--semantic-typography-ui-tertiary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.calendar button:focus-visible,
+.card button:focus-visible {
+  z-index: 3;
+  outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+  outline-offset: -1px;
+}
+
+/* ---- The week and the day ---- */
+
+.scroller {
+  flex: 1;
+  min-block-size: 20rem;
+  overflow: hidden auto;
+  /* What the keys go to isn't left under the days' names. */
+  scroll-padding-block-start: 8rem;
+  /* What comes to stand above the hours, once the server answers, leaves them where they are. */
+  overflow-anchor: none;
+  border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.top {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  padding-block-end: var(--semantic-dimension-space-padding-xx-small);
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+  background: var(--semantic-color-background-canvas);
+}
+
+.row,
+.hour {
+  display: grid;
+  grid-template-columns: 64px repeat(var(--days), minmax(0, 1fr));
+}
+
+.row {
+  min-block-size: 24px;
+}
+
+.row > * {
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.dayName {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding-block: var(--semantic-dimension-space-padding-small);
+  border-radius: var(--semantic-dimension-radius-small);
+  color: var(--semantic-color-text-secondary);
+}
+
+.dayName svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.date {
+  display: grid;
+  place-items: center;
+  min-inline-size: 1.625rem;
+  block-size: 1.625rem;
+  border-radius: var(--semantic-dimension-radius-full);
+  color: var(--semantic-color-text-primary);
+  font: var(--semantic-typography-ui-label);
+}
+
+[data-today] > .date,
+[data-today] > .dayNumber > .date,
+[data-today] > .monthButton > .date {
+  background: var(--semantic-color-background-fill-primary);
+  color: var(--semantic-color-text-on-primary-fill);
+}
+
+.hours {
+  position: relative;
+}
+
+.hour {
+  block-size: 56px;
+}
+
+.hourName,
+.nowTime {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-tertiary);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.hourName {
+  padding-inline-end: var(--semantic-dimension-space-padding-medium);
+  text-align: end;
+}
+
+.hourName > span {
+  display: inline-block;
+  translate: 0 -50%;
+}
+
+/* Midnight has no room above it, and the time it is now takes the place of an hour beside it. */
+.hourName[data-hidden] > span {
+  opacity: 0;
+}
+
+.nowTime {
+  position: absolute;
+  inset-inline-start: 0;
+  z-index: 1;
+  inline-size: calc(64px - var(--semantic-dimension-space-padding-medium));
+  color: var(--semantic-color-text-link);
+  font-weight: 550;
+  text-align: end;
+  translate: 0 -50%;
+}
+
+.slot {
+  position: relative;
+  border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.slot[data-tinted] {
+  background: var(--semantic-color-background-fill-ghost-hover);
+}
+
+.cell {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  block-size: 56px;
+  border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.cell[data-cell$="T0"] {
+  border-block-start-color: transparent;
+}
+
+.cell[aria-disabled="true"],
+.monthCell[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* What a press here would make. */
+.ghost {
+  position: absolute;
+  inset-inline: 1px 6px;
+  block-size: 22px;
+  padding-inline: var(--semantic-dimension-space-padding-small);
+  overflow: hidden;
+  border: var(--semantic-dimension-border-width-small) dashed var(--semantic-color-border-primary);
+  border-radius: var(--semantic-dimension-radius-small);
+  color: var(--semantic-color-text-secondary);
+  line-height: 20px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Over the runs: for a few minutes it crosses the name of one that just began, but it is always there to be found. */
+.now {
+  position: absolute;
+  inset-inline-start: calc(64px + (100% - 64px) / var(--days) * var(--column));
+  z-index: 2;
+  inline-size: calc((100% - 64px) / var(--days));
+  block-size: 1px;
+  background: var(--semantic-color-background-fill-primary);
+  pointer-events: none;
+}
+
+.now::before {
+  position: absolute;
+  inset-block-start: -3.5px;
+  inset-inline-start: -4px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--semantic-dimension-radius-full);
+  background: inherit;
+  content: "";
+}
+
+/* What needs somebody out of sight, at the edge it lies beyond. */
+.needs {
+  position: absolute;
+  inset-inline-start: calc(64px + (100% - 64px) / 2);
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-block-size: 24px;
+  padding-inline: var(--semantic-dimension-space-padding-medium);
+  border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+  border-radius: var(--semantic-dimension-radius-full);
+  background: var(--semantic-color-background-canvas);
+  color: var(--semantic-color-text-secondary);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+/* In a week it lies over the hours' names, not over today. */
+.calendar[data-schedules-calendar="week"] .needs {
+  inset-inline-start: 2px;
+  translate: none;
+}
+
+.needs > svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.needs[data-edge="above"] {
+  inset-block-start: calc(100% + 6px);
+}
+
+.bottom {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
+}
+
+.needs[data-edge="below"] {
+  inset-block-end: 6px;
+}
+
+/* ---- What stands in them ---- */
+
+.run,
+.rest,
+.fold,
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-inline-size: 0;
+  overflow: hidden;
+  border-radius: var(--semantic-dimension-radius-small);
+  white-space: nowrap;
+}
+
+.run,
+.rest {
+  position: absolute;
+  z-index: 1;
+  padding-inline: 5px;
+  background: var(--semantic-color-background-fill-secondary);
+  /* Two that touch stay two. */
+  box-shadow: 0 0 0 1px var(--semantic-color-background-canvas);
+}
+
+/* A line of its own height for each of its words: what has no room in the first goes on below, or out of sight. */
+.run {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0 var(--semantic-dimension-space-gap-x-small);
+}
+
+.run > * {
+  block-size: 22px;
+  line-height: 22px;
+}
+
+/* As wide as it is long, less the mark before it. */
+:is(.run, .fold) > .name {
+  flex: none;
+  max-inline-size: calc(100% - 18px);
+}
+
+:is(.run, .fold) > .name:first-child {
+  max-inline-size: 100%;
+}
+
+.run > .ring {
+  block-size: 10px;
+  margin-block: 6px;
+}
+
+
+.run[data-wide] {
+  flex-wrap: nowrap;
+}
+
+.run[data-wide] > .time {
+  margin-inline-start: auto;
+}
+
+/* In a narrow box the dots would cost a letter or two of the name. */
+.run[data-slim] > .name,
+.calendar :is(.fold, .line) > .name {
+  text-overflow: clip;
+}
+
+.rest {
+  justify-content: center;
+  padding: 0;
+  color: var(--semantic-color-text-secondary);
+}
+
+.calendar svg,
+.card svg {
+  flex: none;
+}
+
+.calendar :is(.run, .fold, .line, .agendaRow) svg,
+.card :is(.fold, .rowItem) svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+/* Of a time to come, where there is room for a mark. */
+.ring {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 10px;
+  block-size: 10px;
+  margin: 2px;
+  border: 1.5px solid var(--semantic-color-border-primary);
+  border-radius: var(--semantic-dimension-radius-full);
+}
+
+.name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time,
+.count {
+  flex: none;
+  color: var(--semantic-color-text-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.run, .rest, .line, .fold)[data-state="failed"] {
+  background: var(--semantic-color-background-fill-secondary-negative);
+}
+
+:is(.run, .line, .fold)[data-state="failed"] > .name,
+.rest[data-state="failed"] {
+  color: var(--semantic-color-text-negative);
+}
+
+:is(.run, .rest, .line, .fold)[data-state="waiting"] {
+  background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+:is(.run, .line):is([data-state="working"], [data-state="starting"]) {
+  background: var(--semantic-color-background-fill-secondary-information);
+}
+
+.run[data-state="skipped"] {
+  color: var(--semantic-color-text-secondary);
+}
+
+.run[data-state="coming"],
+.rest[data-state="coming"] {
+  background: var(--semantic-color-background-canvas);
+  box-shadow: inset 0 0 0 1px var(--semantic-color-border-edge);
+  color: var(--semantic-color-text-secondary);
+}
+
+.fold {
+  inline-size: calc(100% - 4px);
+  block-size: 20px;
+  margin: 1px 3px 1px 1px;
+  padding-inline: 5px;
+  background: var(--semantic-color-background-fill-secondary);
+}
+
+.fold[data-state="coming"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--semantic-color-border-edge);
+  color: var(--semantic-color-text-secondary);
+}
+
+/* What has no room beside the name goes on below, out of sight: first the count. */
+.fold {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0 var(--semantic-dimension-space-gap-x-small);
+}
+
+.fold > * {
+  block-size: 20px;
+  line-height: 20px;
+}
+
+.fold > .name + .count {
+  margin-inline-start: auto;
+}
+
+.fold > .count + .count,
+.line > .name + .count {
+  margin-inline-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.fold[data-long] {
+  flex-wrap: nowrap;
+}
+
+.failedMark {
+  display: none;
+}
+
+/* A day too narrow for "1 failed" has its icon, in place of the one that says it went well. */
+@container (inline-size < 120px) {
+  .failedMark {
+    display: flex;
+    align-items: center;
+  }
+
+  .failedMark + span:not(.name),
+  .failedCount {
+    display: none;
+  }
+}
+
+.oftenMore {
+  grid-column: 2 / -1;
+}
+
+@media (hover: hover) {
+  .run:hover,
+  .rest:hover,
+  .fold:hover,
+  .line:hover,
+  .rowItem:hover,
+  .agendaRow:hover,
+  .dayName:hover,
+  .monthCell:not([aria-disabled="true"]):hover {
+    background-image: linear-gradient(var(--semantic-color-background-fill-ghost-neutral-hover), var(--semantic-color-background-fill-ghost-neutral-hover));
+  }
+}
+
+/* ---- The month ---- */
+
+.month {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.week {
+  display: contents;
+}
+
+.weekdays,
+.weeks {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.weekdays {
+  padding-block-end: var(--semantic-dimension-space-padding-x-small);
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-tertiary);
+}
+
+.weekdays > span {
+  padding-inline-start: var(--semantic-dimension-space-padding-medium);
+}
+
+.weeks {
+  flex: 1;
+  min-block-size: 0;
+}
+
+.monthDay {
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+  padding: 3px;
+  overflow: hidden;
+  border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.monthDay:not(:first-child) {
+  border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.monthDay[data-outside]:not([data-today]) .date {
+  color: var(--semantic-color-text-secondary);
+}
+
+.monthCell {
+  position: absolute;
+  inset: 0;
+}
+
+.dayNumber {
+  position: relative;
+  align-self: flex-start;
+  margin-block-end: 1px;
+  border-radius: var(--semantic-dimension-radius-full);
+}
+
+.line,
+.monthDay > .fold {
+  position: relative;
+  flex: none;
+  block-size: 21px;
+  margin: 0;
+  padding-inline: 5px;
+}
+
+.monthDay > .fold {
+  inline-size: auto;
+}
+
+/* What comes every day steps back behind what doesn't. */
+.line[data-state="coming"],
+.line[data-daily] {
+  color: var(--semantic-color-text-secondary);
+}
+
+.line[data-daily] {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 0;
+  font-weight: 400;
+}
+
+.line[data-daily] > * {
+  block-size: 21px;
+  line-height: 21px;
+}
+
+/* A time that has no room beside the beginning of the name goes to a line below, out of sight. */
+.line:has(> .time) {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 0;
+}
+
+.line:has(> .time) > * {
+  block-size: 21px;
+  line-height: 21px;
+}
+
+.line:has(> .time) > .name {
+  flex: 1 1 2.75rem;
+  max-inline-size: max-content;
+}
+
+/* ---- A phone ---- */
+
+.marks {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  min-block-size: 6px;
+}
+
+.marks > i {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--semantic-dimension-radius-full);
+}
+
+.marks > [data-state="failed"] {
+  background: var(--semantic-color-icon-negative);
+}
+
+.marks > [data-state="waiting"] {
+  background: var(--semantic-color-icon-warning);
+}
+
+.monthButton {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.strip {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.stripDay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-block-size: 44px;
+  padding-block: var(--semantic-dimension-space-padding-x-small);
+  border-radius: var(--semantic-dimension-radius-medium);
+  color: var(--semantic-color-text-secondary);
+}
+
+.stripDay[aria-current] {
+  background: var(--semantic-color-background-fill-secondary);
+}
+
+.calendar[data-narrow] .weekdays > span {
+  padding: 0;
+  text-align: center;
+}
+
+.calendar[data-narrow] .weeks {
+  flex: none;
+}
+
+.calendar[data-narrow] .steps > button {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.calendar[data-narrow] > .fold {
+  flex: none;
+  inline-size: 100%;
+  min-block-size: 36px;
+  align-content: center;
+  margin: 0;
+  padding-inline: var(--semantic-dimension-space-padding-medium);
+}
+
+.agenda {
+  flex: 1;
+  min-block-size: 14rem;
+  overflow: hidden auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agendaRow {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+  inline-size: 100%;
+  min-block-size: 56px;
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
+}
+
+.rowTime {
+  flex: none;
+  min-inline-size: 4.25rem;
+  color: var(--semantic-color-text-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A day before the time goes on a line of its own. */
+.agendaRow > .rowTime {
+  max-inline-size: 4.25rem;
+}
+
+.agendaWords {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.agendaWords > .name {
+  font: var(--semantic-typography-ui-label);
+}
+
+.agendaWords > .more {
+  flex: none;
+}
+
+.agendaRow[data-state="coming"] .name {
+  color: var(--semantic-color-text-secondary);
+  font-weight: 400;
+}
+
+.agendaState {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  color: var(--semantic-color-text-secondary);
+}
+
+.agendaNow {
+  display: flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+  color: var(--semantic-color-text-link);
+  font: var(--semantic-typography-ui-tertiary);
+}
+
+.agendaNow > span {
+  min-inline-size: 4.25rem;
+}
+
+.agendaNow::after {
+  flex: 1;
+  block-size: 2px;
+  background: var(--semantic-color-background-fill-primary);
+  content: "";
+}
+
+/* ---- The card ---- */
+
+.card {
+  gap: var(--semantic-dimension-space-gap-small);
+  inline-size: 23rem;
+  padding: var(--semantic-dimension-space-padding-x-large);
+}
+
+.cardBack {
+  align-self: flex-start;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.words {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow-wrap: anywhere;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 18rem;
+  overflow: hidden auto;
+}
+
+.rows > .fold {
+  flex: none;
+  inline-size: 100%;
+  min-block-size: 32px;
+  align-content: center;
+  margin: 0;
+  box-shadow: none;
+}
+
+.rows > .fold:not([data-state="failed"], [data-state="waiting"]) {
+  background: none;
+}
+
+.rowItem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+  min-block-size: 32px;
+  padding-inline: 5px;
+  border-radius: var(--semantic-dimension-radius-small);
+}
+
+.rowItem > .more {
+  text-align: end;
+}

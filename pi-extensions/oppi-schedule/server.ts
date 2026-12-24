@@ -6,18 +6,22 @@ import { callerOf, People, ServerRuntime, Things, thingServer } from "@earendil-
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { serveAsker } from "./asker.ts";
 import { Book, serveBook } from "./book.ts";
+import { pageCalendar } from "./calendar.ts";
 import { Clock, composeClock } from "./clock.ts";
 import { ScheduleKind, SchedulesKind } from "./contract.ts";
-import { entriesFor } from "./entries.ts";
+import { entriesFor, seenBy } from "./entries.ts";
 import { messages } from "./messages.ts";
 import { servePhone } from "./phone.ts";
 import { serveProposals } from "./proposals.ts";
+import { queue } from "./queue.ts";
 import { Runner, serveRunner } from "./runner.ts";
 import { NoRight, sessionsOf } from "./session.ts";
-import { manualRun, type ScheduleId, serveStore, Store } from "./store.ts";
+import { KEPT, manualRun, type ScheduleId, serveStore, Store } from "./store.ts";
 
 /** How many of a schedule's runs its page lists. */
 const SHOWN = 100;
+/** Everybody's requests for a calendar: one has some 50 ms of work, and one that never comes to an end is given up after so long. */
+const calendars = queue(10_000);
 /** Another at each start, so that nobody can try out what a revision is made of. */
 const SALT = randomUUID();
 
@@ -84,6 +88,12 @@ export default defineFacet((host) => {
           await store.left({ run, chat: "kept" }, ctx);
           return session;
         },
+        chats: async ({ runs }, ctx) => {
+          const found = (await store.newest({ schedule: thing, limit: KEPT }, ctx)).flatMap(({ run, session }) => (session !== null && runs.includes(run) ? [{ run, session }] : []));
+          const { open, away } = await sessions.chats(personOf(caller), found.map(({ session }) => session), ctx);
+          const those = (there: ReadonlySet<string>) => found.filter(({ session }) => there.has(session)).map(({ run }) => run);
+          return { open: those(open), away: those(away) };
+        },
       };
     },
   });
@@ -92,11 +102,13 @@ export default defineFacet((host) => {
     implement: ({ caller, self }) => {
       const store = self.get(Store, {});
       const book = self.registry(Book);
+      const clock = self.registry(Clock);
       const things = self.get(Things, {});
       return {
         // It goes to everyone who sees the book, also those who may see none of its schedules: it tells only that something changed.
         revision: () => self.derive([store.revision, book], (now) => createHash("sha256").update(JSON.stringify([SALT, now])).digest("base64url")),
         entries: (_args, ctx) => entriesFor(caller, { store, things, places: book.value }, ctx),
+        calendar: (asked, ctx) => calendars(async () => pageCalendar(await seenBy(caller, { store, things, places: book.value }, ctx), asked, clock.value(), store, ctx), ctx),
       };
     },
   });

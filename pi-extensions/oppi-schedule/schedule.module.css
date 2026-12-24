@@ -11,6 +11,15 @@
   box-sizing: border-box;
 }
 
+/* The calendar takes the whole window, and scrolls inside. */
+.page:not([data-schedules="list"], [data-schedule-page]) {
+  flex: 1;
+  gap: var(--semantic-dimension-space-gap-medium);
+  min-block-size: 0;
+  max-inline-size: 100rem;
+  padding-block: var(--semantic-dimension-space-padding-medium) 0;
+}
+
 .head {
   display: flex;
   flex-wrap: wrap;
@@ -24,6 +33,11 @@
   flex-direction: column;
   gap: var(--semantic-dimension-space-gap-xx-small);
   min-inline-size: 0;
+}
+
+/* In the list its words wrap before the buttons leave their place, which is the calendar's too. */
+.page[data-schedules] .titles {
+  flex: 1 1 18rem;
 }
 
 .muted {

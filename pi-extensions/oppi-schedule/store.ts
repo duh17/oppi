@@ -7,7 +7,9 @@ import {
   bool,
   EpochMs,
   eq,
+  evolveTable,
   type FacetHost,
+  gt,
   gte,
   type IdOf,
   inArray,
@@ -36,7 +38,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { askMembers, serveAsks } from "./asks-store.ts";
 import { Clock } from "./clock.ts";
-import { Chat, Definition, Draft, LATE_MS, LIMIT_MS, Model, ProposalId, Reason, Run, RunId, RunState, type ScheduleKind, Status, Taken, Trigger } from "./contract.ts";
+import { Chat, Definition, Draft, LATE_MS, LIMIT_MS, LONGEST_MS, Model, ProposalId, Reason, Run, RunId, RunState, type ScheduleKind, Status, Taken, Trigger } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { schedulePlugin } from "./plugin.ts";
 import { next, wrongWith } from "./times.ts";
@@ -81,7 +83,7 @@ const Schedules = schedulePlugin.table("schedules", {
   indexes: { by_asked: ["asked", "schedule"], by_oppi: ["oppi", "schedule"] },
 });
 
-const Runs = schedulePlugin.table("runs", {
+const RunsV1 = schedulePlugin.table("runs", {
   version: 1,
   columns: {
     run: RunId,
@@ -106,11 +108,13 @@ const Runs = schedulePlugin.table("runs", {
   key: ["run"],
   indexes: { by_schedule: ["schedule", "at", "run"], by_at: ["at", "run"], by_state: ["state", "run"], by_chat: ["chat", "run"], by_session: ["session"] },
 });
+/** Version 2 adds how long a run waited for a person, up to the end of its last wait: 0 also where that isn't known, as of a run from before. */
+const Runs = evolveTable(RunsV1, (t) => t.add("waited", int({ default: 0 })));
 
 /** How long asking for a schedule again answers the one there is: whoever got no answer tries again soon. */
 const AGAIN_MS = 5 * 60_000;
 /** How many runs of a schedule are kept, the newest. */
-const KEPT = 200;
+export const KEPT = 200;
 /** How many of a schedule's newest runs keep their session open. */
 const CHATS = 5;
 export const OPEN: readonly RunState[] = ["starting", "working", "waiting"];
@@ -186,7 +190,10 @@ export const Store = schedulePlugin.local("store", {
     hasSession: method(obj({ session: WorkspaceId }), bool()),
     run: method(obj({ run: RunId }), union([RunOf, nul()])),
     newest: method(obj({ schedule: ScheduleId, limit: int({ min: 1, max: KEPT }) }), arr(Run)),
-    between: method(obj({ from: EpochMs, to: EpochMs }), arr(RunOf)),
+    /** The runs of before `at` that hadn't ended by then. */
+    openAt: method(obj({ at: EpochMs }), arr(RunOf)),
+    /** The newest `limit` runs of a time. */
+    between: method(obj({ from: EpochMs, to: EpochMs, limit: int({ min: 1 }) }), arr(RunOf)),
   },
 });
 
@@ -205,16 +212,18 @@ const keptOf = (row: ScheduleRow): Kept => ({
   since: row.since,
   anchor: row.anchor,
 });
-const runOf = ({ run, kind, at, state, reason, count, startedAt, endedAt, session, chat, quiet, cost, said }: Pick<RunRow, (typeof RUN)[number]>): Run => ({
-  run, kind, at, state, reason, count, startedAt, endedAt, session: session === "" ? null : (session as WorkspaceId), chat, quiet, cost: cost ?? null, said,
+const runOf = ({ run, kind, at, state, reason, count, startedAt, endedAt, waited, session, chat, quiet, cost, said }: Pick<RunRow, (typeof RUN)[number]>): Run => ({
+  run, kind, at, state, reason, count, startedAt, endedAt, workFrom: startedAt === NO_TIME ? NO_TIME : ((startedAt + waited) as EpochMs), session: session === "" ? null : (session as WorkspaceId), chat, quiet, cost: cost ?? null, said,
 });
+/** How long a run waited once it waits no more. A restart or a sleep moves `countsFrom`, but is no wait. */
+const waitedBy = ({ waited, waitingSince }: Pick<RunRow, "waited" | "waitingSince">, now: number) => (waitingSince === NO_TIME ? waited : waited + Math.max(0, now - waitingSince));
 /** A run as it is first written. */
 const newRun = (schedule: ScheduleId, run: RunId, kind: Run["kind"], at: EpochMs, now: EpochMs, skipped: Reason = "none"): RunRow => ({
   run, schedule, kind, at, state: skipped === "none" ? "starting" : "skipped", reason: skipped, count: 1, startedAt: NO_TIME, endedAt: skipped === "none" ? NO_TIME : now,
-  session: "", chat: "open", quiet: false, said: "", countsFrom: now, waitingSince: NO_TIME,
+  session: "", chat: "open", quiet: false, said: "", countsFrom: now, waitingSince: NO_TIME, waited: 0,
 });
 const DEFINITION = ["status", "moved", "oppi", "waitsForOppi", "trigger", "prompt", "model", "lateMs", "limitMs", "revision", "next", "createdAt", "updatedAt"] as const;
-const RUN = ["run", "kind", "at", "state", "reason", "count", "startedAt", "endedAt", "session", "chat", "quiet", "cost", "said"] as const;
+const RUN = ["run", "kind", "at", "state", "reason", "count", "startedAt", "endedAt", "waited", "session", "chat", "quiet", "cost", "said"] as const;
 
 /** Refuses a trigger that is wrong, or whose one time is past. */
 export function checked(trigger: Trigger, now: number): void {
@@ -462,7 +471,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
           tx.update(runs, { run }, {
             state,
             ...(row.state === "starting" ? { startedAt: now } : {}),
-            ...(state === "waiting" ? { waitingSince: now } : row.state === "waiting" ? { waitingSince: NO_TIME, countsFrom: (now < row.waitingSince ? now : row.countsFrom + now - row.waitingSince) as EpochMs } : {}),
+            ...(state === "waiting" ? { waitingSince: now } : row.state === "waiting" ? { waitingSince: NO_TIME, waited: waitedBy(row, now), countsFrom: (now < row.waitingSince ? now : row.countsFrom + now - row.waitingSince) as EpochMs } : {}),
           });
           return null;
         }, ctx),
@@ -492,7 +501,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
             // One whose question is still open, or whose proposal waits, is looked at again when the next run has ended.
             if (old.chat === "open" && (old.quiet || chats > CHATS) && !(await asks.alarmed(tx, old.run)) && !(await asks.proposes(tx, old.session))) tx.update(runs, { run: old.run }, { chat: "leaving" });
           }
-          tx.update(runs, { run }, { ...set, ...(cost === null ? {} : { cost }), session: session ?? "", endedAt: now });
+          tx.update(runs, { run }, { ...set, ...(cost === null ? {} : { cost }), session: session ?? "", endedAt: now, waited: waitedBy(row, now) });
           const of = await tx.get(schedules, { schedule: row.schedule });
           if (of?.gone) remove(tx, row.schedule);
           // The others are what a person did: stopped it, put its session away, moved the schedule.
@@ -523,10 +532,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
           return row === undefined ? null : { schedule: row.schedule, run: runOf(row) };
         }, ctx),
       newest: ({ schedule, limit }, ctx) => self.tx(async (tx) => (await tx.page(runs, ofSchedule(schedule), limit)).items.map(runOf), ctx),
-      between: ({ from, to }, ctx) =>
+      openAt: ({ at }, ctx) =>
+        self.tx(async (tx) => {
+          const found: RunOf[] = [];
+          // `by_state`, and `by_at` from as long ago as a run may work.
+          for (const where of [
+            query(Runs).where((each) => and(inArray(each.state, [...OPEN]), lt(each.at, at))),
+            query(Runs).where((each) => and(gte(each.at, (at - LONGEST_MS) as EpochMs), lt(each.at, at), gt(each.endedAt, at))),
+          ])
+            for await (const row of tx.rows(runs, where)) found.push({ schedule: row.schedule, run: runOf(row) });
+          return found;
+        }, ctx),
+      between: ({ from, to, limit }, ctx) =>
         self.tx(async (tx) => {
           // `by_at`.
-          const found = await tx.page(runs, query(Runs).where((row) => and(gte(row.at, from), lt(row.at, to))).orderBy((row) => row.at, "desc"), 2_000);
+          const found = await tx.page(runs, query(Runs).where((row) => and(gte(row.at, from), lt(row.at, to))).orderBy((row) => row.at, "desc"), limit);
           return found.items.map((row) => ({ schedule: row.schedule, run: runOf(row) }));
         }, ctx),
     };

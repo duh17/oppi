@@ -6,6 +6,7 @@ import { type Ctx, contribute, type EpochMs, type FacetHost, NO_TIME, type Perso
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Book } from "./book.ts";
+import { calendarOf, MAX_RANGE_MS } from "./calendar.ts";
 import { Clock } from "./clock.ts";
 import { type Definition, type Draft, type Entry, type Model, type Run, type RunId, ScheduleKind, type Status, type Trigger } from "./contract.ts";
 import { entriesFor } from "./entries.ts";
@@ -14,8 +15,7 @@ import { modelsAt } from "./models.ts";
 import { schedulePlugin } from "./plugin.ts";
 import { Refusal, wordsOf } from "./refusals.ts";
 import { type Chats, sessionsOf } from "./session.ts";
-import { type RunOf, type ScheduleId, Store } from "./store.ts";
-import { between } from "./times.ts";
+import { type ScheduleId, Store } from "./store.ts";
 
 type Json = Record<string, any>;
 type PhoneRequest = { readonly params: Readonly<Record<string, string>>; readonly query: URLSearchParams; readonly json: () => Promise<unknown> };
@@ -23,7 +23,7 @@ type Route = (request: PhoneRequest, ctx: Ctx) => Promise<unknown>;
 type RoutesOf = { readonly feature: string; readonly routes: Readonly<Record<string, Route>> };
 const PhoneRoutes = plugin("oppi.mobile").registry<RoutesOf, unknown>("routes", { version: 1 });
 
-const MAX_RANGE_MS = 62 * 86_400_000;
+const RUNS = 2_000;
 const UPCOMING = 200;
 /** How long the answer to "Run now" waits for the run's session, for the app to link to it at once. */
 const SESSION_MS = 5_000;
@@ -139,10 +139,12 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       if (tick === undefined) throw new Refusal(words);
       return tick;
     };
-    /** Where the sessions of `runs`, all of `entry`, are for the person: `away` only what `restoreChat` would give them. */
-    const chatsOf = async (entry: Entry, runs: readonly Run[], ctx: Ctx): Promise<Chats> => {
-      const { open: there, away } = await sessions.chats(personOf(ctx), runs.flatMap(({ session }) => session ?? []), ctx);
-      const may = away.size > 0 && withTicks(await open(entry, ctx), "edit") !== undefined;
+    /** Where the sessions of `runs` are, for the person. */
+    const chatsIn = (runs: readonly Run[], ctx: Ctx): Promise<Chats> => sessions.chats(personOf(ctx), runs.flatMap(({ session }) => session ?? []), ctx);
+    /** Of those of `runs`, all of `entry`, `away` only what `restoreChat` would give them. */
+    const chatsOf = async (entry: Entry, runs: readonly Run[], ctx: Ctx, where?: Chats): Promise<Chats> => {
+      const { open: there, away } = where ?? (await chatsIn(runs, ctx));
+      const may = runs.some(({ session }) => session !== null && away.has(session)) && withTicks(await open(entry, ctx), "edit") !== undefined;
       return { open: there, away: may ? away : new Set() };
     };
     const again = async (request: PhoneRequest, ctx: Ctx) => {
@@ -249,21 +251,18 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
           named.set(schedule, { ...named.get(schedule), id: schedule, name: entry.name, status: definition.status, trigger: definition.trigger, action: action(entry), ...more });
         };
         const listed: Json[] = [];
-        const found = Map.groupBy(await store.between({ from: from as EpochMs, to: to as EpochMs }, ctx), ({ schedule }: RunOf) => schedule as string);
-        for (const [schedule, rows] of found) {
-          const entry = entries.get(schedule);
-          if (entry === undefined) continue;
+        const { ran, planned } = await calendarOf(entries, { from, to, now, runs: RUNS, times: UPCOMING }, store, ctx);
+        const where = await chatsIn(ran.map(({ run }) => run), ctx);
+        for (const [schedule, rows] of Map.groupBy(ran, ({ schedule }) => schedule as string)) {
+          const entry = entries.get(schedule)!;
           name(entry);
           const runs = rows.map(({ run }) => run);
-          const chats = await chatsOf(entry, runs, ctx);
+          const chats = await chatsOf(entry, runs, ctx, where);
           for (const run of runs) listed.push({ scheduleId: schedule, slotKey: slotOf(run, entry.definition.trigger), at: run.at, run: calendarRun(run, chats) });
         }
-        for (const { schedule, definition, since, anchor } of await store.all({}, ctx)) {
-          const entry = entries.get(schedule);
-          if (entry === undefined || definition.status !== "active") continue;
-          const { at, more } = between(definition.trigger, since, Math.max(from, now), to, anchor, UPCOMING);
-          if (at.length > 0) name(entry, more ? { upcomingTruncated: true } : {});
-          for (const time of at) listed.push({ scheduleId: schedule, slotKey: `${definition.trigger.type}:${time}`, at: time });
+        for (const { entry, at, more } of planned) {
+          name(entry, more ? { upcomingTruncated: true } : {});
+          for (const time of at) listed.push({ scheduleId: entry.schedule, slotKey: `${entry.definition.trigger.type}:${time}`, at: time });
         }
         return { from, to, now, schedules: [...named.values()], entries: listed.sort((a, b) => a.at - b.at) };
       },
@@ -314,12 +313,14 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         const read = async () => {
           const found = await store.run({ run }, ctx);
           if (found === null || found.schedule !== entry.schedule) return undefined;
-          return runView(found.run, entry, await chatsOf(entry, [found.run], ctx));
+          return { run: found.run, view: runView(found.run, entry, await chatsOf(entry, [found.run], ctx)) };
         };
         const now = await read();
-        if (now?.sessionId !== undefined) return { run: now };
-        await allowed(withTicks(await open(entry, ctx), "edit"), ctx, messages.in(undefined)("mayNotRestore")).restoreChat({ run }, ctx);
-        return { run: await read() };
+        const edit = withTicks(await open(entry, ctx), "edit");
+        // One that is there may have been brought back by a try that was cut off before it said that it stays.
+        if (now?.view.sessionId !== undefined && (edit === undefined || now.run.chat === "kept" || now.run.endedAt === NO_TIME)) return { run: now.view };
+        await allowed(edit, ctx, messages.in(undefined)("mayNotRestore")).restoreChat({ run }, ctx);
+        return { run: (await read())?.view };
       },
       "POST /schedules/:id/pause": setStatus("paused"),
       "POST /schedules/:id/resume": setStatus("active"),

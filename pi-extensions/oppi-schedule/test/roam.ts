@@ -45,7 +45,8 @@ export function copyPlugins(dir: string, ...names: string[]): string[] {
   return ["schedule", ...names.map((name) => basename(name))].map((name) => join(dir, name));
 }
 
-export async function roam({ plugins = [] as string[] } = {}) {
+/** `edit`: changes the copied plugin in the folder it is given before it starts; `self.dir`/schedule is that folder. */
+export async function roam({ plugins = [] as string[], edit = (_plugin: string): void => {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-schedule-test-"));
   const data = join(dir, "data");
   mkdirSync(data, { mode: 0o700 });
@@ -54,7 +55,9 @@ export async function roam({ plugins = [] as string[] } = {}) {
   let now = START;
   const clock = () => writeFileSync(join(data, "clock.json"), JSON.stringify({ now }));
   clock();
-  let server: TestServer = await testServer({ plugins: copyPlugins(dir, "clock", ...plugins), dataDir: data }, context);
+  const copied = copyPlugins(dir, "clock", ...plugins);
+  edit(copied[0]!);
+  let server: TestServer = await testServer({ plugins: copied, dataDir: data }, context);
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
   /** The plugin's store, as its own server code holds it. */

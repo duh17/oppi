@@ -1,9 +1,10 @@
 // One schedule: when it runs next, what it says, what to do with it, and its runs, each leading to its session.
 
 import { Button, Heading, KeyValue, Table, Text } from "@earendil-works/elanor-react";
-import { type Context, NO_TIME, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { NO_TIME, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, type ThingViewProps, useAction, useLinks, useLocate, useMessages, useNames, useSheet } from "@earendil-works/pi-roam/v1/web";
 import { BookLink } from "./book-link.tsx";
+import { useChats } from "./chats.ts";
 import type { Run, RunId, ScheduleKind } from "./contract.ts";
 import { ScheduleForm } from "./form.tsx";
 import { messages, whyOf } from "./messages.ts";
@@ -53,7 +54,7 @@ export function ScheduleView({ workspace, thing, held }: ThingViewProps<typeof S
       </section>
       <section className={styles.section}>
         <Heading level={2} size={4}>{t("history")}</Heading>
-        {runs.length === 0 ? <Text className={styles.muted}>{t("noRuns")}</Text> : <History runs={runs} narrow={narrow} {...(edit ? { restore: edit.restoreChat } : {})} />}
+        {runs.length === 0 ? <Text className={styles.muted}>{t("noRuns")}</Text> : <History runs={runs} narrow={narrow} edit={edit} />}
       </section>
       {sheet.isOpen("edit") && edit && <ScheduleForm onClose={sheet.close} editing={{ workspace, thing, name, definition, change: edit.change }} />}
     </div>
@@ -74,17 +75,17 @@ type HistoryProps = {
   readonly runs: readonly Run[];
   /** There is no room for a table. */
   readonly narrow: boolean;
-  /** For whoever may bring back a session that was put away. */
-  readonly restore?: (args: { run: RunId }, ctx: Context) => Promise<WorkspaceId>;
+  readonly edit: ThingViewProps<typeof ScheduleKind, typeof SCHEDULE_READ>["held"]["can"]["edit"];
 };
 
-function History({ runs, narrow, restore }: HistoryProps) {
+function History({ runs, narrow, edit }: HistoryProps) {
   const { t } = useMessages(messages);
   const times = useTimes();
   const links = useLinks();
   const action = useAction();
+  const chatOf = useChats(edit, runs);
   const bringBack = async (run: RunId) => {
-    const done = await action.run((ctx) => restore!({ run }, ctx));
+    const done = await action.run((ctx) => edit!.restoreChat({ run }, ctx));
     if (done.kind === "done") links.open({ kind: "workspace", workspace: done.value });
   };
   const parts = (run: Run) => ({
@@ -95,7 +96,11 @@ function History({ runs, narrow, restore }: HistoryProps) {
       </div>
     ),
     said: whyOf(t, run) || run.said,
-    session: run.session !== null && run.reason !== "gone" && (run.chat === "away" ? restore && <Button density="compact" hierarchy="tertiary" onClick={() => void bringBack(run.run)}>{t("restore")}</Button> : <a className={styles.link} href={links.href({ kind: "workspace", workspace: run.session })}>{t("openSession")}</a>),
+    session: {
+      away: edit && <Button density="compact" hierarchy="tertiary" onClick={() => void bringBack(run.run)}>{t("restore")}</Button>,
+      open: <a className={styles.link} href={links.href({ kind: "workspace", workspace: run.session! })}>{t("openSession")}</a>,
+      none: null,
+    }[chatOf(run) ?? "none"],
   });
   if (narrow)
     return (

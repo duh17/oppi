@@ -50,8 +50,9 @@ const DAY = 86_400_000;
 /** How late a missed run may still start; 0: never late. */
 export const LateMs = int({ min: 0, max: 30 * DAY });
 export const LATE_MS = 12 * 60 * MINUTE;
+export const LONGEST_MS = 7 * DAY;
 /** How long a run may work before it is stopped. */
-export const LimitMs = int({ min: MINUTE, max: 7 * DAY });
+export const LimitMs = int({ min: MINUTE, max: LONGEST_MS });
 export const LIMIT_MS = 2 * 60 * MINUTE;
 
 /** Archived: put away, as a one-time schedule is after its run. */
@@ -87,6 +88,8 @@ export const Run = obj({
   /** `NO_TIME` until then. */
   startedAt: EpochMs,
   endedAt: EpochMs,
+  /** What its work counts from: its start, moved on by the time it waited for somebody, as far as that is over and known. The page's; `NO_TIME` until it started. */
+  workFrom: EpochMs,
   /** Null until it is made. */
   session: union([WorkspaceId, nul()]),
   chat: Chat,
@@ -185,11 +188,13 @@ export const ScheduleKind = schedulePlugin.thing("schedule", {
     runNow: method(obj({ request: str({ min: 1, max: 100 }) }), RunId),
     /** Brings back the session of a run that was put away, for good, as Roam lets whoever asks; answers the session. */
     restoreChat: method(obj({ run: RunId }), WorkspaceId),
+    /** Of `runs`, those whose session is there, and those whose session is put away and `restoreChat` would bring back, whoever put it away. */
+    chats: method(obj({ runs: arr(RunId, { max: 100 }) }), obj({ open: arr(RunId), away: arr(RunId) })),
   },
   // Running it now starts a session in its person's name, which takes an Editor.
   ticks: {
     read: { label: messages.message("tickRead"), gives: ["definition", "runs"], atLeast: viewer },
-    edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "change", "accept", "setStatus", "offInOppi", "runNow", "restoreChat"], atLeast: editor },
+    edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "change", "accept", "setStatus", "offInOppi", "runNow", "restoreChat", "chats"], atLeast: editor },
   },
 });
 
@@ -206,13 +211,39 @@ export const Entry = obj({
 });
 export type Entry = Static<typeof Entry>;
 
+/** A schedule on the calendar, with what a run's card says of it. */
+export const CalendarSchedule = obj({ schedule: ThingId, workspace: WorkspaceId, name: str(), place: str(), status: Status, moved: bool(), trigger: Trigger });
+export type CalendarSchedule = Static<typeof CalendarSchedule>;
+export const CalendarRun = obj({ schedule: ThingId, run: Run });
+export type CalendarRun = Static<typeof CalendarRun>;
+/** A time to come. */
+export const CalendarTime = obj({ schedule: ThingId, at: EpochMs });
+export type CalendarTime = Static<typeof CalendarTime>;
+/**
+ * A day of a schedule that runs too often to list: how many runs it had, how many of them failed, and how many come.
+ * `state`: how it stands; failed only while no later run went well. `cut`: the history no longer has all of its runs.
+ */
+export const Fold = obj({ schedule: ThingId, day: int({ min: 0 }), ran: int({ min: 0 }), failed: int({ min: 0 }), coming: int({ min: 0 }), state: union([RunState, nul()]), cut: bool() });
+export type Fold = Static<typeof Fold>;
+/** `now`: the server's time. */
+export const Calendar = obj({ now: EpochMs, schedules: arr(CalendarSchedule), runs: arr(CalendarRun), coming: arr(CalendarTime), folds: arr(Fold) });
+export type Calendar = Static<typeof Calendar>;
+
 export const SchedulesView = schedulePlugin.view("schedules");
 
 export const SchedulesKind = schedulePlugin.thing("schedules", {
   version: 1,
-  /** Changes with anything `entries` answers. */
+  /** Changes with anything the methods answer. */
   state: { revision: str() },
-  methods: { entries: method(obj({}), arr(Entry)) },
-  ticks: { read: { label: messages.message("tickRead"), for: "people", gives: ["revision", "entries"], atLeast: viewer } },
+  methods: {
+    entries: method(obj({}), arr(Entry)),
+    /**
+     * What ran and what comes on the days that begin at `days`, whose last is their end, at most 62: the reader's own
+     * days, as only their browser knows, and what began before and went on into them. `of`: all of one schedule on those
+     * days, nothing folded.
+     */
+    calendar: method(obj({ days: arr(EpochMs, { min: 2, max: 63 }), of: opt(ThingId) }), Calendar),
+  },
+  ticks: { read: { label: messages.message("tickRead"), for: "people", gives: ["revision", "entries", "calendar"], atLeast: viewer } },
   seed: { name: "Schedules", input: {} },
 });

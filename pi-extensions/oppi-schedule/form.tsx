@@ -55,7 +55,8 @@ function useWhen(trigger: Trigger | undefined) {
   return { repeats, setRepeats, days, setDays, times, setTimes, every, setEvery, once, setOnce, cron, setCron, timeZone, setTimeZone, value };
 }
 
-export function ScheduleForm({ editing: now, onClose }: { readonly editing?: Editing; readonly onClose: () => void }) {
+/** `at`: a new one is offered for once, then. */
+export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?: Editing; readonly at?: number | undefined; readonly onClose: () => void }) {
   // As it was when it was opened: somebody else's change meanwhile must not pass for one its person has seen.
   const [editing] = useState(now);
   const { t, locale } = useMessages(messages);
@@ -66,7 +67,7 @@ export function ScheduleForm({ editing: now, onClose }: { readonly editing?: Edi
   const [lateMs, setLateMs] = useState(editing?.definition.lateMs ?? LATE_MS);
   const [limitMs, setLimitMs] = useState(editing?.definition.limitMs ?? LIMIT_MS);
   const [more, setMore] = useState(false);
-  const when = useWhen(editing?.definition.trigger);
+  const when = useWhen(editing?.definition.trigger ?? (at === undefined ? undefined : { type: "at", at: at as EpochMs, timeZone: ownZone() }));
   const places = useRolePlaces(PI_WORKSPACE, MAKES);
   const projects = useMemo(
     () => (places.kind === "ready" ? places.rows.map(({ workspace, name, path }) => ({ value: workspace as string, label: [...path.slice(1, -1).map((step) => step.name), path.length > 1 ? name : "Global"].join(" › ") })).sort((a, b) => a.label.localeCompare(b.label)) : []),

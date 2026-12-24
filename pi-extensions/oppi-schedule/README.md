@@ -2,11 +2,25 @@
 
 Runs a prompt in a Pi Roam project at the times you choose. Each run is a new session there.
 
-In development: the list, a schedule's page and form, runs, agents' proposals and questions about failed runs work, also through a restart or a crash.
+In development: the list and the calendar, a schedule's page and form, runs, agents' proposals and questions about failed runs work, also through a restart or a crash.
+
+## The calendar
+
+**Schedules** shows a list or a calendar, by week, day or month, and opens on what you used last. On a narrow window or a phone a week is a row of days to choose from, with that day's runs below it.
+
+- A run stands at its time, as long as it worked, with what came of it. What failed, waits for you or is at work has a colour of its own; what is to come is only an outline. Paused and archived schedules show what they ran. One that went on past midnight is on both days, and one that waits for you is on every day until you answer, in each view, with since when where there is room; after that it is as long as it worked, without the wait, and its card says both.
+- Runs of less than about 45 minutes stand under each other, so each name has the whole width. In a crowd a box can stand up to about 50 minutes off its time, so also lower than a longer run beside it that was due later; the card has the exact time, and among themselves the short ones are always in order. What still has no room is a number to press, never one that failed while one that didn't is shown. Runs that last longer have the others beside them.
+- A week and a day open with now in the middle. The day's name shows whether something on it failed or waits for you, and a small line says when that is above or below what you see. Press it to go there.
+- A schedule that runs every six hours or more often has one line above the hours, with how many runs each day has. It is red only while its latest run that finished failed. Once one goes well again, the day only says how many failed. One that waits for you stands among the hours all the same. Press a day to see each run, those that need you first, then the newest. The history keeps a schedule's newest 200 runs, so one that runs every few minutes has no long past here, and the day the history begins on has no count.
+- A month names what needs you, what is at work and what doesn't run every day. The rest is one line, such as "14 routine", with the worst that came of it. Press it to see the day's runs.
+- Press a run for its last words, its session, **Run again** and its schedule. A run that waits for you shows its question, and **Answer** opens its session. Press an empty time to come for a new schedule at that quarter hour, in a month for 9:00 that day.
+- Keys: in a week or a day, Tab stops once at the days and the schedules that run often, and once in the hours. The arrows go through the runs, and to an hour where none began. In a month they move by day and week, and Tab goes through the day they are on. Page Up and Page Down turn the week, day or month, T goes to today, Enter opens, Escape closes. T and the Page keys are commands, so you can change them.
+
+Times are in your browser's time zone. On the days the clocks change, a run stands at the time a clock on the wall showed.
 
 ## What happens to old runs
 
-The sessions of a schedule's newest five runs stay open; older ones are archived, and one with nothing to report already when the next run has ended, but never one that you wrote in, that still works or waits for you, whose agent waits for the answer to a proposal, or whose failure you were asked about and haven't answered. An answer to an agent's question doesn't count as writing. The history keeps each run with its last words, and **Restore** there brings its session back for good, if you may restore sessions in that project.
+The sessions of a schedule's newest five runs stay open; older ones are archived, and one with nothing to report already when the next run has ended, but never one that you wrote in, that still works or waits for you, whose agent waits for the answer to a proposal, or whose failure you were asked about and haven't answered. An answer to an agent's question doesn't count as writing. The history keeps each run with its last words, and **Restore** there and on the calendar brings its session back for good, also one you archived yourself, if you may restore sessions in that project.
 
 ## When a run takes too long
 
@@ -38,6 +52,8 @@ You get a question in your Inbox, "The schedule “Broken links” failed.", and
 You aren't asked about a run you stopped, one whose session you put away, or one skipped because the run before still worked.
 
 ## From the phone
+
+A tap on an old run in the Oppi app brings its archived session back for good, as **Restore** does on the Mac, and opens it. The app offers that only if you may restore sessions in that project.
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 

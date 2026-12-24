@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 /** One answer: words, or a code mode script, or a failure; `until` holds it back. */
-export type Step = { readonly say: string; readonly until?: Promise<unknown> } | { readonly code: string; readonly until?: Promise<unknown> } | { readonly fail: string };
+export type Step = { readonly say: string; readonly until?: Promise<unknown> } | { readonly code: string; readonly until?: Promise<unknown> } | { readonly fail: string; readonly until?: Promise<unknown> };
 type Message = { readonly role: string; readonly content: unknown };
 
 /** $2 a million tokens in, $10 out: 1,000 and 100 of each answer make $0.003. */

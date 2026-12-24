@@ -249,6 +249,18 @@ describe("the sessions of older runs", () => {
     assert.deepEqual([await open(first), await linked(schedule, first)], [true, { open: first.session, away: undefined }]);
   });
 
+  it("stay once opened from the phone, also when the first try was cut off before it was written down", async () => {
+    const schedule = await quietOne("cut-off");
+    const old = await run(schedule);
+    const archived = (to: boolean) => r.place(schedule.workspace, (place, ctx) => place.archiveWorkspace({ workspace: old.session, archived: to }, ctx));
+    await archived(true);
+    // All that the first try did.
+    await archived(false);
+    assert.equal((await reopen(schedule, old)).sessionId, old.session);
+    for (let more = 0; more < 2; more += 1) await run(schedule);
+    assert.deepEqual([(await settled(schedule))[old.run], await open(old)], ["kept", true]);
+  });
+
   it("are opened from the phone as they are while they are there, by whoever sees the schedule", async () => {
     const schedule = await quietOne("there");
     const only = await run(schedule);
@@ -277,6 +289,25 @@ describe("the sessions of older runs", () => {
     assert.equal(await open(old), false);
     const stranger = await person(r.server, { name: "Finn", in: [await r.project() as never] }, context);
     assert.equal(await reopen(schedule, old, stranger), undefined);
+  });
+
+  it("are on the page where they are now: put away by hand too, removed, and for nobody who may not restore them", async () => {
+    const project = await r.project();
+    const ben = await person(r.server, { name: "Ben", in: [project as never] }, context);
+    r.model.plan("where", { say: "Dig." });
+    const schedule = await r.schedule("where", {}, { project, by: ben });
+    await schedule.held((held, ctx) => held.setStatus({ status: "paused" }, ctx));
+    const [away, gone, there] = [await run(schedule), await run(schedule), await run(schedule)];
+    const others = await run(await quietOne("others"));
+    await r.place(project, async (place, ctx) => {
+      await place.archiveWorkspace({ workspace: away.session, archived: true }, ctx);
+      await place.removeWorkspace({ workspace: gone.session }, ctx);
+    });
+    const where = (who = ben) => schedule.held((held, ctx) => held.chats({ runs: [away, gone, there, others].map((each) => each.run) }, ctx), who);
+    assert.deepEqual(await where(), { open: [there.run], away: [away.run] });
+    // Still his schedule to change, but not the project's sessions.
+    await r.place(project, (place, ctx) => place.setRole({ party: { kind: "person", person: ben.person }, role: "participant" }, ctx));
+    assert.deepEqual(await where(), { open: [there.run], away: [] });
   });
 
   it("are offered no more once removed for good, and refused in words", async () => {

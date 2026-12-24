@@ -3,10 +3,10 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { PI_WORKSPACE, SIGN_IN_STORAGE, ThingsList, until } from "@earendil-works/pi-roam/v1";
-import { Browser, BROWSER_SKIP, DESKTOP } from "@earendil-works/pi-roam/v1/testing";
-import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { SchedulesKind } from "../contract.ts";
+import { PI_WORKSPACE, ThingsList, until } from "@earendil-works/pi-roam/v1";
+import { type Browser, BROWSER_SKIP, DESKTOP } from "@earendil-works/pi-roam/v1/testing";
+import { type Run, SchedulesKind } from "../contract.ts";
+import { signedIn } from "./browser.ts";
 import { eventually, roam, type Roam, type Schedule } from "./roam.ts";
 
 describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
@@ -15,13 +15,7 @@ describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
   let pi: string;
   before(async () => {
     r = await roam();
-    const { person, name } = r.ann;
-    const { token } = await r.as(undefined, async (ctx) => (await ctx.get(SignIns, {})).issue({ person, name, provider: "test", subject: person, label: "page test", kind: "browser" }, ctx));
-    pi = await r.place("", async (place) => place.info.value.workspace);
-    browser = await Browser.start();
-    await browser.size(DESKTOP);
-    await browser.open(`http://127.0.0.1:${r.server.port}/_pi-roam/signed-in`);
-    await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
+    ({ browser, pi } = await signedIn(r));
   });
   after(async () => {
     await browser?.close();
@@ -78,7 +72,7 @@ describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
     assert.notEqual(await r.facts(away.session), undefined);
   });
 
-  it("shows everything in a window of any width from 700 px, and the list too", async () => {
+  it("shows everything in a window of any width from 700 px, and the list and the calendar too", async () => {
     const schedule = await r.schedule("door-sensor-at-noon", { trigger: { type: "cron", expression: "0 9 * * 1-6", timeZone: "Asia/Kolkata" } });
     await schedule.held((held, ctx) => held.setStatus({ status: "paused" }, ctx));
     const say = ["Checked 214 links. Two are broken: /plants/fig on the shop page and the one to the seed list.\n\nNothing to report", "https://orchard.example/".padEnd(200, "x"), "All closed."];
@@ -97,6 +91,11 @@ describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
       const right = Math.min(innerWidth, page.getBoundingClientRect().right);
       return [...page.querySelectorAll("*")].filter((each) => each.getBoundingClientRect().right > right + 1 || (each.scrollWidth > each.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(each).overflowX))).map((each) => each.tagName + " " + each.textContent.slice(0, 60));
     })()`);
+    const WIDTHS = [700, 720, 767, 768, 800, 900, 960, 1000, 1100, 1280, 1600];
+    const resize = async (width: number) => {
+      await browser.size({ width, height: 900, phone: false });
+      await browser.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))))");
+    };
     const forms: Record<string, boolean[]> = {};
     for (const [page, path, there] of [
       ["[data-schedule-page]", `${schedule.workspace}/t/${schedule.thing}`, "Restore"],
@@ -104,9 +103,8 @@ describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
     ] as const) {
       await browser.open(`http://127.0.0.1:${r.server.port}/w/${pi}/${path}`);
       await browser.wait(`document.querySelector(${JSON.stringify(page)})?.innerText.includes(${JSON.stringify(there)})`);
-      for (const width of [700, 720, 767, 768, 800, 900, 960, 1000, 1100, 1280, 1600]) {
-        await browser.size({ width, height: 900, phone: false });
-        await browser.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))))");
+      for (const width of WIDTHS) {
+        await resize(width);
         assert.deepEqual(await cut(page), [], `${page} at ${width}`);
         // With room for it, a state stands on one line.
         if (width >= 1280) assert.equal(await browser.evaluate<number>(`Math.max(...[...document.querySelectorAll(${JSON.stringify(`${page} [data-schedule-state]`)})].map((each) => Math.round(each.getBoundingClientRect().height)))`) < 30, true, `${page} at ${width}`);
@@ -114,6 +112,34 @@ describe("a schedule's page", { skip: BROWSER_SKIP }, () => {
       }
     }
     assert.deepEqual([forms[700], forms[1000], forms[1280]], [[false, false], [true, true], [true, true]]);
+    for (const [view, there] of [["week", "every-odd-minute"], ["day", "every-odd-minute"], ["month", "routine"]] as const) {
+      await browser.open(`http://127.0.0.1:${r.server.port}/w/${pi}/t/${book}/-/${view}`);
+      await browser.wait(`document.querySelector("[data-schedules=${view}]")?.innerText.includes(${JSON.stringify(there)})`);
+      for (const width of WIDTHS) {
+        await resize(width);
+        assert.deepEqual(await cut("[data-schedules]"), [], `${view} at ${width}`);
+      }
+    }
     await browser.size(DESKTOP);
+  });
+
+  it("brings back a session a person archived, and has no link to one that is gone", async () => {
+    const schedule = await r.schedule("by-hand");
+    await schedule.held((held, ctx) => held.setStatus({ status: "paused" }, ctx));
+    const runs = [];
+    for (const request of ["away", "gone"]) {
+      await r.at(r.now() + 60_000);
+      await schedule.held((held, ctx) => held.runNow({ request }, ctx));
+      runs.push(await schedule.run("done"));
+    }
+    const [away, gone] = runs as [Run, Run];
+    await r.place(schedule.workspace, async (place, ctx) => {
+      await place.archiveWorkspace({ workspace: away.session, archived: true }, ctx);
+      await place.removeWorkspace({ workspace: gone.session }, ctx);
+    });
+    await open(schedule);
+    await browser.wait(`[...document.querySelectorAll("[data-run]")].map((row) => ["Open session", "Restore"].filter((words) => row.innerText.includes(words)).join()).join(";") === ";Restore"`);
+    await press("Restore");
+    await browser.wait(`location.pathname.includes(${JSON.stringify(away.session)})`);
   });
 });

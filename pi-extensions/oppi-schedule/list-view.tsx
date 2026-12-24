@@ -1,19 +1,17 @@
 // Every schedule its reader may see: when each runs, its next run and how the last one went. Opened at a place below
 // Global, only those of that place.
 
-import { Button, EmptyState, Heading, IconButton, Table, Text } from "@earendil-works/elanor-react";
+import { Button, EmptyState, IconButton, Table, Text } from "@earendil-works/elanor-react";
 import { NO_TIME } from "@earendil-works/pi-roam/v1";
-import { ActionRow, AddIcon, CalendarMonthIcon, ChoiceRow, ErrorLine, MoreHorizIcon, RowList, RowSheet, type ThingViewProps, useAction, useLinks, useMessages, useSheet, useThing } from "@earendil-works/pi-roam/v1/web";
+import { ActionRow, CalendarMonthIcon, ChoiceRow, ErrorLine, MoreHorizIcon, RowList, RowSheet, useAction, useLinks, useMessages, useSheet, useThing } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useMemo, useState } from "react";
-import { type Entry, ScheduleKind, type SchedulesKind } from "./contract.ts";
-import { ScheduleForm } from "./form.tsx";
+import { type Entry, ScheduleKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { State, useNarrow, useTimes } from "./parts.tsx";
+import { State, useTimes } from "./parts.tsx";
 import styles from "./schedule.module.css";
+import type { SchedulesProps } from "./schedules-view.tsx";
 
-export const LIST_READ = ["revision"] as const;
-
-export function ListView({ held }: ThingViewProps<typeof SchedulesKind, typeof LIST_READ>) {
+export function List({ held, narrow }: Pick<SchedulesProps, "held"> & { readonly narrow: boolean }) {
   const { t } = useMessages(messages);
   const { revision } = held.data;
   const read = held.can.read;
@@ -22,7 +20,6 @@ export function ListView({ held }: ThingViewProps<typeof SchedulesKind, typeof L
   const sheet = useSheet();
   const [chosen, choose] = useState<Entry>();
   const [showArchived, setShowArchived] = useState(false);
-  const { page, narrow } = useNarrow();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the revision says when to read again
   useEffect(() => {
     if (read === undefined) return;
@@ -44,14 +41,7 @@ export function ListView({ held }: ThingViewProps<typeof SchedulesKind, typeof L
   };
   const Rows = narrow ? PhoneRows : TableRows;
   return (
-    <div ref={page} className={styles.page} data-schedules="">
-      <div className={styles.head}>
-        <div className={styles.titles}>
-          <Heading level={1} size={2}>{t("schedules")}</Heading>
-          <Text className={styles.muted}>{t("subtitle")}</Text>
-        </div>
-        <Button hierarchy="primary" iconStart={<AddIcon />} onClick={() => sheet.open("new")} data-schedules-new="">{t("new")}</Button>
-      </div>
+    <>
       {entries === undefined ? (
         loading.error === undefined ? <Text>{t("loading")}</Text> : null
       ) : live.length === 0 ? (
@@ -74,9 +64,8 @@ export function ListView({ held }: ThingViewProps<typeof SchedulesKind, typeof L
         </div>
       )}
       <ErrorLine text={loading.error} />
-      {sheet.isOpen("new") && <ScheduleForm onClose={sheet.close} />}
       {sheet.isOpen("actions") && chosen && <Actions entry={chosen} onClose={sheet.close} />}
-    </div>
+    </>
   );
 }
 
@@ -117,12 +106,7 @@ function TableRows({ entries, more }: RowsProps) {
               <Table.Cell measure={12}>{times.often(entry.definition.trigger)}</Table.Cell>
               <Table.Cell measure={10} className={styles.whole}>{nextOf(entry)}</Table.Cell>
               <Table.Cell measure={10} className={styles.whole}>
-                {entry.last === null ? <span className={styles.muted}>{t("neverRan")}</span> : (
-                  <div className={styles.cell}>
-                    <State run={entry.last} />
-                    <span className={styles.muted}>{times.moment(entry.last.at)}</span>
-                  </div>
-                )}
+                <LastRun run={lastOf(entry)} />
               </Table.Cell>
               <Table.Cell align="end">
                 <IconButton aria-label={t("actionsFor", entry.name)} onClick={() => more(entry)}><MoreHorizIcon /></IconButton>
@@ -132,6 +116,21 @@ function TableRows({ entries, more }: RowsProps) {
         </Table.Body>
       </Table.Root>
     </Table.Container>
+  );
+}
+
+/** Its newest run; but one that waits for somebody, or still works, stays that: those since were only skipped for it. */
+const lastOf = ({ last, ran }: Entry) => (ran?.endedAt === NO_TIME ? ran : last);
+
+function LastRun({ run }: { readonly run: Entry["last"] }) {
+  const { t } = useMessages(messages);
+  const times = useTimes();
+  if (run === null) return <span className={styles.muted}>{t("neverRan")}</span>;
+  return (
+    <div className={styles.cell}>
+      <State run={run} />
+      <span className={styles.muted}>{times.moment(run.at)}</span>
+    </div>
   );
 }
 
@@ -147,7 +146,7 @@ function PhoneRows({ entries, more }: RowsProps) {
           key={entry.schedule}
           Icon={CalendarMonthIcon}
           name={entry.name}
-          description={<span className={styles.cell}><span>{times.often(entry.definition.trigger)}</span><span>{nextOf(entry)}</span>{entry.last && <State run={entry.last} />}</span>}
+          description={<span className={styles.cell}><span>{times.often(entry.definition.trigger)}</span><span>{nextOf(entry)}</span>{entry.last && <State run={lastOf(entry)!} />}</span>}
           href={links.href({ kind: "thing", workspace: entry.workspace, thing: entry.schedule })}
           more={{ label: t("actionsFor", entry.name), onChoose: () => more(entry) }}
         />

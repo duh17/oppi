@@ -33,6 +33,13 @@ export const span = (ms: number, locale: string | undefined) => {
   return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).format(value);
 };
 
+/** "3 min", "1 hr 38 min"; of less than a minute, a minute. */
+export const lasted = (ms: number, locale: string | undefined) => {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const of = (value: number, unit: string) => (value === 0 ? [] : [new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short" }).format(value)]);
+  return [...of(Math.floor(minutes / 60), "hour"), ...of(minutes % 60, "minute")].join(" ");
+};
+
 const everyNth = ({ hours, minutes, days, months, weekdays }: CronSpec) => {
   if (hours.size !== 24 || days.size !== 31 || months.size !== 12 || weekdays.size !== 7) return undefined;
   const at = [...minutes];

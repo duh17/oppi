@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Trigger } from "../contract.ts";
-import { between, latest, next, wrongWith } from "../times.ts";
+import { between, countOn, latest, next, wrongWith } from "../times.ts";
 
 const LA = "America/Los_Angeles";
 const cron = (expression: string, timeZone = "UTC"): Trigger => ({ type: "cron", expression, timeZone });
@@ -89,6 +89,21 @@ describe("when a schedule is due", () => {
     assert.ok(Math.min(...took) < 50, `${took}`);
     // The hour that comes twice is due the first time only.
     assert.equal(list().length, 62 * 1_440 - 60);
+  });
+
+  it("counts on each of the reader's days what it would list, also by another zone and where the clocks change", () => {
+    // In Greenland they jump over midnight.
+    const zones = [LA, "UTC", "Asia/Kolkata", "America/Santiago", "Australia/Lord_Howe", "America/Godthab"];
+    const triggers = zones.flatMap((zone) => [cron("* * * * *", zone), cron("*/7 0-3 * * *; */5 * * * 1-5", zone), cron("0 */6 13 * 5", zone)]);
+    for (const start of ["2026-02-20T08:00Z", "2026-03-18T08:00Z", "2026-10-20T07:00Z"]) {
+      // One of 23 hours, one of 25.
+      const days = Array.from({ length: 21 }, (_, day) => ms(start) + day * 86_400_000 - (day > 5 ? 3_600_000 : 0) + (day > 12 ? 3_600_000 : 0));
+      for (const trigger of [...triggers, { type: "every", intervalMs: 37 * 60_000, timeZone: "UTC" }, { type: "at", at: days[3]! + 5, timeZone: "UTC" }] as Trigger[])
+        for (const after of [0, days[2]! + 7_777_777, days.at(-1)!]) {
+          const { at } = between(trigger, after, days[0]!, days.at(-1)!, days[1]! + 77_777, 1e9);
+          assert.deepEqual(countOn(trigger, after, days, days[1]! + 77_777), days.slice(1).map((end, day) => at.filter((time) => time >= days[day]! && time < end).length), JSON.stringify([start, trigger, after]));
+        }
+    }
   });
 
   it("lists the times of a range, and says when there are more", () => {

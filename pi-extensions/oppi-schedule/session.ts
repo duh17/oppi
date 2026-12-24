@@ -26,6 +26,20 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 
+/** So many sessions are looked up in one go: some 10 ms of work, after which Pi Roam gets to do something else. */
+const IN_ONE_GO = 20;
+/** So many are held at a time: to let go of thousands at once is long work, too. */
+const HELD = 200;
+/** Does `work` for `most` of `all` at a time. */
+async function inTurns<T, R>(all: readonly T[], most: number, work: (some: readonly T[]) => Promise<readonly R[]>, ctx: Ctx): Promise<R[]> {
+  const found: R[] = [];
+  for (let from = 0; from < all.length; from += most) {
+    if (from > 0) await sleep(0, ctx);
+    found.push(...(await work(all.slice(from, from + most))));
+  }
+  return found;
+}
+
 /** The person may not start sessions there, or is gone. */
 export class NoRight extends Error {}
 
@@ -139,11 +153,12 @@ export function sessionsOf(roam: { readonly host: () => ServerRuntime["host"]; r
     return [...Object.values(models), ...Object.values(tools)];
   };
 
+  const holding = async (workspace: WorkspaceId, own: Ctx) => withTicks(await own.get(Workspace, { workspace }), "move");
   /** The place archived `session` would come back to, held by whoever may bring it back there and then sees it; else undefined. */
-  const placeOf = async (session: WorkspaceId, own: Ctx) => {
+  const placeOf = async (session: WorkspaceId, own: Ctx, hold: (workspace: WorkspaceId) => ReturnType<typeof holding> = (workspace) => holding(workspace, own)) => {
     try {
       const { parent } = await own.get(ArchivedPlace, { workspace: session });
-      return withTicks(await own.get(Workspace, { workspace: parent.value }), "move");
+      return await hold(parent.value);
     } catch (error) {
       if (isChordError(error, "forbidden")) return undefined;
       throw error;
@@ -253,10 +268,19 @@ export function sessionsOf(roam: { readonly host: () => ServerRuntime["host"]; r
       }, ctx),
     /** Which of `sessions` are there (`open`), and which are put away and `person` may bring back (`away`). */
     chats: async (person: PersonId, sessions: readonly WorkspaceId[], ctx: Ctx): Promise<Chats> => {
-      const found = await roam.things.archivedOf({ workspaces: [...sessions] }, ctx);
+      const found = await inTurns(sessions, IN_ONE_GO, async (some) => roam.things.archivedOf({ workspaces: [...some] }, ctx), ctx);
       const put = found.filter(({ archived }) => archived).map(({ workspace }) => workspace);
-      const theirs = put.length === 0 ? [] : await as(person, (own) => Promise.all(put.map(async (session) => ((await placeOf(session, own)) === undefined ? [] : [session]))), ctx);
-      return { open: new Set(found.filter(({ archived }) => !archived).map(({ workspace }) => workspace)), away: new Set(theirs.flat()) };
+      const theirs = await inTurns(put, HELD, (held) => as(person, async (own) => {
+        // Most come back to the same few places.
+        const places = new Map<WorkspaceId, ReturnType<typeof holding>>();
+        const hold = (workspace: WorkspaceId) => {
+          let place = places.get(workspace);
+          if (place === undefined) places.set(workspace, (place = holding(workspace, own)));
+          return place;
+        };
+        return inTurns(held, IN_ONE_GO, async (some) => (await Promise.all(some.map(async (session) => ((await placeOf(session, own, hold)) === undefined ? [] : [session])))).flat(), own);
+      }, ctx), ctx);
+      return { open: new Set(found.filter(({ archived }) => !archived).map(({ workspace }) => workspace)), away: new Set(theirs) };
     },
     /** Brings it back as `person`; one that is there stays as it is. False: it is gone. */
     restore: (person: PersonId, session: WorkspaceId, ctx: Ctx): Promise<boolean> =>

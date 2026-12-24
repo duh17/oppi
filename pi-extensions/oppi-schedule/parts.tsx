@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Run, Trigger } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./schedule.module.css";
-import { moment, often, span } from "./words.ts";
+import { lasted, moment, often, span } from "./words.ts";
 
 export function useTimes() {
   const { t, locale } = useMessages(messages);
@@ -15,6 +15,15 @@ export function useTimes() {
       // Where it wraps, it does so before the time, not before its AM.
       moment: (at: number) => moment(at, Date.now(), locale).replace(/ (?=[AP]M$)/, "\u00A0"),
       span: (ms: number) => span(ms, locale),
+      lasted: (ms: number) => lasted(ms, locale),
+      /** When what began `at` did, on a day that begins at `day`: "8:00 AM", of a day before "since Mon" or "since 2 Dec" while it goes on, and "Mon 8:00 AM" once it has `ended`. */
+      on: (at: number, day: number, ended: boolean) => {
+        const before = day - at < 5 * 86_400_000 ? ({ weekday: "short" } as const) : ({ day: "numeric", month: "short" } as const);
+        const words = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options).format(at);
+        return at >= day ? words({ timeStyle: "short" }) : ended ? words({ ...before, hour: "numeric", minute: "2-digit" }) : t("since", words(before));
+      },
+      time: (at: number) => new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(at),
+      long: (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(at),
     };
   }, [t, locale]);
 }
@@ -41,6 +50,11 @@ export function useNarrow() {
 const ICONS = { starting: PublishedWithChangesIcon, working: PublishedWithChangesIcon, waiting: InboxIcon, done: TaskAltIcon, failed: ErrorIcon, skipped: StopCircleIcon } as const;
 /** The app's colours for the same meanings; the icon and the word say it too. */
 const COLOURS = { starting: styles.working, working: styles.working, waiting: styles.waiting, done: styles.done, failed: styles.failed, skipped: styles.quiet } as const;
+
+export function StateIcon({ state, quiet }: Pick<Run, "state" | "quiet">) {
+  const Icon = ICONS[state] ?? HistoryIcon;
+  return <span className={`${styles.state} ${quiet ? styles.quiet : COLOURS[state]}`}><Icon /></span>;
+}
 
 export function State({ run }: { readonly run: Run }) {
   const { t } = useMessages(messages);
