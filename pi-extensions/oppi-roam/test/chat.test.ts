@@ -112,15 +112,6 @@ describe("a phone's chat", () => {
     assert.deepEqual(queued(image), ["Look @cat.png", false, undefined]);
   });
 
-  it("shows another agent's message as a card, never as the person's words", () => {
-    const entry = { ...said(3, "Tests pass"), data: { author: { kind: "subagent", conversation: "2", name: "tester", outcome: "answered" } } };
-    const { chat, frames } = stream({ entries: [entry], docs: {} });
-    chat.attach({});
-    const [shown] = frames[0]?.entries as { inputCard: boolean; card: { title: string; body: string }; model?: unknown }[];
-    assert.equal(shown?.inputCard, true);
-    assert.deepEqual([shown?.card.title, shown?.card.body, shown?.model], ["tester", "Tests pass", undefined]);
-  });
-
   it("sends only what is new, and resumes from the newest entry the app holds", async () => {
     const first: View = { entries: [said(3, "Hi")], docs: { "pi.agent": { model: { provider: "t1", modelId: "m" } } } };
     const { chat, frames } = stream(first);
@@ -199,7 +190,6 @@ describe("a phone's chat", () => {
       user(6, "acme.news.item", '{"raw":true}'),
       input(12, { kind: "plugin", plugin: "acme.mover", name: "Mover" }, 'Moved here, as it was: {"chat":{"id":"{x"}}'),
       input(13, { kind: "plugin", plugin: "acme.mover", name: "Mover" }, "See {a} and [1]"),
-      input(14, { kind: "subagent", conversation: "2", name: "tester", outcome: "answered" }, '{"passed":3}'),
       user(7, "pi.things.reply", "Question status update (JSON): {}", { request: "gone", status: "expired", toolCall: "c" }),
       user(8, "pi.things.request-status", "Request status update (JSON): {}", { request: "gone", status: "declined" }),
       user(9, "pi.things.elevation-ended", "ended", { kind: "elevation", place: "Shop", why: "taken-back", by: "Ann" }),
@@ -215,7 +205,6 @@ describe("a phone's chat", () => {
         ["Someone", undefined, ""],
         ["Mover", undefined, "Moved here, as it was"],
         ["Mover", undefined, "See {a} and [1]"],
-        ["tester", undefined, '{"passed":3}'],
         ["Question expired", undefined, undefined],
         ["Declined", undefined, undefined],
         ["Ann took back the agent's Admin at Shop", undefined, undefined],

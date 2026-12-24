@@ -20,6 +20,7 @@ import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
+import { ownAgents, type OwnAgents } from "./senders.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
@@ -288,6 +289,7 @@ class Chat {
     open: OpenSession,
     view: View,
     settled: Settled,
+    own: OwnAgents,
     models: Model[],
     send: (frame: JsonRecord | Frame) => void,
     onLost: () => void,
@@ -319,6 +321,7 @@ class Chat {
       settled.about,
       (item) => withTicks(open.feed, "send") !== undefined && isOwnQueuedItem(item, person),
       () => this.#folders,
+      own,
     );
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
@@ -340,15 +343,18 @@ class Chat {
     const watch = await allowed(withTicks(open.feed, "read"), "read it").view.watch(ctx);
     let complete = true;
     const folders = chatFolders(ctx, open.id);
-    const models = await asServer((root) =>
-      modelsIn(root, open.session, "own", modelsWaitMs, () => {
-        complete = false;
-      }),
-    );
+    const [models, own] = await Promise.all([
+      asServer((root) =>
+        modelsIn(root, open.session, "own", modelsWaitMs, () => {
+          complete = false;
+        }),
+      ),
+      ownAgents(open, ctx),
+    ]);
     const view = (watch.value as View | null) ?? { entries: [], docs: {} };
     const settled = new Settled();
     await settled.learn(view.entries, ctx);
-    const chat = new Chat(open, view, settled, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs);
+    const chat = new Chat(open, view, settled, own, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs);
     chat.#folders = await folders;
     if (!complete) {
       void asServer((root) => modelsWhenComplete(root, open.session, "own", chat.#stopModels.signal))

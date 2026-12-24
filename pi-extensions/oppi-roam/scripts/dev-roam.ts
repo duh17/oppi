@@ -51,7 +51,7 @@ const url = process.env.OPPI_ROAM_DEV_URL;
 writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify({ port: gatePort, pages: true, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
 
 /** OPPI_ROAM_DEV_SCRIPT: a JSON file, read at each request, of what the model does when it is told those words. */
-type Scripted = { readonly code?: string; readonly answer: string };
+type Scripted = { readonly code?: string; readonly answer: string; /** Its provider refuses instead, with these words. */ readonly error?: string };
 const scripted = (said: string): Scripted | undefined => {
   const file = process.env.OPPI_ROAM_DEV_SCRIPT;
   const script = file ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, Scripted>) : {};
@@ -72,6 +72,7 @@ Bun.serve({
     const seen = /data:image\//.test(words) ? "I can see your picture. " : "";
     const said = textOf(last?.content);
     const script = scripted(textOf(messages.findLast(({ role }) => role === "user")?.content));
+    if (script?.error) return Response.json({ error: { message: script.error, type: "invalid_request_error" } }, { status: 400 });
     const question = last?.role === "user" ? /\bask (\{.*\})/.exec(said)?.[1] : undefined;
     const code = last?.role !== "user" ? undefined : (script?.code ?? (question && `return await tools.pi__things__workspace__ask(${question})`));
     const runs = last?.role === "user" && /\brun\b/i.test(words);

@@ -6,6 +6,7 @@ import { type Entry, type JsonRecord, parseConversationStreamAttach, parseConver
 import { ChatStream, type Frame, Projector } from "../phone/chat.ts";
 import { Gone, isGone } from "../phone/follow.ts";
 import { madeAt } from "../phone/places.ts";
+import { FIRST, type OwnAgents, taskIn } from "../phone/senders.ts";
 import { type ChatTarget, parseChatId } from "../phone/session.ts";
 import type { Crew, Part } from "./files.ts";
 import { ask, CANT_READ, CantRead } from "./reader.ts";
@@ -106,13 +107,13 @@ export class ArchivedChat {
   readonly #stream: ChatStream;
   #stop: () => void = () => {};
 
-  private constructor(id: string, session: string, conversation: string, part: Part, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx) {
+  private constructor(id: string, session: string, conversation: string, part: Part, own: OwnAgents, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx) {
     this.#session = session;
     this.#conversation = conversation;
     this.#row = row;
     this.#send = send;
     this.#ctx = ctx;
-    this.#projector = new Projector(id, (thing) => thing);
+    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own);
     const entries = part.entries as readonly Entry[];
     this.#stream = new ChatStream(Number(conversation), { entries, ...(part.more && entries[0] ? { before: entries[0].id } : {}), docs: {} }, this.#projector, send);
   }
@@ -121,15 +122,17 @@ export class ArchivedChat {
   static async open(ctx: Ctx, id: string, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, lost: () => void): Promise<ArchivedChat> {
     const target = parseChatId(id);
     const { follow } = await archivedAt(ctx, target.session);
-    const { conversation, part } = await guarded(ctx, target.session, async ({ name }) => {
+    const { conversation, part, own } = await guarded(ctx, target.session, async ({ name }) => {
       const { conversation } = conversationOf(target, await crewOf(ctx, target), name);
       const part = await ask("page", { session: target.session, conversation, before: Number.MAX_SAFE_INTEGER, limit: PAGE, bytes: PAGE_BYTES }, ctx).catch((error: unknown) => {
         if (error instanceof CantRead) return UNREAD;
         throw error;
       });
-      return { conversation, part };
+      // Of a fork only a short one's start is read: a later one's task reads as a message.
+      const first = target.kind === "subagent" && part !== UNREAD ? await ask("next", { session: target.session, conversation, after: 0, limit: FIRST, bytes: PAGE_BYTES }, ctx) : undefined;
+      return { conversation, part, own: { main: name, task: first && taskIn(first.entries as readonly Entry[]) } };
     });
-    const chat = new ArchivedChat(id, target.session, conversation, part, row, send, ctx);
+    const chat = new ArchivedChat(id, target.session, conversation, part, own, row, send, ctx);
     chat.#stop = await follow(lost);
     return chat;
   }

@@ -1,9 +1,9 @@
-// What a chat holds that is nobody's typed words, as the app's cards: an answer that failed, a settled question, another
-// agent's message, a plugin's news, comments sent from a page. Their stored messages are written for the agent, often as
-// data; shown as they are, they would read as the person's own.
+// What a chat holds that is nobody's typed words, as the app's cards: an answer that failed, a settled question, a
+// plugin's news, comments sent from a page. Their stored messages are written for the agent, often as data; shown as they
+// are, they would read as the person's own. Another agent's message has a card of its own (`senders.ts`).
 
 import type { RequestView } from "@earendil-works/pi-roam/v1";
-import { drawnInput, type InputAuthor, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
+import { drawnInput, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type ChatData, ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, answerWords } from "../ask/contract.ts";
 import { askOf } from "../ask/phone.ts";
@@ -115,10 +115,6 @@ export function withoutData(text: string): string {
   return text;
 }
 
-function titleOf(author: InputAuthor): string {
-  return author.kind === "subagent" && author.outcome !== "answered" ? `${author.name} · ${author.outcome}` : author.name;
-}
-
 /** Entry `entry` as a card; undefined for one that is a message or a step, or shows nothing. */
 export function cardOf(entry: Entry, about: About): Card | undefined {
   const at = timeOf(entry);
@@ -138,9 +134,9 @@ export function cardOf(entry: Entry, about: About): Card | undefined {
     const text = textOf(Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : content).trim();
     if (drawn !== undefined) {
       const name = words(record(drawn.data).name);
-      return { title: name || titleOf(author), ...(name ? { status: titleOf(author) } : {}), body: sentFrom(drawn.data, withoutData(text)), at };
+      return { title: name || author.name, ...(name ? { status: author.name } : {}), body: sentFrom(drawn.data, withoutData(text)), at };
     }
-    return { title: titleOf(author), body: author.kind === "plugin" ? withoutData(text) : text, at };
+    return { title: author.name, body: withoutData(text), at };
   }
   if (author !== undefined || messageOf(entry)?.role !== "user" || entry.head !== undefined) return undefined;
   // No input of a person's: Durable's own is what a hook has the agent go on with, any other a plugin's. As Roam names them.

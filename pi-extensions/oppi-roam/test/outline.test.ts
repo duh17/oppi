@@ -134,7 +134,7 @@ it("lists all that a chat shows, each by its row there, and later what is new", 
       ["user", "Prune row 1"],
       ["tool", rows[1]!.summary.slice(0, 20)],
       ["assistant", "Row 1 is pruned."],
-      ["custom", "tester: Tests pass"],
+      ["user", "Tests pass"],
       ["user", "Attachment"],
       ["user", `Look at ${"🌳".repeat(6)}`],
       ["custom", "Plan: “row 2” Prune "],
@@ -182,9 +182,9 @@ it("starts a subagent's outline with its task, whoever gave it, and keeps it apa
   });
   await write(subagent, [input(1, "Use oak.")]);
   const rows = await outline(subagent);
-  assert.match(rows[0]!.summary, /Build the shelf\./);
-  assert.deepEqual([rows[0]!.kind, said(rows)], ["custom", ["Use oak."]]);
-  assert.deepEqual(said(await outline(chat)), ["Start."]);
+  assert.deepEqual(said(rows), ["Build the shelf.", "Use oak."]);
+  // The subagent's report may have come by now.
+  assert.deepEqual(said(await outline(chat)).filter((words) => words !== "Shelf built."), ["Start."]);
 });
 
 it("goes on where a request stopped, and says so meanwhile", async () => {

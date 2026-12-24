@@ -150,8 +150,18 @@ export declare function userInputEntry(textOffset: number, items: readonly Promp
 /** `pi.live` and `pi.inbox` as the app reads them. */
 export declare function liveView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
 export declare function queueView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
+/** Who sent a message nobody typed, as the app's card for it names them (`server/src/shared/types/protocol.ts`). */
+export type MessageOrigin = {
+  readonly kind: "session";
+  readonly sessionId: string;
+  readonly name?: string;
+  readonly intent: "task" | "report" | "message";
+  readonly outcome?: "done" | "failed";
+};
+/** The entry a message from `origin` is. */
+export declare function agentMessageEntry(origin: MessageOrigin): { kind: string; data: JsonRecord };
 export declare class MobileRendererRegistry {
-  toolDisplay(name: string, label?: string, details?: unknown): unknown;
+  toolDisplay(name: string, definition?: { label?: string }, details?: unknown): unknown;
 }
 export declare function projectEntry(
   entry: Entry,

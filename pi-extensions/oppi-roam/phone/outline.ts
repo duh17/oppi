@@ -6,10 +6,11 @@ import { type Ctx, withTicks } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { inChat } from "../archived/chat.ts";
 import { ask } from "../archived/reader.ts";
-import { encodeJson, type Entry, type EntryView, type JsonRecord, MobileRendererRegistry, TraceOutlineRows } from "../core/oppi.js";
+import { encodeJson, type Entry, type EntryView, type JsonRecord, TraceOutlineRows } from "../core/oppi.js";
 import { shownEntry } from "./entries.ts";
 import { isGone } from "./follow.ts";
 import { sessionNow } from "./places.ts";
+import { RoamRenderers } from "./senders.ts";
 import { allowed, openSession } from "./session.ts";
 import { mended } from "./text.ts";
 
@@ -30,7 +31,7 @@ type Outline = { through: number; readonly rows: TraceOutlineRows };
  * reads the chat for that person at least once before they get a row. The rows hold nothing that differs by reader.
  */
 const outlines = new Map<string, Outline>();
-const renderers = new MobileRendererRegistry();
+const renderers = new RoamRenderers();
 
 /** `message` with comments as the chat shows it: without what is before `from`, for the agent alone; no words of its own, then the comments'. */
 function ownWords(message: JsonRecord | undefined, comments: readonly { note?: string; quote?: string }[], from = 0): JsonRecord | undefined {

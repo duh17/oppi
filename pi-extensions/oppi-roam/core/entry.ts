@@ -4,6 +4,7 @@ import { isSingleEmojiSequence } from "../../../server/src/shared/icon-choice.ts
 
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+export { agentMessageEntry } from "../../../server/src/shared/agent-message.ts";
 export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
 export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
 export { errorLine } from "../../../server/src/shared/display-line.ts";

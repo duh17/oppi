@@ -51,7 +51,7 @@ export async function sessionAt(ctx: Ctx, id: string) {
 
 /** Session `id`'s agent, as Roam's server has it: its worker isn't woken. */
 export async function agentOf(ctx: Ctx, id: string) {
-  await sessionAt(ctx, id);
+  const held = await sessionAt(ctx, id);
   const session: SessionId = sessionOf(id as WorkspaceId);
   const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
   const [row] = (await until(things.list, (list) => list.rows.length > 0, ctx)).rows;
@@ -60,7 +60,7 @@ export async function agentOf(ctx: Ctx, id: string) {
   const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
   const main = await until(agent.main, (key) => key !== null, ctx);
   if (main === null) throw new Error("This session has no conversation.");
-  return { session, agent, main };
+  return { session, name: held.info.value.name, agent, main };
 }
 
 /** The name of subagent `conversation`; throws `Gone` for one that is none of this agent's. */
@@ -82,10 +82,10 @@ export async function openSession(ctx: Ctx, id: string) {
   if (target.kind === "subagent") {
     const name = await subagentName(of, target.conversation, ctx);
     const feed = await ctx.get(AgentConversation, { session, conversation: target.conversation });
-    return { id: target.id, session, agent, conversation: target.conversation, feed, subagentName: name };
+    return { id: target.id, session, agent, conversation: target.conversation, feed, sessionName: of.name, subagentName: name };
   }
   const feed = await ctx.get(AgentConversation, { session, conversation: main });
-  return { id: target.id, session, agent, conversation: main, feed, subagentName: undefined };
+  return { id: target.id, session, agent, conversation: main, feed, sessionName: of.name, subagentName: undefined };
 }
 export type OpenSession = Awaited<ReturnType<typeof openSession>>;
 

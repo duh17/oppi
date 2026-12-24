@@ -13,7 +13,6 @@ import {
   estimateMessageTokens,
   type JsonRecord,
   liveView,
-  MobileRendererRegistry,
   previewToolOutput,
   queueView,
   renderToolCall,
@@ -23,6 +22,7 @@ import { type About, failedAnswer } from "./cards.ts";
 import { type Folder, saidFrom, shownEntry } from "./entries.ts";
 import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
+import { type OwnAgents, RoamRenderers } from "./senders.ts";
 
 /** Durable's conversation view as Roam sends it. */
 export type View = {
@@ -131,7 +131,7 @@ export function contextTokens(view: Pick<View, "entries" | "before">): number | 
 
 /** Projects one session's entries and documents for the app, each entry once. */
 export class Projector {
-  readonly #renderers = new MobileRendererRegistry();
+  readonly #renderers = new RoamRenderers();
   readonly #views = new WeakMap<Entry, EntryView>();
   readonly #session: string;
   /** A model provider's name for the app, by its Roam thing id. */
@@ -140,6 +140,7 @@ export class Projector {
   readonly #ownQueued: (item: QueuedItem) => boolean;
   /** Where the phone's own words find files again. */
   readonly #folders: () => readonly Folder[];
+  readonly #own: OwnAgents | undefined;
 
   constructor(
     session: string,
@@ -147,18 +148,20 @@ export class Projector {
     about: About = () => undefined,
     ownQueued: (item: QueuedItem) => boolean = () => true,
     folders: () => readonly Folder[] = () => [],
+    own?: OwnAgents,
   ) {
     this.#session = session;
     this.#providerName = providerName;
     this.#about = about;
     this.#ownQueued = ownQueued;
     this.#folders = folders;
+    this.#own = own;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about), OUTPUT_MAX);
+      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own), OUTPUT_MAX);
       this.#views.set(entry, view);
     }
     return previewBytes === undefined ? view : previewToolOutput(view, previewBytes);

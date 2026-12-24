@@ -5,6 +5,7 @@ import { appendedPath, BACKGROUND_CONTEXT, reportError } from "@earendil-works/p
 import { INPUT_ENTRY, inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
 import { FILE_MENTION, isPath, type Placed, type Said, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
+import { NO_ONE_KNOWN, type OwnAgents, sentByAgent } from "./senders.ts";
 import { type Entry, type EntryView, fileType, type JsonRecord, type MobileRendererRegistry, projectEntry, PROMPT_CONTEXT_MAX_TEXT, type PromptContextItem, renderToolCall, userInputEntry, withPromptContext } from "../core/oppi.js";
 
 export { FILE_MENTION };
@@ -233,10 +234,12 @@ function personEntry(entry: Entry, session: string): Entry {
 /** A failed answer's words after what it had already said: the app shows an entry as a card or as its content, never both. */
 const quoted = (failure: string) => `\n\n${[`**${ANSWER_FAILED}**`, "", ...failure.split("\n")].map((line) => `> ${line}`).join("\n")}`;
 
-/** Committed entry `entry` as the app shows it. `about`: what the requests entries tell of were about. */
-export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry, about: About = () => undefined): EntryView {
+/** Committed entry `entry` as the app shows it. `about`: what the requests entries tell of were about; `own`: the session's agents. */
+export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry, about: About = () => undefined, own: OwnAgents = NO_ONE_KNOWN): EntryView {
   const call = (name: string, args: unknown) => renderToolCall(renderers, name, args);
   const tools = { call, committedCall: () => undefined };
+  const sent = sentByAgent(entry, session, own);
+  if (sent !== undefined) return projectEntry(sent, renderers, tools);
   const card = cardOf(entry, about);
   if (card !== undefined) return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", ...card } };
   if (inputAuthor(entry) !== undefined) return projectEntry(personEntry(entry, session), renderers, tools);
@@ -259,9 +262,9 @@ const TOLD_MAX = 1000;
  * `entryView`, or the entry's plain words where that fails: other plugins and other people write what entries hold, and
  * one that can't be drawn must not keep the chat from opening.
  */
-export function shownEntry(entry: Entry, session: string, renderers: MobileRendererRegistry, about?: About): EntryView {
+export function shownEntry(entry: Entry, session: string, renderers: MobileRendererRegistry, about?: About, own?: OwnAgents): EntryView {
   try {
-    return entryView(entry, session, renderers, about);
+    return entryView(entry, session, renderers, about, own);
   } catch (error) {
     const key = `${session} ${entry.id}`;
     if (!told.has(key)) {
