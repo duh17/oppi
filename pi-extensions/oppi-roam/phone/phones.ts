@@ -42,8 +42,8 @@ export type GateNow = { readonly port: number; readonly open: boolean };
 export type PhoneSide = {
   /** Undefined while the gate is closed or opening. */
   readonly gate: NativeWatchable<GateNow | undefined>;
-  /** The devices that wait for a yes. */
-  waiting(): readonly PairingApproval[];
+  /** The devices that wait for a yes. `showsCode`: the device shows the code in `source` itself. */
+  waiting(): readonly (PairingApproval & { readonly showsCode: boolean })[];
   /** `Devices.invite`; throws in words while the devices can't be read. */
   invite(at: Address): { readonly url: string; readonly expiresAt: number; open(): boolean };
   /** Tells `listener` what open apps hear of devices, at once, until the answered function is called. */

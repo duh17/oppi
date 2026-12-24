@@ -81,8 +81,8 @@ function scripted(deviceName: string, address = `100.64.0.${(addresses += 1)}`) 
   return {
     address,
     call,
-    pair: async (pairingToken: string) => {
-      const answer = await call("POST", "/pair", { pairingToken, deviceName, devicePublicKey: { kty, crv, x, y } });
+    pair: async (pairingToken: string, more: object = {}) => {
+      const answer = await call("POST", "/pair", { pairingToken, deviceName, devicePublicKey: { kty, crv, x, y }, ...more });
       if (answer.status === 202) waiting = answer.json;
       return taken(answer);
     },
@@ -154,6 +154,19 @@ it("pairs the first alone, and the next once the first says yes in the app's own
   assert.equal((await until("its OK", () => screens.frames.find(({ type }) => type === "result"))).ok, true);
   assert.equal((await phone.sidebar()).includes("New Device Paired"), false);
   screens.close();
+  events.close();
+});
+
+it("tells a paired device whether the one that waits shows its code", async () => {
+  const events = await phone.open("/app/events/stream");
+  for (const shows of [true, false]) {
+    const device = scripted(shows ? "Shows it" : "Shows none");
+    assert.equal(await device.pair(await invite(), shows ? { showsApprovalCode: true } : {}), 202);
+    const { approval } = await until("the sheet's event", () => events.frames.find((frame) => frame.type === "pairing_approval_requested" && frame.approval.id === device.waiting.approvalId));
+    assert.equal(approval.showsCode, shows);
+    assert.deepEqual(await phone.approvals(), [approval]);
+    assert.equal((await phone.no(approval)).status, 200);
+  }
   events.close();
 });
 

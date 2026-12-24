@@ -4,6 +4,9 @@ import { oppiMobile } from "../plugin.ts";
 const DAY = { day: "numeric", month: "long", year: "numeric" } as const;
 const TIME = { dateStyle: "medium", timeStyle: "short" } as const;
 
+/** A device's code as people compare it: 482 913. */
+export const inTwo = (code: string): string => code.replace(/^(\d{3})(\d{3})$/, "$1 $2");
+
 /** The plugin's texts on Roam's own page. */
 export const messages = oppiMobile.messages({
   en: {
@@ -179,8 +182,9 @@ export const messages = oppiMobile.messages({
     devicesNone: "None yet.",
     devicesNote: "Signing out a browser doesn't unpair a device. A device not used for 30 days must pair again.",
     deviceWants: (name: string) => `“${name}” wants to pair`,
-    deviceCode: (code: string) => `Code ${code}`,
-    deviceWaits: "Say yes only if your new device says it is waiting for approval.",
+    deviceCode: (code: string) => `Code ${inTwo(code)}`,
+    deviceCompare: (code: string) => `Say yes only if your new device shows ${inTwo(code)}.`,
+    deviceWaits: "Say yes only if your new device says it is waiting for approval. This device shows no code.",
     deviceYes: "Allow",
     deviceNo: "Decline",
     deviceNow: "Connected now",

@@ -201,7 +201,7 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
 
     /** Reads again what became of the newest invite, and who waits. `event`: what open apps were just told. */
     const settle = (event: JsonRecord = {}) => {
-      const waiting = (side.value?.waiting() ?? []).map(({ id, deviceName, source = "", expiresAt }) => ({ approval: id, name: deviceName, from: source.replace(/(^| · )Code \d{6}$/, ""), code: codeIn(source), until: expiresAt }));
+      const waiting = (side.value?.waiting() ?? []).map(({ id, deviceName, source = "", showsCode, expiresAt }) => ({ approval: id, name: deviceName, from: source.replace(/(^| · )Code \d{6}$/, ""), code: codeIn(source), showsCode, until: expiresAt }));
       let { code } = core.value;
       if (invite !== undefined && code !== null && (code.state === "open" || code.state === "waiting") && !invite.open()) {
         const { known } = invite;

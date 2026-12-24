@@ -64,8 +64,8 @@ export const PhoneAddress = oppiMobile.remote("phone-address", {
 /** A paired phone. `name`: what the owner calls it, else its own word for itself. `used` is null while it is connected. */
 export const Device = obj({ device: str(), name: str(), at: int(), used: union([int(), nul()]) });
 export type Device = Static<typeof Device>;
-/** A device that waits for a yes. `code`: it stands in the request too. */
-export const Waiting = obj({ approval: str(), name: str(), from: str(), code: str(), until: int() });
+/** A device that waits for a yes. `code`: it stands in the request too, and on the device itself when it `showsCode`. */
+export const Waiting = obj({ approval: str(), name: str(), from: str(), code: str(), showsCode: bool(), until: int() });
 export type Waiting = Static<typeof Waiting>;
 /**
  * What became of the newest code, never the code itself. `gone`: it ran out. `name`: of the

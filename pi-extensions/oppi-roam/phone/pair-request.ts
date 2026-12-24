@@ -3,7 +3,7 @@
 
 import { admin, obj, str } from "@earendil-works/pi-roam/v1";
 import { oppiMobile } from "../plugin.ts";
-import { messages } from "./messages.ts";
+import { inTwo, messages } from "./messages.ts";
 
 export const PairDevice = oppiMobile.request("pair-device", {
   version: 1,
@@ -20,3 +20,8 @@ export const PairDevice = oppiMobile.request("pair-device", {
 
 /** The number in a waiting device's `from`. */
 export const codeIn = (from: string | undefined): string => /Code (\d{6})$/.exec(from ?? "")?.[1] ?? "";
+/** When to say yes, by whether the waiting device shows its code itself: one that doesn't must not look as if it had been compared. */
+export const sayYesOnly = (from: string | undefined, showsCode: boolean): string =>
+  showsCode
+    ? `Allow it only if your new device shows ${inTwo(codeIn(from))}.`
+    : "Allow it only if your new device says it is waiting for approval. This device shows no code.";

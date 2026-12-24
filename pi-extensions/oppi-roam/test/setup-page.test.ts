@@ -70,9 +70,9 @@ describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
     await page.wait(has("Ann's iPhone"));
     await page.wait(`document.querySelector('[data-oppi-new-code]')?.disabled === false`);
     const { link } = await its.page(({ pairing, ctx }) => pairing.newCode(ctx));
-    const tablet = scripted(its, "Ann's iPad");
-    await tablet.pair(link);
-    await page.wait(has("Say yes only if your new device says it is waiting for approval."));
+    const tablet = scripted(its, "Ann's iPad", { showsApprovalCode: true });
+    const { json } = await tablet.pair(link);
+    await page.wait(has(`Say yes only if your new device shows ${json.approvalCode.slice(0, 3)} ${json.approvalCode.slice(3)}.`));
     await page.evaluate(`document.querySelector('[data-oppi-yes]').focus()`);
     await page.enter();
     await page.wait(`document.querySelector('[data-oppi-waiting]') === null`);

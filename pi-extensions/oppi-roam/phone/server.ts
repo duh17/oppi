@@ -64,7 +64,7 @@ import { type News, newDevicesEntry } from "./new-devices.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
-import { PairDevice } from "./pair-request.ts";
+import { PairDevice, sayYesOnly } from "./pair-request.ts";
 import { PinPlace, pinRoutes } from "./pins.ts";
 import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { Checking } from "../pairing/reach.ts";
@@ -209,16 +209,24 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     let devices: Devices | undefined;
     /** The parts of this plugin that hear what the app's event stream does (`PhoneSide`). */
     const listeners = new Set<(event: JsonRecord) => void>();
+    /** The devices that wait and show their code themselves, by the words of where they come from. */
+    const showCode = new Set<string>();
+    /** `approval` as phones and the owner's page hear of it: `showsCode`, whether the waiting device shows its code. */
+    const withShows = (approval: PairingApproval) => ({ ...approval, showsCode: showCode.has(approval.source ?? "") });
     const loadDevices = (): Devices | undefined => {
       if (devices !== undefined) return devices;
       try {
         devices = new Devices(join(runtime.value.dataDir, "oppi.mobile"), {
           events: {
             emitPairingApprovalRequested: (approval) => {
-              tellPairings({ type: "pairing_approval_requested", approval });
+              tellPairings({ type: "pairing_approval_requested", approval: withShows(approval) });
               askDesktop?.(approval);
             },
-            emitPairingApprovalSettled: (approvalId, outcome) => tellPairings({ type: "pairing_approval_settled", approvalId, outcome }),
+            emitPairingApprovalSettled: (approvalId, outcome) => {
+              const waiting = new Set(devices?.pairing.list().map(({ source }) => source));
+              for (const source of showCode) if (!waiting.has(source)) showCode.delete(source);
+              tellPairings({ type: "pairing_approval_settled", approvalId, outcome });
+            },
           },
           log: (words) => console.error(`oppi.mobile: ${words}`),
         });
@@ -418,7 +426,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const gateNow = own.writable<GateNow | undefined>(undefined);
     own.contribute(PhoneSide, {
       gate: gateNow,
-      waiting: () => devices?.pairing.list() ?? [],
+      waiting: () => (devices?.pairing.list() ?? []).map(withShows),
       invite: (at) => {
         const store = loadDevices();
         if (store === undefined) throw new Error(locked ?? "Can't read paired devices right now.");
@@ -444,7 +452,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           {
             workspace: pi,
             input: { device: approval.deviceName, from: approval.source ?? "" },
-            why: "It has an invite of this Pi. Allow it only if your new device says it is waiting for approval: it can then do what you can do in Pi Roam. One of your paired devices can say yes too.",
+            why: `It has an invite of this Pi. ${sayYesOnly(approval.source, showCode.has(approval.source ?? ""))} It can then do what you can do in Pi Roam. One of your paired devices can say yes too.`,
             by: { kind: "plugin", plugin: "oppi.mobile" as never, name: "Oppi" },
             to: [person],
           },
@@ -611,14 +619,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         return { person: owner.person, name: owner.name, signIn };
       };
     /** What a device that pairs, or waits to, is told, as Oppi's server says it. */
-    const admitted = (outcome: Admitted | ApprovalStatus): HttpResponse => {
+    const admitted = (outcome: Admitted | ApprovalStatus, code?: string): HttpResponse => {
       switch (outcome.kind) {
         case "enrolled":
           tellPhones();
           tellPairings();
           return json(outcome.result);
         case "approval_required":
-          return json({ status: outcome.kind, approvalId: outcome.approvalId, pendingToken: outcome.pendingToken, expiresAt: outcome.expiresAt }, 202);
+          return json({ status: outcome.kind, approvalId: outcome.approvalId, pendingToken: outcome.pendingToken, expiresAt: outcome.expiresAt, ...(code ? { approvalCode: code } : {}) }, 202);
         case "pending":
           return json({ status: outcome.kind, expiresAt: outcome.expiresAt }, 202);
         case "invalid":
@@ -674,10 +682,15 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           const body = await bodyOf(request);
           if (typeof body.pairingToken !== "string" || body.devicePublicKey === undefined)
             return failed(400, "pairingToken and devicePublicKey required");
-          // Only a number to tell two apart that wait under one name: the same on the paired phones and at the desktop.
+          // Only a number to tell two apart that wait under one name: the same on the paired phones and at the desktop, and on
+          // the waiting device itself when it says that it shows one. It opens nothing.
           const code = String(randomInt(1_000_000)).padStart(6, "0");
           const from = [fromOf(request), `Code ${code}`].filter(Boolean).join(" · ");
-          return admitted(await store.pair({ pairingToken: body.pairingToken, devicePublicKey: body.devicePublicKey, deviceName: body.deviceName, from }, signInFor(ctx)));
+          const shows = body.showsApprovalCode === true;
+          if (shows) showCode.add(from);
+          const outcome = await store.pair({ pairingToken: body.pairingToken, devicePublicKey: body.devicePublicKey, deviceName: body.deviceName, from }, signInFor(ctx));
+          if (outcome.kind !== "approval_required") showCode.delete(from);
+          return admitted(outcome, shows ? code : undefined);
         }),
         [at("POST", "/pair/approval-status")]: open(async (request, ctx) => {
           const store = loadDevices();
@@ -687,7 +700,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           return admitted(await store.waited(approvalId, pendingToken, signInFor(ctx)));
         }),
         // The devices that wait, for a paired phone: Oppi's approval sheet, which signs a yes with the phone's own key.
-        [at("GET", "/auth/pairing-approvals")]: route(async () => ({ approvals: devices!.pairing.list() })),
+        [at("GET", "/auth/pairing-approvals")]: route(async () => ({ approvals: devices!.pairing.list().map(withShows) })),
         [at("POST", "/auth/pairing-approvals/:approval/approve")]: route(async (request) => {
           const { signature } = await bodyOf(request);
           const device = devices!.access(tokenOf(request))?.device ?? "";

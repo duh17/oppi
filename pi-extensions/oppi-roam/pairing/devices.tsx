@@ -55,7 +55,7 @@ function Waits({ held, its }: { readonly held: DevicesHeld; readonly its: Waitin
       <div className={styles.words}>
         <Text aria-live="polite" className={styles.says}>{t("deviceWants", its.name)}</Text>
         <Text className={styles.muted}>{[its.from, t("deviceCode", its.code)].filter(Boolean).join(" · ")}</Text>
-        <Text>{t("deviceWaits")}</Text>
+        <Text>{its.showsCode ? t("deviceCompare", its.code) : t("deviceWaits")}</Text>
         <ErrorLine text={action.error} />
       </div>
       <div className={styles.acts}>

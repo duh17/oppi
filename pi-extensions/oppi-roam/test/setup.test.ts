@@ -193,24 +193,27 @@ describe("a fresh Pi", () => {
 
   it("has the next one wait, shown and answered here as in Roam's Inbox, and gone from both", async () => {
     const code = await its.page(({ pairing, ctx }) => pairing.newCode(ctx));
-    const tablet = scripted(its, "Ann's iPad");
+    const tablet = scripted(its, "Ann's iPad", { showsApprovalCode: true });
     const answer = await tablet.pair(code.link);
     assert.equal(answer.status, 202);
     const [waiting] = await state(its, "pairing", "waiting", (all) => all.length === 1 && all);
-    assert.equal(waiting.name, "Ann's iPad");
+    // The number the waiting device shows is the one the owner reads.
+    assert.deepEqual([waiting.name, waiting.showsCode, waiting.code], ["Ann's iPad", true, answer.json.approvalCode]);
     assert.match(waiting.code, /^\d{6}$/);
     assert.equal((await state(its, "pairing", "code", (now) => now)).state, "waiting");
     const [asked] = await until("Roam's request", async () => { const all = await inbox(its, PairDevice.name); return all.length === 1 && all; });
-    assert.match(asked!.description, new RegExp(`Code ${waiting.code}: `));
+    assert.match(asked!.why, new RegExp(`only if your new device shows ${waiting.code.slice(0, 3)} ${waiting.code.slice(3)}\\.`));
     await its.page(({ pairing, ctx }) => pairing.answer({ approval: waiting.approval, yes: true }, ctx));
     await until("the yes", async () => (await tablet.poll()) === 200);
     assert.deepEqual(await inbox(its, PairDevice.name), []);
     assert.deepEqual((await state(its, "pairing", "code", (now) => now.state === "paired" && now)).name, "Ann's iPad");
 
-    // Answered in the Inbox, it goes from the page.
+    // One that shows no code gets none, and the owner is told so. Answered in the Inbox, it goes from the page.
     const old = scripted(its, "Old iPad");
-    await old.pair((await its.page(({ pairing, ctx }) => pairing.newCode(ctx))).link);
+    const plain = await old.pair((await its.page(({ pairing, ctx }) => pairing.newCode(ctx))).link);
+    assert.deepEqual(Object.keys(plain.json).sort(), ["approvalId", "expiresAt", "pendingToken", "status"]);
     const [request] = await until("Roam's request", async () => { const all = await inbox(its, PairDevice.name); return all.length === 1 && all; });
+    assert.match(request!.why, /only if your new device says it is waiting for approval\. This device shows no code\./);
     await its.roam.as(its.ann, async (ctx) => withTicks(await ctx.get(Request, { request: request!.request }), "respond")!.decline({}, ctx));
     await state(its, "pairing", "waiting", (all) => all.length === 0);
     assert.equal((await state(its, "pairing", "code", (now) => now.state !== "waiting" && now)).state, "declined");

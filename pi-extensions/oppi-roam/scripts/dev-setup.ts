@@ -65,9 +65,9 @@ const code = async ({ page }: Look) => {
   await page.click("[data-oppi-new-code]");
   await page.wait("document.querySelector('[data-oppi-code] svg') !== null");
 };
-const waits = (name: string) => async (look: Omit<Look, "page">) => {
+const waits = (name: string, more?: object) => async (look: Omit<Look, "page">) => {
   await withPhones(look);
-  await scripted(look.pi, name).pair((await oppiPair(look.pi)).url);
+  await scripted(look.pi, name, more).pair((await oppiPair(look.pi)).url);
 };
 
 const STATES: Record<string, State> = {
@@ -93,7 +93,8 @@ const STATES: Record<string, State> = {
   "22-code-cant-scan": { before: reached, see: async (look) => { await code(look); await look.page.click("[data-oppi-stuck]"); }, shows: "Copy link" },
   "23-paired": { before: reached, see: async (look) => { await code(look); await look.page.evaluate("void (navigator.clipboard.writeText = async (text) => void (globalThis.copied = text))"); await look.page.click("[data-oppi-stuck]"); await look.page.click("[data-oppi-link]"); await pairs(look, "Ann's iPhone", await look.page.evaluate<string>("globalThis.copied")); }, shows: "Not you? Unpair it in the list" },
   "24-devices": { before: withPhones, shows: "iPad mini" },
-  "25-waits": { before: waits("Ben's iPhone"), shows: "only if your new device says" },
+  "25-waits-shows-code": { before: waits("Ben's iPhone", { showsApprovalCode: true }), shows: "only if your new device shows" },
+  "26-waits-older-app": { before: waits("Ben's iPhone"), shows: "This device shows no code." },
   "27-rename": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-rename]"), shows: "Only this page shows it" },
   "28-unpair": { before: withPhones, see: async ({ page }) => { await page.click("[data-oppi-unpair]"); await page.wait("document.querySelector('[data-oppi-unpair-ask]') !== null"); }, shows: "It is disconnected at once" },
   "30-change": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-change]"), shows: "For a reverse proxy" },

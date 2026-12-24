@@ -125,7 +125,7 @@ The first device pairs with its code alone. Every further one waits, up to two m
 
 **Say yes only if your new device says it is waiting for approval.** If it says that its invite is invalid, somebody else has used that: say no.
 
-Both name the device, the address it comes from and a code. The name is the device's own word. The code tells two waiting devices apart. The waiting device itself doesn't show it. At most eight wait at once, and ten tries a minute come through from one address. An update of this plugin forgets who waits: make a new invite.
+Both name the device, the address it comes from and a code. The name is the device's own word. The code tells two waiting devices apart. From app 1.3.0 on, the waiting device shows the code too, and then the question says which code it must be; else it says that the device shows none. At most eight wait at once, and ten tries a minute come through from one address. An update of this plugin forgets who waits: make a new invite.
 
 A yes on a phone counts at once, and the request here stays open until its two minutes are over: Decline then undoes nothing. To put a device out, press **Unpair** on the page Oppi, or end its sign-in, "Oppi · <device>", under Your settings, Sign-ins and security. Signing out a browser doesn't unpair a device that was paired from it.
 
