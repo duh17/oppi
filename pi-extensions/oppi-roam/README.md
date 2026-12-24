@@ -30,6 +30,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
+- What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](../oppi-usage/README.md); without that one there is none. Install the two in the same version, together.
 - An icon for each project, on Pi Roam's own page and for the app: see [Project icons](#project-icons).
 
 Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).

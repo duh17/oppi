@@ -1,8 +1,12 @@
 import type { ModelAuth } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { asRecord } from "../shared/json-shape.js";
-import { emptyProviderQuota, makeProviderQuotaWindow, UPSTREAM_TIMEOUT_MS } from "./shared.js";
-import type { ProviderQuota, ProviderQuotaAdapter, ProviderQuotaWindow } from "./types.js";
+import { emptyProviderQuota, UPSTREAM_TIMEOUT_MS } from "./shared.js";
+import type { ProviderQuota, ProviderQuotaAdapter } from "./types.js";
+import {
+  makeProviderQuotaWindow,
+  type ProviderQuotaWindow,
+} from "../shared/provider-quota/reading.js";
 
 /** A declaration emitted by a global Pi extension during provider registration. */
 export const EXTENSION_PROVIDER_QUOTA_CHANNEL = "oppi:provider-quota:v1";

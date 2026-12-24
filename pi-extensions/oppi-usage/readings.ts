@@ -15,6 +15,7 @@ import {
   PersonId,
   PI_WORKSPACE,
   type PiRoamPrincipal,
+  PluginError,
   SelectionList,
   type ThingId,
   until,
@@ -25,20 +26,26 @@ import { ServerRuntime, serveSelections, ThingKinds, Things } from "@earendil-wo
 import { placeOf } from "./address.ts";
 import { type Reporter, Reporters } from "./contract.server.ts";
 import { ProviderUsage, type Reading, type Usage } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { usagePlugin } from "./plugin.ts";
-import { readingOf } from "./report.ts";
-import { allAnswer, type Auth, digestOf, requestsTo } from "./request.ts";
+import { plain, readingOf, refusalOf } from "./report.ts";
+import { allAnswer, type Auth, digestOf, type Refused, requestsTo, within } from "./request.ts";
 
 /** How long one provider may take, its sign-in included. */
 const LIMIT_MS = 8_000;
+/** How long the list of the providers may take. */
+const LIST_MS = 5_000;
 const CACHE_MS = 60_000;
 /** An earlier reading older than this says nothing any more. */
 const OLD_MS = 86_400_000;
 /**
- * How often a sign-in Pi Roam holds for ended is tried again: it may have been the network. After a try that fails Pi
- * Roam refuses everybody for two minutes, so this leaves chats time for tries of their own.
+ * When a sign-in Pi Roam holds for ended is tried again: it may have been the network. After a try that fails Pi Roam
+ * refuses everybody for two minutes, so this leaves chats time for tries of their own. Each failure doubles it.
  */
 const RETRY_MS = 5 * 60_000;
+const RETRY_MAX_MS = 4 * 3_600_000;
+/** Pi Roam's own kinds that may take their address from the server's environment, which it doesn't say. */
+const UNSAID_ADDRESS = new Set(["radius", "azure"]);
 
 const EveryProvider = usagePlugin.selection("every-provider", { kinds: { implementing: ModelProvider }, depth: "everything", sort: [] });
 
@@ -70,12 +77,10 @@ const addressOf = async ({ config }: Held, ctx: Ctx): Promise<Address> => {
   return [...models, ...Object.values(modelOverrides)].some(({ baseUrl }) => baseUrl !== undefined) ? null : undefined;
 };
 
-/** Whether `at` is less than `ms` ago; a clock set back makes nothing last longer. */
-const within = (at: number | undefined, ms: number) => at !== undefined && Date.now() >= at && Date.now() - at < ms;
-
+type Read = Exclude<Reporter["read"], string>;
 /** What is kept of one provider, for one reporter: never its sign-in. */
 type Slot = {
-  readonly read: Reporter["read"];
+  readonly read: Read;
   /** The read under way, for all who ask meanwhile. */
   running?: Promise<Usage>;
   /** The reporter's call, until it ends: it may go on past its limit, and then no other is begun. */
@@ -84,8 +89,12 @@ type Slot = {
   last?: { readonly at: number; readonly found: string; readonly usage: Usage };
   /** The newest reading, and the digest of the sign-in it was read with. */
   good?: { readonly reading: Reading; readonly from: string };
-  /** When a sign-in was last asked for and Pi Roam held it for ended. */
-  refused?: number;
+  /** When a sign-in was last asked for and Pi Roam held it for ended, and how often in a row. */
+  ended?: { readonly at: number; readonly times: number };
+  /** Since when, for how long and for which sign-in the provider isn't asked, as it refused. */
+  wait?: { readonly at: number; readonly ms: number; readonly from: string; readonly state: "refused" | "failed" };
+  /** The single addresses that refused a sign-in, while others still answer it. */
+  parts?: { readonly from: string; readonly refused: Refused };
 };
 
 export function serveReadings(host: FacetHost<PiRoamPrincipal>): void {
@@ -122,7 +131,7 @@ export function serveReadings(host: FacetHost<PiRoamPrincipal>): void {
     const read = async (row: Row, { method, again }: Found, reporter: Reporter, slot: Slot, signal: AbortSignal): Promise<Usage> => {
       /** The earlier reading, once it is known to be of the sign-in there is now. */
       let earlier: Reading | undefined;
-      const failed = (): Usage => (within(earlier?.at, OLD_MS) ? { state: "old", reading: earlier! } : without("failed"));
+      const failed = (state: "refused" | "failed" = "failed"): Usage => (within(earlier?.at, OLD_MS) ? { state: "old", reading: earlier! } : without(state));
       try {
         // Asking may renew a plan sign-in, and Pi Roam takes a renewal that finds no network for one that is refused.
         if (method === "oauth" && !(await allAnswer(reporter.signInHosts ?? [], signal))) return without(again ? "signInAgain" : "failed");
@@ -132,6 +141,8 @@ export function serveReadings(host: FacetHost<PiRoamPrincipal>): void {
           const { auth, env } = await held.authorize({}, ctx);
           return { auth, env, address: auth.baseUrl ?? (await addressOf(held, ctx)) };
         });
+        slot.ended = undefined;
+        if (reporter.planOnly && method === "api_key") return without("payAsYouGo");
         if (address === null) return without("unknownAddress");
         const place = address === undefined ? "own" : placeOf(address, reporter.hosts);
         if (place !== "own") return without(place === "local" ? "local" : "otherAddress");
@@ -145,25 +156,37 @@ export function serveReadings(host: FacetHost<PiRoamPrincipal>): void {
         if (slot.good?.from !== from) slot.good = undefined;
         earlier = slot.good?.reading;
         if (slot.call !== undefined) return failed();
+        if (slot.wait?.from === from && within(slot.wait.at, slot.wait.ms)) return failed(slot.wait.state);
+        if (slot.parts?.from !== from) slot.parts = { from, refused: new Map() };
+        const { refused } = slot.parts;
+        for (const [url, { at, ms }] of refused) if (!within(at, ms)) refused.delete(url);
         const ended = new AbortController();
         const context = withAbortSignal(AbortSignal.any([signal, life.value.signal]), BACKGROUND_CONTEXT);
-        const request = requestsTo([host, ...(reporter.usageHosts?.[host] ?? [])], auth, AbortSignal.any([context.abortSignal!, ended.signal]));
-        const call = Promise.resolve().then(() => reporter.read({ host, method, request, signal: context.abortSignal! }));
+        const request = requestsTo([host, ...(reporter.usageHosts?.[host] ?? [])], auth, AbortSignal.any([context.abortSignal!, ended.signal]), refused);
+        const call = Promise.resolve().then(() => slot.read.call(reporter, { host, method, request, signal: context.abortSignal! }));
         slot.call = call;
         const over = () => {
           slot.call = undefined;
           ended.abort();
         };
         call.then(over, over);
-        const reading = readingOf(await awaitWithContext(call, context), auth, Date.now() as Reading["at"]);
+        const answer = plain(await awaitWithContext(call, context));
+        const at = Date.now() as Reading["at"];
+        const refusal = refusalOf(answer, at);
+        slot.wait = refusal && { at, from, ...refusal };
+        if (refusal !== undefined) return failed(refusal.state);
+        const reading = readingOf(answer, auth, at);
         slot.good = { reading, from };
         return { state: "ok", reading };
       } catch (error) {
         // Its text may hold the key: only Roam's own code for one case is looked at.
-        if ((error as { code?: unknown } | null)?.code === "pi.providers.needs-model") return without("needsSignIn");
-        const refused = await holding(row, AbortSignal.timeout(1_000), async ({ info }, ctx) => (await until(info, () => true, ctx)).status === "signInAgain").catch(() => false);
-        if (!refused) return failed();
-        slot.refused = Date.now();
+        if ((error as { code?: unknown } | null)?.code === "pi.providers.needs-model") {
+          const kept = await things.keptOf({ thing: row.provider }, withAbortSignal(AbortSignal.timeout(1_000), BACKGROUND_CONTEXT)).catch(() => null);
+          return without(kept === null ? "ownSettings" : "needsSignIn");
+        }
+        const ended = await holding(row, AbortSignal.timeout(1_000), async ({ info }, ctx) => (await until(info, () => true, ctx)).status === "signInAgain").catch(() => false);
+        if (!ended) return failed();
+        slot.ended = { at: Date.now(), times: (slot.ended?.times ?? 0) + 1 };
         return without("signInAgain");
       }
     };
@@ -196,20 +219,35 @@ export function serveReadings(host: FacetHost<PiRoamPrincipal>): void {
       // One nobody names yet may come with the sign-in.
       const place = typeof found.address === "string" ? placeOf(found.address, reporter?.hosts ?? []) : undefined;
       let slot = slots.get(row.provider);
-      const unread = place === "local" ? "local" : reporter === undefined || (found.method === "oauth" && !reporter.signInHosts?.length) ? "noReporter" : place === "other" ? "otherAddress" : found.again && within(slot?.refused, RETRY_MS) ? "signInAgain" : undefined;
+      const { ended } = slot ?? {};
+      const endedStill = found.again && ended !== undefined && within(ended.at, Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (ended.times - 1)));
+      const unread = place === "local" ? "local" : reporter === undefined || (found.method === "oauth" && !reporter.signInHosts?.length) ? "noReporter" : place === "other" ? "otherAddress" : UNSAID_ADDRESS.has(found.type) ? "unknownAddress" : endedStill ? "signInAgain" : undefined;
       if (unread !== undefined || reporter === undefined) {
         if (slot !== undefined) slot.good = slot.last = undefined;
         return without(unread ?? "noReporter");
       }
-      if (slot?.read !== reporter.read) slots.set(row.provider, (slot = { read: reporter.read }));
+      const { read } = reporter;
+      if (typeof read === "string") return reporter.planOnly && found.method === "api_key" ? without("payAsYouGo") : { state: "ok", reading: { at: Date.now() as Reading["at"], windows: [], balance: null, note: read } };
+      if (slot?.read !== read) slots.set(row.provider, (slot = { read }));
       const usage = await recent(row, found, reporter, slot, signal, ctx);
       // Its plugin may have gone meanwhile.
       return reporters.value.has(found.type) ? usage : without("noReporter");
     };
 
+    /** The providers there are, which Pi Roam may take a moment to list after a start. */
+    const listed = async (ctx: Ctx): Promise<readonly Row[]> => {
+      const late = AbortSignal.timeout(LIST_MS);
+      try {
+        return (await until(providers, (rows) => rows !== undefined, withAbortSignal(AbortSignal.any([late, ...(ctx.abortSignal ? [ctx.abortSignal] : [])]), ctx)))!;
+      } catch (error) {
+        if (!late.aborted) throw error;
+        throw new PluginError(usagePlugin.id("no-list"), "usage: Pi Roam didn't list the providers in time", { message: messages.message("noList") });
+      }
+    };
+
     return {
       read: async ({ person }, ctx) => {
-        const all = (await until(providers, (rows) => rows !== undefined, ctx))!;
+        const all = await listed(ctx);
         const mine = async (rows: readonly Row[]) => {
           const may = await Promise.all(rows.map((row) => mayManage(row, person, ctx)));
           return rows.filter((_row, at) => may[at]);

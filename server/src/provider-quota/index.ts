@@ -8,13 +8,8 @@
  * - Apple detail shows all windows; picker shows the tightest window
  */
 
-export type {
-  ProviderQuota,
-  ProviderQuotaAdapter,
-  ProviderQuotaPacing,
-  ProviderQuotasStatus,
-  ProviderQuotaWindow,
-} from "./types.js";
+export type { ProviderQuota, ProviderQuotaAdapter, ProviderQuotasStatus } from "./types.js";
+export type { ProviderQuotaPacing, ProviderQuotaWindow } from "../shared/provider-quota/reading.js";
 
 export { deriveProviderQuotaPacing, normalizeProviderQuotaWindows } from "./shared.js";
 

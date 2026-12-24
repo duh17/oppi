@@ -3,9 +3,12 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { MockTracker } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, type PiRoamPrincipal, PI_WORKSPACE, until, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime, ThingKinds } from "@earendil-works/pi-roam/v1/server";
-import { owner, type PagePerson, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
+import { OneThing, ServerRuntime, ThingKinds } from "@earendil-works/pi-roam/v1/server";
+import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
+import { owner, type PagePerson, person, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { Reporters } from "../contract.server.ts";
 import { type ProviderUsage, UsageReader } from "../contract.ts";
 import { type MadeUp, world } from "./plugins/world.ts";
@@ -24,6 +27,19 @@ export async function eventually<T>(what: string, read: () => Promise<T | undefi
   throw new Error(`Never came: ${what}`);
 }
 
+/** Everything this process writes from now on. */
+export const written = ({ mock }: { readonly mock: MockTracker }) => {
+  let text = "";
+  for (const stream of [process.stdout, process.stderr]) {
+    const { write } = stream;
+    mock.method(stream, "write", function (this: unknown, ...args: any[]) {
+      text += String(args[0]);
+      return (write as any).apply(stream, args);
+    });
+  }
+  return () => text;
+};
+
 /** Pi Roam refuses a plugin folder it lies in itself, so a copy is loaded. */
 function copy(dir: string): string {
   const to = join(dir, "usage");
@@ -31,14 +47,15 @@ function copy(dir: string): string {
   return to;
 }
 
-export async function roam({ models = {} as Record<string, unknown> } = {}) {
+/** `plugins`: more of them, by folder. `madeUp: false`: without the made-up providers and reporters. */
+export async function roam({ models = {} as Record<string, unknown>, plugins = [] as string[], madeUp = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-usage-test-"));
   const data = join(dir, "data");
   mkdirSync(data, { mode: 0o700 });
   writeFileSync(join(data, "models.json"), JSON.stringify({ providers: models }), { mode: 0o600 });
   // In the owner's own folder: one given as under test can't be turned off.
-  cpSync(join(ROOT, "test/plugins"), join(data, "plugins/made-up"), { recursive: true });
-  const server: TestServer = await testServer({ plugins: [copy(dir)], dataDir: data }, context);
+  if (madeUp) cpSync(join(ROOT, "test/plugins"), join(data, "plugins/made-up"), { recursive: true });
+  const server: TestServer = await testServer({ plugins: [copy(dir), ...plugins], dataDir: data }, context);
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
   const place = <T>(workspace: string, work: (place: any, ctx: Ctx<PiRoamPrincipal>) => Promise<T>, by: PagePerson = ann) => as(by, async (ctx) => work(await ctx.get(Workspace, { workspace: workspace as WorkspaceId }), ctx));
@@ -64,6 +81,16 @@ export async function roam({ models = {} as Record<string, unknown> } = {}) {
       const { thing } = await place<{ thing: string }>(workspace, (at, ctx) => at.makeThing({ kind: `${MADE_UP}.${is.bare ? "bare" : "provider"}`, name, input: { is: name } }, ctx), by);
       await eventually(`${name} in the readings`, async () => (await self.read()).some((each) => each.provider === thing));
       return thing;
+    },
+    /** Makes a provider of Pi Roam's own kind for `type`, signed in with `credential`, which is made up; answers its id. */
+    signIn: async (type: string, name: string, credential: Record<string, unknown>, by: PagePerson = ann): Promise<string> => {
+      const kind = `pi.providers.${type}`;
+      const attempt = await as(undefined, async (ctx) => {
+        const vault = (await ctx.get(OneThing, { kind: FileVaultKind.name })).thing;
+        await until(vault, (id) => id !== "", within("the file vault", ctx));
+        return (await ctx.get(CredentialSignIns, { person: by.person })).hold({ flow: kind as never, credential: credential as never }, ctx);
+      });
+      return (await place<{ thing: string }>(PI_WORKSPACE, (at, ctx) => at.makeThing({ kind, name, input: { attempt } }, ctx), by)).thing;
     },
     change: (name: string, is: Partial<MadeUp>) => {
       Object.assign(world.providers[name]!, is);

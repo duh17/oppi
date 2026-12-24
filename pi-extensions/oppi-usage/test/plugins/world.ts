@@ -2,6 +2,8 @@
 
 import type { Reporter } from "../../contract.server.ts";
 
+type Read = Exclude<Reporter["read"], string>;
+
 export type MadeUp = {
   providerType: string;
   method?: "api_key" | "oauth";
@@ -22,7 +24,7 @@ export type World = {
   /** Tells the held providers that something above changed. */
   changed: Set<() => void>;
   /** By provider type. */
-  reads: Record<string, (usage: Parameters<Reporter["read"]>[0]) => unknown>;
+  reads: Record<string, (usage: Parameters<Read>[0], reporter: unknown) => unknown>;
   /** How often each provider was asked for its sign-in, by name. */
   authorized: Record<string, number>;
 };

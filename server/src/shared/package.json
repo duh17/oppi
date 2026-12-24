@@ -1,7 +1,7 @@
 {
   "name": "oppi-shared",
   "private": true,
-  "description": "What the Oppi server and the oppi-roam plugin both use: chat frames, pairing, push, protocol types.",
+  "description": "What the Oppi server and its Pi Roam plugins both use: chat frames, pairing, push, protocol types, provider usage.",
   "type": "module",
   "peerDependencies": {
     "@earendil-works/chord": "*",

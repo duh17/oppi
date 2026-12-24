@@ -1,6 +1,6 @@
 // What one person may see of their providers' usage: the object the page reads, and a phone route may read as well. Data only.
 
-import { arr, EpochMs, int, KindName, method, nul, num, obj, oneOf, Server, type Static, str, ThingId, union, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { arr, EpochMs, int, KindName, map, method, nul, num, obj, oneOf, Server, type Static, str, ThingId, union, unknown, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { usagePlugin } from "./plugin.ts";
 
 const DAY_SECONDS = 86_400;
@@ -28,11 +28,14 @@ export type Reading = Static<typeof Reading>;
 
 /**
  * `ok`: read within the last minute. `old`: it couldn't be read now, and the reading is an earlier one of the same sign-in. Without a reading:
- * `noReporter`: nothing here can read this provider. `needsSignIn`: Pi Roam gives no sign-in for it without a model, as
- * for one kept in models.json. `signInAgain`: its sign-in no longer works. `otherAddress`: it is set to an address that
- * isn't its own, so its key isn't used. `unknownAddress`: nothing says where it goes, so neither. `local`: it runs on this computer or in its network. `failed`: it couldn't be read.
+ * `noReporter`: nothing here can read this provider. `needsSignIn`: it is kept in models.json, and Pi
+ * Roam gives its sign-in to chats alone. `ownSettings`: the same for one with settings of its own that isn't kept there.
+ * `signInAgain`: its sign-in no longer works. `otherAddress`: it is set to an address that
+ * isn't its own, so its key isn't used. `unknownAddress`: nothing says where it goes, so neither. `local`: it runs on this computer or in its network.
+ * `payAsYouGo`: signed in with a key, where only a plan has usage to read.
+ * `refused`: the provider said no. `failed`: it couldn't be read.
  */
-const Without = oneOf("noReporter", "needsSignIn", "signInAgain", "otherAddress", "unknownAddress", "local", "failed");
+const Without = oneOf("noReporter", "needsSignIn", "ownSettings", "signInAgain", "otherAddress", "unknownAddress", "local", "payAsYouGo", "refused", "failed");
 export const Usage = union([obj({ state: oneOf("ok", "old"), reading: Reading }), obj({ state: Without, reading: nul() })]);
 export type Usage = Static<typeof Usage>;
 export type State = Usage["state"];
@@ -55,6 +58,18 @@ export const UsageReader = usagePlugin.remote("reader", {
   hostAddress: () => Server(),
   admission: obj({}),
   methods: { read: method(obj({}), arr(ProviderUsage)) },
+});
+
+/**
+ * The same readings for the same people, as Oppi's app knows them (`phone.ts`): `providerId` is the provider's thing. The
+ * Oppi plugin declares this again by name, to the letter, so it holds nothing that changes when a state is added above.
+ */
+export const PhoneUsage = usagePlugin.remote("phone", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  methods: { read: method(obj({}), obj({ providers: arr(map(unknown())), fetchedAt: int() })) },
 });
 
 export const UsageApp = usagePlugin.app("app");

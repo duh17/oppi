@@ -7,7 +7,7 @@ The Oppi server owns its own sessions, workspace access, runtime configuration, 
 Pi Roam with Oppi's plugins is the server Oppi builds for; the Oppi server serves the app too, for whoever runs it ([picture and rules](architecture.md#where-this-is-going)). Here that means:
 
 - This server changes only for faults, security, and what the shared code needs. A new feature goes into a Roam plugin, the shared code, or the app.
-- What `oppi-roam` needs too lives in `server/src/shared/`, under its [import rule](#server-boundary-rules-current-code). A change there keeps what this server's users have.
+- What `oppi-roam` and `oppi-usage` need too lives in `server/src/shared/`, under its [import rule](#server-boundary-rules-current-code). A change there keeps what this server's users have.
 - Both servers speak one client protocol, and `/server/info` capabilities say how much of it each serves.
 
 ## Detail map
@@ -127,7 +127,7 @@ Pi resource failures (Skills, Extensions) map to HTTP by error class through `ht
 - `server/src/server.ts` is the single composition root; lower layers never import it.
 - Core modules never import `server/src/routes/**`. Route modules never import each other; compose in `routes/index.ts` and share only through the approved helper modules.
 - `server/src/types.ts` only re-exports `server/src/types/` and `server/src/shared/types.ts`.
-- `server/src/shared/` (package `oppi-shared`) is what the server and `pi-extensions/oppi-roam` both use. It imports only itself, `node:*`, and the packages its `package.json` lists, types included; the plugin imports nothing else from `server/`. When a file needs more, split it or pass that in; never widen the rule.
+- `server/src/shared/` (package `oppi-shared`) is what the server and the Pi Roam plugins `pi-extensions/oppi-roam` and `oppi-usage` use. It imports only itself, `node:*`, and the packages its `package.json` lists, types included; the plugins import nothing else from `server/`. When a file needs more, split it or pass that in; never widen the rule.
 - `session-*` modules never import the `sessions.ts` facade.
 - `.updateConfig(` only in `server/src/storage/**` and `server/src/settings/**`; declared settings save through the registry and `applySetting`, other locked writes use `Storage.mutateConfig`.
 - `server/src/storage/**` is an infrastructure leaf: no routes, streams, or session runtime imports.

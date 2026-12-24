@@ -702,7 +702,7 @@ describe("architecture layer rule helpers", () => {
     }
   });
 
-  it("lets the oppi-roam plugin take only the shared package from the server's source", () => {
+  it("lets the Pi Roam plugins take only the shared package from the server's source", () => {
     const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-roam-"));
     try {
       write(
@@ -718,12 +718,15 @@ describe("architecture layer rule helpers", () => {
       const plain = 'export { createLogger } from "../../../server/src/logger.js";\n';
       write(join(repoRoot, "pi-extensions/oppi-roam/core/oppi.js"), plain);
       write(join(repoRoot, "pi-extensions/oppi-roam/phone/log.js"), plain);
+      write(join(repoRoot, "pi-extensions/oppi-usage/core/oppi.js"), plain);
+      write(join(repoRoot, "pi-extensions/oppi-usage/readers/log.ts"), plain);
       expect(
         findSharedPackageViolations(repoRoot).map((v) => [v.rule, v.line, v.target]),
       ).toEqual([
         ["roam-shared-only", 2, "server/src/logger.ts"],
         ["roam-shared-only", 3, "server/src/types/config.ts"],
         ["roam-shared-only", 4, "server/plugins/subagents/reporter.ts"],
+        ["roam-shared-only", 1, "server/src/logger.js"],
         ["roam-shared-only", 1, "server/src/logger.js"],
       ]);
     } finally {

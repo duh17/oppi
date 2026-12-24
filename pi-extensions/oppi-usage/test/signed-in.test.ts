@@ -3,10 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, until } from "@earendil-works/pi-roam/v1";
-import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing, ThingKinds } from "@earendil-works/pi-roam/v1/server";
-import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
-import { within } from "@earendil-works/pi-roam/v1/testing";
+import { ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { asked, servers } from "./net.ts";
 import { world } from "./plugins/world.ts";
 import { eventually, roam, type Roam } from "./roam.ts";
@@ -52,13 +49,7 @@ beforeEach(async () => {
   r = await roam();
   world.reads.anthropic = () => NOTE;
   online();
-  const attempt = await r.server.host.root(async (ctx) => {
-    const vault = (await ctx.get(OneThing, { kind: FileVaultKind.name })).thing;
-    await until(vault, (id) => id !== "", within("the file vault", ctx));
-    const signIns = await ctx.get(CredentialSignIns, { person: r.ann.person });
-    return signIns.hold({ flow: KIND as never, credential: { type: "oauth", access: "sk-ant-oat01-MADE-UP", refresh: "sk-ant-ort01-MADE-UP", expires: Date.now() + HOUR } }, ctx);
-  }, context);
-  ({ thing: provider } = await r.place<{ thing: string }>(PI_WORKSPACE, (at, ctx) => at.makeThing({ kind: KIND, name: "Plan", input: { attempt } }, ctx)));
+  provider = await r.signIn("anthropic", "Plan", { type: "oauth", access: "sk-ant-oat01-MADE-UP", refresh: "sk-ant-ort01-MADE-UP", expires: Date.now() + HOUR });
   await eventually("its usage", async () => (await state()) === "ok");
   // Its token is due.
   pass(2 * HOUR);
@@ -105,12 +96,26 @@ it("a good sign-in that Pi Roam holds for ended is tried again now and then, and
   assert.deepEqual([await status(), renewals()], ["signedIn", 1]);
 });
 
-it("one that did end is tried no oftener than every five minutes", async () => {
+it("one that did end is tried after five minutes, then each time after twice as long, up to four hours", async () => {
   servers[SIGN_IN] = ({ method }) => new Response("{}", { status: method === "HEAD" ? 404 : 400 });
   assert.equal(await state(), "signInAgain");
-  for (let count = 0; count < 11; count += 1) {
-    pass(MINUTE);
+  const tried: number[] = [];
+  for (let minute = 5; minute <= 1_200; minute += 5) {
+    const before = renewals();
+    pass(5 * MINUTE);
     assert.equal(await state(), "signInAgain");
+    if (renewals() > before) tried.push(minute);
   }
-  assert.equal(renewals(), 3);
+  assert.deepEqual(tried.map((minute, at) => minute - (tried[at - 1] ?? 0)), [5, 10, 20, 40, 80, 160, 240, 240, 240]);
+  // It counts from the start again once it has worked.
+  online();
+  pass(HOUR * 4);
+  assert.equal(await state(), "ok");
+  servers[SIGN_IN] = ({ method }) => new Response("{}", { status: method === "HEAD" ? 404 : 400 });
+  pass(2 * HOUR);
+  assert.equal(await state(), "signInAgain");
+  const before = renewals();
+  pass(5 * MINUTE);
+  await state();
+  assert.equal(renewals(), before + 1);
 });

@@ -1,45 +1,10 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Credential } from "@earendil-works/pi-ai";
 import type { ProviderQuotaCache } from "./cache.js";
-
-export type ProviderQuotaWindowKey = "five_hour" | "weekly" | "monthly" | string;
-export type ProviderQuotaPacingSource = "snapshot" | "observed" | "unknown";
-export type ProviderQuotaPacingStatus = "plenty" | "on_pace" | "conserve" | "unknown";
-
-export interface ProviderQuotaPacing {
-  source: ProviderQuotaPacingSource;
-  status: ProviderQuotaPacingStatus;
-  timeRemainingSeconds: number | null;
-  supplyRatio: number | null;
-  targetBurnPercentPerHour: number | null;
-  recentBurnPercentPerHour: number | null;
-  paceRatio: number | null;
-  projectedExhaustionAt: number | null;
-  projectedRemainingPercent: number | null;
-}
-
-export interface ProviderQuotaWindow {
-  key: ProviderQuotaWindowKey;
-  /** Compact badge label prefix, e.g. "5h" or "7d". */
-  shortLabel: string;
-  /** Detail-row title, e.g. "5-hour" or "Weekly". */
-  title: string;
-  usedPercent: number;
-  remainingPercent: number;
-  limitWindowSeconds: number | null;
-  /** Unix epoch seconds when the window resets, when known. */
-  resetAt: number | null;
-  /** Prefer weekday in reset copy (weekly/monthly windows). */
-  includeWeekdayInReset: boolean;
-  /** Server-derived snapshot pacing; absent only on pre-pacing inputs. */
-  pacing?: ProviderQuotaPacing;
-}
-
-export interface ProviderQuotaCredits {
-  hasCredits: boolean;
-  unlimited: boolean;
-  balance: string | null;
-}
+import type {
+  ProviderQuotaCredits,
+  ProviderQuotaWindow,
+} from "../shared/provider-quota/reading.js";
 
 export interface ProviderQuota {
   providerId: string;

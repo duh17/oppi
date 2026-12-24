@@ -14,12 +14,12 @@ const SERVER_TYPES_CONTRACT_FILE = "server/src/types.ts";
 const SERVER_TYPES_CONTRACT_BARREL_PREFIX = "./types/";
 const SERVER_TYPES_CONTRACT_SHARED_BARREL = "./shared/types.js";
 
-// `server/src/shared/` is the package `oppi-shared`: what the server and the oppi-roam plugin both
+// `server/src/shared/` is the package `oppi-shared`: what the server and its Pi Roam plugins both
 // use. It imports only itself, `node:*`, and the packages its package.json lists, types included,
-// so it can be used without the server; the plugin takes nothing else from the server's source.
+// so it can be used without the server; the plugins take nothing else from the server's source.
 const SERVER_SHARED_ROOT = "server/src/shared/";
-const OPPI_ROAM_ROOT = "pi-extensions/oppi-roam/";
-const OPPI_ROAM_BUNDLE = "pi-extensions/oppi-roam/core/oppi.js"; // generated from core/entry.ts
+const ROAM_PLUGIN_ROOTS = ["pi-extensions/oppi-roam/", "pi-extensions/oppi-usage/"];
+const ROAM_PLUGIN_BUNDLES = new Set(ROAM_PLUGIN_ROOTS.map((root) => `${root}core/oppi.js`)); // generated from core/entry.ts
 const SERVER_SESSION_FACADE_FILE = "server/src/sessions.ts";
 const SERVER_MIRROR_SESSION_RESUME_FILE = "server/src/mirror-session-resume.ts";
 const SERVER_CLI_APP_STATE_API_FIRST_FILES = new Set([
@@ -841,13 +841,13 @@ export function findServerPluginImportViolations(repoRoot, files = undefined) {
   return violations;
 }
 
-/** Holds `server/src/shared/` to itself, and the oppi-roam plugin to `server/src/shared/`. */
+/** Holds `server/src/shared/` to itself, and the Pi Roam plugins to `server/src/shared/`. */
 export function findSharedPackageViolations(repoRoot) {
   const listSources = (root) =>
     [".ts", ".mts", ".js", ".mjs"]
       .flatMap((extension) => listFilesRecursively(path.join(repoRoot, root), extension))
       .map((absolutePath) => normalizeRepoPath(path.relative(repoRoot, absolutePath)))
-      .filter((file) => !file.includes("/node_modules/") && file !== OPPI_ROAM_BUNDLE);
+      .filter((file) => !file.includes("/node_modules/") && !ROAM_PLUGIN_BUNDLES.has(file));
 
   const violations = [];
   const push = (rule, importer, target, entry, reason, remediation) =>
@@ -890,7 +890,7 @@ export function findSharedPackageViolations(repoRoot) {
     }
   }
 
-  for (const importer of listSources(OPPI_ROAM_ROOT)) {
+  for (const importer of ROAM_PLUGIN_ROOTS.flatMap(listSources)) {
     for (const entry of readImportEntriesFromFile(path.join(repoRoot, importer))) {
       const target = resolveRelativeModule(repoRoot, importer, entry.specifier);
       if (!target?.startsWith("server/") || target.startsWith(SERVER_SHARED_ROOT)) continue;
@@ -899,7 +899,7 @@ export function findSharedPackageViolations(repoRoot) {
         importer,
         target,
         entry,
-        "The oppi-roam plugin takes only server/src/shared/ from the server.",
+        "A Pi Roam plugin takes only server/src/shared/ from the server.",
         "Move the module into server/src/shared/, split first if it needs the rest of the server.",
       );
     }

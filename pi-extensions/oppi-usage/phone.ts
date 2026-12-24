@@ -1,5 +1,5 @@
 // The same readings in the shape Oppi's app knows (`server/src/provider-quota/types.ts`, `ProviderQuotasStatus`), for the
-// route of the Oppi plugin.
+// route of the Oppi plugin (`PhoneUsage`).
 
 import type { ProviderUsage, Window } from "./contract.ts";
 import { messages, wordsOf } from "./messages.ts";
@@ -85,7 +85,7 @@ export function quotasForPhone(providers: readonly ProviderUsage[], idOf: (provi
     const { state, reading } = each.usage;
     const { balance = null, note = null } = reading ?? {};
     const inCents = balance?.currency === "USD" && balance.amount >= 0;
-    const words = state === "failed" || state === "old" ? t("failed") : wordsOf(t, state);
+    const words = state === "old" ? t("failed") : wordsOf(t, each, providers, "onYourComputer");
     const said = state === "ok" ? note : state === "failed" || state === "old" ? null : words;
     return [
       {

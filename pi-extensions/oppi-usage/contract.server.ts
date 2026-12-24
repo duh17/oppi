@@ -1,19 +1,30 @@
 // How another plugin adds a provider: it contributes a reporter for that provider's type.
 
-import { arr, checkValue, type ComposeContext, keyedEntries, map, nul, obj, opt, type RegistryTable, type Static, str, type TableItem, union } from "@earendil-works/pi-roam/v1";
+import { arr, checkValue, type ComposeContext, int, keyedEntries, map, nul, obj, opt, type RegistryTable, type Static, str, type TableItem, union } from "@earendil-works/pi-roam/v1";
 import type { SignInMethod } from "@earendil-works/pi-roam/v1/providers";
 import { Balance, Window } from "./contract.ts";
 import { usagePlugin } from "./plugin.ts";
 import type { SignedRequest } from "./request.ts";
+
+const Note = str({ min: 1, max: 200 });
 
 /** What a reporter answers: at least one of the three. Anything else in it is refused, and so is the whole answer. */
 export const Report = obj({
   windows: opt(arr(Window, { max: 12 })),
   balance: opt(union([Balance, nul()])),
   /** One line for the person, plain text. */
-  note: opt(union([str({ min: 1, max: 200 }), nul()])),
+  note: opt(union([Note, nul()])),
 });
 export type Report = Static<typeof Report>;
+
+/** What a reporter answers instead when the provider gives no usage: how it answered, for the plugin to know when to ask again. */
+export const Refusal = obj({
+  /** The answer's status. 401, 403 and 429 are shown as a refusal, any other as a failure. */
+  refused: int({ min: 400, max: 599 }),
+  /** The answer's `retry-after` header as it came. It is kept to, within a minute and six hours. */
+  retryAfter: opt(union([str({ max: 100 }), nul()])),
+});
+export type Refusal = Static<typeof Refusal>;
 
 export type Reporter = {
   /** The type of the providers it reads, as Pi Roam has it (`info.providerType`): "openrouter". */
@@ -32,12 +43,16 @@ export type Reporter = {
    * any, a plan sign-in isn't read, only a key.
    */
   readonly signInHosts?: readonly string[];
+  /** Only a plan has usage to read: of a provider signed in with a key the plugin says that it is paid as it is used, and doesn't use the key. */
+  readonly planOnly?: true;
   /**
    * Reads the usage now. `host` is the one of `hosts` this provider goes to. `request` asks it, or its `usageHosts`, with
    * the sign-in put on: HTTPS only, no redirects, an answer of at most 256 KiB, and only until `read` ends. `method`: how
    * the person signed in. It has 8 seconds, then `signal` aborts. What it throws is shown to nobody.
+   *
+   * Or one line of plain text that says why nobody can read it. Then the sign-in isn't asked for.
    */
-  readonly read: (usage: { readonly host: string; readonly method: SignInMethod; readonly request: SignedRequest; readonly signal: AbortSignal }) => Promise<Report>;
+  readonly read: ((usage: { readonly host: string; readonly method: SignInMethod; readonly request: SignedRequest; readonly signal: AbortSignal }) => Promise<Report | Refusal>) | string;
 };
 
 /** The reporters by provider type. Any plugin may contribute an array of them; the first by plugin name keeps a type. */
@@ -50,8 +65,8 @@ const Declared = obj({
   usageHosts: map(arr(Host, { max: 20 })),
   signInHosts: arr(Host, { max: 20 }),
 });
-const isReporter = ({ providerType, hosts, usageHosts = {}, signInHosts = [], read }: Reporter) =>
-  checkValue(Declared, { providerType, hosts, usageHosts, signInHosts }) === undefined && Object.keys(usageHosts).every((host) => hosts.includes(host)) && typeof read === "function";
+const isReporter = ({ providerType, hosts, usageHosts = {}, signInHosts = [], planOnly, read }: Reporter) =>
+  checkValue(Declared, { providerType, hosts, usageHosts, signInHosts }) === undefined && Object.keys(usageHosts).every((host) => hosts.includes(host)) && (planOnly === undefined || planOnly === true) && (typeof read === "function" || checkValue(Note, read) === undefined);
 
 /** Composes `Reporters`: other plugins' values come unchecked, and a throw here would take the others' away. */
 export function composeReporters(table: RegistryTable<readonly Reporter[]>, { report }: ComposeContext) {

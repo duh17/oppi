@@ -87,6 +87,7 @@ import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from
 import { subagentsEntry } from "./subagents.ts";
 import { mended } from "./text.ts";
 import { sessionChanges, sessionDiff } from "./touched.ts";
+import { usageNow } from "./usage.ts";
 import { addFile, prepareAdd, saveText, WRITING } from "./write.ts";
 
 /** Oppi's HTTP protocol, as its server says it in `/health`. */
@@ -919,7 +920,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           ),
         ),
         [at("GET", "/skills")]: route(async () => ({ skills: [] })),
-        [at("GET", "/server/provider-quotas")]: route(async () => ({ providers: [], fetchedAt: Date.now() })),
+        [at("GET", "/server/provider-quotas")]: route((_request, ctx) => usageNow(runtime.value.host, ctx, asServer(ctx))),
         ...Object.fromEntries(
           Object.entries(defaultsRoutes(asServer)).map(([name, answer]) => {
             const [method = "", path = ""] = name.split(" ");

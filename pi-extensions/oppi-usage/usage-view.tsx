@@ -1,12 +1,12 @@
 // Every provider its reader manages: what is left of each limit, when it resets, or why nothing shows.
 
-import { ButtonLink, Heading, Meter, Text } from "@earendil-works/elanor-react";
-import { type AppProps, ErrorIcon, ErrorLine, HistoryIcon, InfoIcon, MonitoringIcon, NotAvailable, useLinks, useMessages, WarningIcon } from "@earendil-works/pi-roam/v1/web";
+import { Button, ButtonLink, Heading, Meter, Text } from "@earendil-works/elanor-react";
+import { AddThing, type AppProps, ErrorIcon, ErrorLine, HistoryIcon, InfoIcon, MonitoringIcon, NotAvailable, useLinks, useMessages, WarningIcon } from "@earendil-works/pi-roam/v1/web";
 import { ProviderMark } from "@earendil-works/pi-roam/v1/web/providers";
 import { TitledPage } from "@earendil-works/pi-roam/v1/web/things";
-import { useId, useLayoutEffect } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import type { ProviderUsage, Reading, Window } from "./contract.ts";
-import { messages, wordsOf } from "./messages.ts";
+import { lacksSignIn, messages, wordsOf } from "./messages.ts";
 import { hasReset, isShort, leftOf, paceOf } from "./pace.ts";
 import styles from "./usage.module.css";
 import { useUsage } from "./use-usage.ts";
@@ -34,7 +34,7 @@ export function UsageView({ focus }: AppProps) {
 
 function Providers() {
   const { t } = useMessages(messages);
-  const { hold, providers, error, now } = useUsage(EVERY_MS);
+  const { hold, providers, error, now, refresh } = useUsage(EVERY_MS);
   if (hold === "unavailable") return <NotAvailable />;
   if (providers === undefined) return error === undefined ? <Text className={styles.line} role="status">{t("loading")}</Text> : <ErrorLine text={error} />;
   if (providers.length === 0) return <Text className={styles.legend}>{t("none")}</Text>;
@@ -45,19 +45,23 @@ function Providers() {
     <>
       <ErrorLine text={error} />
       <ul className={styles.providers}>
-        {sorted.map((provider) => <Provider key={provider.provider} provider={provider} now={now} />)}
+        {sorted.map((provider) => <Provider key={provider.provider} provider={provider} all={providers} now={now} onAdded={refresh} />)}
       </ul>
       {paced && <Text className={styles.legend}>{t("evenPace")}</Text>}
     </>
   );
 }
 
-function Provider({ provider: { provider, workspace, kind, name, usage }, now }: { readonly provider: ProviderUsage; readonly now: number }) {
+type ProviderProps = { readonly provider: ProviderUsage; readonly all: readonly ProviderUsage[]; readonly now: number; readonly onAdded: () => void };
+
+function Provider({ provider: shown, all, now, onAdded }: ProviderProps) {
+  const { provider, workspace, kind, name, usage } = shown;
   const { t, locale } = useMessages(messages);
   const links = useLinks();
   const id = useId();
+  const [signingIn, setSigningIn] = useState(false);
   const { state, reading } = usage;
-  const said = state === "old" ? t("old", moment(reading.at, now, locale)) : wordsOf(t, state);
+  const said = state === "old" ? t("old", moment(reading.at, now, locale)) : wordsOf(t, shown, all, "here");
   const Icon = state === "failed" ? ErrorIcon : state === "signInAgain" ? WarningIcon : state === "old" ? HistoryIcon : InfoIcon;
   return (
     <li className={styles.provider} aria-labelledby={id} data-usage-provider={name} data-usage-state={state}>
@@ -67,6 +71,18 @@ function Provider({ provider: { provider, workspace, kind, name, usage }, now }:
       </div>
       {said !== "" && <p className={styles.said}><Icon /><span>{said}</span></p>}
       {state === "signInAgain" && <div><ButtonLink hierarchy="secondary" href={links.href({ kind: "thing", workspace, thing: provider }, { kind: "settings" })} aria-label={t("settingsOf", name)}>{t("openSettings")}</ButtonLink></div>}
+      {lacksSignIn(shown, all) && <div><Button hierarchy="secondary" onClick={() => setSigningIn(true)}>{t("signIn", name)}</Button></div>}
+      {signingIn && (
+        <AddThing
+          workspace={workspace}
+          start={{ kind }}
+          onAdded={() => {
+            setSigningIn(false);
+            onAdded();
+          }}
+          onClose={() => setSigningIn(false)}
+        />
+      )}
       {reading !== null && <Read reading={reading} now={now} />}
     </li>
   );

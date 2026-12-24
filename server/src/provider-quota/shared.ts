@@ -2,55 +2,20 @@ import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import type { AuthResult, Credential } from "@earendil-works/pi-ai";
 import { asRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
-import type {
-  FetchProviderQuotasOptions,
-  ProviderQuota,
-  ProviderQuotaPacing,
-  ProviderQuotaWindow,
-  ProviderQuotaWindowKey,
-  QuotaModelRuntime,
-} from "./types.js";
+import type { FetchProviderQuotasOptions, ProviderQuota, QuotaModelRuntime } from "./types.js";
+import {
+  readString,
+  type ProviderQuotaPacing,
+  type ProviderQuotaWindow,
+} from "../shared/provider-quota/reading.js";
 
 export const UPSTREAM_TIMEOUT_MS = 10_000;
 const ERROR_MESSAGE_MAX_CHARS = 200;
-
-export function readNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-export function readString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
-
-export function clampPercent(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, value));
-}
-
-function remainingFromUsed(usedPercent: number): number {
-  return clampPercent(100 - usedPercent);
-}
-
-export function parseMaybeJson(text: string): unknown {
-  if (text.trim().length === 0) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
 
 export function extractAccountId(credential: Credential | undefined): string | null {
   const record = asRecord(credential);
   if (!record) return null;
   return readString(record.accountId);
-}
-
-/** Parse an ISO timestamp into Unix epoch seconds; null when missing/unparseable. */
-export function parseIsoToUnixSeconds(value: string | null): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
 export function credentialType(credential: Credential | undefined): string | null {
@@ -77,29 +42,6 @@ export function emptyProviderQuota(
     prepaidBalanceCents: null,
     fetchedAt: now,
     ...(error ? { error } : {}),
-  };
-}
-
-/** Build one usage window; remaining% is derived from used%. */
-export function makeProviderQuotaWindow(input: {
-  key: ProviderQuotaWindowKey;
-  shortLabel: string;
-  title: string;
-  usedPercent: number;
-  limitWindowSeconds: number | null;
-  resetAt: number | null;
-  includeWeekdayInReset: boolean;
-}): ProviderQuotaWindow {
-  const usedPercent = clampPercent(input.usedPercent);
-  return {
-    key: input.key,
-    shortLabel: input.shortLabel,
-    title: input.title,
-    usedPercent,
-    remainingPercent: remainingFromUsed(usedPercent),
-    limitWindowSeconds: input.limitWindowSeconds,
-    resetAt: input.resetAt,
-    includeWeekdayInReset: input.includeWeekdayInReset,
   };
 }
 

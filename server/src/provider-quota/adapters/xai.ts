@@ -1,129 +1,32 @@
-import { asRecord } from "../../shared/json-shape.js";
 import type {
   FetchLike,
   FetchProviderQuotasOptions,
   ProviderQuota,
   ProviderQuotaAdapter,
-  ProviderQuotaWindow,
 } from "../types.js";
 import {
-  clampPercent,
   credentialType,
   emptyProviderQuota,
   finalizeProviderQuota,
-  makeProviderQuotaWindow,
-  parseMaybeJson,
-  parseIsoToUnixSeconds,
   parseUpstreamErrorMessage,
-  readNumber,
   readResponseText,
-  readString,
   resolveProviderAccessToken,
   resolveQuotaFetchDeps,
   UPSTREAM_TIMEOUT_MS,
 } from "../shared.js";
 import { safeErrorMessage } from "../../log-utils.js";
+import {
+  parseXaiPlanType,
+  readXaiBilling,
+  XAI_BILLING_CREDITS_URL,
+  XAI_BILLING_PLAIN_URL,
+  XAI_HEADERS,
+  XAI_SETTINGS_URL,
+  xaiBillingConfig,
+} from "../../shared/provider-quota/xai.js";
+import { parseMaybeJson } from "../../shared/provider-quota/reading.js";
 
 const XAI_PROVIDER_ID = "xai";
-// xAI flips ?format=credits between a creditUsagePercent shape and a metadata-only
-// shape (both observed on 2026-07-31). Fetch credits + plain /v1/billing and prefer
-// the credits percent window, falling back to plain monthly used/limit.
-const XAI_BILLING_CREDITS_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-const XAI_BILLING_PLAIN_URL = "https://cli-chat-proxy.grok.com/v1/billing";
-const XAI_SETTINGS_URL = "https://cli-chat-proxy.grok.com/v1/settings";
-const FIVE_HOUR_SECONDS = 5 * 60 * 60;
-const WEEKLY_SECONDS = 7 * 24 * 60 * 60;
-
-function readCentValue(value: unknown): number | null {
-  const direct = readNumber(value);
-  if (direct !== null) return Math.trunc(direct);
-  const record = asRecord(value);
-  if (!record) return null;
-  const nested = readNumber(record.val);
-  return nested === null ? null : Math.trunc(nested);
-}
-
-function periodWindowSeconds(startIso: string | null, endIso: string | null): number | null {
-  const start = parseIsoToUnixSeconds(startIso);
-  const end = parseIsoToUnixSeconds(endIso);
-  if (start === null || end === null || end <= start) return null;
-  return end - start;
-}
-
-function shortLabelForSeconds(seconds: number | null, fallback: string): string {
-  if (seconds === null) return fallback;
-  if (Math.abs(seconds - FIVE_HOUR_SECONDS) <= 60) return "5h";
-  if (Math.abs(seconds - WEEKLY_SECONDS) <= 3600) return "7d";
-  if (seconds >= 25 * 24 * 60 * 60 && seconds <= 32 * 24 * 60 * 60) return "30d";
-  if (seconds % (24 * 60 * 60) === 0) {
-    const days = Math.round(seconds / (24 * 60 * 60));
-    return `${days}d`;
-  }
-  if (seconds % 3600 === 0) {
-    return `${Math.round(seconds / 3600)}h`;
-  }
-  return fallback;
-}
-
-function normalizeXaiWindows(config: Record<string, unknown>): ProviderQuotaWindow[] {
-  const windows: ProviderQuotaWindow[] = [];
-  const usedPercent = readNumber(config.creditUsagePercent);
-  const currentPeriod = asRecord(config.currentPeriod);
-  const periodType = readString(currentPeriod?.type) ?? readString(currentPeriod?.["type"]);
-  const periodStart = readString(currentPeriod?.start) ?? readString(config.billingPeriodStart);
-  const periodEnd = readString(currentPeriod?.end) ?? readString(config.billingPeriodEnd);
-  const limitWindowSeconds = periodWindowSeconds(periodStart, periodEnd);
-  const resetAt = parseIsoToUnixSeconds(periodEnd);
-
-  if (usedPercent !== null) {
-    const isWeekly =
-      (periodType?.toUpperCase().includes("WEEKLY") ?? false) ||
-      (limitWindowSeconds !== null &&
-        Math.abs(limitWindowSeconds - WEEKLY_SECONDS) <= 2 * 24 * 60 * 60);
-    const isMonthly =
-      (periodType?.toUpperCase().includes("MONTHLY") ?? false) ||
-      (limitWindowSeconds !== null && limitWindowSeconds >= 25 * 24 * 60 * 60);
-    const key = isMonthly && !isWeekly ? "monthly" : isWeekly ? "weekly" : "current";
-    const title = key === "monthly" ? "Monthly" : key === "weekly" ? "Weekly" : "Current period";
-    const fallbackShort = key === "monthly" ? "30d" : key === "weekly" ? "7d" : "left";
-
-    windows.push(
-      makeProviderQuotaWindow({
-        key,
-        shortLabel: shortLabelForSeconds(limitWindowSeconds, fallbackShort),
-        title,
-        usedPercent,
-        limitWindowSeconds,
-        resetAt,
-        includeWeekdayInReset: key !== "monthly",
-      }),
-    );
-    return windows;
-  }
-
-  // Monthly cents shape (plain /v1/billing, and older credits payloads).
-  const monthlyLimit = readCentValue(config.monthlyLimit);
-  const used = readCentValue(config.used);
-  if (monthlyLimit !== null && monthlyLimit > 0 && used !== null) {
-    const legacyUsedPercent = clampPercent((used / monthlyLimit) * 100);
-    windows.push(
-      makeProviderQuotaWindow({
-        key: "monthly",
-        shortLabel: "30d",
-        title: "Monthly",
-        usedPercent: legacyUsedPercent,
-        limitWindowSeconds: periodWindowSeconds(
-          readString(config.billingPeriodStart),
-          readString(config.billingPeriodEnd),
-        ),
-        resetAt: parseIsoToUnixSeconds(readString(config.billingPeriodEnd)),
-        includeWeekdayInReset: false,
-      }),
-    );
-  }
-
-  return windows;
-}
 
 type XaiBillingFetchResult =
   | { kind: "network"; error: unknown }
@@ -147,9 +50,8 @@ async function fetchXaiBillingConfig(
     if (!response.ok) {
       return { kind: "http", status: response.status, payload, text };
     }
-    const billing = asRecord(payload);
-    const config = asRecord(billing?.config);
-    if (!billing || !config) return { kind: "invalid" };
+    const config = xaiBillingConfig(payload);
+    if (!config) return { kind: "invalid" };
     return { kind: "ok", config };
   } catch (error) {
     return { kind: "network", error };
@@ -202,12 +104,7 @@ async function fetchXaiPlanType(fetchImpl: FetchLike, headers: Headers): Promise
     });
     const text = await readResponseText(response);
     if (!response.ok) return null;
-    const settings = asRecord(parseMaybeJson(text));
-    return (
-      readString(settings?.subscription_tier_display) ??
-      readString(settings?.subscription_tier) ??
-      null
-    );
+    return parseXaiPlanType(parseMaybeJson(text));
   } catch {
     return null;
   }
@@ -247,7 +144,7 @@ export async function fetchXaiProviderQuota(
     Authorization: `Bearer ${resolved.token}`,
     Accept: "application/json",
     "User-Agent": "OppiServer/1.0",
-    "X-XAI-Token-Auth": "xai-grok-cli",
+    ...XAI_HEADERS,
   });
 
   try {
@@ -269,16 +166,8 @@ export async function fetchXaiProviderQuota(
       );
     }
 
-    const windowsFromCredits = creditsConfig ? normalizeXaiWindows(creditsConfig) : [];
-    const windowsFromPlain = plainConfig ? normalizeXaiWindows(plainConfig) : [];
-    // Prefer the credits percent window when present; otherwise use monthly cents.
     // Adapters may later emit multiple distinct keys; finalize sorts/dedupes them.
-    const windows = windowsFromCredits.length > 0 ? windowsFromCredits : windowsFromPlain;
-    const prepaidBalanceCents =
-      readCentValue(creditsConfig?.prepaidBalance) ??
-      readCentValue(plainConfig?.prepaidBalance) ??
-      null;
-
+    const billing = readXaiBilling(creditsConfig, plainConfig);
     const planType = await planTypePromise;
 
     return finalizeProviderQuota({
@@ -286,9 +175,9 @@ export async function fetchXaiProviderQuota(
       displayName,
       authenticated: true,
       planType,
-      windows,
+      windows: billing.windows,
       credits: null,
-      prepaidBalanceCents,
+      prepaidBalanceCents: billing.prepaidBalanceCents,
       fetchedAt,
     });
   } catch (error) {

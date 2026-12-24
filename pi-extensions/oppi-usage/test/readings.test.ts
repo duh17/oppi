@@ -1,7 +1,7 @@
 // Who sees which provider's usage, and what they see when it can't be read.
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it, type TestContext } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
@@ -11,7 +11,7 @@ import { UsageReader } from "../contract.ts";
 import { wentOut } from "./home.ts";
 import { asked, servers } from "./net.ts";
 import { world } from "./plugins/world.ts";
-import { eventually, MADE_UP, REPORTERS, roam, type Roam, soon } from "./roam.ts";
+import { eventually, MADE_UP, REPORTERS, roam, type Roam, soon, written } from "./roam.ts";
 
 const HALF = () => ({ windows: [{ key: "week", title: "Weekly", usedPercent: 50, seconds: 604_800, resetAt: soon(302_400) }] });
 const NONE = (state: string) => ({ state, reading: null });
@@ -40,28 +40,15 @@ const ahead = (ms: number) => {
 /** Counts the calls of what `read` does for `type`. */
 const reads = (type: string, read: (typeof world.reads)[string]) => {
   const calls: Parameters<typeof read>[0][] = [];
-  world.reads[type] = (request) => {
+  world.reads[type] = (request, reporter) => {
     calls.push(request);
-    return read(request);
+    return read(request, reporter);
   };
   return calls;
 };
 /** A server that says whose request it was, the key included. */
 const echo = ({ headers }: { headers: Headers }) => new Response(headers.get("authorization"));
 const gate = () => Promise.withResolvers<void>();
-/** Everything this process writes, until the test ends. */
-const written = (t: TestContext) => {
-  let text = "";
-  for (const stream of [process.stdout, process.stderr]) {
-    const { write } = stream;
-    t.mock.method(stream, "write", function (this: unknown, ...args: any[]) {
-      text += String(args[0]);
-      return (write as any).apply(stream, args);
-    });
-  }
-  return () => text;
-};
-
 describe("a reading", () => {
   it("is taken with a sign-in asked for each time, and kept for a minute", async () => {
     servers["api.orchard.example"] = () => new Response("{}");
@@ -76,6 +63,14 @@ describe("a reading", () => {
     ahead(61_000);
     assert.notEqual((await r.usage("Kept"))?.reading?.at, usage.reading?.at);
     assert.deepEqual([calls.length, world.authorized.Kept], [2, 2]);
+  });
+
+  it("is taken by the reporter itself", async () => {
+    let hosts: unknown;
+    reads("orchard", (_usage, reporter) => ((hosts = (reporter as { hosts: unknown }).hosts), HALF()));
+    await r.provider("By itself", { providerType: "orchard" });
+    assert.equal((await r.usage("By itself"))?.state, "ok");
+    assert.deepEqual(hosts, ["api.orchard.example", "api.orchard-east.example"]);
   });
 
   it("is one for all who ask at once", async () => {
@@ -177,6 +172,14 @@ describe("a key goes only to the provider's own servers", () => {
     assert.equal(calls.length, 1);
   });
 
+  it("not of a kind that may take its address from the server's environment", async () => {
+    for (const type of ["radius", "azure"]) {
+      const calls = reads(type, HALF);
+      await r.provider(type, { providerType: type, address: `https://api.${type}.example` });
+      assert.deepEqual([await r.usage(type), calls.length, world.authorized[type]], [NONE("unknownAddress"), 0, undefined]);
+    }
+  });
+
   it("but to the one it is set to, and that one's own for usage", async () => {
     for (const host of ["api.orchard.example", "api.orchard-east.example", "usage.orchard-east.example"]) servers[host] = () => new Response("{}");
     let later: () => Promise<unknown> = async () => {};
@@ -269,6 +272,57 @@ describe("a provider that can't be read", () => {
     await eventually("it again", async () => (ahead(Date.now() - now() + 61_000), (await r.usage("Hangs"))?.state === "ok"));
   });
 
+  it("that refuses is asked again when it says, or at once with another sign-in", async () => {
+    const calls = reads("meadow", () => ({ refused: 429, retryAfter: "1800" }));
+    await r.provider("Refuses", { providerType: "meadow", authorize: () => ({ auth: { apiKey: "one" } }) });
+    assert.deepEqual(await r.usage("Refuses"), NONE("refused"));
+    ahead(29 * 60_000);
+    assert.deepEqual(await r.usage("Refuses"), NONE("refused"));
+    assert.equal(calls.length, 1);
+    r.change("Refuses", { authorize: () => ({ auth: { apiKey: "two" } }) });
+    ahead(29 * 60_000 + 61_000);
+    await r.usage("Refuses");
+    assert.equal(calls.length, 2);
+    const read = reads("meadow", HALF);
+    ahead(62 * 60_000);
+    assert.equal((await r.usage("Refuses"))?.state, "ok");
+    // Once it has told, a refusal leaves that.
+    reads("meadow", () => ({ refused: 403 }));
+    ahead(64 * 60_000);
+    assert.equal((await r.usage("Refuses"))?.state, "old");
+    assert.equal(read.length, 1);
+  });
+
+  it("isn't asked for a part it refused before that time, while another part answers", async () => {
+    servers["api.meadow.example"] = ({ url }) => (url.endsWith("/balance") ? new Response(null, { status: 403, headers: { "retry-after": "3600" } }) : new Response("{}"));
+    const left: number[] = [];
+    reads("meadow", async ({ request }) => {
+      assert.equal((await request("/usage")).status, 200);
+      const balance = await request("/balance");
+      left.push(Number(balance.headers.get("retry-after")));
+      return { note: `Balance: ${balance.status}` };
+    });
+    const asks = (path: string) => asked.filter(({ url, headers }) => url.endsWith(path) && headers.get("authorization")!.startsWith("Bearer parts")).length;
+    await r.provider("In parts", { providerType: "meadow", authorize: () => ({ auth: { apiKey: "parts-one" } }) });
+    /** Asks after `minutes`; how often each part was asked by then. */
+    const by = async (minutes: number) => {
+      ahead(minutes * 60_000);
+      assert.equal((await r.usage("In parts"))?.reading?.note, "Balance: 403");
+      return [asks("/usage"), asks("/balance")];
+    };
+    assert.deepEqual([await by(2), await by(4), await by(30)], [[2, 1], [3, 1], [4, 1]]);
+    // It hears how long is left.
+    assert.ok(left.some((seconds) => seconds > 1_790 && seconds <= 1_800), `${left}`);
+    r.change("In parts", { authorize: () => ({ auth: { apiKey: "parts-two" } }) });
+    assert.deepEqual([await by(32), await by(90), await by(93)], [[5, 2], [6, 2], [7, 3]]);
+  });
+
+  it("fails, not refuses, when its server is broken", async () => {
+    reads("orchard", () => ({ refused: 503 }));
+    await r.provider("Broken", { providerType: "orchard" });
+    assert.deepEqual(await r.usage("Broken"), NONE("failed"));
+  });
+
   it("never tells what was thrown, on the page or in a log", async (t) => {
     const text = written(t);
     servers["api.orchard.example"] = echo;
@@ -340,7 +394,7 @@ describe("a provider that can't be read", () => {
     const names = ["Asked needs", "Asked other", "Asked again"];
     for (let count = 0; count < 20; count += 1) await r.read();
     const all = await r.read();
-    assert.deepEqual(names.map((name) => all.find((each) => each.name === name)?.usage.state), ["needsSignIn", "otherAddress", "signInAgain"]);
+    assert.deepEqual(names.map((name) => all.find((each) => each.name === name)?.usage.state), ["ownSettings", "otherAddress", "signInAgain"]);
     assert.deepEqual(names.map((name) => world.authorized[name]), [1, 1, 1]);
     ahead(61_000);
     await r.read();
@@ -382,6 +436,12 @@ it("a provider whose plugin goes while it is read takes no other's usage along",
   await r.turn(MADE_UP, false);
   hold.resolve();
   assert.deepEqual((await all).find(({ name }) => name.toLowerCase().includes("shed"))?.usage, NONE("local"));
+});
+
+it("says so when Pi Roam doesn't list the providers in time", async (t) => {
+  const { timeout } = AbortSignal;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 5_000 ? AbortSignal.abort() : timeout.call(AbortSignal, ms)));
+  await assert.rejects(r.read(), /didn't list the providers in time/);
 });
 
 it("nothing here went to the internet", async () => {

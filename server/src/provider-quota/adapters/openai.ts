@@ -1,9 +1,4 @@
-import type {
-  FetchProviderQuotasOptions,
-  ProviderQuota,
-  ProviderQuotaAdapter,
-  ProviderQuotaWindow,
-} from "../types.js";
+import type { FetchProviderQuotasOptions, ProviderQuota, ProviderQuotaAdapter } from "../types.js";
 import {
   credentialType,
   emptyProviderQuota,
@@ -11,9 +6,13 @@ import {
   resolveQuotaFetchDeps,
 } from "../shared.js";
 import { codexProviderQuotaAdapter } from "./codex.js";
+import {
+  CHATGPT_QUOTA_UNAVAILABLE,
+  OPENAI_CHATGPT_USAGE_URL,
+} from "../../shared/provider-quota/openai.js";
+import type { ProviderQuotaWindow } from "../../shared/provider-quota/reading.js";
 
 const OPENAI_PROVIDER_ID = "openai";
-const OPENAI_CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 /**
  * Official "Sign in with ChatGPT" (OAuth on the `openai` provider) sends its token to
@@ -26,10 +25,6 @@ const OPENAI_CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
  * An operator can opt in to plan-wide numbers from the legacy Codex connection; see
  * `withLegacyCodexPlanQuota`. That is a separate, explicit path that reuses the Codex row.
  */
-const CHATGPT_QUOTA_UNAVAILABLE =
-  `ChatGPT plan usage is unavailable: no supported quota API was identified for Sign in with ChatGPT. ` +
-  `Check ${OPENAI_CHATGPT_USAGE_URL}.`;
-
 export async function fetchOpenAIProviderQuota(
   options: FetchProviderQuotasOptions,
 ): Promise<ProviderQuota> {

@@ -12,6 +12,8 @@ export type Shown = {
   readonly providers: readonly ProviderUsage[] | undefined;
   readonly error: string | undefined;
   readonly now: number;
+  /** Asks now, as a provider has just been added. */
+  readonly refresh: () => void;
 };
 
 export function useUsage(everyMs: number): Shown {
@@ -25,6 +27,7 @@ export function useUsage(everyMs: number): Shown {
     if (current()) setShown(({ providers }) => ({ providers: answer.kind === "done" ? answer.value : providers, now: Date.now() }));
   });
   const ready = held !== undefined;
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (!ready) return;
     let open = true;
@@ -45,6 +48,6 @@ export function useUsage(everyMs: number): Shown {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", look);
     };
-  }, [ready, everyMs]);
-  return { hold: hold.kind, providers: shown.providers, error: hold.kind === "failed" ? hold.error : action.error, now: shown.now };
+  }, [ready, everyMs, round]);
+  return { hold: hold.kind, providers: shown.providers, error: hold.kind === "failed" ? hold.error : action.error, now: shown.now, refresh: () => setRound((count) => count + 1) };
 }

@@ -7,7 +7,7 @@ import type { ProviderUsage, Reading, Window } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { isShort, paceOf, tightest } from "../pace.ts";
 import { quotasForPhone } from "../phone.ts";
-import { readingOf } from "../report.ts";
+import { plain, readingOf, refusalOf } from "../report.ts";
 import { budgetOf, moment, paceWord, percent, resetOf } from "../words.ts";
 
 const AT = Date.UTC(2026, 11, 24, 18) as Reading["at"];
@@ -20,7 +20,7 @@ const t = messages.in(undefined);
 
 describe("a reporter's answer", () => {
   const auth = { apiKey: "sk-made-up", headers: { authorization: "Bearer tok-made-up", "x-version": "1" } };
-  const read = (answer: unknown) => readingOf(answer, auth, AT);
+  const read = (answer: unknown) => readingOf(plain(answer), auth, AT);
   it("comes through without what isn't there", () => {
     assert.deepEqual(read({ windows: [window(10, { key: "all", seconds: null, resetAt: null }), window(20)] }).windows.map(({ key }) => key), ["five", "all"]);
     assert.deepEqual(read({ balance: { amount: -1.5, currency: "EUR" } }), { at: AT, windows: [], balance: { amount: -1.5, currency: "EUR" }, note: null });
@@ -43,6 +43,18 @@ describe("a reporter's answer", () => {
     let count = 0;
     assert.equal(read({ get note() { return (count += 1) === 1 ? "first" : "sk-made-up"; } }).note, "first");
   });
+});
+
+it("a refusal says how long to wait, within a minute and six hours", () => {
+  const wait = (refused: unknown, retryAfter?: unknown) => {
+    const { state, ms } = refusalOf({ refused, ...(retryAfter === undefined ? {} : { retryAfter }) }, AT) ?? {};
+    return [state, ms === undefined ? undefined : ms / 60_000];
+  };
+  assert.deepEqual([wait(401), wait(403, null), wait(429, "words"), wait(503)], [["refused", 10], ["refused", 10], ["refused", 10], ["failed", 1]]);
+  assert.deepEqual([wait(429, "1800"), wait(503, " 120 "), wait(429, new Date(AT + 7_200_000).toUTCString())], [["refused", 30], ["failed", 2], ["refused", 120]]);
+  assert.deepEqual([wait(429, "0"), wait(429, new Date(AT - 1).toUTCString()), wait(429, "999999999999")], [["refused", 1], ["refused", 1], ["refused", 360]]);
+  for (const none of [undefined, 200, 600, "429"]) assert.equal(refusalOf({ refused: none }, AT), undefined);
+  assert.equal(refusalOf({ refused: 429, note: "Hi" }, AT), undefined);
 });
 
 it("an address is told by its host", () => {
