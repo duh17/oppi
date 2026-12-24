@@ -957,6 +957,11 @@ final class ExtensionSurfacePanelView: UIView {
         var chatViews: [ChatViewPill] = []
         /// The chat views whose pill opens the pane beside the chat rather than the drawer.
         var chatViewsOpeningPane: Set<String> = []
+        /// A question waits for its answer: entries it leaves out are not gone, so the open drawer
+        /// comes back after it.
+        var isAskPending = false
+        /// The question is unfolded: it takes the open drawer's place.
+        var hidesDrawer = false
     }
 
     let placement: ExtensionSurfacePlacementGroup
@@ -1051,11 +1056,12 @@ final class ExtensionSurfacePanelView: UIView {
             onExpandedEntryChange?(false)
         }
         lastCollapseRequestID = content.collapseRequestID
-        if let expandedEntryID, !ids.contains(expandedEntryID) {
+        if let expandedEntryID, !content.isAskPending, !ids.contains(expandedEntryID) {
             self.expandedEntryID = nil
             onExpandedEntryChange?(false)
         }
 
+        let shownEntryID = content.hidesDrawer ? nil : expandedEntryID
         var arranged: [UIView] = leadingViews
         var keptPills: [String: ExtensionSurfaceStripPill] = [:]
         for entry in entries {
@@ -1068,7 +1074,7 @@ final class ExtensionSurfacePanelView: UIView {
             )
             pill.apply(
                 entry,
-                isActive: entry.id == expandedEntryID || pane.inPane,
+                isActive: entry.id == shownEntryID || pane.inPane,
                 inPane: pane.inPane,
                 placement: placement,
                 palette: palette
@@ -1092,7 +1098,7 @@ final class ExtensionSurfacePanelView: UIView {
         }
         stripScroll.isHidden = arranged.isEmpty
 
-        let active = expandedEntryID.flatMap { id in entries.first { $0.id == id } }
+        let active = shownEntryID.flatMap { id in entries.first { $0.id == id } }
         if let active {
             if drawer?.entryID != active.id {
                 drawer?.removeFromSuperview()
@@ -1117,7 +1123,7 @@ final class ExtensionSurfacePanelView: UIView {
     }
 
     private func toggle(_ id: String) {
-        setExpanded(expandedEntryID == id ? nil : id)
+        setExpanded(expandedEntryID == id && lastContent?.hidesDrawer != true ? nil : id)
     }
 
     override func didMoveToWindow() {

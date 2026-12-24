@@ -80,7 +80,7 @@ extension ServerConnection {
             let workspaceId = deletedSession?.workspaceId
             removeSession(deletedId)
             if let currentServerId {
-                forgetLock(ofDeletedSession: deletedId, record: deletedSession, serverId: currentServerId)
+                forgetDeletedSession(deletedId, record: deletedSession, serverId: currentServerId)
             }
             if let workspaceId {
                 syncWorkspaceSummary(workspaceId: workspaceId)

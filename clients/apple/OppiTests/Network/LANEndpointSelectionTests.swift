@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import Oppi
 
@@ -322,8 +323,59 @@ struct ServerRouteFailureTests {
         #expect(ServerRouteFailure.mayAdvance(after: URLError(code)))
     }
 
-    @Test func serverCertificateFailureDoesNotAdvance() {
-        #expect(!ServerRouteFailure.mayAdvance(after: URLError(.serverCertificateUntrusted)))
+    private static func tlsFailure(_ code: URLError.Code, stream: Int?) -> URLError {
+        var userInfo: [String: Any] = [:]
+        if let stream { userInfo = ["_kCFStreamErrorDomainKey": 3, "_kCFStreamErrorCodeKey": stream] }
+        return URLError(code, userInfo: userInfo)
+    }
+
+    /// Closed gracefully, aborted, closed without notice: nobody judged a certificate.
+    @Test(arguments: [-9805, -9806, -9816])
+    func aConnectionClosedDuringTheHandshakeIsTriedAgain(stream: Int) {
+        let error = Self.tlsFailure(.secureConnectionFailed, stream: stream)
+        #expect(ServerRouteFailure.mayAdvance(after: error))
+        #expect(ServerRouteFailure.isTransient(error))
+    }
+
+    @Test func aRefusedCertificateIsTerminal() {
+        for code in [
+            URLError.Code.serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+            .serverCertificateHasBadDate, .serverCertificateNotYetValid, .clientCertificateRejected,
+        ] {
+            // Also when the stream closed after the verdict.
+            for stream in [nil, -9807, -9816] {
+                #expect(!ServerRouteFailure.mayAdvance(after: Self.tlsFailure(code, stream: stream)))
+            }
+        }
+        // Handshake failures nothing says were a closed connection: no reason given, bad chain, bad
+        // certificate, unknown root, handshake refused, wrong protocol version, wrong host name.
+        for stream in [nil, -9807, -9808, -9812, -9824, -9836, -9843] {
+            #expect(!ServerRouteFailure.mayAdvance(after: Self.tlsFailure(.secureConnectionFailed, stream: stream)))
+        }
+    }
+
+    /// What URLSession itself says of a server that closes instead of answering the handshake.
+    @Test(.timeLimit(.minutes(1)))
+    func aServerThatClosesInsteadOfAHandshakeIsTriedAgain() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        defer { listener.cancel() }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4_096) { _, _, _, _ in connection.cancel() }
+        }
+        let (states, continuation) = AsyncStream.makeStream(of: NWListener.State.self)
+        listener.stateUpdateHandler = { continuation.yield($0) }
+        listener.start(queue: .global())
+        for await state in states where state == .ready { break }
+        let port = try #require(listener.port?.rawValue)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await session.data(from: #require(URL(string: "https://127.0.0.1:\(port)/health")))
+            Issue.record("a server that closes gives no answer")
+        } catch {
+            #expect(ServerRouteFailure.isTransient(error), "\(error)")
+        }
     }
 
     @Test func retryableHTTPStatusesAdvance() {

@@ -395,6 +395,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         reconcileContent(palette: palette)
         updateMountedContent(palette: palette)
         updateFloatingControls(themeID: themeID)
+        editOwner.updateReaderNote(in: reader?.view, themeID: themeID, showsEdits: true)
         updateBar()
         updateHostNavigationBar(animated: true)
         let editing = editOwner.isEditing
@@ -656,6 +657,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// Test seam: the open editor's bar items, so a test can resolve the
     /// Editor Options menu the way the menu itself does.
     var editorBarItemsForTesting: WorkspaceFileEditBarItems? { editOwner.editorPage?.barItems }
+
+    /// Test seam: a tap on the pencil, whichever bar shows it.
+    func beginEditingForTesting() { editOwner.beginEditing() }
 
     /// Test seam: awaits the in-flight content load and applies pending
     /// property and layout updates so tests synchronize on load completion
@@ -1152,9 +1156,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             guard let read = try await readText(api: api, path: requestedPath) else { return }
             guard readGeneration == textReadGeneration else { return }
             switch read {
-            case .deletedDraft(let text):
-                // Gone on the server: a kept draft reopens in the
-                // non-writing deleted state instead of an error page.
+            case .editsOnly(let text):
+                // Gone on the server, or out of reach: the person's edits
+                // reopen in the editor instead of an error page.
                 content = .text(text)
             case .bytes(let data, let editedText, let resolvedHostPath):
                 if let resolvedHostPath {
@@ -1266,8 +1270,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     enum ReaderRead {
         case bytes(Data, editedText: String?, resolvedHostPath: String?)
-        /// The file is gone; its kept draft opens in the editor.
-        case deletedDraft(String)
+        /// No disk version to show; the person's edits open in the editor.
+        case editsOnly(String)
     }
 
     /// One read of a text file. Editable text goes through the edit entry's
@@ -1277,9 +1281,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         switch await editOwner.read() {
         case .ownRead:
             break
-        case .deletedDraft(let text):
+        case .editsOnly(let text):
             guard isCurrentFile(path) else { return nil }
-            return .deletedDraft(text)
+            return .editsOnly(text)
         case .bytes(let snapshot, let draftText):
             guard isCurrentFile(path) else { return nil }
             return .bytes(snapshot.bytes, editedText: draftText, resolvedHostPath: editOwner.resolvedHostPath)

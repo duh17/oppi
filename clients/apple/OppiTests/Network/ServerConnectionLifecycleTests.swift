@@ -467,6 +467,25 @@ struct ServerConnectionLifecycleTests {
         #expect(conn.route.canAutomaticallyRetryInitialTransport)
     }
 
+    /// The timer goes on trying, and the server's return connects.
+    @Test func aConnectionClosedDuringTheHandshakeStaysRetryable() async {
+        let conn = ServerConnection()
+        let closed = URLError(.secureConnectionFailed, userInfo: [
+            "_kCFStreamErrorDomainKey": 3, "_kCFStreamErrorCodeKey": -9816,
+        ])
+        #expect(await conn.route.configureForUse(
+            credentials: makeHTTPOnlyCredentials(),
+            serverInfoBootstrap: { _, _ in throw closed }
+        ) == false)
+        #expect(conn.route.canRetryInitialTransportOnTimer)
+        #expect(!conn.route.hasFailedClosed)
+        #expect(await conn.route.configureForUse(
+            credentials: makeHTTPOnlyCredentials(),
+            serverInfoBootstrap: successfulServerInfoBootstrap
+        ))
+        #expect(conn.apiClient != nil)
+    }
+
     @Test func tlsBootstrapFailureStillFailCloses() async {
         let conn = ServerConnection()
         #expect(await conn.route.configureForUse(

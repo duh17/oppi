@@ -127,6 +127,100 @@ struct PlaceSessionListTests {
         })
     }
 
+    /// The whole way: opened before, archived in the list, found by a word said in it, tapped.
+    @Test("An archived chat opened from its search hit has the name the hit gave it")
+    func anArchivedChatFoundBySearchKeepsItsName() async throws {
+        let archived = String(decoding: try JSONEncoder().encode(
+            makeTestSession(id: "s-plan", workspaceId: "w", name: "Fence plan · Archived")
+        ), as: UTF8.self)
+        let scope = TestURLProtocol.routeScope { request in
+            guard request.url?.path == "/sessions/search" else { return try mockJSONResponse(status: 404, json: "{}", for: request) }
+            let hit = #"{"sessionId":"s-plan","workspaceId":"w","title":"Fence plan","snippet":"the walnut posts","rank":1,"session":\#(archived)}"#
+            return try mockJSONResponse(status: 200, json: #"{"query":"walnut","totalResults":1,"results":[\#(hit)]}"#, for: request)
+        }
+        defer { scope.end() }
+        let (root, connection) = try await root()
+        connection.sessionStore.upsert(makeTestSession(id: "s-plan", workspaceId: "w", name: "Fence plan"))
+        connection.sessionStore.remove(id: "s-plan")
+        let list = SessionInboxViewController(root: root)
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        window.rootViewController = UINavigationController(rootViewController: list)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        root.navigation.setSearch(
+            .init(searchText: "walnut", isSearchPresented: true),
+            of: SessionListSearchKey(pane: root.navigation.panes.mainLeafID, workspaceId: nil)
+        )
+        func rows(in view: UIView) -> UICollectionView? {
+            (view as? UICollectionView) ?? view.subviews.lazy.compactMap { rows(in: $0) }.first
+        }
+        func hit() -> UICollectionViewCell? {
+            rows(in: list.view)?.visibleCells.first { Self.labels(in: $0).contains("Fence plan · Archived") }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            list.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return hit() != nil
+        })
+        let collection = try #require(rows(in: list.view))
+        let path = try #require(hit().flatMap(collection.indexPath(for:)))
+        collection.delegate?.collectionView?(collection, didSelectItemAt: path)
+
+        let chat = ChatViewController(
+            sessionId: "s-plan", connection: connection, navigation: SceneNavigation(), historyPort: FakeChatSessionHistory()
+        )
+        #expect(chat.sessionDisplayName == "Fence plan · Archived")
+        #expect(connection.sessionStore.listProjectionSessions.isEmpty, "the archived chat stays out of the lists")
+    }
+
+    /// A bar turns an item it has no room for into a "…" that opens nothing.
+    @Test("The server switcher stays in the bar beside All Sessions, whatever the server's name and state", arguments: [
+        ("Mac-Studio", CGFloat(375), false), ("Mac-Studio", 402, false),
+        ("A computer with a rather long name", 402, false),
+        ("Mac-Studio", 375, true), ("Mac-Studio", 402, true),
+    ])
+    func theSwitcherFitsTheBar(name: String, width: CGFloat, hasLargestText: Bool) async throws {
+        let server = try #require(PairedServer(from: ServerCredentials(
+            host: "switcher.invalid", port: 7749, token: "sk_test", name: name, serverFingerprint: "sha256:switcher"
+        )))
+        let root = makeTestAppRoot()
+        root.coordinator.serverStore.replaceServersForPreview([server])
+        #expect(root.navigation.chooseServer(server.id, coordinator: root.coordinator))
+        let connection = try #require(root.coordinator.connection(for: server.id))
+        connection.attemptIsPlanned = { true }
+        #expect(HostSwitcherBadgeState.make(for: server, coordinator: root.coordinator) == .connecting)
+        let list = SessionInboxViewController(root: root)
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 800)
+        window.traitOverrides.preferredContentSizeCategory = hasLargestText ? .accessibilityExtraExtraExtraLarge : .large
+        let stack = UINavigationController(rootViewController: list)
+        window.rootViewController = stack
+        // As on the phone, whose stack puts the sidebar button first.
+        list.navigationItem.setMainPaneSidebarItem(MainPaneSidebarItem {})
+        window.makeKeyAndVisible()
+        func pill(in view: UIView) -> UIView? {
+            (view as? ServerSwitcherPillButton) ?? view.subviews.lazy.compactMap { pill(in: $0) }.first
+        }
+        func title(in view: UIView) -> UIView? {
+            view.accessibilityIdentifier == "workspace.inbox.title" ? view : view.subviews.lazy.compactMap { title(in: $0) }.first
+        }
+        // The bar drops an item only once it has laid the others out.
+        for _ in 0..<10 {
+            list.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let shown = pill(in: stack.navigationBar)
+        let frame = shown.map { $0.convert($0.bounds, to: window) } ?? .zero
+        #expect(
+            shown?.window != nil && frame.width >= 44 && frame.minX >= 0 && frame.maxX <= width,
+            "the bar dropped the switcher: \(frame) in \(window.bounds.width)"
+        )
+        #expect(title(in: stack.navigationBar)?.window != nil, "the bar dropped the title")
+    }
+
     @Test("A chat offers Files, Git and Outline only where the server serves them")
     func chatEntries() async throws {
         let (_, connection) = try await root()

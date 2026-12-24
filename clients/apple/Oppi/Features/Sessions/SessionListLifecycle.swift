@@ -101,6 +101,9 @@ enum SessionListLifecycle {
         do {
             try await api.deleteSession(scope: scope, sessionId: session.id)
             connection.sessionStore.remove(id: session.id)
+            if let serverId = connection.currentServerId {
+                connection.forgetDeletedSession(session.id, record: session, serverId: serverId)
+            }
         } catch {
             onError(String(localized: "Archive failed: \(error.localizedDescription)"))
         }
@@ -132,8 +135,7 @@ enum SessionListLifecycle {
             return false
         }
         connection.removeSession(session.id)
-        await TimelineCache.shared.removeTrace(session.id, serverId: serverId)
-        connection.forgetLock(ofDeletedSession: session.id, record: session, serverId: serverId)
+        await connection.forgetDeletedSession(session.id, record: session, serverId: serverId).value
         drafts.clearDraft(serverID: serverId, workspaceID: scope.composerDraftScopeID, sessionID: session.id)
         return true
     }

@@ -402,9 +402,6 @@ extension ChatViewController {
             bringBackReturnedMessages()
         }
         if previous.askRequestID != next.askRequestID {
-            if next.askRequestID != nil {
-                model.extensionDrawerCollapseRequestID &+= 1
-            }
             synchronizeComposerMode()
         }
         if previous.toolsExpanded != next.toolsExpanded {
@@ -1004,7 +1001,7 @@ struct IncognitoSessionEnd {
 
     func deleteSession() async {
         if let serverId {
-            await TimelineCache.shared.removeTrace(sessionId, serverId: serverId)
+            await TimelineCache.shared.dropSessions([sessionId], serverId: serverId)
         }
         guard let apiClient, let scope else {
             ClientLog.warning("Navigation", "Incognito session not deleted: no server route", metadata: ["sessionId": sessionId])

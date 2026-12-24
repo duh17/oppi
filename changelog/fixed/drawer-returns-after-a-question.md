@@ -1,0 +1,1 @@
+- **Client:** An open drawer above the composer comes back after you answer an agent's question.

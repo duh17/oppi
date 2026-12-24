@@ -272,10 +272,8 @@ final class WorkspaceListViewController: ListScreenController<
 
         do {
             try await api.deleteWorkspace(id: workspace.id)
-            locks.forgetWorkspace(
-                serverId: server.id,
-                workspaceId: workspace.id,
-                sessionIds: conn.sessionStore.listProjectionSessions(workspaceId: workspace.id).map(\.id)
+            await conn.forgetDeletedWorkspace(
+                workspace.id, serverId: server.id, drafts: root.composerDraftStore, locks: locks
             )
             conn.workspaceStore.remove(id: workspace.id, serverId: server.id)
             root.navigation.leaveDeletedWorkspace(serverId: server.id, workspaceId: workspace.id)

@@ -1,0 +1,1 @@
+- **Client:** An archived chat opened from a search hit shows its name in the title bar.

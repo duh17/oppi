@@ -59,6 +59,10 @@ actor TimelineCache {
     /// Servers removed from this device. Their writes are dropped until a later
     /// pairing of the same id commits (`resumeServer(_:)`).
     private let removedServerIds = OSAllocatedUnfairLock(initialState: Set<String>())
+    /// When this process dropped a session from a server's stored list, and the sessions whose trace is
+    /// gone for good (`dropSessions`).
+    private var droppedSessions: [String: [String: Date]] = [:]
+    private var deletedTraces: [String: Set<String>] = [:]
 
     // Telemetry (best-effort, process-local)
     private var hitCount = 0
@@ -139,7 +143,7 @@ actor TimelineCache {
     }
 
     func saveTrace(_ sessionId: String, serverId: String, events: [TraceEvent], page: TracePageMetadata? = nil) {
-        guard !isRemoved(serverId) else { return }
+        guard !isRemoved(serverId), deletedTraces[serverId]?.contains(sessionId) != true else { return }
         ensureTraceServerDir(serverId)
         saveTrace(
             to: traceURL(sessionId, serverId: serverId),
@@ -150,9 +154,37 @@ actor TimelineCache {
         )
     }
 
+    // periphery:ignore - used by chat tests via @testable import
     func removeTrace(_ sessionId: String, serverId: String) {
         try? fileManager.removeItem(at: traceURL(sessionId, serverId: serverId))
-        logger.debug("Cache removed: trace for \(sessionId) on \(serverId, privacy: .public)")
+    }
+
+    /// Takes sessions the server no longer lists off the disk: their rows in the stored list, with every
+    /// row of `workspaceId` but those of `moved` sessions, and unless they may come back (`keepsTraces`, an archive), their traces. A
+    /// save already on its way brings neither back.
+    func dropSessions(
+        _ sessionIds: Set<String>,
+        inWorkspace workspaceId: String? = nil,
+        except moved: Set<String> = [],
+        serverId: String,
+        keepsTraces: Bool = false,
+        at droppedAt: Date = Date()
+    ) {
+        var dropped = sessionIds
+        if let stored = loadSessionList(serverId: serverId) {
+            for session in stored
+                where workspaceId != nil && session.workspaceId == workspaceId && !moved.contains(session.id) {
+                dropped.insert(session.id)
+            }
+            let kept = stored.filter { !dropped.contains($0.id) }
+            if kept.count != stored.count { save(kept, to: serverPath(serverId, "session-list.json")) }
+        }
+        for sessionId in dropped {
+            droppedSessions[serverId, default: [:]][sessionId] = droppedAt
+            guard !keepsTraces else { continue }
+            deletedTraces[serverId, default: []].insert(sessionId)
+            try? fileManager.removeItem(at: traceURL(sessionId, serverId: serverId))
+        }
     }
 
     // MARK: - Session List
@@ -164,11 +196,14 @@ actor TimelineCache {
         return load([Session].self, from: serverPath(serverId, "session-list.json"))
     }
 
-    /// Save the recent session projection for a specific server.
-    func saveSessionList(_ sessions: [Session], serverId: String) {
+    /// Save the recent session projection for a specific server, as it was at `asOf`: a session dropped
+    /// since stays out.
+    func saveSessionList(_ sessions: [Session], serverId: String, asOf: Date = Date()) {
         guard !isRemoved(serverId) else { return }
         ensureServerDir(serverId)
-        save(sessions, to: serverPath(serverId, "session-list.json"))
+        let dropped = droppedSessions[serverId] ?? [:]
+        let kept = dropped.isEmpty ? sessions : sessions.filter { session in dropped[session.id].map { $0 < asOf } ?? true }
+        save(kept, to: serverPath(serverId, "session-list.json"))
     }
 
     // MARK: - Workspaces
@@ -268,6 +303,8 @@ actor TimelineCache {
     /// details, and resource catalog. Other servers stay. Call `markRemoved(_:)`
     /// first so a save already in flight cannot recreate what this deletes.
     func removeServer(_ serverId: String) {
+        droppedSessions[serverId] = nil
+        deletedTraces[serverId] = nil
         try? fileManager.removeItem(at: traceServerDir(serverId))
         try? fileManager.removeItem(at: root.appending(path: "servers/\(serverId)", directoryHint: .isDirectory))
         logger.info("Cache removed for server \(serverId, privacy: .public)")

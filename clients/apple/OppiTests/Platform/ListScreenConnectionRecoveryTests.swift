@@ -187,8 +187,8 @@ struct ListScreenConnectionRecoveryTests {
         #expect(page.loads == 3)
     }
 
-    @Test("A rebuild that failed in a way its timer retries says it is reconnecting")
-    func aRebuildItsTimerRetriesSaysItIsReconnecting() async throws {
+    @Test("A rebuild that failed says the server is offline, also while its timer retries")
+    func aRebuildItsTimerRetriesSaysOffline() async throws {
         let connection = ServerConnection()
         #expect(await configureTestConnection(connection))
         let page = ConnectionPage(connection: connection)
@@ -203,8 +203,8 @@ struct ListScreenConnectionRecoveryTests {
 
         page.setNeedsLoad()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.loadFailure?.title == "Reconnecting to the server…"
-        }, "an attempt is scheduled, so the page says it is reconnecting")
+            page.loadFailure?.title == "Server is offline"
+        }, "a timer that tries again promises no connection")
     }
 
     @Test("A pull to refresh and a Retry each load a page that failed for lack of a client")

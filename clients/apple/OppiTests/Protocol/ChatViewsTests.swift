@@ -349,7 +349,7 @@ struct ChatViewsTests {
             visible(AskCard.collapsedBarAccessibilityIdentifier) != nil && visible(pillId) != nil
         })
 
-        // Expanding the question again collapses any open drawer; expanding a drawer folds the open question.
+        // Expanding the question again hides any open drawer; expanding a drawer folds the open question.
         chat.composer.setAskCollapsed(false)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             visible(AskCard.collapseAccessibilityIdentifier) != nil && visible(pillId) != nil
@@ -380,7 +380,7 @@ struct ChatViewsTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { chat.footerAbove?.isHidden == true })
     }
 
-    @Test("Chat view pills stay hidden while an extension dialog is pending, and a new question collapses an open drawer")
+    @Test("Chat view pills stay hidden while an extension dialog is pending, and a new question hides an open drawer until it is answered")
     func extensionDialogHidesPillsAndNewAskCollapsesOpenDrawer() async throws {
         let scope = TestURLProtocol.routeScope { try mockJSONResponse(status: 404, json: "{}", for: $0) }
         defer { scope.end() }
@@ -480,7 +480,7 @@ struct ChatViewsTests {
         connection.askRequestStore.remove(for: Self.sessionId)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { visible(pillId) != nil })
 
-        // R4: Open the chat view drawer, then deliver a new Ask request — the drawer must collapse.
+        // R4: Open the chat view drawer, then deliver a new Ask request — the question takes its place.
         let pill = try #require(visible(pillId) as? UIControl)
         pill.sendActions(for: .touchUpInside)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { visible(drawerId) != nil })
@@ -500,5 +500,7 @@ struct ChatViewsTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             visible(AskCard.collapseAccessibilityIdentifier) != nil && visible(drawerId) == nil
         })
+        connection.askRequestStore.remove(for: Self.sessionId)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { visible(drawerId) != nil }, "answered, the drawer is back")
     }
 }

@@ -133,6 +133,7 @@ Configure indentation, wrapping, **Auto-Save**, key bar (**Customize Keys**), an
 | ⌘B / ⌘I | Bold / italic in Markdown |
 
 - **Saving:** With **Auto-Save** off (default), tap **Done** or press ⌘S. With it on, edits save 1 second after typing stops. On-device drafts survive until saved; line endings and trailing newlines are preserved byte-for-byte.
+- **Not saved:** When a save doesn't go through, the page says why, and your text stays on this device. Tap the note to edit or review it. An empty text replaces a file only after you confirm.
 - **Conflicts:** If the file changed on disk, choose **Review Changes**, **Use Disk Version**, or **Replace Disk Version**.
 
 ### What you can edit

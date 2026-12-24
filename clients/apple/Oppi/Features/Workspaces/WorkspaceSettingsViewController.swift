@@ -690,10 +690,8 @@ final class WorkspaceSettingsViewController: ListScreenController<
         ) else { return }
         guard canDelete else { return }
         guard let deleted = await model.deleteWorkspace() else { return }
-        locks.forgetWorkspace(
-            serverId: deleted.serverId,
-            workspaceId: deleted.workspaceId,
-            sessionIds: connection.sessionStore.listProjectionSessions(workspaceId: deleted.workspaceId).map(\.id)
+        await connection.forgetDeletedWorkspace(
+            deleted.workspaceId, serverId: deleted.serverId, drafts: root.composerDraftStore, locks: locks
         )
         onLeave?()
         root.navigation.leaveDeletedWorkspace(serverId: deleted.serverId, workspaceId: deleted.workspaceId)

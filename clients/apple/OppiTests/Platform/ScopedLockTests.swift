@@ -670,11 +670,16 @@ struct ScopedLockServiceTests {
         ordinaryHarness.locks.lock(.session(serverId: ordinaryServerId, sessionId: root.id))
 
         ordinaryConn.handleAppEvent(.sessionDeleted(sessionId: leaf.id, workspaceId: "w1", emittedAt: 1))
-        #expect(ordinaryHarness.locks.knownParent(serverId: ordinaryServerId, childSessionId: leaf.id) == nil)
+        #expect(await waitForMainActorCondition {
+            ordinaryHarness.locks.knownParent(serverId: ordinaryServerId, childSessionId: leaf.id) == nil
+        })
 
         ordinaryConn.handleAppEvent(.sessionDeleted(sessionId: middle.id, workspaceId: "w1", emittedAt: 2))
+        #expect(ordinaryHarness.locks.isLocked(.session(grandchild, serverId: ordinaryServerId)), "never open in between")
+        #expect(await waitForMainActorCondition {
+            ordinaryHarness.locks.isFlagged(.session(serverId: ordinaryServerId, sessionId: grandchild.id))
+        })
         #expect(ordinaryHarness.locks.knownParent(serverId: ordinaryServerId, childSessionId: middle.id) == nil)
-        #expect(ordinaryHarness.locks.isFlagged(.session(serverId: ordinaryServerId, sessionId: grandchild.id)))
         #expect(ordinaryHarness.locks.isLocked(.session(grandchild, serverId: ordinaryServerId)))
     }
 }

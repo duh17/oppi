@@ -188,7 +188,7 @@ extension ServerConnection {
         let task = Task { @MainActor [weak self, apiClient] in
             guard let self else { return }
             let requestStartedAt = Date()
-            let cache = self._cacheForTesting ?? TimelineCache.shared
+            let cache = self.timelineCache
             var syncToken: SessionStoreSyncToken?
             defer {
                 if let syncToken {
@@ -234,6 +234,7 @@ extension ServerConnection {
                 guard let syncToken,
                       self.sessionStore.markSyncSucceeded(ifOwned: syncToken) else { return }
                 self.route.wake.serverAnswered()
+                self.contact.serverAnswered()
                 self.syncScreenAwake()
                 self.syncLiveActivityState()
                 let cachedSessions = self.sessionStore.listProjectionSessions
@@ -374,7 +375,8 @@ extension ServerConnection {
                 } catch {
                     if Self.isNotFoundError(error) {
                         guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
-                        self.forgetLock(ofDeletedSession: missingId, record: nil, serverId: serverId)
+                        self.sessionStore.remove(id: missingId)
+                        self.forgetDeletedSession(missingId, record: nil, serverId: serverId)
                         // A locked one is asked about again once the server says what gone means.
                         if self.serverCapabilities != nil
                             || !self.scopedLocks.isFlagged(.session(serverId: serverId, sessionId: missingId)) {
@@ -392,7 +394,7 @@ extension ServerConnection {
         lockAncestorState.task = task
     }
 
-    private static func isNotFoundError(_ error: Error) -> Bool {
+    static func isNotFoundError(_ error: Error) -> Bool {
         if case APIError.server(let status, _) = error, status == 404 { return true }
         if case APIError.codedServer(let status, _, _) = error, status == 404 { return true }
         return false

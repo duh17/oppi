@@ -70,6 +70,8 @@ final class ServerConnection {
     /// Whether the coordinator that made this connection is setting it up or will on its own
     /// (`ConnectionCoordinator.attemptIsPlanned`). A connection nobody made for a server has no attempt coming.
     @ObservationIgnored var attemptIsPlanned: @MainActor () -> Bool = { false }
+    /// Whether the server is gone though the client for it is still installed.
+    let contact = ServerContactWatch()
     /// Route selection: candidates, LAN promotion and demotion, Tailnet
     /// rebuilds, transport generations, and route recovery.
     @ObservationIgnored private(set) lazy var route = ServerRouteController(host: self)
@@ -218,6 +220,7 @@ final class ServerConnection {
 
     /// Test seam: override the cache actor used by list refresh paths.
     var _cacheForTesting: TimelineCache?
+    var timelineCache: TimelineCache { _cacheForTesting ?? .shared }
 
     /// Test seam: observe view-driven session re-entry preparation.
     var _onPrepareForSessionReentryForTesting: ((String) -> Void)?
@@ -1256,7 +1259,7 @@ final class ServerConnection {
 
     /// `refreshSessionRecordIfPossible` that says how the read ended, for a caller that must tell a
     /// session the server does not have from a server it could not ask.
-    func loadSessionRecord(sessionId: String) async -> SessionRecordLoad {
+    func loadSessionRecord(sessionId: String, asksAgain: Bool = true) async -> SessionRecordLoad {
         let askedAt = Date()
         do {
             let session: Session
@@ -1267,7 +1270,11 @@ final class ServerConnection {
             } else {
                 return .failed
             }
-            sessionStore.upsertFetched(session, askedAt: askedAt)
+            // Deleted or archived while this answer was on its way: only a new one says which. Once:
+            // with the clock set back, every answer looks older than the deletion.
+            guard sessionStore.upsertFetched(session, askedAt: askedAt) else {
+                return asksAgain ? await loadSessionRecord(sessionId: sessionId, asksAgain: false) : .failed
+            }
             rememberSessionParent(session)
             return .loaded
         } catch {
@@ -1276,9 +1283,10 @@ final class ServerConnection {
                 level: .warning,
                 metadata: Self.refreshErrorMetadata(error)
             )
-            if case APIError.server(let status, _) = error, status == 404 { return .notFound }
-            if case APIError.codedServer(let status, _, _) = error, status == 404 { return .notFound }
-            return .failed
+            guard Self.isNotFoundError(error) else { return .failed }
+            // Gone for good, also where an archive had only taken it off the lists.
+            if let serverId = currentServerId { await timelineCache.dropSessions([sessionId], serverId: serverId) }
+            return .notFound
         }
     }
 
@@ -1314,8 +1322,8 @@ final class ServerConnection {
                 trace = fallback.trace
                 page = nil
             }
-            sessionStore.upsertFetched(session, askedAt: askedAt)
-            await TimelineCache.shared.saveTrace(
+            guard sessionStore.upsertFetched(session, askedAt: askedAt) else { return }
+            await timelineCache.saveTrace(
                 sessionId,
                 serverId: serverId,
                 events: trace,

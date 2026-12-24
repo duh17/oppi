@@ -787,12 +787,14 @@ extension SessionSearchStore {
     /// A list's matches for `query`: its sessions by name (and
     /// `extraCandidates`), then the server's content matches; nil without a
     /// query. A content match would say what a locked session contains, so
-    /// locked sessions match by name only.
+    /// locked sessions match by name only; one deleted since the search is no
+    /// match at all, for its lock is gone (`isDeleted`).
     @MainActor
     func sessionListMatches(
         localSessions: [Session],
         query: String,
         serverId: String?,
+        connection: ServerConnection?,
         extraCandidates: (Session) -> [String?] = { _ in [] }
     ) -> [SessionListSearchPresentation.Match]? {
         SessionListSearchPresentation.flattenedMatches(
@@ -800,6 +802,8 @@ extension SessionSearchStore {
             query: query,
             extraCandidates: extraCandidates,
             serverResults: results.filter { result in
+                if let askedAt = askedAt(for: result.sessionId),
+                   connection?.isDeleted(result, askedAt: askedAt) == true { return false }
                 guard let session = result.session, let serverId else { return true }
                 return !ScopedLockService.shared.isLocked(.session(session, serverId: serverId))
             },

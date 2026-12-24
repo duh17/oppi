@@ -453,9 +453,6 @@ extension ChatViewController: ChatComposerSource {
     }
 
     func composerAskCollapsedDidChange(_ collapsed: Bool) {
-        if !collapsed {
-            model.extensionDrawerCollapseRequestID &+= 1
-        }
         footerAbove?.setNeedsUpdateProperties()
     }
 

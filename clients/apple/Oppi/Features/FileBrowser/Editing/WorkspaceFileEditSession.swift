@@ -76,7 +76,9 @@ final class WorkspaceFileEditSession {
     /// Disk version fetched by Review. Replace uses exactly this tag.
     private(set) var reviewedDisk: WorkspaceFileDiskSnapshot?
     private(set) var recoveredDraft = false
-    private(set) var isEditorAttached = false
+    /// The editor whose text view holds the buffer; a new one takes it over.
+    private(set) var attachment: UUID?
+    var isEditorAttached: Bool { attachment != nil }
     /// Last protected-draft write failure. While set, the edits exist only in
     /// memory and the UI must not say they are kept.
     private(set) var draftPersistenceError: String?
@@ -89,6 +91,8 @@ final class WorkspaceFileEditSession {
     @ObservationIgnored private(set) var savedGeneration = 0
     @ObservationIgnored private var bufferText: String
     @ObservationIgnored private var textProvider: (() -> String)?
+    @ObservationIgnored private var showEditorText: ((String) -> Void)?
+    @ObservationIgnored private var onEditorReplaced: (() -> Void)?
     @ObservationIgnored private let transport: WorkspaceFileEditTransport
     /// The write in flight, the save queued behind it, and the retry and
     /// verify timers. It reports; this session decides.
@@ -103,6 +107,8 @@ final class WorkspaceFileEditSession {
     /// The generation a person last confirmed a save of: Done asks only for
     /// edits made after it, so `:wq` and Done → Save close without asking twice.
     @ObservationIgnored private var confirmedGeneration = 0
+    /// The generation a person agreed may empty the file.
+    @ObservationIgnored private var emptiedGeneration: Int?
     /// The notice a refused Discard left, so the write that was in flight can
     /// clear it when it lands instead of leaving a stale sentence behind.
     @ObservationIgnored private var refusedDiscardNotice: String?
@@ -213,19 +219,55 @@ final class WorkspaceFileEditSession {
     /// Clean, idle, and not shown. The registry may drop it.
     var isSettled: Bool { !hasUnsavedChanges && !writes.isWriting && !isEditorAttached }
 
+    /// Saving now would replace a file that has text with an empty one, and the
+    /// person has not agreed to that. No write starts while this holds.
+    var needsEmptyConfirmation: Bool {
+        hasUnsavedChanges && emptiedGeneration != editGeneration
+            && !(reviewedDisk?.bytes ?? diskBytes).isEmpty && currentText.isEmpty
+    }
+
+    /// The person agreed: the buffer as it is now may empty the file.
+    func confirmEmptying() { emptiedGeneration = editGeneration }
+
     // MARK: - Editor attachment
 
-    func attachEditor(textProvider: @escaping () -> String) {
+    /// The editor's text view is the buffer until it detaches, so `textProvider`
+    /// must keep it alive: a provider that outlives its text would report an
+    /// empty document, which the next checkpoint and save would believe.
+    ///
+    /// One editor at a time. An editor that is still attached hands its text over
+    /// and hears `onReplaced`; its own later `detachEditor` changes nothing.
+    ///
+    /// `showText` puts the disk version into the text view when the person takes
+    /// it (Use Disk Version). The session calls it as it adopts that version's
+    /// tag, so the old text is never on screen, or saved, under the new tag.
+    @discardableResult
+    func attachEditor(
+        onReplaced: @escaping () -> Void = {},
+        showText: @escaping (String) -> Void = { _ in },
+        textProvider: @escaping () -> String
+    ) -> UUID {
+        if let current = self.textProvider { bufferText = current() }
+        let replaced = onEditorReplaced
+        let id = UUID()
+        attachment = id
         self.textProvider = textProvider
-        isEditorAttached = true
+        showEditorText = showText
+        onEditorReplaced = onReplaced
+        replaced?()
+        return id
     }
 
     /// Done, Back, or navigation: keep the final buffer, checkpoint, and start a
-    /// save without waiting for the network.
-    func detachEditor() {
+    /// save without waiting for the network. `id` is what `attachEditor` gave the
+    /// editor, nil when it never attached.
+    func detachEditor(_ id: UUID?) {
+        guard id == attachment else { return }
         if let textProvider { bufferText = textProvider() }
         textProvider = nil
-        isEditorAttached = false
+        showEditorText = nil
+        onEditorReplaced = nil
+        attachment = nil
         flush()
         notifySettledIfNeeded()
     }
@@ -278,13 +320,14 @@ final class WorkspaceFileEditSession {
     ///
     /// - Returns: whether their bytes were sent or queued behind the write in
     ///   flight. False means nothing was sent — the buffer is over the server's
-    ///   limit, or the session has stopped saving — so the caller keeps the
-    ///   editor open and its banner is what the person reads.
+    ///   limit, the session has stopped saving, or it would empty the file
+    ///   (`needsEmptyConfirmation`) — so the caller keeps the editor open and
+    ///   its banner, or the question, is what the person reads.
     @discardableResult
     func saveNow() -> Bool {
         cancelIdleSave()
         checkpoint()
-        guard !status.stopsAutosave else { return false }
+        guard !status.stopsAutosave, !needsEmptyConfirmation else { return false }
         let bytes = WorkspaceFileTextCodec.encode(currentText)
         if writes.isWriting {
             // One write at a time: their bytes wait for this one and go next.
@@ -463,7 +506,7 @@ final class WorkspaceFileEditSession {
     /// Never recreates a deleted file. A person chose Replace, so it writes
     /// whatever Auto-Save says.
     func replaceDiskVersion() {
-        guard status == .conflict, !writes.isWriting,
+        guard status == .conflict, !writes.isWriting, !needsEmptyConfirmation,
               let reviewed = reviewedDisk,
               case .version(let tag) = reviewed.writeCondition else { return }
         let bytes = WorkspaceFileTextCodec.encode(currentText)
@@ -510,6 +553,7 @@ final class WorkspaceFileEditSession {
             return .notEditable
         }
         bufferText = text
+        showEditorText?(text)
         baseCondition = condition
         diskBytes = snapshot.bytes
         editGeneration &+= 1
@@ -571,7 +615,8 @@ final class WorkspaceFileEditSession {
     /// the flush on the way out, a retry, a lost answer checked again) needs
     /// Auto-Save on, and a person's save is the only thing that writes without
     /// it. Nothing reaches the server any other way, so no caller — the conflict
-    /// sheet's Replace included — can write around the setting.
+    /// sheet's Replace included — can write around the setting. Nor can any
+    /// caller empty a file that has text before the person agreed to it.
     /// - Returns: whether the write started.
     @discardableResult
     private func send(
@@ -581,6 +626,7 @@ final class WorkspaceFileEditSession {
         origin: WriteOrigin
     ) -> Bool {
         guard origin == .confirmed || autoSaveSetting() else { return false }
+        guard !bytes.isEmpty || diskBytes.isEmpty || emptiedGeneration == generation else { return false }
         writes.start(.init(generation: generation, bytes: bytes, origin: origin), condition: condition)
         setStatus(.saving)
         return true
@@ -669,6 +715,9 @@ final class WorkspaceFileEditSession {
     private func sendPendingConfirmedSave() -> Bool {
         guard let pending = writes.takeQueuedSave() else { return false }
         guard !status.stopsAutosave else { return false }
+        // Emptied, agreed, and typed into again while it waited: the file is
+        // not emptied on the way to the newer text.
+        guard !pending.bytes.isEmpty || pending.generation == editGeneration else { return false }
         guard pending.bytes != diskBytes else {
             // The flight that just landed wrote their bytes: nothing is left to
             // send, and their save is acknowledged against the base it left.
@@ -701,10 +750,10 @@ final class WorkspaceFileEditSession {
         writes.scheduleRetry(write)
     }
 
-    /// The same bytes under the same generation go again. A retry never picks up
-    /// newer edits: a person's confirmed save stays the save they asked for, and
-    /// the session's own retry is the write it started, not whatever the buffer
-    /// holds by now.
+    /// The same bytes under the same generation go again. Except for a file being
+    /// emptied, a retry never picks up newer edits: a person's confirmed save
+    /// stays the save they asked for, and the session's own retry is the write it
+    /// started, not whatever the buffer holds by now.
     private func retry(_ write: WorkspaceFileWriteQueue.Write) {
         guard !writes.isWriting else { return }
         guard write.origin == .confirmed || autoSaveSetting() else {
@@ -717,6 +766,15 @@ final class WorkspaceFileEditSession {
             return
         }
         guard !status.stopsAutosave else { return }
+        // The person agreed to empty the file and then typed again before that
+        // reached the server: the newer text is what they mean.
+        if write.bytes.isEmpty, write.generation != editGeneration {
+            if sendPendingConfirmedSave() { return }
+            setStatus(.pending)
+            checkpoint()
+            startSaveIfPossible()
+            return
+        }
         send(bytes: write.bytes, generation: write.generation, condition: baseCondition, origin: write.origin)
     }
 

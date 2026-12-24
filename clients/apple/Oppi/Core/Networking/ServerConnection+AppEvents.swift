@@ -233,7 +233,7 @@ extension ServerConnection {
         let resolvedWorkspaceId = workspaceId ?? deletedSession?.workspaceId
         removeSession(sessionId)
         if let currentServerId {
-            forgetLock(ofDeletedSession: sessionId, record: deletedSession, serverId: currentServerId)
+            forgetDeletedSession(sessionId, record: deletedSession, serverId: currentServerId)
         }
         clearSessionScopedAppEventState(for: event, sessionId: sessionId)
         syncScreenAwake()
@@ -243,17 +243,59 @@ extension ServerConnection {
         syncLiveActivityState()
     }
 
-    /// Forgets the lock of a session its server no longer has and hands it to the session's direct
-    /// children, but only where gone means deleted: an archived session comes back locked.
-    /// `record` is what this device had loaded of it.
-    func forgetLock(ofDeletedSession sessionId: String, record: Session?, serverId: String) {
-        guard deletesSessionsPermanently else { return }
-        scopedLocks.forgetSession(
-            serverId: serverId,
-            sessionId: sessionId,
-            parentSessionId: record?.parentSessionId,
-            directChildren: sessionStore.sessions.filter { $0.parentSessionId == sessionId }
+    /// Takes a workspace this device deleted, with its sessions, out of the lists and off the disk, then
+    /// forgets its lock. In that order: a chat still listed, or stored for a start without the server,
+    /// must not stand there without it. `drafts` names older chats no list holds any more. A chat that
+    /// moved to another workspace keeps everything.
+    func forgetDeletedWorkspace(
+        _ workspaceId: String,
+        serverId: String,
+        drafts: ComposerDraftStore,
+        locks: ScopedLockService
+    ) async {
+        let sessions = sessionStore.sessions
+        // The locks read these from the lists, which are about to lose them.
+        locks.rememberParents(serverId: serverId, sessions: sessions)
+        let hadIncognito = sessions.contains { $0.workspaceId == workspaceId && $0.ephemeral == true }
+        let moved = Set(sessions.lazy.filter { ($0.workspaceId ?? workspaceId) != workspaceId }.map(\.id))
+        let sessionIds = sessionStore.removeSessions(inWorkspaceIds: [workspaceId])
+            .union(drafts.clearDrafts(serverID: serverId, workspaceID: workspaceId, except: moved))
+            .union(locks.lockedSessionIds(serverId: serverId, workspaceId: workspaceId))
+        await timelineCache.dropSessions(sessionIds, inWorkspace: workspaceId, except: moved, serverId: serverId)
+        locks.forgetWorkspace(
+            serverId: serverId, workspaceId: workspaceId, sessionIds: Array(sessionIds), hadIncognito: hadIncognito
         )
+    }
+
+    /// Whether a search hit is of a chat or workspace deleted since the server was asked: its lock is
+    /// gone, so the hit would show what it hid. An archived chat keeps its lock, and stays a hit.
+    func isDeleted(_ hit: SessionSearchResult, askedAt: Date) -> Bool {
+        sessionStore.wasDeleted(hit.workspaceId, after: askedAt)
+            || (deletesSessionsPermanently && sessionStore.wasDeleted(hit.sessionId, after: askedAt))
+    }
+
+    /// Takes a session its server no longer lists off this device's disk, then forgets its lock and hands
+    /// it to the session's direct children. In that order: what is still stored of it when the app dies
+    /// or starts without its server must come back locked. Only where gone means deleted: an archived
+    /// session keeps its lock and its trace, and only leaves the stored list.
+    /// `record` is what this device had loaded of it.
+    @discardableResult
+    func forgetDeletedSession(_ sessionId: String, record: Session?, serverId: String) -> Task<Void, Never> {
+        let isDeleted = deletesSessionsPermanently
+        let children = isDeleted ? sessionStore.sessions.filter { $0.parentSessionId == sessionId } : []
+        let cache = timelineCache
+        let locks = scopedLocks
+        let deletedAt = Date()
+        return Task {
+            await cache.dropSessions([sessionId], serverId: serverId, keepsTraces: !isDeleted, at: deletedAt)
+            guard isDeleted else { return }
+            locks.forgetSession(
+                serverId: serverId,
+                sessionId: sessionId,
+                parentSessionId: record?.parentSessionId,
+                directChildren: children
+            )
+        }
     }
 
     /// Drops a session this device knows is gone (the server deleted it, or

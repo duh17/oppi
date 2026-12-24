@@ -3,15 +3,16 @@ import Foundation
 /// The time a server that stopped answering gets to wake up while the app is in
 /// front. A sleeping Mac takes 36–80 s to answer again; for `length` after the
 /// first attempt it did not answer, every automatic retry of this connection
-/// waits at most `retryCap`, and screens say they are connecting to it instead
-/// of showing saved data with no word. Past `length` the screens go back to
-/// their offline state, while an active scene still keeps retries within
-/// `foregroundRetryCap`; only a backgrounded app uses the full backoff. A server
-/// that answers closes the window; the window opens only while the scene is
-/// active.
+/// waits at most `retryCap`. For the first `wordsLength` screens say they are
+/// connecting to it; then they say it is offline, and the retries go on. Past
+/// `length` an active scene still keeps retries within `foregroundRetryCap`;
+/// only a backgrounded app uses the full backoff. A server that answers closes
+/// the window; the window opens only while the scene is active.
 @MainActor @Observable
 final class ServerWakeWindow {
     nonisolated static let length: Duration = .seconds(90)
+    /// How long screens say the server is waking before they call it offline.
+    nonisolated static let wordsLength: Duration = .seconds(10)
     nonisolated static let retryCap: Duration = .seconds(2)
     /// No automatic retry waits longer than this while the scene is active: a
     /// server that becomes ready is attempted again within a look, not after the
@@ -21,6 +22,8 @@ final class ServerWakeWindow {
     /// The server has not answered since an attempt failed, in the foreground,
     /// less than `length` ago.
     private(set) var isWaking = false
+    /// The window is in its first `wordsLength`.
+    private(set) var showsWaking = false
 
     /// Set by `ConnectionCoordinator` on every scene change. Going inactive closes
     /// the window; the next foreground opens a new one on its first failure.
@@ -28,7 +31,7 @@ final class ServerWakeWindow {
         didSet { if !sceneIsActive { close(spent: false) } }
     }
 
-    /// The waits for `length` and between `watch` probes; tests replace it.
+    /// The waits for the window's two parts and between `watch` probes; tests replace it.
     @ObservationIgnored var sleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -41,9 +44,13 @@ final class ServerWakeWindow {
     func serverDidNotAnswer() {
         guard sceneIsActive, !isWaking, !spent else { return }
         isWaking = true
+        showsWaking = true
         expiry = Task { [weak self] in
             guard let sleep = self?.sleep else { return }
-            do { try await sleep(Self.length) } catch { return }
+            do { try await sleep(Self.wordsLength) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.showsWaking = false
+            do { try await sleep(Self.length - Self.wordsLength) } catch { return }
             guard !Task.isCancelled else { return }
             self?.close(spent: true)
         }
@@ -97,5 +104,6 @@ final class ServerWakeWindow {
         watcher = nil
         self.spent = spent
         if isWaking { isWaking = false }
+        if showsWaking { showsWaking = false }
     }
 }

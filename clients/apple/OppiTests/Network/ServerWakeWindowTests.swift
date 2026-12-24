@@ -2,6 +2,42 @@ import Foundation
 import Testing
 @testable import Oppi
 
+/// The app-event stream is down: is the server?
+@Suite("Server contact watch")
+@MainActor
+struct ServerContactWatchTests {
+    /// Asks once per scripted answer; returns whether contact was lost after each, and the waits before.
+    private func watch(_ answers: [Bool], unanswered: Bool = false) async -> (lost: [Bool], waits: [Duration]) {
+        let watch = ServerContactWatch()
+        var left = answers
+        var lost: [Bool] = []
+        var waits: [Duration] = []
+        var asked = 0
+        watch.sleep = { duration in
+            if asked > 0 { lost.append(watch.isLost) }
+            if left.isEmpty { throw CancellationError() }
+            waits.append(duration)
+        }
+        watch.streamDropped(unanswered: unanswered) {
+            asked += 1
+            return left.removeFirst()
+        }
+        _ = await waitForMainActorCondition { lost.count == answers.count }
+        return (lost, waits)
+    }
+
+    @Test func onlyTwoMissesInARowAreLostContact() async {
+        let slow = await watch([false, true, false, true])
+        #expect(slow.lost == [false, false, false, false], "one miss may be a slow tunnel")
+        let gone = await watch([false, false, false, true])
+        #expect(gone.lost == [false, true, true, false])
+        #expect(gone.waits == [ServerContactWatch.grace, ServerContactWatch.recheck, ServerContactWatch.grace, ServerContactWatch.grace])
+        let silent = await watch([false, false], unanswered: true)
+        #expect(silent.waits == [ServerContactWatch.recheck], "unanswered pings: asked at once")
+        #expect(silent.lost == [false, true])
+    }
+}
+
 /// A server asleep with a route installed: its requests hold for their full
 /// timeout, so the window's watch asks it every few seconds and the first
 /// answer brings the connection back at once.
@@ -39,7 +75,7 @@ struct ServerWakeWindowTests {
         #expect(recovered, "the first answer recovers the connection")
         #expect(probes == 3)
         #expect(!window.isWaking, "an answer closes the window")
-        #expect(await clock.delays == [ServerWakeWindow.length] + Array(repeating: ServerWakeWindow.retryCap, count: 3))
+        #expect(await clock.delays == [ServerWakeWindow.wordsLength] + Array(repeating: ServerWakeWindow.retryCap, count: 3))
     }
 
     @Test func noWindowOpensInTheBackground() {

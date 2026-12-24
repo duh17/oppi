@@ -252,7 +252,7 @@ final class PiAgentDetailViewController: ListScreenController<PiAgentDetailViewC
             presentation: .sheet,
             root: root,
             clear: { [weak self] in self?.showsFilePromptReview = false },
-            screen: {
+            screen: { [weak self] in
                 .controller {
                     ReviewableControlMarkdownViewController(
                         content: prompt?.content ?? "",
@@ -275,9 +275,12 @@ final class PiAgentDetailViewController: ListScreenController<PiAgentDetailViewC
                             seedText: prompt?.source == .default ? prompt?.content : nil
                         ),
                         connection: connection,
-                        refreshDocument: {
-                            guard let api = connection.apiClient else { return nil }
-                            return (try? await api.getPiSystemPrompt())?.content
+                        refreshDocument: { [weak self] in
+                            guard let fresh = try? await connection.apiClient?.getPiSystemPrompt() else { return nil }
+                            // The page behind shows the prompt too, while it is
+                            // still this server's page.
+                            if let self, connection === root.windowConnectionOrStandIn { self.prompt = fresh }
+                            return fresh.content
                         },
                         // Done asks before writing Pi's own file (Auto-Save off), and
                         // says what else reads it: every new session on this server.

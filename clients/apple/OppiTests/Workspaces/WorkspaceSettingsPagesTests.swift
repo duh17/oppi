@@ -694,6 +694,7 @@ struct WorkspaceDetailsAndListTests {
         let (list, connection, window) = try mountList([keep])
         defer { window.isHidden = true; window.rootViewController = nil }
         let serverId = try #require(connection.workspaceStore.activeServerId)
+        connection.sessionStore.upsert(makeTestSession(id: "s1", workspaceId: "w1", name: "Its chat"))
 
         // A request that cannot reach the server.
         TestURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
@@ -708,10 +709,12 @@ struct WorkspaceDetailsAndListTests {
         let alert = try #require(window.rootViewController?.presentedViewController as? UIAlertController)
         #expect(alert.message == "disk full", "the refusal is shown")
         try await dismissAlert(in: window)
+        #expect(connection.sessionStore.listProjectionSessions.map(\.id) == ["s1"])
 
         TestURLProtocol.handler = { _ in try self.response(json: "{}") }
         await list.deleteWorkspace(keep)
         #expect(connection.workspaceStore.workspacesByServer[serverId]?.isEmpty == true)
+        #expect(connection.sessionStore.listProjectionSessions.isEmpty, "its chats leave the lists with it")
     }
 
     @Test func aSecondFailureWhileTheAlertIsUpReplacesItsMessage() async throws {

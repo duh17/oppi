@@ -207,10 +207,6 @@ final class SessionInboxViewController: UIViewController {
         list.connectionForSession = { [weak self] session in self?.item(for: session)?.connection }
 
         titleLabel.text = String(localized: "All Sessions")
-        titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
-            for: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .headline).pointSize, weight: .semibold)
-        )
-        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.75
         titleLabel.accessibilityLabel = String(localized: "All Sessions")
@@ -351,15 +347,7 @@ final class SessionInboxViewController: UIViewController {
             refreshFailed: connection.map { $0.workspaceStore.lastSyncFailed || $0.sessionStore.lastSyncFailed } ?? false,
             isUnpaired: connection?.devicePairing == .rejected,
             isWaking: connection?.isWakingServer == true,
-            transportUnavailable: activeServerId.flatMap { id in
-                connection.map { connection in
-                    SessionInboxTransportAvailability.isUnavailable(
-                        hasAPIClient: connection.apiClient != nil,
-                        isPreparing: coordinator.preparingServerIds.contains(id),
-                        isUnreached: connection.isUnreached
-                    )
-                }
-            } ?? false,
+            transportUnavailable: connection?.isUnreached == true,
             isSyncing: (activeServerId.map { coordinator.preparingServerIds.contains($0) } ?? false)
                 || connection?.workspaceStore.isSyncing == true
                 || connection?.sessionStore.isSyncing == true
@@ -373,6 +361,7 @@ final class SessionInboxViewController: UIViewController {
             localSessions: items.map(\.session),
             query: state.search.searchText,
             serverId: state.activeServerId,
+            connection: state.connection,
             extraCandidates: { session in [itemsById[session.id]?.workspace?.name] }
         ) {
             let searchItems = matches.compactMap { match in
@@ -781,7 +770,7 @@ final class SessionInboxViewController: UIViewController {
                 next.appendSection(.cachedWarning, item: .unpaired, row: .unpaired(server))
             } else if state.isWaking {
                 next.appendSection(.cachedWarning, item: .waking, row: .waking(serverName: server.name))
-            } else if state.refreshFailed {
+            } else if state.refreshFailed || state.transportUnavailable {
                 next.appendSection(.cachedWarning, item: .cachedWarning, row: .cachedWarning(serverName: server.name))
             }
         }
@@ -841,7 +830,7 @@ final class SessionInboxViewController: UIViewController {
         guard state.activeServerId != nil else { return .noServers }
         if state.isUnpaired, let server = state.selectedServer { return .unpaired(server) }
         if state.isWaking, let server = state.selectedServer { return .waking(serverName: server.name) }
-        if state.isSyncing, let server = state.selectedServer {
+        if state.isSyncing, !state.transportUnavailable, let server = state.selectedServer {
             return .loading(serverName: server.name)
         }
         if state.refreshFailed || state.transportUnavailable, let server = state.selectedServer {
@@ -990,8 +979,9 @@ final class SessionInboxViewController: UIViewController {
             showError(String(localized: "Session route is unavailable"))
             return
         }
+        let askedAt = searchStore.askedAt(for: item.session.id)
         applySearchNavigation(.willOpenDestination)
-        item.connection.sessionStore.cacheSessionForNavigation(normalized(item))
+        item.connection.sessionStore.cacheSessionForNavigation(normalized(item), askedAt: askedAt)
         let workspaceTarget = item.workspace.map { WorkspaceNavTarget(serverId: item.serverId, workspace: $0) }
         // A list in a side pane opens its rows there; the window's own pane is
         // the main leaf, as every row opened before panes could hold a chat.
@@ -1147,6 +1137,8 @@ final class SessionInboxViewController: UIViewController {
     private func syncBars(_ state: InboxState) {
         let joinsRail = SessionListBarItems.joinsRail(traitCollection)
         let palette = root.themeStore.activeThemeID.palette
+        let titleFont = UIFont.barScaled(.headline, .semibold, traits: traitCollection)
+        if titleLabel.font != titleFont { titleLabel.font = titleFont }
         // No Message mic while a Live Voice call holds the microphone; read here, in the
         // observed pass, so the mic goes and comes back with the call.
         let showsDictation = SessionInboxComposeChrome.showsDictationShortcut(hasActivePlayback: state.hasActivePlayback)
@@ -1387,12 +1379,6 @@ private extension SessionInboxViewController {
         /// The rail's Message item offers Dictate only with the mic.
         let showsDictation: Bool
         let themeID: ThemeID
-    }
-}
-
-enum SessionInboxTransportAvailability {
-    static func isUnavailable(hasAPIClient: Bool, isPreparing: Bool, isUnreached: Bool = true) -> Bool {
-        !hasAPIClient && !isPreparing && isUnreached
     }
 }
 

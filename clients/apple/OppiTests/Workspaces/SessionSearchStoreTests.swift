@@ -16,11 +16,11 @@ private final class ControlledSessionSearchClient: SessionSearching {
         return response
     }
 
-    func complete(scope: String, sessionID: String) {
+    func complete(scope: String, sessionID: String, session: Session? = nil) {
         pending.removeValue(forKey: scope)?.resume(returning: SessionSearchResponse(
             results: [SessionSearchResult(
                 sessionId: sessionID, workspaceId: scope, title: "Search hit",
-                snippet: "Found <b>needle</b>", rank: 1, session: nil
+                snippet: "Found <b>needle</b>", rank: 1, session: session
             )],
             query: "needle", totalResults: 1
         ))
@@ -30,6 +30,34 @@ private final class ControlledSessionSearchClient: SessionSearching {
 @Suite("SessionSearchStore", .serialized)
 @MainActor
 struct SessionSearchStoreTests {
+    /// The lock that hid a hit goes with its chat; the open search must not show it then.
+    @Test func aHitOfAChatDeletedSinceIsNoMatch() async throws {
+        let connection = ServerConnection()
+        #expect(await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: "sha256:search")))
+        connection.setSplitStreamCapabilitiesForTesting()
+        let serverId = try #require(connection.currentServerId)
+        let store = SessionSearchStore()
+        let client = ControlledSessionSearchClient()
+        func matches() -> [String] {
+            store.sessionListMatches(localSessions: [], query: "needle", serverId: serverId, connection: connection)?
+                .map(\.session.id) ?? []
+        }
+        for (id, workspace) in [("s1", "w1"), ("s2", "w2")] {
+            let session = makeTestSession(id: id, workspaceId: workspace, name: "Private")
+            store.search(query: "needle", workspaceId: workspace, apiClient: client)
+            #expect(await waitUntil(timeoutMs: 5_000) { client.pending[workspace] != nil })
+            client.complete(scope: workspace, sessionID: id, session: session)
+            #expect(await waitUntil(timeoutMs: 5_000) { store.completedServerQuery != nil })
+            #expect(matches() == [id])
+            if id == "s1" {
+                connection.sessionStore.remove(id: id)
+            } else {
+                connection.sessionStore.removeSessions(inWorkspaceIds: [workspace])
+            }
+            #expect(matches().isEmpty)
+        }
+    }
+
     @Test func shortQueriesClearServerSearchState() {
         let store = SessionSearchStore()
 

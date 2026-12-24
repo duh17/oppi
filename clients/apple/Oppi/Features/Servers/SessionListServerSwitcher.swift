@@ -16,6 +16,7 @@ import UIKit
 final class SessionListServerSwitcher {
     private var model: HostSwitcherModel
     private lazy var pill = ServerSwitcherPillButton()
+    private lazy var menu = ServerSwitchMenu.menu { [weak self] in self?.menuElements() ?? [] }
     private(set) var item: UIBarButtonItem
     /// The rail item and the bar pill are different items; a change makes a new switcher.
     let joinsRail: Bool
@@ -24,7 +25,6 @@ final class SessionListServerSwitcher {
         self.model = model
         self.joinsRail = joinsRail
         item = UIBarButtonItem()
-        let menu = ServerSwitchMenu.menu { [weak self] in self?.menuElements() ?? [] }
         if joinsRail {
             item.menu = menu
         } else {
@@ -51,6 +51,11 @@ final class SessionListServerSwitcher {
             item.accessibilityValue = [state.title, live.accessibilityValue].compactMap(\.self).joined(separator: ", ")
         } else {
             pill.apply(model, state: state, live: live, colors: colors)
+            // Where the bar has no room at all, the system's "…" menu holds the switcher as this row.
+            item.menuRepresentation = UIMenu(
+                title: state == .connected ? model.current.name : "\(model.current.name) · \(state.title)",
+                children: menu.children
+            )
         }
     }
 
@@ -129,10 +134,11 @@ final class ServerSwitcherPillButton: UIButton {
         badgeSymbol.translatesAutoresizingMaskIntoConstraints = false
         badgeSymbol.contentMode = .center
         badge.addSubview(badgeSymbol)
-        nameLabel.font = .scaled(.caption1, .semibold)
-        stateLabel.font = .scaled(.caption2, .semibold)
         spinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
-        chevron.image = .scaledSymbol("chevron.down", style: .caption2, weight: .semibold)
+        applyTextSize()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (pill: Self, _: UITraitCollection) in
+            pill.applyTextSize()
+        }
         // Static, like a recording light, on the badge's corner: outside the stack, so the
         // pill keeps its width. Its ring in the theme's background parts it from the badge.
         liveDot.layer.cornerRadius = 4.5
@@ -166,10 +172,22 @@ final class ServerSwitcherPillButton: UIButton {
         for subview in stack.arrangedSubviews {
             subview.isAccessibilityElement = false
         }
+        // The bar moves an item that cannot fit into its "…", so beside a long title the pill gives way:
+        // first the state's word, then the name.
+        stateLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    private func applyTextSize() {
+        nameLabel.font = .barScaled(.caption1, .semibold, traits: traitCollection)
+        let small = UIFont.barScaled(.caption2, .semibold, traits: traitCollection)
+        stateLabel.font = small
+        chevron.image = .scaledSymbol("chevron.down", style: .caption2)?
+            .applyingSymbolConfiguration(UIImage.SymbolConfiguration(font: small))
+    }
 
     func apply(
         _ model: HostSwitcherModel,

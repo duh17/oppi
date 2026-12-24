@@ -362,7 +362,6 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 isLoaded: workspaceStore?.isLoaded ?? false,
                 isSyncing: workspaceStore?.isSyncing ?? false,
                 lastSyncFailed: workspaceStore?.lastSyncFailed ?? false,
-                hasAPIClient: connection?.apiClient != nil,
                 isPreparing: coordinator.preparingServerIds.contains(serverId),
                 isUnreached: isUnreached
             )

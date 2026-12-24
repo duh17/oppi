@@ -1,0 +1,1 @@
+- **Client:** A deleted chat, or a chat of a workspace deleted on this device, no longer shows without its lock: not in **All Sessions**, not in an open search, and not when the app starts while its server is away.

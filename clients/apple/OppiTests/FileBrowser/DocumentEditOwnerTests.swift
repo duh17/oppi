@@ -644,6 +644,54 @@ struct DocumentEditOwnerTests {
         #expect(await eventually { session?.isSettled == true }, "the detached session saves and settles")
     }
 
+    /// The app was ended after a refusal: a new launch has the draft alone, and
+    /// opens it as a conflict when the file moved on, else as recovered edits.
+    @Test(arguments: [(WorkspaceFileWriteOutcome.stale, WorkspaceFileEditSession.Status.conflict),
+                      (.rejected(status: 409, message: "refused"), .pending),
+                      (.rejected(status: 413, message: "too large"), .pending),
+                      (.notSent, .pending)])
+    func aRefusedTextIsThereAfterARelaunch(_ refusal: WorkspaceFileWriteOutcome, _ status: WorkspaceFileEditSession.Status) async throws {
+        let store = draftStore()
+        let transport = WorkspaceFileEditTransport(read: { _ in .failed }, write: { _, _, _ in refusal })
+        let owner = owner(subject: workspaceSubject(), capability: capability, transport: transport, draftStore: store, autoSave: false)
+        _ = await owner.read()
+        owner.beginEditing()
+        let page = try #require(owner.makeEditorPage(checkoutSubtitle: nil))
+        page.loadViewIfNeeded()
+        page.editor.textView.text = "hello and more"
+        let session = try #require(owner.session)
+        session.noteEdit()
+        #expect(session.saveNow())
+        owner.endEditing()
+        await session.waitForInFlightWrite()
+        #expect(session.hasUnsavedChanges)
+
+        let disk = status == .conflict
+            ? WorkspaceFileDiskSnapshot(bytes: Data("theirs".utf8), etag: tag("d"))
+            : WorkspaceFileDiskSnapshot(bytes: Data("hello".utf8), etag: "\"sha256-a\"")
+        let relaunched = self.owner(
+            subject: workspaceSubject(), capability: capability, snapshot: disk, draftStore: store, autoSave: false
+        )
+        #expect(await relaunched.read() == .bytes(disk, draftText: "hello and more"))
+        #expect(relaunched.isEditing, "the edits open in the editor, which says why")
+        #expect(relaunched.session?.status == status)
+    }
+
+    /// Opened again while the server is out of reach: the edits this app still
+    /// holds show, not an error page.
+    @Test func heldEditsShowWhenTheServerCannotBeRead() async throws {
+        let sessions = registry()
+        let first = owner(subject: workspaceSubject(), capability: capability, sessionRegistry: sessions, autoSave: false)
+        _ = await first.read()
+        #expect(await first.saveReaderEdit { $0 + " more" } == .needsAttention)
+        let again = owner(
+            subject: workspaceSubject(), capability: capability, outcome: .failed, sessionRegistry: sessions, autoSave: false
+        )
+
+        #expect(await again.read() == .editsOnly("hello more"))
+        #expect(again.isEditing)
+    }
+
     /// The file is gone: its kept draft reopens in the non-writing state, and
     /// once Done closes it the pencil opens it again.
     @Test func deletedFilesDraftReopensFromThePencil() async {
@@ -665,7 +713,7 @@ struct DocumentEditOwnerTests {
             handlers: .init(didFinishEditing: { finished += 1 })
         )
 
-        #expect(await owner.read() == .deletedDraft("kept after delete"))
+        #expect(await owner.read() == .editsOnly("kept after delete"))
         #expect(owner.isEditing)
         #expect(owner.session?.status == .deleted)
 

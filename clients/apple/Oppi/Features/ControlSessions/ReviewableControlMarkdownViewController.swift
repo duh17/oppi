@@ -348,6 +348,9 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
             return
         }
         reader?.setHostBar(offers: editOwner.readerOffers, menu: editOwner.menuActions)
+        let themeID = root?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
+        editOwner.updateReaderNote(in: reader?.view, themeID: themeID, showsEdits: false)
+        editOwner.updateEditorPage(palette: themeID.palette, checkoutSubtitle: nil)
         editOwner.presentEditorIfNeeded(from: self)
     }
 

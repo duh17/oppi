@@ -70,7 +70,7 @@ extension ConnectionCoordinator {
     }
 
     /// `GET /sessions/:id` on one server; a found record lands in its store.
-    private func fetchSession(id: String, on serverId: String) async -> SessionLookup {
+    private func fetchSession(id: String, on serverId: String, asksAgain: Bool = true) async -> SessionLookup {
         let askedAt = Date()
         do {
             let session: Session
@@ -85,7 +85,10 @@ extension ConnectionCoordinator {
             } else {
                 return .unreachable
             }
-            connection.sessionStore.upsertFetched(session, askedAt: askedAt)
+            // As in `ServerConnection.loadSessionRecord`: asked once more, and only once.
+            guard connection.sessionStore.upsertFetched(session, askedAt: askedAt) else {
+                return asksAgain ? await fetchSession(id: id, on: serverId, asksAgain: false) : .unreachable
+            }
             return .found(SessionLookupResult(serverId: serverId, connection: connection))
         } catch {
             if case APIError.server(let status, _) = error, status == 404 { return .notFound }

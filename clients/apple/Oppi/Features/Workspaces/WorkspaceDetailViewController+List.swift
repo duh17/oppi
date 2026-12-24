@@ -11,7 +11,8 @@ extension WorkspaceDetailViewController {
         if let matches = searchStore.sessionListMatches(
             localSessions: sessions,
             query: detail.search.searchText,
-            serverId: serverId
+            serverId: serverId,
+            connection: connection
         ) {
             let searchMatches = matches.map(\.session)
             SessionListPerf.recordViewDataCompute(

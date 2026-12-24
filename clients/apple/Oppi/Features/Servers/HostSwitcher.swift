@@ -308,7 +308,7 @@ enum HostSwitcherBadgeState {
             hasSyncFailure: hasSyncFailure,
             isPreparing: coordinator.preparingServerIds.contains(server.id),
             isFocusedStreamRecovering: connection.isFocusedSessionStreamRecovering,
-            isUnreached: connection.isUnreached || hasSyncFailure
+            isUnreached: connection.isUnreached
         )
     }
 }

@@ -73,8 +73,9 @@ final class DocumentEditOwner {
         case ownRead
         /// The reader's bytes, and a kept draft that wins over them.
         case bytes(WorkspaceFileDiskSnapshot, draftText: String?)
-        /// The file is gone; its kept draft reopens in the editor.
-        case deletedDraft(String)
+        /// No disk version to show (the file is gone, or the server cannot be
+        /// reached): the person's edits reopen in the editor.
+        case editsOnly(String)
     }
 
     /// What the screen offers the owner beyond its subject.
@@ -130,10 +131,12 @@ final class DocumentEditOwner {
         didSet { if isEditing != oldValue { onChange() } }
     }
     private(set) var notice: String? {
-        didSet { if notice != oldValue { onChange() } }
-    }
-    private(set) var replacement: WorkspaceFileEditorReplacement? {
-        didSet { onChange() }
+        didSet {
+            guard notice != oldValue else { return }
+            // The page hears it here, so no host has to pass it on.
+            editorPage?.notice = notice
+            onChange()
+        }
     }
     /// The open editor, made on first use and reused until editing ends.
     private(set) var editorPage: DocumentEditEditorPage?
@@ -287,9 +290,14 @@ final class DocumentEditOwner {
                 return .ownRead
             }
             adopt(session)
-            return .deletedDraft(session.currentText)
+            return .editsOnly(session.currentText)
         case .failed:
             guard generation == self.generation else { return .ownRead }
+            // Edits a session still holds show, server or not.
+            if let live = registry.session(for: identity), live.hasUnsavedChanges {
+                adopt(live)
+                return .editsOnly(live.currentText)
+            }
             reset()
             return .ownRead
         }
@@ -412,6 +420,42 @@ final class DocumentEditOwner {
         edit.accessibilityIdentifier = "controlFile.editInSession"
         return [edit]
     }()
+
+    // MARK: The reader's note
+
+    private var readerNote: (says: String, themeID: ThemeID, view: LargeFileNoteView)?
+
+    /// Says over the reader that the document has edits the server does not
+    /// hold, why, and what to do: a tap opens them in the editor, where its
+    /// banner reviews, replaces, or drops them. Called from the screen's
+    /// `updateProperties`, which observes the session through it.
+    func updateReaderNote(in reader: UIView?, themeID: ThemeID, showsEdits: Bool) {
+        var says: String?
+        if !isEditing, let session, session.hasUnsavedChanges {
+            says = WorkspaceFileEditStatusPresentation.readerNote(
+                status: session.status,
+                maxBytes: session.maxBytes,
+                isKept: session.draftPersistenceError == nil,
+                showsEdits: showsEdits
+            )
+        }
+        if let readerNote, readerNote.says == says, readerNote.themeID == themeID,
+           readerNote.view.superview === reader { return }
+        let said = readerNote?.says
+        readerNote?.view.removeFromSuperview()
+        readerNote = nil
+        guard let says, let reader else { return }
+        let note = LargeFileNoteView(
+            message: says,
+            action: nil,
+            identifier: "workspaceFileEditor.unsavedNote",
+            palette: themeID.palette
+        ) { [weak self] in self?.beginEditing() }
+        note.accessibilityTraits = .button
+        note.pin(to: reader)
+        readerNote = (says, themeID, note)
+        if says != said { UIAccessibility.post(notification: .announcement, argument: says) }
+    }
 
     // MARK: Editing
 
@@ -608,6 +652,7 @@ final class DocumentEditOwner {
             checkoutSubtitle: checkoutSubtitle,
             reviewCommentSelectionScope: reviewCommentSelectionScope,
             onDone: { [weak self] in self?.endEditing() },
+            onReplaced: { [weak self] in self?.endEditing() },
             onTogglePreview: { [weak self] in
                 self?.editorPage?.togglePreview()
                 self?.onChange()
@@ -624,15 +669,10 @@ final class DocumentEditOwner {
         return page
     }
 
-    /// Repaints the open editor and applies a replaced draft.
+    /// Repaints the open editor for the host's theme and checkout.
     func updateEditorPage(palette: ThemePalette, checkoutSubtitle: String?) {
         guard let editorPage else { return }
-        editorPage.apply(
-            palette: palette,
-            checkoutSubtitle: checkoutSubtitle,
-            replacement: replacement,
-            notice: notice
-        )
+        editorPage.apply(palette: palette, checkoutSubtitle: checkoutSubtitle)
     }
 
     /// The page is going away (the viewer is popped, or shows another file):
@@ -658,9 +698,9 @@ final class DocumentEditOwner {
             // is not this read's to change.
             guard let self, generation == self.generation else { return }
             switch outcome {
-            case .replaced(let text):
+            case .replaced:
+                // The session has put the text into the open editor already.
                 notice = nil
-                replacement = WorkspaceFileEditorReplacement(text: text)
             case .missing, .notEditable:
                 reset()
                 handlers.didReload()
@@ -686,7 +726,6 @@ final class DocumentEditOwner {
         session = nil
         isEditing = false
         notice = nil
-        replacement = nil
         onChange()
     }
 }

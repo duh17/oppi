@@ -91,7 +91,7 @@ struct ServerConnectionLANTransportTests {
         let clock = ManualRetryClock()
         let server = TestServerAnswer()
         let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
-        #expect(connection.availability == .reconnecting)
+        #expect(connection.availability == .offline, "whatever the timer still tries")
 
         // Still down: the next wait backs off.
         await clock.fire()
@@ -154,6 +154,8 @@ struct ServerConnectionLANTransportTests {
         await clock.fire()
         #expect(await clock.waitForSleepers(1))
         #expect(await windowClock.waitForSleepers(1), "the failure opens the waking window")
+        await windowClock.fire()
+        #expect(await windowClock.waitForSleepers(1), "its words end before it does")
         await windowClock.fire()
         #expect(await waitUntilOnMain { !connection.route.wake.isWaking })
         #expect(await clock.delays == [1, 2].map { Duration.seconds($0) })

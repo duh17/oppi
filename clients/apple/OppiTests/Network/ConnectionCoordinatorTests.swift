@@ -1382,6 +1382,23 @@ struct ConnectionCoordinatorTests {
         #expect(fetchedIds.isEmpty)
     }
 
+    /// With the clock set back every answer looks older than the deletion.
+    @Test func aRefusedRecordIsFetchedOnlyOnceMore() async {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:fetch-refused", name: "A")
+        coordinator.serverStore.addOrUpdate(server)
+        await coordinator.switchToTestServer(server)
+        var asked = 0
+        coordinator._getSessionRecordForTesting = { _, sessionId in
+            asked += 1
+            guard asked < 5 else { throw APIError.server(status: 500, message: "asked without end") }
+            coordinator.activeConnection.sessionStore.remove(id: sessionId)
+            return makeTestSession(id: sessionId, name: "Deleted")
+        }
+        #expect(await coordinator.findOrFetchSession(id: "gone") == nil)
+        #expect(asked == 2)
+    }
+
     @Test func findOrFetchSessionLoadsMissingRowFromHintedServer() async {
         let (coordinator, _) = makeCoordinator()
         let serverA = makeServer(id: "sha256:fetch-miss", name: "A")
@@ -1901,8 +1918,8 @@ struct ConnectionCoordinatorTests {
 
         #expect(connection.apiClient == nil)
         #expect(connection.workspaceStore.freshnessState(forServer: server.id) == .live)
-        #expect(connection.availability == .reconnecting)
-        #expect(HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .recovering)
+        #expect(connection.availability == .offline)
+        #expect(HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .disconnected)
     }
 
     @Test func tailnetRouteChangeKeepsLANAndCurrentGenerationConnections() async {
@@ -2277,12 +2294,18 @@ struct ConnectionCoordinatorTests {
         }
         #expect(await clock.delays.allSatisfy { $0 <= ServerWakeWindow.retryCap })
 
-        // The window runs out with no answer: the waking words go, the foreground
-        // cap stays.
-        #expect(await windowClock.delays == [ServerWakeWindow.length])
+        // No answer in the first seconds: the server is offline, and stays so through the retries.
+        #expect(await windowClock.delays == [ServerWakeWindow.wordsLength])
+        await windowClock.fire()
+        #expect(await waitUntilOnMain { connection.availability == .offline })
+        #expect(HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .disconnected)
+        #expect(connection.route.wake.isWaking, "retries stay quick")
+        // The window runs out: the foreground cap stays.
+        #expect(await windowClock.waitForSleepers(1))
+        #expect(await windowClock.delays.last == ServerWakeWindow.length - ServerWakeWindow.wordsLength)
         await windowClock.fire()
         #expect(await waitUntilOnMain { !connection.route.wake.isWaking })
-        #expect(connection.availability == .reconnecting, "the timer still retries")
+        #expect(connection.availability == .offline, "whatever the timer still tries")
         await clock.fire()
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.delays.last == ServerWakeWindow.foregroundRetryCap)

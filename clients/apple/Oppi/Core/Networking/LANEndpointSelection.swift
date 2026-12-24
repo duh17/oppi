@@ -253,12 +253,24 @@ enum ServerRouteFailure {
         return isTransient(error)
     }
 
+    /// The connection closed or was reset before the TLS handshake ended, so no certificate was judged: a
+    /// server going away, or a forward with nothing behind it. URLSession reports it as
+    /// `secureConnectionFailed`, as it does other handshake failures; only the stream's own code
+    /// (`SecureTransport.h`: closed gracefully, aborted, without notice) tells it apart. Every other
+    /// TLS failure stays terminal.
+    private static func isClosedDuringHandshake(_ error: Error) -> Bool {
+        guard let error = error as? URLError, error.code == .secureConnectionFailed,
+              error.userInfo["_kCFStreamErrorDomainKey"] as? Int == 3,
+              let code = error.userInfo["_kCFStreamErrorCodeKey"] as? Int else { return false }
+        return [-9805, -9806, -9816].contains(code)
+    }
+
     /// A failure a later identical attempt can get past on its own: the server
     /// was unreachable, timed out, was asked too often, or failed on its end. `mayAdvance` also lets
     /// 401 and 404 fall through to the next route, but waiting does not change
     /// those answers.
     static func isTransient(_ error: Error) -> Bool {
-        if APIClientAvailabilityFailure(error: error) != nil {
+        if APIClientAvailabilityFailure(error: error) != nil || isClosedDuringHandshake(error) {
             return true
         }
         switch error {

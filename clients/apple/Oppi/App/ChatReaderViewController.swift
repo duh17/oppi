@@ -147,6 +147,11 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
     override func updateProperties() {
         super.updateProperties()
         updateContent()
+        editOwner?.updateReaderNote(
+            in: page?.viewIfLoaded,
+            themeID: AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID(),
+            showsEdits: false
+        )
     }
 
     // MARK: Content
@@ -417,6 +422,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
             checkoutSubtitle: nil
         )
         editOwner?.presentEditorIfNeeded(from: self)
+        setNeedsUpdateProperties()
     }
 
     private var payloadLockOrigin: ScopedLockTarget? {

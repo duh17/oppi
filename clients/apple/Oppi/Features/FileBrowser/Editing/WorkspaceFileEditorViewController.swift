@@ -25,6 +25,11 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
     private let languageName: String
     private let wrapKind: CodeEditorWrapKind
     private let onDone: () -> Void
+    /// Another editor opened this document and holds its text now.
+    private let onReplaced: () -> Void
+    /// A save that would empty the file: the page asks, and saves on a yes.
+    private let onSaveEmpty: () -> Void
+    private var attachment: UUID?
     private let makePreview: (String) -> UIViewController
     private var highlighter: CodeEditorHighlighter?
     private var paragraphStyler: CodeEditorParagraphStyler?
@@ -36,11 +41,9 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
     /// editor that is open (on: the idle save starts; off: the timer stops).
     private var appliedAutoSaves: Bool?
     /// The Auto-Save change observer; a block token, so `deinit` removes it.
-    /// `nonisolated(unsafe)` only so the nonisolated `deinit` can hand it back to
-    /// NotificationCenter; it is written once, on the main actor, in `viewDidLoad`.
-    nonisolated(unsafe) private var autoSaveObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var fontObserver: NSObjectProtocol?
+    private var autoSaveObserver: NSObjectProtocol?
+    private var themeObserver: NSObjectProtocol?
+    private var fontObserver: NSObjectProtocol?
     private var appliedTabWidth: Int?
     private var keyCommandCache: (key: String, commands: [UIKeyCommand])?
     /// Set while this controller moves the selection, so the change is not
@@ -54,6 +57,8 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         themeID: ThemeID = ThemeRuntimeState.currentThemeID(),
         preferences: CodeEditorPreferences = .shared,
         onDone: @escaping () -> Void = {},
+        onReplaced: @escaping () -> Void = {},
+        onSaveEmpty: @escaping () -> Void = {},
         makePreview: @escaping (String) -> UIViewController
     ) {
         self.session = session
@@ -69,6 +74,8 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         self.preferences = preferences
         self.appliedThemeID = themeID
         self.onDone = onDone
+        self.onReplaced = onReplaced
+        self.onSaveEmpty = onSaveEmpty
         self.makePreview = makePreview
         super.init(nibName: nil, bundle: nil)
     }
@@ -76,7 +83,10 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    deinit {
+    /// A screen that goes away with the page it embeds may drop this editor
+    /// without `finishEditing`: the buffer goes back to the session here too.
+    isolated deinit {
+        session.detachEditor(attachment)
         if let autoSaveObserver { NotificationCenter.default.removeObserver(autoSaveObserver) }
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
         if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
@@ -165,7 +175,13 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         textView.onWrapWidthChange = { [weak self] width in self?.paragraphStyler?.wrapWidth = width }
         appliedTabWidth = indentation.width
         applyColors()
-        session.attachEditor { [weak textView] in textView?.text ?? "" }
+        // The session keeps the text view until `finishEditing`: it holds the
+        // only copy of what was typed since the last checkpoint.
+        attachment = session.attachEditor(
+            onReplaced: { [weak self] in self?.onReplaced() },
+            showText: { [weak self] in self?.replaceText($0) },
+            textProvider: { [textView] in textView.text }
+        )
         // "queue: .main" so theme and font changes posted from any thread run
         // this editor's main-actor work on the main thread instead of trapping.
         themeObserver = NotificationCenter.default.addObserver(
@@ -387,7 +403,7 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
             switch request {
             case .save:
                 // `:w` is a person's save: it writes with Auto-Save off.
-                session.saveNow()
+                save()
             case .quit:
                 // `:q` closes, and asks first when there are edits no save covers.
                 onDone()
@@ -407,6 +423,11 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
                 scrollCaret(to: position)
             }
         }
+    }
+
+    /// Saves at once and stays open. A text the person emptied asks first.
+    private func save() {
+        if session.needsEmptyConfirmation, !session.status.stopsAutosave { onSaveEmpty() } else { session.saveNow() }
     }
 
     private func vimStateDidChange(scrolls: Bool = true) {
@@ -537,7 +558,7 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         switch command {
         case "save":
             // ⌘S is a person's save: it writes with Auto-Save off, no dialog.
-            session.saveNow()
+            save()
         case "goToLine": presentGoToLine()
         case "comment": toggleComment()
         case "indent": apply(CodeTextEditing.indent(buffer, selection: selection, indentation: indentation))
@@ -685,11 +706,11 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
         guard !isFinished else { return }
         isFinished = true
         if isViewLoaded { textView.resignFirstResponder() }
-        session.detachEditor()
+        session.detachEditor(attachment)
     }
 
     /// Use Disk Version: the only path that replaces the buffer.
-    func replaceText(_ text: String) {
+    private func replaceText(_ text: String) {
         textView.text = text
         textView.undoManager?.removeAllActions()
         restyleBuffer()
@@ -889,12 +910,6 @@ enum MarkdownListContinuation {
         }
         return inside
     }
-}
-
-/// One-shot buffer replacement request (Use Disk Version).
-struct WorkspaceFileEditorReplacement: Equatable {
-    let id = UUID()
-    let text: String
 }
 
 /// The editor holds its wrap width while a divider beside it moves; the key

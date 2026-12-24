@@ -168,6 +168,9 @@ final class ShellNavigationController: UINavigationController, UINavigationContr
     /// the bar its screen says it never draws.
     override func setViewControllers(_ viewControllers: [UIViewController], animated: Bool) {
         super.setViewControllers(viewControllers, animated: animated)
+        // `willShow` can come before the stack holds the new screens, or not at all while it is covered:
+        // either way the new root would go without its sidebar button.
+        setNeedsUpdateProperties()
         // A stack on screen keeps its own transitions: its delegate applies the
         // bar as each screen comes forward and the animation carries it.
         guard viewIfLoaded?.window == nil, let top = topViewController else { return }

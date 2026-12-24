@@ -1,0 +1,5 @@
+- **Client:** Edits to a file whose save was refused stay in the editor when you go back and open the file again. The editor could open empty there, and **Replace Disk Version** then emptied the file. Saving an empty text over a file that has text now asks first.
+- **Client:** When a file can't be saved, its page says so, with the reason, and marks text that is only on your device. A refused save looked like a saved one. Tap the note to edit or review your changes.
+- **Client:** **Use Disk Version** in the editor of a prompt or one of Pi's own files shows the server's text. The old text stayed there, marked as saved, and the next edit overwrote the server's version.
+- **Client:** **Use Disk Version** in **Review Changes** asks before it discards your edits, as it does in the editor. At large text sizes its buttons and the editor's stack, so **Replace Disk Version** can be read.
+- **Client:** After an edit to `SYSTEM.md`, the Pi page shows the new prompt.

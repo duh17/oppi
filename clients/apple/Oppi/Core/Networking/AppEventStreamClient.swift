@@ -84,6 +84,8 @@ final class AppEventStreamClient {
     /// this returns a point, for the events after it.
     private let resumePoint: (@MainActor () -> AppEventResumePoint?)?
     var onTransportHealthFailure: (@MainActor @Sendable (PersistentStreamHealthFailure) async -> Void)?
+    /// The socket dropped and another try is due; true when its pings went unanswered.
+    var onReconnecting: (@MainActor (_ unanswered: Bool) -> Void)?
 
     private var webSocket: PersistentWebSocketTransport?
     private var receiveTask: Task<Void, Never>?
@@ -629,6 +631,7 @@ final class AppEventStreamClient {
         reconnectAttempt = nextAttempt
         recordReconnectMetric(reason: reason, attempt: nextAttempt, closeCode: closeCode)
         status = .reconnecting(attempt: nextAttempt)
+        onReconnecting?(reason == .pingWatchdog)
         let delay = reconnectDelay(nextAttempt)
         if WebSocketRecoveryPolicy.shouldReportUnhealthyReconnect(attempt: nextAttempt),
            let onTransportHealthFailure {

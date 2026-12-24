@@ -1,0 +1,1 @@
+- **Client:** The server switcher and the title of **All Sessions** stay in the bar when the server's name is long or the text is very large.

@@ -309,7 +309,8 @@ struct ServerHealthTests {
         #expect(ServerBadgeConnectionState(
             offline,
             availability: .offline,
-            isFocusedStreamRecovering: true
+            isFocusedStreamRecovering: true,
+            isUnreached: true
         ) == .disconnected)
 
         let live = WorkspaceServerStatusPresentation.derive(
@@ -426,9 +427,12 @@ struct ServerBadgeConnectionStateTests {
         #expect(ServerBadgeConnectionState(live, availability: .reconnecting) == .recovering)
         #expect(ServerBadgeConnectionState(live, availability: .reconnecting, isPreparing: true) == .connecting)
         #expect(ServerBadgeConnectionState(live, availability: .waking(serverName: "Studio")) == .connecting)
-        #expect(ServerBadgeConnectionState(live, availability: .offline) == .disconnected)
+        #expect(ServerBadgeConnectionState(live, availability: .offline, isUnreached: true) == .disconnected)
         #expect(ServerBadgeConnectionState(live, availability: .unpaired(serverName: "Studio")) == .unpaired)
         #expect(ServerBadgeConnectionState(live, availability: .connected) == .connected)
+        // A retry on its way, an old client, or a sync that failed too: a server that is away reads so.
+        #expect(ServerBadgeConnectionState(live, availability: .offline, isPreparing: true, isUnreached: true) == .disconnected)
+        #expect(ServerBadgeConnectionState(live, availability: .connected, hasSyncFailure: true, isUnreached: true) == .disconnected)
     }
 
     @Test func staleCatalogDoesNotHideLostTransport() {
@@ -439,7 +443,7 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: true
         ))
 
-        #expect(ServerBadgeConnectionState(stale, availability: .offline) == .disconnected)
+        #expect(ServerBadgeConnectionState(stale, availability: .offline, isUnreached: true) == .disconnected)
         #expect(ServerBadgeConnectionState(stale, availability: .reconnecting) == .recovering)
     }
 
@@ -531,7 +535,8 @@ struct ServerBadgeConnectionStateTests {
             presentation,
             availability: .offline,
             hasSyncFailure: false,
-            isPreparing: false
+            isPreparing: false,
+            isUnreached: true
         )
         #expect(offline == .disconnected)
         #expect(offline != .syncFailed)
@@ -546,7 +551,7 @@ struct ServerBadgeConnectionStateTests {
             hasCachedCatalog: false
         )
 
-        #expect(ServerBadgeConnectionState(presentation, availability: .offline) == .disconnected)
+        #expect(ServerBadgeConnectionState(presentation, availability: .offline, isUnreached: true) == .disconnected)
     }
 
     @Test func eitherCatalogOrSessionFailureMapsToUpdateFailedBadge() {

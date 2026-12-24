@@ -73,6 +73,38 @@ enum WorkspaceFileEditStatusPresentation {
         return lines
     }
 
+    /// What a reader says while the document has edits the server does not hold;
+    /// nil when it holds them all, or a save is under way. `showsEdits`: the
+    /// reader shows those edits rather than the server's version.
+    static func readerNote(
+        status: WorkspaceFileEditSession.Status,
+        maxBytes: Int,
+        isKept: Bool,
+        showsEdits: Bool
+    ) -> String? {
+        var parts: [String]
+        switch status {
+        case .saved, .saving: return nil
+        case .pending: parts = [String(localized: "Not saved.")]
+        case .offline: parts = [String(localized: "Not saved yet: can't reach the server. Saving will retry.")]
+        case .verifying: parts = [String(localized: "Not saved yet: checking whether your edits reached the server.")]
+        case .conflict: parts = [String(localized: "Not saved: this file changed on the server.")]
+        case .deleted: parts = [String(localized: "Not saved: this file is gone from the server.")]
+        case .tooLarge:
+            parts = [String(localized: "Not saved: too large. The limit is \(SessionFormatting.byteCount(maxBytes)).")]
+        case .failed(let message): parts = [String(localized: "Not saved: \(message)")]
+        }
+        if !isKept {
+            parts.append(String(localized: "Your edits could not be stored on this device. Closing Oppi loses them."))
+        } else if showsEdits {
+            parts.append(String(localized: "This text is only on this device."))
+        } else {
+            parts.append(String(localized: "Your edits are kept on this device."))
+        }
+        parts.append(String(localized: "Tap to edit or review."))
+        return parts.joined(separator: " ")
+    }
+
     static func offersConflictActions(_ status: WorkspaceFileEditSession.Status) -> Bool {
         switch status {
         case .conflict, .deleted, .failed: true
@@ -158,26 +190,24 @@ final class WorkspaceFileEditBannerView: UIView {
     private let label = UILabel()
     private let reviewButton: UIButton
     private let useDiskButton: UIButton
-    private let actions: UIStackView
+    private let actions: WorkspaceFileEditActionRow
 
     init(session: WorkspaceFileEditSession, onReview: @escaping () -> Void, onUseDisk: @escaping () -> Void) {
         self.session = session
-        let font = UIFont.scaled(.footnote, .semibold)
-        reviewButton = WorkspaceFileEditButtons.bordered(String(localized: "Review Changes"), font: font, action: onReview)
+        reviewButton = WorkspaceFileEditButtons.bordered(String(localized: "Review Changes"), action: onReview)
         reviewButton.accessibilityIdentifier = "workspace-file-editor.review"
-        useDiskButton = WorkspaceFileEditButtons.bordered(String(localized: "Use Disk Version"), font: font, action: onUseDisk)
+        useDiskButton = WorkspaceFileEditButtons.bordered(String(localized: "Use Disk Version"), action: onUseDisk)
         useDiskButton.accessibilityIdentifier = "workspace-file-editor.use-disk"
-        actions = UIStackView(arrangedSubviews: [reviewButton, useDiskButton])
+        actions = WorkspaceFileEditActionRow(keep: reviewButton, discard: useDiskButton, style: .footnote, spreads: false)
         super.init(frame: .zero)
         label.font = .preferredFont(forTextStyle: .footnote)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         label.accessibilityIdentifier = "workspace-file-editor.banner"
-        actions.axis = .horizontal
-        actions.spacing = 12
         let column = UIStackView(arrangedSubviews: [label, actions])
         column.axis = .vertical
-        column.alignment = .leading
+        // Full width, so the actions know what room their titles have.
+        column.alignment = .fill
         column.spacing = 8
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
@@ -192,6 +222,13 @@ final class WorkspaceFileEditBannerView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// The session's state is observable, so the banner follows it on its own:
+    /// a page a reader presented hears of nothing else while it is open.
+    override func updateProperties() {
+        super.updateProperties()
+        update(palette: ThemeRuntimeState.currentPalette())
+    }
 
     func update(palette: ThemePalette) {
         let lines = WorkspaceFileEditStatusPresentation.bannerLines(
@@ -218,24 +255,86 @@ final class WorkspaceFileEditBannerView: UIView {
 enum WorkspaceFileEditButtons {
     static func bordered(
         _ title: String,
-        font: UIFont,
         prominent: Bool = false,
         action: @escaping () -> Void
     ) -> UIButton {
         var configuration: UIButton.Configuration = prominent ? .borderedProminent() : .tinted()
         configuration.cornerStyle = .capsule
         configuration.title = title
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = font
-            return outgoing
-        }
-        // One line, at its full width, as SwiftUI laid it out.
-        configuration.titleLineBreakMode = .byTruncatingTail
+        // A title wider than the screen wraps; it never shortens to "…".
+        configuration.titleLineBreakMode = .byWordWrapping
+        configuration.titleAlignment = .center
         let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in action() })
         button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
+    }
+}
+
+/// A refused save's two answers, the one that keeps the person's text first.
+/// Side by side while both titles fit whole, else one above the other: a row
+/// that shortens a title can hide the one that keeps the text.
+@MainActor
+final class WorkspaceFileEditActionRow: UIStackView {
+    private let buttons: [UIButton]
+    private let style: UIFont.TextStyle
+    private let gap = UIView()
+    private var titleFont: UIFont?
+
+    /// `spreads` puts the two at the row's ends rather than beside each other.
+    init(keep: UIButton, discard: UIButton, style: UIFont.TextStyle, spreads: Bool) {
+        buttons = [keep, discard]
+        self.style = style
+        super.init(frame: .zero)
+        gap.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        for view in spreads ? [keep, gap, discard] : [keep, discard, gap] { addArrangedSubview(view) }
+        spacing = 12
+        alignment = .center
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The text size is a trait, so a change of it runs this again.
+    override func updateProperties() {
+        super.updateProperties()
+        let size = UIFont.preferredFont(
+            forTextStyle: style,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+        ).pointSize
+        let font = UIFontMetrics(forTextStyle: style)
+            .scaledFont(for: .systemFont(ofSize: size, weight: .semibold), compatibleWith: traitCollection)
+        guard font.pointSize != titleFont?.pointSize else { return }
+        titleFont = font
+        for button in buttons {
+            button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = font
+                return outgoing
+            }
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        arrange()
+        super.layoutSubviews()
+    }
+
+    /// Measures the titles on one line, whatever the arrangement is now, so the
+    /// answer depends on the width and the text size alone.
+    private func arrange() {
+        guard bounds.width > 0, let titleFont else { return }
+        let needed = buttons.filter { !$0.isHidden }.reduce(spacing) { width, button in
+            guard let configuration = button.configuration else { return width }
+            let title = ((configuration.title ?? "") as NSString).size(withAttributes: [.font: titleFont]).width
+            let insets = configuration.contentInsets
+            return width + ceil(title) + max(insets.leading + insets.trailing, 24) + spacing
+        }
+        let stacks = needed > bounds.width
+        guard stacks != (axis == .vertical) else { return }
+        axis = stacks ? .vertical : .horizontal
+        alignment = stacks ? .fill : .center
+        gap.isHidden = stacks
     }
 }
 
@@ -283,23 +382,16 @@ final class WorkspaceFileConflictReviewViewController: UIViewController {
         )
         close.accessibilityIdentifier = "workspace-file-review.close"
         navigationItem.leftBarButtonItem = close
-        let font = UIFont.scaled(.subheadline, .semibold)
-        let useDisk = WorkspaceFileEditButtons.bordered(String(localized: "Use Disk Version"), font: font, action: onUseDisk)
+        let useDisk = WorkspaceFileEditButtons.bordered(String(localized: "Use Disk Version"), action: onUseDisk)
         useDisk.accessibilityIdentifier = "workspace-file-review.use-disk"
         let replace = WorkspaceFileEditButtons.bordered(
             String(localized: "Replace Disk Version"),
-            font: font,
             prominent: true,
             action: onReplace
         )
         replace.accessibilityIdentifier = "workspace-file-review.replace"
         replaceButton = replace
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [useDisk, spacer, replace])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = 12
+        let row = WorkspaceFileEditActionRow(keep: replace, discard: useDisk, style: .subheadline, spreads: true)
         row.translatesAutoresizingMaskIntoConstraints = false
         actionsBar.addSubview(row)
         NSLayoutConstraint.activate([

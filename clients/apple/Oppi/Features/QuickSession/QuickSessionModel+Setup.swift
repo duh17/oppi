@@ -206,12 +206,12 @@ extension QuickSessionModel {
         do {
             try await api.deleteSession(scope: .workspace(cleanup.workspaceId), sessionId: cleanup.sessionId)
             connection.removeSession(cleanup.sessionId)
-            await TimelineCache.shared.removeTrace(cleanup.sessionId, serverId: cleanup.serverId)
+            await TimelineCache.shared.dropSessions([cleanup.sessionId], serverId: cleanup.serverId)
             AppPreferences.QuickSession.removePendingDictationCleanup(cleanup)
         } catch let apiError as APIError {
             if case .server(let status, _) = apiError, status == 404 {
                 connection.removeSession(cleanup.sessionId)
-                await TimelineCache.shared.removeTrace(cleanup.sessionId, serverId: cleanup.serverId)
+                await TimelineCache.shared.dropSessions([cleanup.sessionId], serverId: cleanup.serverId)
                 AppPreferences.QuickSession.removePendingDictationCleanup(cleanup)
             } else {
                 logger.warning("Failed to delete queued quick dictation session \(cleanup.sessionId, privacy: .public): \(apiError.localizedDescription, privacy: .public)")

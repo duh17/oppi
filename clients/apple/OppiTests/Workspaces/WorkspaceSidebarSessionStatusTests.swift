@@ -37,14 +37,13 @@ struct WorkspaceCatalogAvailabilityTests {
             isLoaded: true,
             isSyncing: false,
             lastSyncFailed: false,
-            hasAPIClient: false
+            isUnreached: true
         ) == .unavailable)
         #expect(WorkspaceCatalogAvailability(
             hasWorkspaces: false,
             isLoaded: false,
             isSyncing: false,
             lastSyncFailed: false,
-            hasAPIClient: false,
             isPreparing: true
         ) == .loading)
         #expect(WorkspaceCatalogAvailability(
@@ -52,7 +51,7 @@ struct WorkspaceCatalogAvailabilityTests {
             isLoaded: true,
             isSyncing: false,
             lastSyncFailed: false,
-            hasAPIClient: false
+            isUnreached: true
         ) == .available)
     }
 
@@ -71,29 +70,16 @@ struct WorkspaceCatalogAvailabilityTests {
             isLoaded: false,
             isSyncing: false,
             lastSyncFailed: false,
-            hasAPIClient: false,
-            isPreparing: false,
-            isUnreached: false
+            isPreparing: false
         ) == .loading)
         #expect(WorkspaceCatalogAvailability(
             hasWorkspaces: false,
             isLoaded: false,
             isSyncing: false,
             lastSyncFailed: false,
-            hasAPIClient: false,
-            isPreparing: false,
+            isPreparing: true,
             isUnreached: true
         ) == .unavailable)
-    }
-}
-
-@Suite("Session inbox transport availability")
-struct SessionInboxTransportAvailabilityTests {
-    @Test func neverConnectedServerIsUnavailableUntilPreparedOrConnected() {
-        #expect(SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: false))
-        #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: true))
-        #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: true, isPreparing: false))
-        #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: false, isUnreached: false))
     }
 }
 

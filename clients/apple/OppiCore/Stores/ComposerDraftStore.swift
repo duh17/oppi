@@ -812,6 +812,16 @@ final class ComposerDraftStore {
         return true
     }
 
+    /// Clears what was written in a workspace deleted on this device, but for the sessions that left it
+    /// (`moved`); returns the sessions it was for.
+    func clearDrafts(serverID: String, workspaceID: String, except moved: Set<String> = []) -> Set<String> {
+        let keys = records.keys.filter {
+            $0.serverID == serverID && $0.workspaceID == workspaceID && !moved.contains($0.sessionID)
+        }
+        for key in keys { clearDraft(for: key) }
+        return Set(keys.map(\.sessionID))
+    }
+
     @discardableResult
     func clearDraft(serverID: String, workspaceID: String, sessionID: String) -> Bool {
         guard let key = ComposerDraftKey(

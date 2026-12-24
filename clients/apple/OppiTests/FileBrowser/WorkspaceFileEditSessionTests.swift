@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import SwiftUI
 import Testing
 import UIKit
@@ -207,7 +208,7 @@ struct WorkspaceFileEditSessionTests {
         session.attachEditor { harness.buffer }
         #expect(session.currentText == "You are a coding agent.")
         #expect(session.hasUnsavedChanges == false)
-        session.detachEditor()
+        session.detachEditor(session.attachment)
         try? await Task.sleep(for: .milliseconds(60))
         #expect(harness.scripted.writeLog.isEmpty, "nothing to create: no request")
         #expect(session.status == .saved)
@@ -501,6 +502,90 @@ struct WorkspaceFileEditSessionTests {
         #expect(session.reviewedDisk == nil)
     }
 
+    /// Agreed to empty the file, then typed again before that reached the
+    /// server: neither the offline retry nor a queued save empties it first.
+    @Test func retypingAfterEmptyingNeverSendsTheEmptyText() async {
+        func empty(_ harness: Harness, _ session: WorkspaceFileEditSession) {
+            harness.buffer = ""
+            session.noteEdit()
+            session.confirmEmptying()
+            #expect(session.saveNow())
+        }
+        let offline = Harness()
+        let session = offline.open()
+        empty(offline, session)
+        #expect(await eventually { offline.scripted.pending.count == 1 })
+        offline.type("new", into: session)
+        offline.scripted.resolveNext(.notSent)
+        #expect(await eventually { offline.scripted.writeLog.count == 2 })
+        #expect(offline.scripted.writeLog.last?.bytes == Data("new".utf8))
+
+        let queued = Harness()
+        let waiting = queued.open()
+        queued.type(" one", into: waiting)
+        #expect(waiting.saveNow())
+        #expect(await eventually { queued.scripted.pending.count == 1 })
+        empty(queued, waiting)
+        queued.type("new", into: waiting)
+        queued.scripted.resolveNext(.saved(etag: tag("b")))
+        #expect(await eventually { waiting.status != .saving })
+        waiting.flush()
+        #expect(await eventually { queued.scripted.writeLog.count == 2 })
+        #expect(queued.scripted.writeLog.last?.bytes == Data("new".utf8))
+    }
+
+    /// Two screens on one file: the second editor takes the text over, and the
+    /// first, closing late, neither detaches it nor puts older text back.
+    @Test func aSecondEditorTakesTheTextOver() {
+        let harness = Harness()
+        let session = harness.open(autoSave: false)
+        var isReplaced = false
+        let first = session.attachEditor(onReplaced: { isReplaced = true }, textProvider: { "first words" })
+        #expect(!isReplaced)
+        var second = ""
+        session.attachEditor { second }
+        #expect(isReplaced, "the first editor hears that it no longer holds the text")
+
+        second = "first words and more"
+        session.noteEdit()
+        session.detachEditor(first)
+        #expect(session.isEditorAttached)
+        #expect(session.currentText == "first words and more")
+    }
+
+    /// An emptied text goes nowhere until the person agrees, whoever asks:
+    /// Auto-Save, the flush on the way out, a save, or Replace Disk Version.
+    @Test func emptyingAFileWaitsForThePerson() async {
+        let harness = Harness()
+        let session = harness.open(idleDelay: .milliseconds(10))
+        harness.buffer = ""
+        session.noteEdit()
+        try? await Task.sleep(for: .milliseconds(80))
+        session.flush()
+        #expect(!session.saveNow())
+        #expect(harness.scripted.writeLog.isEmpty, "nothing was sent")
+        #expect(session.needsEmptyConfirmation)
+
+        session.confirmEmptying()
+        #expect(session.saveNow())
+        #expect(await eventually { harness.scripted.pending.count == 1 })
+        #expect(harness.scripted.writeLog[0].bytes.isEmpty)
+        harness.scripted.resolveNext(.stale)
+        #expect(await eventually { session.status == .conflict })
+
+        // A new edit is a new question.
+        session.noteEdit()
+        harness.scripted.reads = [.snapshot(WorkspaceFileDiskSnapshot(bytes: Data("theirs".utf8), etag: tag("d")))]
+        await session.reviewDisk()
+        session.replaceDiskVersion()
+        #expect(harness.scripted.writeLog.count == 1, "Replace asks as well")
+        session.confirmEmptying()
+        session.replaceDiskVersion()
+        #expect(await eventually { harness.scripted.writeLog.count == 2 })
+        harness.scripted.resolveNext(.saved(etag: tag("e")))
+        #expect(await eventually { session.status == .saved })
+    }
+
     @Test func reviewThatFindsDiskEqualToBufferResolves() async {
         let harness = Harness()
         let session = harness.open()
@@ -701,8 +786,6 @@ struct WorkspaceFileEditSessionTests {
         #expect(session.status == .conflict, "Review keeps the conflict until the person chooses")
 
         let result = await session.useDiskVersion()
-        // The editor owns the live buffer, so the disk text comes back as the
-        // replacement the page applies; the session's own bytes are the disk's.
         #expect(result == .replaced("theirs\n"))
         #expect(session.status == .saved)
         #expect(session.baseCondition == .version(tag("b")))
@@ -764,7 +847,7 @@ struct WorkspaceFileEditSessionTests {
 
         // Backgrounding flushes; the page going away detaches. Both checkpoint.
         session.flush()
-        session.detachEditor()
+        session.detachEditor(session.attachment)
         try? await Task.sleep(for: .milliseconds(80))
         #expect(harness.scripted.writeLog.isEmpty, "a flush and a detach only checkpoint")
 
@@ -836,7 +919,7 @@ struct WorkspaceFileEditSessionTests {
         #expect(session.discardChanges())
         // What the page does next: the editor goes away, and the reader reads
         // the session's text.
-        session.detachEditor()
+        session.detachEditor(session.attachment)
 
         #expect(session.currentText == "hello", "the discarded edits are gone, not just unsent")
         #expect(session.hasUnsavedChanges == false)
@@ -1026,8 +1109,7 @@ struct WorkspaceFileEditSessionTests {
         harness.scripted.reads = [.snapshot(WorkspaceFileDiskSnapshot(bytes: Data("theirs".utf8), etag: tag("c")))]
         let result = await session.useDiskVersion()
         #expect(result == .replaced("theirs"))
-        // The page applies the replacement to its text view; the harness's buffer
-        // is that text view.
+        // The harness's buffer stands for the editor's text view.
         harness.buffer = "theirs"
 
         // Typing again, and the idle save writes what is on screen now.
@@ -1357,6 +1439,28 @@ struct WorkspaceFileEditRecoveryTests {
         #expect(invalid.store.quarantinedFiles(for: invalid.identity).count == 1)
     }
 
+    /// An empty draft over a file with text shows the file, whether or not the
+    /// file changed since: typed into a blank editor, one word would replace it all.
+    @Test(arguments: [Character("a"), "b"])
+    func anEmptyDraftNeverStandsInForAFileWithText(_ base: Character) async throws {
+        let harness = Harness()
+        try harness.store.save(WorkspaceFileDraft(
+            identity: harness.identity, baseEtag: tag(base), bytes: Data(), updatedAt: Date()
+        ))
+        let session = harness.open(autoSave: false)
+        #expect(session.currentText == "hello")
+        #expect(session.status == .saved)
+        #expect(!session.recoveredDraft)
+        #expect(session.draftNotice != nil, "the person hears about it")
+        #expect(harness.store.quarantinedFiles(for: harness.identity).count == 1, "moved aside, not deleted")
+
+        harness.type(" word", into: session)
+        #expect(session.saveNow())
+        #expect(await eventually { harness.scripted.pending.count == 1 })
+        #expect(harness.scripted.writeLog[0].bytes == Data("hello word".utf8))
+        #expect(harness.scripted.writeLog[0].condition == .version(tag("a")))
+    }
+
     @Test func refusedNulDraftIsRecoveredNotDropped() async throws {
         let harness = Harness()
         let nulDraft = Data("keep\u{0}me".utf8)
@@ -1525,6 +1629,148 @@ struct WorkspaceFileEditorSurfaceTests {
         return (controller, window)
     }
 
+    /// The editor's page over a file that changed on the server: the person's
+    /// text is "mine", the server's "theirs".
+    @MainActor
+    private final class ConflictPage {
+        let harness = Harness()
+        let session: WorkspaceFileEditSession
+        let page: DocumentEditEditorPage
+        /// In the app's scene: in a window without one the page never appears, and no text size reaches it.
+        let window = makeSceneWindow()
+        private(set) var takesDisk = 0
+
+        init(textSize: UIContentSizeCategory = .large) throws {
+            try harness.store.save(WorkspaceFileDraft(
+                identity: harness.identity, baseEtag: tag("a"), bytes: Data("mine".utf8), updatedAt: Date()
+            ))
+            let theirs = WorkspaceFileDiskSnapshot(bytes: Data("theirs".utf8), etag: tag("b"))
+            session = try #require(WorkspaceFileEditSession(
+                identity: harness.identity,
+                disk: theirs,
+                maxBytes: 1_024,
+                transport: harness.scripted.transport,
+                draftStore: harness.store,
+                isAutoSaveOn: Harness.autoSave(false)
+            ))
+            harness.scripted.reads = [.snapshot(theirs), .snapshot(theirs)]
+            var takeDisk: () -> Void = {}
+            page = DocumentEditEditorPage(
+                session: session,
+                checkoutSubtitle: nil,
+                reviewCommentSelectionScope: nil,
+                onDone: {},
+                onReplaced: {},
+                onTogglePreview: {},
+                makePreview: { _ in UIViewController() },
+                saveConfirmationName: "notes.md",
+                onUseDisk: { takeDisk() }
+            )
+            takeDisk = { [weak self] in self?.takesDisk += 1 }
+            page.traitOverrides.appRootEnvironment = makeTestAppRoot()
+            window.traitOverrides.preferredContentSizeCategory = textSize
+            window.rootViewController = UINavigationController(rootViewController: page)
+            window.makeKeyAndVisible()
+        }
+
+        func close() {
+            page.dismiss(animated: false)
+            hideTestWindow(window)
+        }
+
+        func button(_ identifier: String) -> UIButton? {
+            func find(_ view: UIView) -> UIButton? {
+                if let button = view as? UIButton, button.accessibilityIdentifier == identifier { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            let screen = page.presentedViewController?.view ?? page.view
+            screen?.layoutIfNeeded()
+            return screen.flatMap(find)
+        }
+
+        /// The whole title is drawn: every word fits the line, every line the button.
+        static func showsWholeTitle(_ button: UIButton) -> Bool {
+            guard !button.isHidden, let label = button.titleLabel, let title = label.attributedText, title.length > 0,
+                  title.string == button.configuration?.title else { return false }
+            let width = label.bounds.width + 1
+            let font = title.attribute(.font, at: 0, effectiveRange: nil) as? UIFont ?? label.font
+            let wordsFit = title.string.split(separator: " ").allSatisfy {
+                (String($0) as NSString).size(withAttributes: [.font: font as Any]).width <= width
+            }
+            let height = title.boundingRect(
+                with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+            ).height
+            return wordsFit && height <= label.bounds.height + 2
+        }
+
+        static func isBefore(_ first: UIButton, _ second: UIButton) -> Bool {
+            let one = first.convert(first.bounds, to: nil), two = second.convert(second.bounds, to: nil)
+            return one.maxY <= two.minY || (one.maxX <= two.minX && one.minY < two.maxY)
+        }
+    }
+
+    /// The button that keeps the person's text is there in words, before the one
+    /// that drops it, at every text size: in the banner and in Review Changes.
+    @Test(arguments: [
+        UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge,
+    ])
+    func theAnswerThatKeepsTheTextReadsInWords(_ size: UIContentSizeCategory) async throws {
+        let conflict = try ConflictPage(textSize: size)
+        defer { conflict.close() }
+        func reads(_ keep: String, before discard: String) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                guard let keep = conflict.button(keep), let discard = conflict.button(discard) else { return false }
+                return ConflictPage.showsWholeTitle(keep) && ConflictPage.showsWholeTitle(discard)
+                    && ConflictPage.isBefore(keep, discard)
+            }
+        }
+        #expect(await reads("workspace-file-editor.review", before: "workspace-file-editor.use-disk"))
+
+        conflict.page.presentConflictReview()
+        #expect(await reads("workspace-file-review.replace", before: "workspace-file-review.use-disk"))
+    }
+
+    /// Use Disk Version in Review Changes asks what the banner's button asks,
+    /// and the text stays until the answer.
+    @Test(arguments: [false, true])
+    func useDiskVersionAsksTheSameQuestionEverywhere(inReview: Bool) async throws {
+        let conflict = try ConflictPage()
+        defer { conflict.close() }
+        if inReview { conflict.page.presentConflictReview() }
+        let identifier = inReview ? "workspace-file-review.use-disk" : "workspace-file-editor.use-disk"
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            guard conflict.button(identifier) != nil else { return false }
+            return !inReview || conflict.page.presentedViewController?.isBeingPresented == false
+        })
+
+        conflict.button(identifier)?.sendActions(for: .primaryActionTriggered)
+
+        var alert: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            var top: UIViewController? = conflict.page
+            while let next = top?.presentedViewController { top = next }
+            alert = top as? UIAlertController
+            return alert != nil
+        })
+        #expect(alert?.title == "Use Disk Version?")
+        #expect(alert?.actions.contains { $0.title == "Discard My Edits" } == true)
+        #expect(conflict.takesDisk == 0, "nothing goes before the answer")
+        #expect(conflict.session.currentText == "mine")
+    }
+
+    /// The page's own bar follows the save's status while the page is open.
+    @Test func thePagesBarDropsItsWarningAfterUseDiskVersion() async throws {
+        let conflict = try ConflictPage()
+        defer { conflict.close() }
+        func status() -> String? { conflict.page.navigationItem.rightBarButtonItems?.last?.accessibilityLabel }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { status() == "Conflict" })
+
+        #expect(await conflict.session.useDiskVersion() == .replaced("theirs"))
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { status() == "Saved" })
+    }
+
     @Test func themeRecolorKeepsTheSameTextViewSelectionAndUndo() async throws {
         let harness = Harness()
         let (controller, window) = makeController(harness)
@@ -1625,6 +1871,93 @@ struct WorkspaceFileEditorSurfaceTests {
         #expect(controller.presentedViewController == nil, "⌘S writes: it is the save, not a question")
         #expect(controller.session.hasUnsavedChanges, "the write is not acknowledged yet")
         #expect(!controller.session.hasUnconfirmedChanges, "the person confirmed these bytes")
+    }
+
+    /// Use Disk Version reaches the open editor from the session itself, with no
+    /// screen passing it on: the old text must not stay, marked saved, and go
+    /// over the server's version with the next letter.
+    @Test func useDiskVersionShowsInTheOpenEditor() async {
+        let harness = Harness()
+        let (controller, window) = makeController(harness, autoSave: false)
+        defer { hideTestWindow(window) }
+        controller.textView.insertText(" mine")
+        controller.codeEditor(controller.textView, perform: "save")
+        #expect(await eventually { harness.scripted.pending.count == 1 })
+        harness.scripted.resolveNext(.stale)
+        #expect(await eventually { controller.session.status == .conflict })
+
+        harness.scripted.reads = [.snapshot(WorkspaceFileDiskSnapshot(bytes: Data("theirs".utf8), etag: tag("d")))]
+        #expect(await controller.session.useDiskVersion() == .replaced("theirs"))
+        #expect(controller.textView.text == "theirs")
+        #expect(controller.session.status == .saved)
+        #expect(!controller.session.hasUnsavedChanges)
+
+        controller.textView.selectedRange = NSRange(location: 6, length: 0)
+        controller.textView.insertText("!")
+        controller.codeEditor(controller.textView, perform: "save")
+        #expect(await eventually { harness.scripted.writeLog.count == 2 })
+        #expect(harness.scripted.writeLog.last?.bytes == Data("theirs!".utf8))
+        #expect(harness.scripted.writeLog.last?.condition == .version(tag("d")))
+    }
+
+    /// ⌘S on an emptied text asks, and leaves the editor open.
+    @Test func commandSOnAnEmptyTextAsksAndStays() throws {
+        let harness = Harness()
+        let session = try #require(WorkspaceFileEditSession(
+            identity: harness.identity,
+            disk: WorkspaceFileDiskSnapshot(bytes: Data("Alpha".utf8), etag: tag("a")),
+            maxBytes: 1_024,
+            transport: harness.scripted.transport,
+            draftStore: harness.store,
+            isAutoSaveOn: Harness.autoSave(false)
+        ))
+        var isClosed = false
+        var isAsked = false
+        let editor = WorkspaceFileEditorViewController(
+            session: session,
+            themeID: .dark,
+            onDone: { isClosed = true },
+            onSaveEmpty: { isAsked = true },
+            makePreview: { _ in UIViewController() }
+        )
+        editor.loadViewIfNeeded()
+        editor.textView.text = ""
+        session.noteEdit()
+
+        editor.codeEditor(editor.textView, perform: "save")
+
+        #expect(isAsked)
+        #expect(!isClosed)
+        #expect(session.status == .pending, "nothing was sent")
+    }
+
+    /// An editor that leaves without handing its buffer back (its screen was
+    /// dropped) must not turn the document into an empty one: the next
+    /// checkpoint and save would believe it.
+    @Test func anEditorThatIsDroppedLeavesItsText() async throws {
+        let harness = Harness()
+        weak var dropped: WorkspaceFileEditorViewController?
+        let session = try autoreleasepool {
+            let editor = WorkspaceFileEditorViewController(session: try #require(WorkspaceFileEditSession(
+                identity: harness.identity,
+                disk: WorkspaceFileDiskSnapshot(bytes: Data("Alpha".utf8), etag: tag("a")),
+                maxBytes: 1_024,
+                transport: harness.scripted.transport,
+                draftStore: harness.store,
+                isAutoSaveOn: Harness.autoSave(false)
+            )), themeID: .dark) { _ in UIViewController() }
+            editor.loadViewIfNeeded()
+            editor.textView.text = "Alpha Delta"
+            editor.session.noteEdit()
+            dropped = editor
+            return editor.session
+        }
+        #expect(await eventually { dropped == nil }, "the editor is gone")
+
+        session.checkpoint()
+        #expect(!session.isEditorAttached)
+        #expect(session.currentText == "Alpha Delta")
+        #expect(harness.store.load(harness.identity)?.bytes == Data("Alpha Delta".utf8))
     }
 
     @Test func finishEditingDetachesAndFlushesWithoutWaiting() async {
@@ -1792,6 +2125,9 @@ struct WorkspaceFileEditorListContinuationTests {
 private final class TreePaneEditURLProtocol: URLProtocol, @unchecked Sendable {
     static let host = "tree-pane-edit.test"
     static let body = Data("# Notes\n- first\n".utf8)
+    static let serverInfo = Data("""
+    {"name":"Test","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"test","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"workspaceFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}
+    """.utf8)
 
     static func makeClient() -> APIClient {
         let config = URLSessionConfiguration.ephemeral
@@ -1812,9 +2148,7 @@ private final class TreePaneEditURLProtocol: URLProtocol, @unchecked Sendable {
         let data: Data
         if url.path == "/server/info" {
             status = 200
-            data = Data("""
-            {"name":"Test","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"test","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"workspaceFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}
-            """.utf8)
+            data = Self.serverInfo
         } else if url.path == "/files/current" {
             status = 200
             headers = ["Content-Type": "text/markdown; charset=utf-8", "ETag": tag("a")]
@@ -1832,9 +2166,212 @@ private final class TreePaneEditURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// One text file on a server that answers every save the way the test scripts it.
+private final class RefusedSaveURLProtocol: URLProtocol, @unchecked Sendable {
+    struct File {
+        var body: Data
+        var etag: String
+        /// The answer to every PUT: a status, or a connection error.
+        var refusal: Result<Int, URLError>
+        var writes: [Data] = []
+    }
+
+    static let files = OSAllocatedUnfairLock<[String: File]>(initialState: [:])
+
+    static func makeClient(host: String) -> APIClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RefusedSaveURLProtocol.self]
+        return APIClient(
+            environment: OppiClientEnvironment(baseURL: URL(string: "https://\(host)")!, bearerToken: "sk_test"),
+            configuration: config
+        )
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host?.hasSuffix(".refused-save.test") == true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let host = url.host!
+        if url.path == "/server/info" { return answer(200, TreePaneEditURLProtocol.serverInfo) }
+        guard url.path == "/files/current", let file = Self.files.withLock({ $0[host] }) else {
+            return answer(404, Data(#"{"error":"not found"}"#.utf8))
+        }
+        guard request.httpMethod == "PUT" else {
+            return answer(200, file.body, headers: ["Content-Type": "text/plain; charset=utf-8", "ETag": file.etag])
+        }
+        let bytes = request.httpBodyStream.map(Self.drain) ?? request.httpBody ?? Data()
+        Self.files.withLock { $0[host]?.writes.append(bytes) }
+        switch file.refusal {
+        case .success(let status): answer(status, Data(#"{"error":"refused"}"#.utf8))
+        case .failure(let error): client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+
+    private func answer(_ status: Int, _ data: Data, headers: [String: String] = ["Content-Type": "application/json"]) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func drain(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var chunk = [UInt8](repeating: 0, count: 4_096)
+        while case let count = stream.read(&chunk, maxLength: chunk.count), count > 0 { data.append(contentsOf: chunk[..<count]) }
+        return data
+    }
+}
+
 @Suite("Workspace file edit entry")
 @MainActor
 struct WorkspaceFileEditEntryTests {
+    /// The phone's Files screen: a file pushed over the list, a save the server refuses.
+    @MainActor
+    private struct PushedFile {
+        let host = "\(UUID().uuidString.lowercased()).refused-save.test"
+        let client: APIClient
+        let stack = UINavigationController(rootViewController: UIViewController())
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+
+        init(refusal: Result<Int, URLError>) async throws {
+            RefusedSaveURLProtocol.files.withLock { [host] in
+                $0[host] = .init(body: Data("Alpha\n".utf8), etag: tag("a"), refusal: refusal)
+            }
+            client = RefusedSaveURLProtocol.makeClient(host: host)
+            _ = try await client.serverInfo()
+            window.rootViewController = stack
+            window.makeKeyAndVisible()
+        }
+
+        func close() {
+            hideTestWindow(window)
+            RefusedSaveURLProtocol.files.withLock { [host] in $0[host] = nil }
+        }
+
+        var writes: [Data] { RefusedSaveURLProtocol.files.withLock { [host] in $0[host]?.writes ?? [] } }
+
+        func changeOnServer(_ text: String) {
+            RefusedSaveURLProtocol.files.withLock { [host] in
+                $0[host]?.body = Data(text.utf8)
+                $0[host]?.etag = tag("b")
+            }
+        }
+
+        func open() async -> FileViewerViewController {
+            let viewer = FileViewerViewController(
+                configuration: .init(workspaceId: "w", serverId: host, filePath: "race.txt", fileName: "race.txt"),
+                services: .init(apiClient: client)
+            )
+            // Inside another screen, as the app's file route shows it
+            // (`WorkspaceLinkedFileViewController`): Back removes that screen,
+            // and the viewer goes with it.
+            let route = UIViewController()
+            route.addChild(viewer)
+            viewer.view.frame = route.view.bounds
+            route.view.addSubview(viewer.view)
+            viewer.didMove(toParent: route)
+            stack.pushViewController(route, animated: false)
+            stack.view.layoutIfNeeded()
+            await viewer.waitForLoadForTesting()
+            return viewer
+        }
+
+        func settle(_ condition: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                stack.view.layoutIfNeeded()
+                return condition()
+            }
+        }
+
+        /// The pencil, wherever the shown bar has it.
+        func edit(_ viewer: FileViewerViewController) async throws -> WorkspaceFileEditorViewController {
+            viewer.beginEditingForTesting()
+            #expect(await settle { editor(in: viewer) != nil })
+            return try #require(editor(in: viewer))
+        }
+
+        /// What the reader says over the text.
+        func note(in viewer: FileViewerViewController) -> String? {
+            func find(_ view: UIView) -> UIView? {
+                view.accessibilityIdentifier == "workspaceFileEditor.unsavedNote" ? view : view.subviews.lazy.compactMap(find).first
+            }
+            return find(viewer.view)?.accessibilityLabel
+        }
+
+        func editor(in controller: UIViewController) -> WorkspaceFileEditorViewController? {
+            (controller as? WorkspaceFileEditorViewController)
+                ?? controller.children.lazy.compactMap { editor(in: $0) }.first
+        }
+    }
+
+    /// A status every refusal answers with, or the way the connection fails.
+    struct Refusal: CustomTestStringConvertible, Sendable {
+        let answer: Result<Int, URLError>
+        /// What the reader says about it.
+        let says: String
+        var testDescription: String { says }
+    }
+
+    nonisolated static let refusals: [Refusal] = [
+        Refusal(answer: .success(412), says: "Not saved: this file changed on the server."),
+        Refusal(answer: .success(409), says: "Not saved: refused"),
+        Refusal(answer: .success(403), says: "Not saved: refused"),
+        Refusal(answer: .success(413), says: "Not saved: too large."),
+        Refusal(answer: .failure(URLError(.notConnectedToInternet)), says: "Not saved yet: can't reach the server."),
+        // The answer is lost, and the read that checks finds another version.
+        Refusal(answer: .failure(URLError(.networkConnectionLost)), says: "Not saved: this file changed on the server."),
+    ]
+
+    /// Type, save, be refused, look, go back, and open the file again: the
+    /// reader says at once that nothing was saved, and the text is there each time.
+    @Test(arguments: refusals)
+    func aRefusedSaveIsSaidAndKeepsTheText(_ refusal: Refusal) async throws {
+        let file = try await PushedFile(refusal: refusal.answer)
+        defer { file.close() }
+        let typed = "Alpha\nDelta"
+        weak var left: FileViewerViewController?
+        weak var leftText: UITextView?
+        func editAndGoBack() async throws -> WorkspaceFileEditSession {
+            let viewer = await file.open()
+            left = viewer
+            let editor = try await file.edit(viewer)
+            editor.textView.selectedRange = NSRange(location: 6, length: 0)
+            editor.textView.insertText("Delta")
+            file.changeOnServer("Alpha\nchanged\n")
+            editor.codeEditor(editor.textView, perform: "save")
+            #expect(Self.activate(try #require(viewer.editorBarItemsForTesting?.done)))
+            #expect(await file.settle { file.note(in: viewer)?.hasPrefix(refusal.says) == true }, "\(file.note(in: viewer) ?? "no note")")
+            #expect(viewer.shownTextContent == typed)
+            #expect(file.note(in: viewer)?.contains("only on this device") == true, "the shown text is marked")
+
+            let again = try await file.edit(viewer)
+            #expect(again.textView.text == typed)
+            #expect(await file.settle { file.note(in: viewer) == nil }, "the editor has its own banner")
+            leftText = again.textView
+            file.stack.popViewController(animated: false)
+            return again.session
+        }
+        let session = try await editAndGoBack()
+        #expect(await file.settle { left == nil && leftText == nil }, "the screen is gone")
+        #expect(session.currentText == typed)
+        #expect(!session.isEditorAttached)
+        session.checkpoint()
+        #expect(WorkspaceFileDraftStore.shared.load(session.identity)?.bytes == Data(typed.utf8), "a relaunch finds it")
+
+        let reopened = await file.open()
+        #expect(await file.settle { file.editor(in: reopened) != nil || file.note(in: reopened) != nil })
+        let last = if let open = file.editor(in: reopened) { open } else { try await file.edit(reopened) }
+        #expect(last.textView.text == typed)
+        #expect(file.writes.allSatisfy { $0 == Data(typed.utf8) }, "nothing but the typed text was ever sent")
+        last.finishEditing()
+        #expect(session.discardChanges())
+    }
+
     /// The tree pane hides the reader's own bar, so Edit must be a bar item.
     /// The editor mount and autosave in this layout are covered by the iPad
     /// landscape E2E.

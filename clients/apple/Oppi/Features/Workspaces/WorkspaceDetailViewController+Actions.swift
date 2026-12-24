@@ -168,9 +168,10 @@ extension WorkspaceDetailViewController {
 
     func openSession(_ session: Session) {
         guard let connection else { return }
+        let askedAt = searchStore.askedAt(for: session.id)
         applySearchNavigation(.willOpenDestination)
         if let scope = session.routeScope, scope != .workspace(workspaceId) {
-            connection.sessionStore.cacheSessionForNavigation(session)
+            connection.sessionStore.cacheSessionForNavigation(session, askedAt: askedAt)
             navigation.open(
                 .chat(WorkspaceSessionNavTarget(serverId: serverId, sessionId: session.id, routeScope: scope)),
                 from: .link
@@ -181,7 +182,7 @@ extension WorkspaceDetailViewController {
             showError(String(localized: "Session route is unavailable"))
             return
         }
-        connection.sessionStore.cacheSessionForNavigation(normalized(session))
+        connection.sessionStore.cacheSessionForNavigation(normalized(session), askedAt: askedAt)
         routeToSession(chat)
     }
 

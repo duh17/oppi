@@ -27,6 +27,12 @@ final class SessionSearchStore {
     /// Server search results, ordered by FTS5 BM25 relevance.
     private(set) var results: [SessionSearchResult] = []
 
+    /// When the server was asked for `results`.
+    @ObservationIgnored private var askedAt = Date.distantPast
+
+    /// When the server was asked for `sessionId`'s hit; nil for a session it did not find.
+    func askedAt(for sessionId: String) -> Date? { matchedSessionIds.contains(sessionId) ? askedAt : nil }
+
     /// Whether a server search request is in-flight.
     private(set) var isSearching = false
 
@@ -83,6 +89,7 @@ final class SessionSearchStore {
             guard !Task.isCancelled else { return }
 
             do {
+                let askedAt = Date()
                 let response = try await apiClient.searchSessions(
                     query: trimmed,
                     workspaceId: workspaceId,
@@ -92,6 +99,7 @@ final class SessionSearchStore {
                 guard activeServerQuery == normalizedQuery else { return }
 
                 results = response.results
+                self.askedAt = askedAt
                 matchedSessionIds = Set(response.results.map(\.sessionId))
 
                 // Parse <b>...</b> snippets into AttributedString

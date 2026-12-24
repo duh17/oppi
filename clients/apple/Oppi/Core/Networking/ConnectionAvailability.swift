@@ -8,16 +8,15 @@ enum ConnectionAvailability: Equatable {
     /// A committed route with its API client installed: the server is reachable,
     /// and catalog freshness says whether its data is current.
     case connected
-    /// An attempt is on its way now or on a timer: a route rebuild between its
-    /// teardown and its commit, a setup pass running, or a failure that waits
-    /// retry.
+    /// An attempt is on its way and none has failed before it: a route rebuild
+    /// between its teardown and its commit, or a setup pass running.
     case reconnecting
-    /// The server stopped answering while the app is in front, and still has its
-    /// time to wake (`ServerWakeWindow`): retries run every few seconds, and the
+    /// The server stopped answering a few seconds ago while the app is in front
+    /// (`ServerWakeWindow.showsWaking`): retries run every few seconds, and the
     /// screen says it is connecting to that server.
     case waking(serverName: String)
-    /// Nothing is coming without the person: a terminal answer, a failure only a
-    /// boundary or a Retry restarts, or no server behind the connection at all.
+    /// The last attempt failed, whether or not a timer tries again, or no server
+    /// is behind the connection at all.
     case offline
     /// The server refused this device's pairing: no retry and no retry button
     /// brings it back, only pairing again does. The screen's copy says so instead

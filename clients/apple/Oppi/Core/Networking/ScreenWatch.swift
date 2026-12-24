@@ -22,8 +22,8 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     var isUnreached: Bool {
         guard let connection else { return true }
         if connection.apiClient == nil { return connection.isUnreached }
-        return connection.workspaceStore.lastSyncFailed
-            || connection.route.hasFailed
+        return connection.isUnreached
+            || connection.workspaceStore.lastSyncFailed
             || stream?.health.isLost == true
     }
 

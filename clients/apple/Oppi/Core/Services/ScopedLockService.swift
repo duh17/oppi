@@ -688,25 +688,42 @@ final class ScopedLockService {
         apply(next)
     }
 
+    /// The sessions locked while recorded in the workspace. One that is loaded and names another
+    /// workspace has moved: it is not among them, and its record follows it.
+    func lockedSessionIds(serverId: String, workspaceId: String) -> Set<String> {
+        refreshStoredFlagsAfterProtectedData()
+        var sessionIds: Set<String> = []
+        var moved: [ScopedLockScope: String] = [:]
+        for (scope, recorded) in sessionWorkspaceIds where recorded == workspaceId {
+            guard case .session(serverId, let id) = scope else { continue }
+            if let current = sessionLookup(serverId, id)?.workspaceId, !current.isEmpty, current != workspaceId {
+                moved[scope] = current
+            } else {
+                sessionIds.insert(id)
+            }
+        }
+        if !moved.isEmpty {
+            sessionWorkspaceIds.merge(moved) { _, current in current }
+            save()
+        }
+        return sessionIds
+    }
+
     /// Also forgets the workspace's sessions: every session locked while
     /// recorded in it, plus the listed ids the device still has for it.
     /// A child in another workspace that was locked through one of them gets
     /// its own lock flag in the same save.
-    func forgetWorkspace(serverId: String, workspaceId: String, sessionIds: [String] = []) {
-        refreshStoredFlagsAfterProtectedData()
-        let recorded = sessionWorkspaceIds
-            .filter { $0.key.serverId == serverId && $0.value == workspaceId }
-            .map(\.key)
-        let removedSessionIds = Set(sessionIds + recorded.compactMap { scope -> String? in
-            if case .session(_, let id) = scope { return id }
-            return nil
-        })
+    /// `hadIncognito`: one of its sessions was Incognito, which only a loaded record says.
+    func forgetWorkspace(
+        serverId: String, workspaceId: String, sessionIds: [String] = [], hadIncognito: Bool = false
+    ) {
+        let removedSessionIds = lockedSessionIds(serverId: serverId, workspaceId: workspaceId).union(sessionIds)
         var handedOn: Set<String> = []
         if flags.contains(where: { if case .session(serverId, _) = $0 { true } else { false } }) {
             handedOn = removedSessionIds.filter { hasSessionFlag(sessionTarget(serverId: serverId, sessionId: $0)) }
         }
         var orphans: Set<String> = []
-        var isUnderIncognito = false
+        var isUnderIncognito = hadIncognito
         for (child, parent) in parentLinks[serverId] ?? [:]
             where removedSessionIds.contains(parent) && !removedSessionIds.contains(child) {
             if handedOn.contains(parent) {

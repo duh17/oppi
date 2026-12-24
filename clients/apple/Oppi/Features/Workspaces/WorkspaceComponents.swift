@@ -27,7 +27,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         hasSyncFailure: Bool = false,
         isPreparing: Bool = false,
         isFocusedStreamRecovering: Bool = false,
-        isUnreached: Bool = true
+        isUnreached: Bool = false
     ) {
         // Connection availability first: a live catalog is not a connection.
         switch availability {
@@ -41,17 +41,17 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
             self = .connecting
             return
         case .offline:
-            if isPreparing {
-                self = hasSyncFailure ? .recovering : .connecting
-            } else {
-                self = isUnreached ? .disconnected : .connecting
-            }
+            // A retry under way does not take "Offline" back: each lasts seconds and the next follows.
+            self = isUnreached ? .disconnected : isPreparing && hasSyncFailure ? .recovering : .connecting
             return
         case .wireGuardUnavailable:
             self = isPreparing ? (hasSyncFailure ? .recovering : .connecting) : .disconnected
             return
         case .connected:
-            break
+            if isUnreached {
+                self = .disconnected
+                return
+            }
         }
         if isPreparing {
             self = hasSyncFailure ? .recovering : .connected
@@ -68,7 +68,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .syncing:
             self = .connected
         case .offline:
-            self = isUnreached ? .disconnected : .connecting
+            self = .connecting
         }
     }
 
@@ -130,7 +130,7 @@ enum ServerConnectionLanePresentation {
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
         let isConnectingWithoutRoute = state == .connecting && (connection == nil || connection?.credentials == nil)
-        if isPreparing || isConnectingWithoutRoute, state != .connected {
+        if isPreparing || isConnectingWithoutRoute, state != .connected, state != .disconnected {
             if server.wireGuardProfileId != nil { return "Connecting over WireGuard" }
             return TunnelRoute.routes(host: server.host)
                 ? "Connecting over Tailscale"

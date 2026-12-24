@@ -728,6 +728,51 @@ struct AppEventStreamCoordinatorTests {
         coordinator.disconnect()
     }
 
+    /// The stream retries a dropped socket by itself and the client stays installed: only asking the
+    /// server tells that it is gone.
+    @Test(.timeLimit(.minutes(1)))
+    func aServerCutOffWhileTheAppIsOpenIsUnreachedUntilItAnswers() async throws {
+        let connection = ServerConnection()
+        let factory = ScriptedAppEventSocketFactory()
+        connection._appEventWebSocketFactoryForTesting = { factory.makeTransport(for: $0) }
+        #expect(await configureTestConnection(connection, credentials: makeTestCredentials(
+            host: "cut.example", fingerprint: "sha256:cut"
+        )))
+        connection.setSplitStreamCapabilitiesForTesting(appEventStream: true)
+        var answers = false
+        var waits: [Duration] = []
+        connection.route.automaticRouteReachabilityProbe = { _, _, _ in answers }
+        connection.contact.sleep = { duration in
+            waits.append(duration)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        connection.disconnectAppEventStream()
+        let opened = factory.sockets.count
+        connection.startAppEventStreamIfAvailable()
+        let socket = try await factory.socket(opened)
+        socket.yield(.string(#"{"type":"app_events_connected","serverTime":42,"snapshotRequired":false}"#))
+        await waitForObservedCondition { connection.appEventStreamTransportState == .connected }
+        #expect(connection.availability == .connected && !connection.isUnreached)
+        waits = []
+
+        socket.fail(URLError(.networkConnectionLost), closeCode: .abnormalClosure)
+        await waitForObservedCondition { connection.isUnreached }
+        #expect(connection.availability == .connected, "the client is still installed")
+        #expect(waits.first == ServerContactWatch.grace)
+
+        answers = true
+        await waitForObservedCondition { !connection.isUnreached }
+
+        // A server that refuses the stream for good: nothing is asked any more.
+        let reopened = try await factory.socket(opened + 1)
+        reopened.fail(URLError(.badServerResponse), closeCode: .policyViolation)
+        await waitForObservedCondition { connection.appEventStreamTransportState == .disconnected }
+        let asked = waits.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(waits.count == asked)
+        connection.disconnectAppEventStream()
+    }
+
     @Test func serverReconfigurationCancelsOldStreamAndIgnoresItsStaleEvents() async throws {
         let connection = ServerConnection()
         #expect(await configureTestConnection(connection, credentials: makeTestCredentials(

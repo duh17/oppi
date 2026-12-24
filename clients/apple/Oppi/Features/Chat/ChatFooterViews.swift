@@ -314,7 +314,9 @@ final class ChatFooterAboveView: UIView {
                 sessionLiveTails: chat.drawerSessionLiveTails,
                 paneSurfaceId: chat.shownPanelSurfaceId,
                 chatViews: chatViews,
-                chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews)
+                chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews),
+                isAskPending: true,
+                hidesDrawer: !chat.composer.isAskCollapsed
             ))
         }
 

@@ -143,21 +143,16 @@ extension ServerConnection {
         // route again brings its client back.
         if route.hasFailedClosed { return .offline }
         if let failure = route.wireGuardFailure { return .wireGuardUnavailable(failure) }
-        // The server stopped answering in the foreground: it gets its time to wake.
-        if route.wake.isWaking { return .waking(serverName: unpairedServerName) }
-        // An attempt really is outstanding or scheduled: a rebuild between its
-        // teardown and its commit, a setup pass running now, or a failure the
-        // timer retries. A pass that failed otherwise waits for a foreground or
-        // path boundary, and its page's own Retry cannot start one either, so the
-        // page says the server is offline instead of promising an attempt.
-        let attemptIsComing = route.isTransportDemoting
-            || route.isConfiguringTransport
-            || route.canRetryInitialTransportOnTimer
-        return attemptIsComing ? .reconnecting : .offline
+        // The server stopped answering in the foreground a moment ago: its retry is seconds away.
+        if route.wake.showsWaking { return .waking(serverName: unpairedServerName) }
+        // A failed attempt is offline until one gets through: a timer that tries again every few
+        // seconds must not promise a connection for ever.
+        if route.hasFailed { return .offline }
+        return route.isTransportDemoting || route.isConfiguringTransport ? .reconnecting : .offline
     }
 
-    /// The server stopped answering while the app is in front, and still has its
-    /// time to wake (`ServerWakeWindow`): screens that hold saved data say they
+    /// The server stopped answering a few seconds ago while the app is in front
+    /// (`ServerWakeWindow.showsWaking`): screens that hold saved data say they
     /// are connecting to it. A refused pairing or a terminal answer is never waking.
     var isWakingServer: Bool {
         if case .waking = availability { return true }
@@ -175,10 +170,16 @@ extension ServerConnection {
         }
     }
 
-    /// The server is away and nothing says otherwise yet: an attempt failed, or none runs and none is
-    /// planned. A first attempt still to come leaves it false, so a fresh start shows no early "offline".
+    /// The server is away and nothing says otherwise yet: an attempt failed, none runs and none is
+    /// planned, or contact was lost with a client in hand. A first attempt still to come leaves it
+    /// false, so a fresh start shows no early "offline", as do the seconds a server gets to wake.
     var isUnreached: Bool {
-        route.hasFailed || route.wireGuardFailure != nil || (availability == .offline && !attemptIsPlanned())
+        switch availability {
+        case .connected: contact.isLost && wsClient?.status != .connected
+        case .waking, .reconnecting: false
+        case .unpaired, .wireGuardUnavailable: true
+        case .offline: route.hasFailed || !attemptIsPlanned()
+        }
     }
 
     /// Why a list screen has no API client: connecting while the first attempt is still to come,
@@ -614,6 +615,7 @@ extension ServerConnection {
         }
 
         appEventStreamTransportState = .connecting
+        watchContact()
 
         #if DEBUG
         if let startAppEventStreamForTesting = _startAppEventStreamForTesting {
@@ -662,6 +664,10 @@ extension ServerConnection {
             },
             webSocketFactory: webSocketFactory
         )
+        client.onReconnecting = { [weak self, weak client] unanswered in
+            guard let self, let client, self.appEventStreamCoordinator.isCurrentClient(client) else { return }
+            self.watchContact(unanswered: unanswered)
+        }
         client.onTransportHealthFailure = { @MainActor [weak self, weak client] failure in
             guard let self,
                   let client,
@@ -678,7 +684,16 @@ extension ServerConnection {
         )
     }
 
+    /// The app-event stream is down: finds out whether the server is (`ServerContactWatch`).
+    private func watchContact(unanswered: Bool = false) {
+        contact.streamDropped(unanswered: unanswered) { [weak self] in
+            guard let self, let selection = endpointSelection, let credentials else { return true }
+            return await route.automaticRouteReachabilityProbe(selection, credentials, route.configuredTunnelRoute)
+        }
+    }
+
     func disconnectAppEventStream() {
+        contact.stop()
         appEventListRepair.streamStopped()
         appEventStreamConnectedAt = nil
         appEventStreamCoordinator.disconnect()
@@ -691,10 +706,12 @@ extension ServerConnection {
         appEventStreamTransportState = state
         guard state == .connected else {
             appEventStreamConnectedAt = nil
+            if state == .disconnected { contact.stop() }
             return
         }
 
         appEventStreamConnectedAt = Date()
+        contact.stop()
         route.wake.serverAnswered()
         appEventListRepair.streamConnected()
         // Pushes sent while the stream was down are lost, and a Git screen

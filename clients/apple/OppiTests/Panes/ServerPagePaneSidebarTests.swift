@@ -22,6 +22,20 @@ struct ServerPagePaneSidebarTests {
         id: "acme.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
     ))
 
+    /// A stack that is covered hears no `willShow` for the root it is given.
+    @Test func aRootGivenToACoveredStackHasTheSidebarButton() {
+        let stack = ShellNavigationController(root: makeTestAppRoot())
+        stack.sidebar = ShellSidebar(identifier: "workspace.sidebar.open", isShown: { false }, toggle: {})
+        stack.loadViewIfNeeded()
+        stack.setViewControllers([UIViewController()], animated: false)
+        stack.updatePropertiesIfNeeded()
+
+        let root = UIViewController()
+        stack.setViewControllers([root], animated: false)
+        stack.updatePropertiesIfNeeded()
+        #expect(root.navigationItem.mainPaneSidebarItem != nil)
+    }
+
     @Test func switchingServerPagesBesideAnotherPaneKeepsTheSidebarHidden() async throws {
         let shell = try ShellWindow()
         defer { shell.hide() }
