@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 28
+    "messageCount": 30
   },
   "messages": {
     "server.snapshot": {
@@ -1055,6 +1055,60 @@
             "at": 1791650007000
           },
           "inputCard": true
+        }
+      ]
+    },
+    "server.update_plugin_message": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 29,
+          "kind": "oppi.agent-message",
+          "model": [
+            {
+              "role": "user",
+              "content": "Look at the pear rows.",
+              "timestamp": 1791650013000
+            }
+          ],
+          "origin": {
+            "kind": "view",
+            "sessionId": "test-session-1",
+            "name": "Schedules",
+            "intent": "message",
+            "view": "oppi.schedule",
+            "source": "Schedules"
+          }
+        }
+      ]
+    },
+    "server.update_plugin_sender": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 29,
+          "kind": "oppi.agent-message",
+          "model": [
+            {
+              "role": "user",
+              "content": "Look at the pear rows.",
+              "timestamp": 1791650013000
+            }
+          ],
+          "origin": {
+            "kind": "view",
+            "sessionId": "test-session-1",
+            "name": "Morning report",
+            "intent": "message",
+            "view": "oppi.schedule",
+            "source": "Schedules",
+            "icon": {
+              "kind": "symbol",
+              "name": "calendar"
+            }
+          }
         }
       ]
     },

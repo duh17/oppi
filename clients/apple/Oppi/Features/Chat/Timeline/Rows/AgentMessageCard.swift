@@ -47,11 +47,19 @@ struct AgentMessageCard {
     /// False only for a long message the reader has not opened.
     var showsWholeMessage: Bool { !canExpand || isExpanded }
 
-    /// What the header's identity slot draws: the sender's Agent icon, or the global
-    /// avatar when the sender is unknown or launched without an Agent. One precedence
-    /// rule, shared with assistant rows and the empty chat.
+    /// The sender's own icon: its Agent's, or for a plugin the one it gave. A plugin always
+    /// has one, never the avatar of an agent.
+    var senderIcon: IconChoice? {
+        guard origin.source != nil else { return sender?.agentIcon }
+        return AgentIconContent.resolve(origin.icon) == .fallback ? .symbol(IconRole.entityPlugin.appleName) : origin.icon
+    }
+
+    /// What the header's identity slot draws: a plugin's icon, the sender's Agent icon, or
+    /// the global avatar when the sender is unknown or launched without an Agent. One
+    /// precedence rule, shared with assistant rows and the empty chat.
     var senderIdentity: AssistantIdentityPresentation {
-        AssistantIdentityPresentation.resolve(
+        guard origin.source == nil else { return .agent(AgentIconContent.resolve(senderIcon)) }
+        return AssistantIdentityPresentation.resolve(
             agentId: sender?.agentId,
             agentIcon: sender?.agentIcon
         )

@@ -264,6 +264,36 @@ const viewMessageEntry: ConversationEntryView = {
 };
 
 /**
+ * A plugin's message (Pi Roam), then the same entry once more with the name its plugin has it shown from:
+ * an entry the app has already is drawn anew.
+ */
+const pluginMessageEntry: ConversationEntryView = {
+  id: 29,
+  kind: "oppi.agent-message",
+  model: [{ role: "user", content: "Look at the pear rows.", timestamp: 1_791_650_013_000 }],
+  origin: {
+    kind: "view",
+    sessionId: "test-session-1",
+    name: "Schedules",
+    intent: "message",
+    view: "oppi.schedule",
+    source: "Schedules",
+  },
+};
+const namedPluginMessageEntry: ConversationEntryView = {
+  ...pluginMessageEntry,
+  origin: {
+    kind: "view",
+    sessionId: "test-session-1",
+    name: "Morning report",
+    intent: "message",
+    view: "oppi.schedule",
+    source: "Schedules",
+    icon: { kind: "symbol", name: "calendar" },
+  },
+};
+
+/**
  * A card with actions: a failed run's card offers Switch model, which opens the model picker
  * (`kind: "pickModel"`); the choice goes to `run_card_action` with this entry's id. Then the
  * switch's own card.
@@ -632,6 +662,16 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     type: "update",
     conversationId: 3,
     entries: [failureCardEntry, switchCardEntry, answeredEntry],
+  },
+  update_plugin_message: {
+    type: "update",
+    conversationId: 3,
+    entries: [pluginMessageEntry],
+  },
+  update_plugin_sender: {
+    type: "update",
+    conversationId: 3,
+    entries: [namedPluginMessageEntry],
   },
   update_ask_suggestions: {
     type: "update",

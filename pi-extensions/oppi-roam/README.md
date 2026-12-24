@@ -65,8 +65,9 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - `@` finds a project's files, less what Git ignores. A file you pick, or a path you type after `@`, goes as a real mention: the agent gets the file with your message. A project in your home folder itself, or above it, has no list.
 - Comments on a passage you select go with your message, as quotes with your words below them. The phone shows them as cards, also while the message waits, and has them back after Stop; Pi Roam's page shows them as text.
 - A project's files and a session's, on whichever computer the folder is. A project's texts (up to 1 MB) can be changed: [Changing files](#changing-files). Files that hold credentials are neither shown nor changed.
-- What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; a plugin's message, comments sent from a page.
+- What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; comments sent from a page.
 - What another session's agent or a subagent sends shows as in a chat of an Oppi server: a card with the sender's name, whether it is a message, a task or a report, and how that ended. A tap on the name opens the sender's chat, if you may see it. The name is the one the message was sent under.
+- What a plugin sends by itself has the same card, with the plugin's title below the name and an icon of its own, and opens nothing. The name is the one the message was sent under, unless the plugin says another (see "Name who your plugin's messages are from").
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
 - New sessions, renaming, model and thinking level, compacting. A new session in a project that chose no model starts with the nearest one chosen above it. The app shows the model and thinking level a project's new sessions start with, before the first message; where no level is set, your last choice on the phone applies. A message goes only to a model provider, and a host, that you allowed on that phone: else nothing of it is kept, and the app asks and then sends it ([what is checked](../../docs/privacy.md#ai-sharing-consent)). With an app from before that check, a new session's first message waits in the chat for a second tap on Send where a project has another provider than Global. Deleting a session in Oppi archives it in Pi Roam.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
@@ -273,6 +274,21 @@ self.contribute(PhoneRoutes, {
 If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An older app sends no `sharing`, and is asked nothing.
 
 Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase letters, digits and dashes, or a parameter, which can't be the first. Paths that begin with one of Oppi's own first steps, such as `/sessions` or `/workspaces`, are refused; `OURS` in `phone/routes.ts` lists them. When two plugins give the same route, the first by plugin name keeps it. Pi Roam reports each route that is refused, and the others stay.
+
+### Name who your plugin's messages are from
+
+A message your plugin sends into a chat shows in the app with the name it was sent under. The model reads that name too. To show another one to people alone, contribute to the registry `oppi.mobile.senders`. As above, your plugin needs neither Oppi's code nor Oppi installed.
+
+```ts
+const PhoneSenders = plugin("oppi.mobile").registry<object, unknown>("senders", { version: 1 });
+self.contribute(PhoneSenders, {
+  names: async ({ session, messages }, ctx) => Object.fromEntries((await reportsIn(session, messages, ctx)).map(({ id, title }) => [id, { name: title, symbol: "chart.bar" }])),
+});
+```
+
+You are asked once for all of your plugin's messages when somebody opens a chat, and again for those that come later: `messages` has each one's `id` and its `text` as you sent it, never another plugin's. Pi Roam keeps no request id with a message, so tell yours apart by the session and the text. `ctx` acts as the person who reads, so answer only what they may see. The answer has a `name` by a message's `id`, and a `symbol`, the name of an SF Symbol, if you like. Leave a message out, and it keeps the name it was sent under.
+
+Nothing else is taken from the answer, and a name is cut to one line of at most 80 characters. The plugin's title stands below it, as Pi Roam knows it, so no name passes for a person's. A name with characters nobody would see isn't taken. The chat never waits: it opens with the stored names and corrects them when you answer, within 5 seconds; the outline waits 0.3. Names aren't kept: a chat asks again each time it is opened.
 
 ### Pi Roam contracts it imports
 

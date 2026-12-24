@@ -218,7 +218,8 @@ struct TraceMediaAttachment: Codable, Equatable, Sendable {
     }
 }
 
-/// Who sent a user-role input the user did not type: another agent session or a chat view.
+/// Who sent a user-role input the user did not type: another agent session, a chat view, or a
+/// plugin of the host.
 struct MessageOrigin: Codable, Equatable, Sendable {
     /// `session` or `view`; the field leaves room for other agent senders.
     let kind: String
@@ -230,11 +231,18 @@ struct MessageOrigin: Codable, Equatable, Sendable {
     /// A report only: how the child's run ended, `done` or `failed`. Nil from an older
     /// server and on other intents; an unknown value still decodes.
     var outcome: String? = nil
-    /// A view origin only: the calling view's id (e.g. `acme.work`).
+    /// A view origin only: the calling view's id (e.g. `acme.work`), or the plugin's name.
     var view: String? = nil
+    /// A plugin's message only: the plugin's title as the host knows it, whatever `name` says.
+    var source: String? = nil
+    /// With `source`: the sender's icon.
+    var icon: IconChoice? = nil
 
-    /// True when a chat view sent the message rather than another session.
+    /// True when a view or a plugin sent the message rather than another session: no chat to open.
     var isView: Bool { kind == "view" }
+
+    /// Whose plugin's message this is, where the sender's name does not say it already.
+    var sourceTitle: String? { source == senderName ? nil : source }
 
     /// The outcome as a word for the chat's fold line: "Done", "Failed", or an unknown
     /// value as sent. Nil without an outcome.
@@ -275,15 +283,21 @@ struct MessageOrigin: Codable, Equatable, Sendable {
         }
     }
 
-    /// The open card's subtitle: what it is, and a report's outcome ("Report \u{00B7} Done").
+    /// The open card's subtitle: what it is, and a report's outcome ("Report \u{00B7} Done"),
+    /// or the plugin a message is from.
     var intentSubtitle: String {
-        [intentTitle, outcomeTitle].compactMap(\.self).joined(separator: " \u{00B7} ")
+        sourceTitle ?? [intentTitle, outcomeTitle].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 
     /// Row caption: what it is and who sent it, e.g. "Report from Review".
-    /// The chat's agent message card and the Session Outline both read this.
     var caption: String {
         String(localized: "\(intentTitle) from \(senderName)")
+    }
+
+    /// The caption with the plugin a message is from, as the Session Outline lists it and the
+    /// card's header speaks it.
+    var spokenCaption: String {
+        [caption, sourceTitle].compactMap(\.self).joined(separator: ", ")
     }
 }
 

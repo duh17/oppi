@@ -9,6 +9,12 @@ it("cuts at whole characters, as many as fit", () => {
   assert.deepEqual([cut("abc", 3), cut("abcd", 3), cut("ab😀", 3), cut("ab😀d", 4)], ["abc", "ab", "ab", "ab"]);
   const family = "👩‍👩‍👧";
   for (let max = 1; max < 12; max += 1) assert.ok(`a${family}b`.startsWith(cut(`a${family}b`, max)) && cut(`a${family}b`, max).isWellFormed(), String(max));
+  // One character longer than what fits.
+  for (const long of [Array(60).fill("👨").join("\u200d"), `a${"\u0301".repeat(200)}`])
+    for (const max of [2, 79, 80, 81]) {
+      const start = cut(long, max);
+      assert.ok(start !== "" && start.length <= max && long.startsWith(start) && start.isWellFormed() && !start.endsWith("\u200d"), `${long.slice(0, 2)} ${max}`);
+    }
 });
 
 it("sends no frame with half a character, and every other as it is", () => {

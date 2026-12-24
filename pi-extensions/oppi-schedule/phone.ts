@@ -1,5 +1,6 @@
 // The Oppi app's Schedules screens, fed with these schedules in the app's own protocol (`server/src/routes/schedules.ts`
-// of the Oppi repository). Given to the Oppi plugin by name: where it isn't installed, Pi Roam ignores this.
+// of the Oppi repository), and whose name a run's message has in the app. Given to the Oppi plugin by name: where it isn't
+// installed, Pi Roam ignores this.
 
 import { createHash } from "node:crypto";
 import { type Ctx, contribute, type EpochMs, type FacetHost, NO_TIME, type PersonId, type PiRoamPrincipal, plugin, reportError, sleep, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
@@ -10,12 +11,14 @@ import { calendarOf, MAX_RANGE_MS } from "./calendar.ts";
 import { Clock } from "./clock.ts";
 import { CheckRefused, consentOf, type RequireAllowed } from "./consent.ts";
 import { type Definition, type Draft, type Entry, type Model, type Run, type RunId, ScheduleKind, type Status, type Trigger } from "./contract.ts";
-import { entriesFor } from "./entries.ts";
+import { entriesFor, mayRead } from "./entries.ts";
 import { messages, whyOf } from "./messages.ts";
 import { modelsAt } from "./models.ts";
 import { schedulePlugin } from "./plugin.ts";
+import { seenOf } from "./proposal-text.ts";
 import { Refusal, wordsOf } from "./refusals.ts";
 import { type Chats, sessionsOf } from "./session.ts";
+import { isRunText } from "./start.ts";
 import { type ScheduleId, Store } from "./store.ts";
 
 type Json = Record<string, any>;
@@ -23,6 +26,9 @@ type PhoneRequest = { readonly params: Readonly<Record<string, string>>; readonl
 type Route = (request: PhoneRequest, ctx: Ctx) => Promise<unknown>;
 type RoutesOf = { readonly feature: string; readonly routes: Readonly<Record<string, Route>> };
 const PhoneRoutes = plugin("oppi.mobile").registry<RoutesOf, unknown>("routes", { version: 1 });
+type Asked = { readonly session: string; readonly messages: readonly { readonly id: number; readonly text: string }[] };
+type SendersOf = { readonly names: (asked: Asked, ctx: Ctx) => Promise<Record<number, { name: string; symbol: string }>> };
+const PhoneSenders = plugin("oppi.mobile").registry<SendersOf, unknown>("senders", { version: 1 });
 
 const RUNS = 2_000;
 const UPCOMING = 200;
@@ -340,6 +346,17 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       // The app's editor asks for saved agents, which Pi Roam has none of: there a project is the agent.
       "GET /agents": async () => ({ agents: [] }),
     };
+    own.contribute(PhoneSenders, {
+      // What the app shows a run's message as from; its agent only ever reads "Schedules". The name of now, for who may see the schedule.
+      names: async ({ session, messages }, ctx) => {
+        const runs = messages.filter(({ text }) => isRunText(text));
+        const found = runs.length > 0 ? await store.runIn({ session: session as WorkspaceId }, ctx) : null;
+        const at = found && book.value?.[found.schedule];
+        if (!at || !(await mayRead({ kind: "person", person: personOf(ctx) }, at.workspace, found.schedule, things, ctx))) return {};
+        const name = seenOf(at.name);
+        return name === "" ? {} : Object.fromEntries(runs.map(({ id }) => [id, { name, symbol: "calendar" }]));
+      },
+    });
     own.contribute(PhoneRoutes, { feature: "schedules", routes: Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, worded(route)])) });
   });
 }

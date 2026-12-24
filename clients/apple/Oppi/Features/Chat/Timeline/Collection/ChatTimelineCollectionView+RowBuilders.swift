@@ -262,7 +262,7 @@ extension ChatTimelineController {
     /// its whole text per configure.
     private func agentMessageCard(itemID: String, origin: MessageOrigin, text: String) -> AgentMessageCard {
         let preview = AgentMessageCard.preview(forMarkdown: text)
-        // A view origin's `sessionId` is this chat itself, so it has no sender link to another session.
+        // A view's or plugin's `sessionId` is this chat itself, so it has no sender link to another session.
         let openSender: (() -> Void)? = origin.isView
             ? nil
             : onOpenSession.map { open in
@@ -292,7 +292,7 @@ extension ChatTimelineController {
     }
 
     /// An agent message in the chat style while it is closed: one `ChatFoldLine` of its
-    /// sender, then how the sender's run ended and the message's first line
+    /// sender, then the plugin it is from or how the sender's run ended, and the message's first line
     /// ("Review \u{00B7} Done \u{00B7} Verdict: correct. \u{203A}"). A tap opens the card in
     /// place, whose sender name still opens the sender's chat. Nil in Full and once open.
     func agentMessageLine(itemID: String, item: ChatItem) -> QuietCardTimelineRowConfiguration? {
@@ -301,7 +301,7 @@ extension ChatTimelineController {
               reducer?.expandedItemIDs.contains(itemID) != true else { return nil }
         let firstLine = AgentMessageCard.preview(forMarkdown: text).text
             .split(separator: "\n", maxSplits: 1).first.map(String.init)
-        let status = [origin.outcomeTitle, firstLine]
+        let status = [origin.sourceTitle, origin.outcomeTitle, firstLine]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: " \u{00B7} ")
         return QuietCardTimelineRowConfiguration(

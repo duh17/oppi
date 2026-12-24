@@ -6,7 +6,8 @@ import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
 import { Book } from "../book.ts";
-import { Routes } from "./plugins/phone/server.ts";
+import { runText } from "../start.ts";
+import { Routes, Senders } from "./plugins/phone/server.ts";
 import { eventually, HOURLY, MINUTE, roam, type Roam } from "./roam.ts";
 
 let r: Roam;
@@ -110,6 +111,34 @@ describe("a run asked for twice from the phone", () => {
     await eventually("its end", async () => (await r.look(), (await runs())[0].state === "done"));
     const again = await run();
     assert.deepEqual([(await runs()).map((each) => each.run), again.run.status], [[again.run.id], "completed"]);
+  });
+});
+
+describe("who a run's message is from, for the phone", () => {
+  const names = (session: string, text: string, who = r.ann): Promise<any> =>
+    r.server.host.root((ctx) => r.server.host.usableRegistry(Senders)!.value.names({ session, messages: [{ id: 3, text }] }, ctx), context as Ctx, { principal: who });
+
+  it("is the schedule by its name of now, on one line, for who may see it, and nobody once it has none or is gone", async () => {
+    const schedule = await r.schedule("signed");
+    const { session, at, kind } = await (r.at(r.now() + 60 * MINUTE - (r.now() % (60 * MINUTE))), schedule.run("done"));
+    const text = runText("[signed] Go.", { kind, at }, at, "UTC");
+    assert.deepEqual(await names(session!, text), { 3: { name: "signed", symbol: "calendar" } });
+    // The answer to a proposal is about a schedule, and from none; another session has no run.
+    assert.deepEqual(await names(session!, "Your proposal for the schedule “signed”: yes."), {});
+    assert.deepEqual(await names(schedule.workspace, text), {});
+    assert.deepEqual(await names(session!, text, await person(r.server, { name: "Eve", in: [(await r.project()) as never] }, context)), {});
+    const rename = async (name: string) => {
+      await r.place(schedule.workspace, (place, ctx) => place.renameThing({ thing: schedule.thing, name }, ctx));
+      await eventually("the new name", () => r.server.host.usableRegistry(Book)?.value?.[schedule.thing]?.name === name);
+    };
+    await rename(`Morning\nreport \u202e${"x".repeat(150)}`);
+    assert.deepEqual(await names(session!, text), { 3: { name: `Morning report ${"x".repeat(64)}…`, symbol: "calendar" } });
+    await rename("\u200b");
+    assert.deepEqual(await names(session!, text), {});
+    await rename("signed");
+    await r.place(schedule.workspace, (place, ctx) => place.removeThing({ thing: schedule.thing }, ctx));
+    await eventually("its end", () => r.server.host.usableRegistry(Book)?.value?.[schedule.thing] === undefined);
+    assert.deepEqual(await names(session!, text), {});
   });
 });
 

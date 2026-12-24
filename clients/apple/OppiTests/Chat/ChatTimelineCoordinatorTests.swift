@@ -914,6 +914,53 @@ struct ChatTimelineCoordinatorTests {
         #expect(openedCard.onOpenSender == nil)
     }
 
+    /// A plugin's message says whose plugin it is beside any name it is shown from, has the
+    /// plugin's icon and never an agent's avatar, and opens no chat, in both styles.
+    @MainActor
+    @Test func pluginMessageSaysItsPluginAndOpensNothing() throws {
+        func origin(_ name: String, icon: IconChoice? = nil) -> MessageOrigin {
+            MessageOrigin(
+                kind: "view", sessionId: "session-a", name: name, intent: "message",
+                view: "oppi.schedule", source: "Schedules", icon: icon
+            )
+        }
+        let items: [ChatItem] = [
+            .agentMessage(id: "named", text: "Look at the pears.", origin: origin("Ann", icon: .symbol("calendar")), timestamp: Date()),
+            .agentMessage(id: "stored", text: "Your proposal: yes.", origin: origin("Schedules", icon: .symbol("no.such.symbol")), timestamp: Date()),
+        ]
+        func row(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle, _ index: Int) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: items, sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: index).contentConfiguration
+        }
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let named = try #require((try row(full, .standard, 0) as? UserTimelineRowConfiguration)?.agentMessage)
+        #expect(named.origin.senderName == "Ann" && named.origin.intentSubtitle == "Schedules")
+        #expect(named.origin.spokenCaption == "Message from Ann, Schedules")
+        #expect(named.senderIdentity == .agent(.symbol("calendar")))
+        #expect(named.onOpenSender == nil && named.sender == nil)
+        let stored = try #require((try row(full, .standard, 1) as? UserTimelineRowConfiguration)?.agentMessage)
+        #expect(stored.origin.intentSubtitle == "Message")
+        #expect(stored.senderIdentity == .agent(.symbol("puzzlepiece")))
+
+        // The outline says it too.
+        let outline = SessionOutlineIndex.entries(items: items, toolArgsStore: ToolArgsStore(), toolDetails: { _ in nil })
+        #expect(outline.map(\.summary) == [
+            "Message from Ann, Schedules: Look at the pears.", "Message from Schedules: Your proposal: yes.",
+        ])
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let line = try #require(try row(chat, .conversation, 0) as? QuietCardTimelineRowConfiguration)
+        #expect(line.title == "Ann" && line.status == "Schedules \u{00B7} Look at the pears.")
+        let plain = try #require(try row(chat, .conversation, 1) as? QuietCardTimelineRowConfiguration)
+        #expect(plain.title == "Schedules" && plain.status == "Your proposal: yes.")
+    }
+
     /// A finished compaction in the chat style is one line, with no size: a count before
     /// alone would read as the context's size now. A tap opens the compaction row Full
     /// draws, whose toggle closes it back.

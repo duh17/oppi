@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.notices",
+  "version": "0.1.0",
+  "title": "Notices",
+  "description": "A made-up plugin for Oppi's tests: names who its messages are from, as the running test answers."
+}

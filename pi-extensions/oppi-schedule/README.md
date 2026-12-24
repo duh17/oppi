@@ -85,6 +85,8 @@ You aren't asked about a run you stopped, one whose session you put away, or one
 
 ## From the phone
 
+In a run's chat, the Oppi app shows the schedule's name above what it was told, with "Schedules" below. It is the name the schedule has now, so after a rename old chats show the new one. You see "Schedules" alone if you may not see the schedule, once it is deleted, and in the chats of runs beyond the 200 kept. Pi Roam's own page always says "Schedules", and so does what the agent reads.
+
 A tap on an old run in the Oppi app brings its archived session back for good, as **Restore** does on the Mac, and opens it. The app offers that only if you may restore sessions in that project.
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.

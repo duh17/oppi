@@ -45,7 +45,7 @@ Uses `projectEntries` (`durable-history.ts`) so stream and trace agree without b
 | --- | --- | --- |
 | Extension-generated input | `readDurableInputCards` | `{ id, kind, card, inputCard: true }` (no raw input text) |
 | Display card (no model) | `sanitizeTranscriptCard` | `{ id, kind, card }` |
-| `oppi.agent-message` | `agentMessageOrigin` | entry + `origin`, `textOffset` |
+| `oppi.agent-message` | `agentMessageOrigin` | entry + `origin`, `textOffset`; again once a plugin names its sender |
 | `oppi.user-input` | `userInputData` | entry + `context` (no anchors), `textOffset` |
 | Retried partial | `isRecoveredPartial` | omitted (or upserted `{ id, kind, hidden: true }`) |
 | Cache miss | `trackDurableCacheMisses` | entry + `cacheMiss: { id, message }` (derived while `notices.cacheMisses` is on; seeded via `readCacheMissSeed`) |

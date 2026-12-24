@@ -10,9 +10,11 @@ import { encodeJson, type Entry, type EntryView, type JsonRecord, TraceOutlineRo
 import { shownEntry } from "./entries.ts";
 import { isGone } from "./follow.ts";
 import { sessionNow } from "./places.ts";
+import { saidByPlugin } from "./cards.ts";
+import { type PluginMessage, type Plugins, SenderNames } from "./plugin-senders.ts";
 import { RoamRenderers } from "./senders.ts";
 import { allowed, openSession } from "./session.ts";
-import { mended } from "./text.ts";
+import { cut, mended } from "./text.ts";
 
 /** Entries in one read, as many as Roam's own search takes: a chat that goes on meanwhile waits some milliseconds at most. */
 const READ = 32;
@@ -23,12 +25,18 @@ const READ_MS = 10_000;
 /** The rows kept of all chats together, some 60 MB; past it the chats not asked for longest are read again. */
 const ROWS_MAX = 50_000;
 
-/** What was read of a chat, up to entry `through`. */
-type Outline = { through: number; readonly rows: TraceOutlineRows };
+/** How long plugins may take to say who their messages are from: past it the rows have the stored names. */
+const NAMES_MS = 300;
+/** The longest summary of a row, as Oppi's own. */
+const SUMMARY_MAX = 160;
+
+/** What was read of a chat, up to entry `through`. `signed`: what plugins sent, with the name stored, by the row's id; `words`: how much that is. */
+type Outline = { through: number; readonly rows: TraceOutlineRows; readonly signed: Map<string, PluginMessage & { readonly name: string }>; words: number };
 
 /**
  * By conversation, the one asked for last at the end. Who may see it is not kept: Roam is asked at each request, and
- * reads the chat for that person at least once before they get a row. The rows hold nothing that differs by reader.
+ * reads the chat for that person at least once before they get a row. The rows hold nothing that differs by reader: what
+ * a plugin's message is shown as from, which may, is asked for each answer (`signedRows`).
  */
 const outlines = new Map<string, Outline>();
 const renderers = new RoamRenderers();
@@ -65,8 +73,15 @@ function add(outline: Outline, key: string, entries: readonly Entry[]): void {
     if (entry.id <= outline.through) continue;
     outline.through = entry.id;
     try {
-      const read = shown(shownEntry(entry, key, renderers));
+      const view = shownEntry(entry, key, renderers);
+      const read = shown(view);
       if (read) outline.rows.add(read);
+      const { name, source } = (view.origin ?? {}) as { name?: string; source?: string };
+      const said = source === undefined ? undefined : saidByPlugin(entry);
+      if (said && name !== undefined) {
+        outline.signed.set(String(entry.id), { id: entry.id, plugin: said.plugin, words: said.words, name });
+        outline.words += said.words.length;
+      }
     } catch {
       // One entry of another plugin's that can't be read must not take the outline of the whole chat.
       outline.rows.add({ type: "custom_message", id: String(entry.id), timestamp: "", content: "This entry can't be listed." });
@@ -77,16 +92,18 @@ function add(outline: Outline, key: string, entries: readonly Entry[]): void {
 /** Forgets the chats not asked for longest until the rest have at most `ROWS_MAX` rows; the last one stays. */
 function trim(): void {
   let held = 0;
-  for (const [key, { rows }] of [...outlines].reverse()) {
-    if (held > 0 && held + rows.entries.length > ROWS_MAX) outlines.delete(key);
-    else held += rows.entries.length + 1;
+  for (const [key, { rows, words }] of [...outlines].reverse()) {
+    // A row takes about as much as a thousand characters.
+    const size = rows.entries.length + Math.ceil(words / 1000) + 1;
+    if (held > 0 && held + size > ROWS_MAX) outlines.delete(key);
+    else held += size;
   }
 }
 
 /** The app's request, answered compressed: the rows of 20,000 entries are 6 MB, and Roam sends JSON as it is. */
-export async function outline(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+export async function outline(request: HttpRequest, ctx: Ctx, plugins: Plugins): Promise<HttpResponse> {
   const id = request.params.session ?? "";
-  const answer = { outline: await outlineOf(id, ctx), session: await sessionNow(ctx, id) };
+  const answer = { outline: await outlineOf(id, ctx, READ_MS, plugins), session: await sessionNow(ctx, id) };
   const { body, coding } = encodeJson(mended(answer), request.headers.get("accept-encoding") ?? undefined);
   return {
     kind: "bytes",
@@ -100,26 +117,39 @@ export async function outline(request: HttpRequest, ctx: Ctx): Promise<HttpRespo
 type Next = (after: number) => Promise<{ entries: readonly Entry[]; more: boolean }>;
 
 /** The outline of chat `id`, a session's or a subagent's, as the app reads it. */
-export async function outlineOf(id: string, ctx: Ctx, readMs = READ_MS): Promise<JsonRecord> {
+export async function outlineOf(id: string, ctx: Ctx, readMs = READ_MS, plugins?: Plugins): Promise<JsonRecord> {
   const open = await openSession(ctx, id).catch((error: unknown) => {
     if (!isGone(error)) throw error;
     return undefined;
   });
   if (open === undefined)
     return inChat(ctx, id, ({ session, conversation }) =>
-      read(`${session}.${conversation}`, async (after) => (await ask("next", { session, conversation, after, limit: READ, bytes: READ_BYTES }, ctx)) as Awaited<ReturnType<Next>>, readMs),
+      read(`${session}.${conversation}`, async (after) => (await ask("next", { session, conversation, after, limit: READ, bytes: READ_BYTES }, ctx)) as Awaited<ReturnType<Next>>, readMs, new SenderNames(session, plugins, ctx, NAMES_MS)),
     );
   const { session, conversation, feed } = open;
   const held = allowed(withTicks(feed, "read"), "read it");
   return read(`${session}.${conversation}`, async (after) => {
     const page = await held.entries({ minEntry: (after + 1) as never, order: "ascending", limit: READ }, ctx);
     return { entries: page.items as Entry[], more: page.more };
-  }, readMs);
+  }, readMs, new SenderNames(session, plugins, ctx, NAMES_MS));
+}
+
+/** The rows of `outline`, a plugin's message with the sender's name before it, as this reader's chat has it, and whose plugin's it is where the name doesn't say. */
+async function signedRows({ rows, signed }: Outline, names: SenderNames): Promise<readonly JsonRecord[]> {
+  if (signed.size === 0) return rows.entries;
+  await names.learn([...signed.values()]);
+  return rows.entries.map((row) => {
+    const sent = signed.get(String(row.id));
+    if (sent === undefined) return row;
+    const [name, source] = [names.given(sent.id)?.name ?? sent.name, names.sourceOf(sent.plugin)];
+    const summary = `${name === source ? name : `${name}, ${source}`}: ${row.summary}`;
+    return { ...row, summary: summary.length > SUMMARY_MAX ? `${cut(summary, SUMMARY_MAX - 1)}…` : summary };
+  });
 }
 
 /** Conversation `key`'s outline, with what `next` gives after what was read before. */
-async function read(key: string, next: Next, readMs: number): Promise<JsonRecord> {
-  const kept = outlines.get(key) ?? { through: 0, rows: new TraceOutlineRows({ mobileRenderers: renderers }) };
+async function read(key: string, next: Next, readMs: number, names: SenderNames): Promise<JsonRecord> {
+  const kept = outlines.get(key) ?? { through: 0, rows: new TraceOutlineRows({ mobileRenderers: renderers }), signed: new Map(), words: 0 };
   outlines.delete(key);
   outlines.set(key, kept);
   const until = Date.now() + readMs;
@@ -133,6 +163,6 @@ async function read(key: string, next: Next, readMs: number): Promise<JsonRecord
   } finally {
     trim();
   }
-  const { entries } = kept.rows;
+  const entries = await signedRows(kept, names);
   return { traceVersion: String(kept.through), entries, itemCount: entries.length, sourceCount: 1, jsonlBytes: 0 };
 }

@@ -37,16 +37,17 @@ export function unseenIn(text: string): string | undefined {
 }
 
 const HIDDEN = new RegExp(`(?:${BELONGS.source})|(${UNSEEN.source})`, "gv");
-/** A name somebody else gave, on one line, with nothing unseen, and no longer than `most`. */
-export function oneLine(name: string, most = SHOWN_NAME): string {
+/** A name somebody else gave, on one line, with nothing unseen, and no longer than `most`; "" when nothing is left. */
+export function seenOf(name: string, most = SHOWN_NAME): string {
   const seen = name
     .replace(/\s/gu, " ")
     .replace(HIDDEN, (each, hidden?: string) => (hidden === undefined ? each : ""))
     .replace(/\p{Mn}+/gv, (marks) => (HEAPED.test(marks) || [...marks].some(strikes) ? "" : marks))
     .replace(/ +/g, " ")
     .trim();
-  return (seen.length > most ? `${[...seen].slice(0, most - 1).join("")}…` : seen) || "Unnamed";
+  return seen.length > most ? `${[...seen].slice(0, most - 1).join("")}…` : seen;
 }
+export const oneLine = (name: string, most?: number): string => seenOf(name, most) || "Unnamed";
 
 /** When it runs, in words, with the time zone. */
 export const whenOf = (trigger: Trigger, now: number) => often(trigger, now, messages.in(undefined), "en", null);

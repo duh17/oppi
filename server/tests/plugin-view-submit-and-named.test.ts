@@ -186,6 +186,27 @@ describe("view message origin (G1b) and defineExtension selection (G2) units", (
     expect(agentMessageText(`${header}Looks good: w12/a3`, parsed!)).toBe("Looks good: w12/a3");
   });
 
+  it("keeps a plugin's title and icon, and drops an icon that is none or has no title beside it", () => {
+    const { source, icon, ...view } = {
+      kind: "view" as const,
+      sessionId: "sess-1",
+      name: "Morning report",
+      intent: "message" as const,
+      view: "acme.reports",
+      source: "Reports",
+      icon: { kind: "symbol" as const, name: "calendar" },
+    };
+    const parsed = (origin: object) =>
+      agentMessageOrigin(AGENT_MESSAGE_ENTRY_KIND, { origin })?.origin;
+    const entry = agentMessageEntry({ ...view, source, icon });
+    expect(agentMessageOrigin(entry.kind, entry.data)?.origin).toEqual({ ...view, source, icon });
+    expect(parsed({ ...view, source, icon: { kind: "symbol", name: "<b>" } })).toEqual({
+      ...view,
+      source,
+    });
+    expect(parsed({ ...view, icon })).toEqual(view);
+  });
+
   it("rejects malformed view origins", () => {
     // Missing view id
     expect(

@@ -20,6 +20,7 @@ import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
+import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { checkLimit, inTime, requireAllowed, requireAnswerAllowed } from "./sharing.ts";
@@ -200,6 +201,7 @@ export async function sessionSocket(
   local: LocalMachine,
   modelsWaitMs?: number,
   queueWaitMs = QUEUE_WAIT_MAX_MS,
+  plugins?: Plugins,
 ): Promise<void> {
   const sessionId = request.params.session ?? "";
   const send = (frame: JsonRecord | Frame) => sendFrame(socket, { ...frame, sessionId });
@@ -241,8 +243,8 @@ export async function sessionSocket(
   };
   // The app connects again to an archived one that was restored, and has the chat itself then.
   const chat = await openSession(ctx, sessionId).then(
-    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, local, modelsWaitMs, queueWaitMs) : undefined),
-    (error: unknown) => orArchived(error, () => ArchivedChat.open(ctx, sessionId, () => sessionNow(ctx, sessionId), send, lost)),
+    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, local, modelsWaitMs, queueWaitMs, plugins) : undefined),
+    (error: unknown) => orArchived(error, () => ArchivedChat.open(ctx, sessionId, () => sessionNow(ctx, sessionId), send, lost, plugins)),
   );
   if (chat === undefined) return;
   socket.once("close", () => void chat.close());
@@ -308,6 +310,7 @@ class Chat {
     local: LocalMachine,
     modelsWaitMs: number | undefined,
     queueWaitMs: number,
+    plugins: Plugins | undefined,
   ) {
     this.#settled = settled;
     this.#open = open;
@@ -332,6 +335,7 @@ class Chat {
       (item) => withTicks(open.feed, "send") !== undefined && isOwnQueuedItem(item, person),
       () => this.#folders,
       own,
+      new SenderNames(open.session, plugins, ctx),
     );
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
@@ -349,6 +353,7 @@ class Chat {
     local: LocalMachine,
     modelsWaitMs?: number,
     queueWaitMs = QUEUE_WAIT_MAX_MS,
+    plugins?: Plugins,
   ): Promise<Chat> {
     const watch = await allowed(withTicks(open.feed, "read"), "read it").view.watch(ctx);
     let complete = true;
@@ -364,7 +369,7 @@ class Chat {
     const view = (watch.value as View | null) ?? { entries: [], docs: {} };
     const settled = new Settled();
     await settled.learn(view.entries, ctx);
-    const chat = new Chat(open, view, settled, own, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs);
+    const chat = new Chat(open, view, settled, own, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs, plugins);
     chat.#folders = await folders;
     if (!complete) {
       void asServer((root) => modelsWhenComplete(root, open.session, "own", chat.#stopModels.signal))
@@ -691,6 +696,7 @@ class Chat {
     };
     const { entries, more } = await historyPage(this.#open.feed, frame, { longest: previewBytes === undefined ? READ : PAGE_MAX, show }, this.#ctx);
     this.#send({ type, conversationId: Number(this.#open.conversation), entries, [type === "older" ? "hasOlder" : "hasNewer"]: more });
+    void this.#stream.named(entries);
     return undefined;
   }
 

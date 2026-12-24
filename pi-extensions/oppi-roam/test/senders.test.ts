@@ -149,7 +149,7 @@ it("shows what agents send each other by Roam's own tools, live and archived, an
   for (const [id, sent] of Object.entries(expected)) assert.deepEqual(await until("the archived chat", () => shown(id).then(cards, () => undefined)), sent);
 });
 
-it("shows messages stored before, how each ended, and leaves a plugin's its own card", async () => {
+it("shows messages stored before, and how each ended", async () => {
   const chat = await chatNamed("Orchard");
   const mate = { kind: "subagent", conversation: "9", name: "pruner" } as const;
   await write(chat, [
@@ -167,8 +167,9 @@ it("shows messages stored before, how each ended, and leaves a plugin's its own 
       ["pruner", "report", "failed", from, "Failed: model_error. 402"],
       ["pruner", "report", undefined, from, "The user stopped this subagent."],
       ["pruner", "message", undefined, from, "Halfway."],
+      ["Hooks", "message", undefined, chat, "Deployed"],
     ]);
-    assert.deepEqual(entries.flatMap(({ card }) => (card ? [[card.title, card.body]] : [])), [["Hooks", "Deployed"]]);
+    assert.deepEqual(entries.at(-1)?.origin, { kind: "view", sessionId: chat, name: "Hooks", intent: "message", view: "acme.hooks", source: "acme.hooks" });
   };
   await check();
   await pi.as(ann, (ctx) => archive(ctx as Ctx, chat));

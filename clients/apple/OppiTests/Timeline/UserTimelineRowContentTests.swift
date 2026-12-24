@@ -80,6 +80,54 @@ struct UserTimelineRowContentTests {
         #expect(table.superview == nil)
     }
 
+    /// A long press on a plugin's message copies it whole or opens it in the terminal reader,
+    /// folded or open, as on its plain card; an agent's message and one the person typed get
+    /// no menu, also in a reused cell.
+    @MainActor
+    @Test func onlyAPluginMessageHasAMenu() throws {
+        let text = "Look at the pears.\n\nThen the plums.\n\nThen the figs.\n\nThen write."
+        func configuration(source: String?, isExpanded: Bool) -> UserTimelineRowConfiguration {
+            UserTimelineRowConfiguration(
+                text: text,
+                images: [],
+                canFork: false,
+                onFork: nil,
+                itemID: "plugin-1",
+                agentMessage: AgentMessageCard(
+                    origin: MessageOrigin(kind: "view", sessionId: "chat", name: "Morning report", intent: "message", view: "oppi.schedule", source: source),
+                    preview: AgentMessageCard.preview(forMarkdown: text).text,
+                    isExpanded: isExpanded,
+                    canExpand: true
+                )
+            )
+        }
+        func menus(in view: UIView) -> [UIContextMenuInteraction] {
+            view.interactions.compactMap { $0 as? UIContextMenuInteraction }.filter { $0.delegate is TimelineRowContextMenuHandler }
+                + view.subviews.flatMap(menus)
+        }
+        let view = UserTimelineRowContentView(configuration: configuration(source: "Schedules", isExpanded: false))
+        let screen = UIViewController()
+        screen.view.addSubview(view)
+        var opened: [String] = []
+        ChatReaderOpenLookup.install({ payload in
+            if case .document(.terminal(let content, _, _, _), _) = payload.kind { opened.append(content) }
+        }, on: screen.view)
+        for isExpanded in [false, true] {
+            view.configuration = configuration(source: "Schedules", isExpanded: isExpanded)
+            #expect(view.copyableText == text)
+            let menu = try #require(menus(in: view).first)
+            #expect(menu.delegate?.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero) != nil)
+            #expect(timelineActionTitles(in: try #require(view.buildContextMenu())) == ["Copy", "Open Full Screen"])
+            view.additionalMenuActions.first?.performWithSender(nil, target: nil)
+        }
+        #expect(opened == [text, text])
+        view.configuration = configuration(source: nil, isExpanded: false)
+        #expect(menus(in: view).isEmpty && view.copyableText == nil)
+        view.configuration = configuration(source: "Schedules", isExpanded: false)
+        view.configuration = UserTimelineRowConfiguration(text: "Ship it", images: [], canFork: false, onFork: nil)
+        #expect(menus(in: view).isEmpty && view.copyableText == nil)
+    }
+
     /// The agent card's header is the fold control assistive tech drives, the
     /// sender's session is its custom action, and a cell reused for a plain user
     /// message keeps none of it.

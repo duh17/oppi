@@ -172,13 +172,23 @@ export declare function userInputEntry(textOffset: number, items: readonly Promp
 export declare function liveView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
 export declare function queueView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
 /** Who sent a message nobody typed, as the app's card for it names them (`server/src/shared/types/protocol.ts`). */
-export type MessageOrigin = {
-  readonly kind: "session";
-  readonly sessionId: string;
-  readonly name?: string;
-  readonly intent: "task" | "report" | "message";
-  readonly outcome?: "done" | "failed";
-};
+export type MessageOrigin =
+  | {
+      readonly kind: "session";
+      readonly sessionId: string;
+      readonly name?: string;
+      readonly intent: "task" | "report" | "message";
+      readonly outcome?: "done" | "failed";
+    }
+  | {
+      readonly kind: "view";
+      readonly sessionId: string;
+      readonly name: string;
+      readonly intent: "message";
+      readonly view: string;
+      readonly source: string;
+      readonly icon?: { readonly kind: "symbol"; readonly name: string };
+    };
 /** The entry a message from `origin` is. */
 export declare function agentMessageEntry(origin: MessageOrigin): { kind: string; data: JsonRecord };
 export declare class MobileRendererRegistry {
@@ -307,6 +317,8 @@ export declare function parseRelayOrigin(raw: unknown): { ok: true; value: strin
 export declare function isPathWithinRoot(candidate: string, root: string): boolean;
 /** The first line of an error, as Oppi's lists show it: without control and direction marks, at most 512 characters; `redact` sees no more than its first 4,096. */
 export declare function errorLine(text: unknown, redact: (line: string) => string): string | undefined;
+/** `text` as one line, without marks that show nothing but turn or hide what is around them; undefined when nothing is left. */
+export declare function oneLine(text: string | undefined): string | undefined;
 /** `input` with the secrets Oppi knows by their shape blacked out, as in its log. */
 export declare function redactLogString(input: string): string;
 export declare function compareDirEntryNames(a: string, b: string): number;

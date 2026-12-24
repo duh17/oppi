@@ -8,7 +8,7 @@ export { agentMessageEntry } from "../../../server/src/shared/agent-message.ts";
 export { AiSharingRequiredError, modelRecipient, readAiSharing, requireSharing, sharingRefusal } from "../../../server/src/shared/ai-sharing.ts";
 export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
 export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
-export { errorLine } from "../../../server/src/shared/display-line.ts";
+export { errorLine, oneLine } from "../../../server/src/shared/display-line.ts";
 export { KeyedMutex } from "../../../server/src/shared/keyed-mutex.ts";
 export { redactLogString } from "../../../server/src/shared/log-redact.ts";
 export { isPathWithinRoot } from "../../../server/src/shared/path-utils.ts";

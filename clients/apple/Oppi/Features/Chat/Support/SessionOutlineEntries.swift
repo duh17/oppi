@@ -233,7 +233,7 @@ enum SessionOutlineIndex {
 
         case .agentMessage(_, let text, let origin, _):
             let clean = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-            return String("\(origin.caption): \(clean)".prefix(120))
+            return String("\(origin.spokenCaption): \(clean)".prefix(120))
 
         case .assistantMessage(_, let text, _):
             let clean = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)

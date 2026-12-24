@@ -10,6 +10,7 @@ import type { Session, SessionSummary } from "./session.js";
 import type { StyledSegment } from "./shared.js";
 import type { StreamAuthRenewResultMessage } from "./stream-auth-renewal.js";
 import type { ThinkingLevel } from "../thinking-levels.js";
+import type { IconChoice } from "./icon.js";
 
 /** Who sent a user-role input that the user did not type. Protocol shape. */
 export type MessageOrigin =
@@ -24,14 +25,22 @@ export type MessageOrigin =
       outcome?: "done" | "failed";
     }
   | {
+      /** A sender that is no chat: a view, or a plugin of the host by itself (then with `source`). */
       kind: "view";
-      /** The view's own session (kept so older apps decode `MessageOrigin`). */
+      /** The chat the message is in (kept so older apps decode `MessageOrigin`): it leads nowhere. */
       sessionId: string;
-      /** The view's display title (e.g. "Work"). */
+      /** The view's display title (e.g. "Work"), or the name the plugin's message is shown from. */
       name?: string;
       intent: "message";
-      /** The calling view's id (e.g. "acme.work"). */
+      /** The calling view's id (e.g. "acme.work"), or the plugin's name. */
       view: string;
+      /**
+       * The plugin's title as the host knows it, never what the message claims: the card then says it is a
+       * plugin's. Pi Roam only.
+       */
+      source?: string;
+      /** With `source`: the sender's icon. Absent: the app's own for a plugin. */
+      icon?: IconChoice;
     };
 
 /** Producer-resolved identity; raw tool names remain separate. */

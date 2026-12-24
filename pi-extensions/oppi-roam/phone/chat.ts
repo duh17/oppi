@@ -18,10 +18,11 @@ import {
   renderToolCall,
   toolCallsOf,
 } from "../core/oppi.js";
-import { type About, failedAnswer } from "./cards.ts";
+import { type About, failedAnswer, saidByPlugin } from "./cards.ts";
 import { type Folder, saidFrom, shownEntry } from "./entries.ts";
 import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
+import type { SenderNames } from "./plugin-senders.ts";
 import { type OwnAgents, RoamRenderers } from "./senders.ts";
 
 /** Durable's conversation view as Roam sends it. */
@@ -65,6 +66,12 @@ function runFailure({ docs, entries }: View): { readonly task: unknown; readonly
  * 16 MiB, and JSON writes a control character of a terminal in six.
  */
 const OUTPUT_MAX = 2 * 1024 * 1024;
+
+/**
+ * An app that comes back holds the entries up to its newest one without a gap: at least so many, the fewest a chat's view
+ * begins with, or all there were. One it lacks would come up in the wrong place, and hide those it never loaded.
+ */
+const HELD = 50;
 
 /** Durable commits partial text about this often; faster frames gain nothing. */
 const FRAME_MS = 100;
@@ -129,7 +136,7 @@ export function contextTokens(view: Pick<View, "entries" | "before">): number | 
   return tokens > 0 && (head !== undefined || view.before === undefined) ? tokens : undefined;
 }
 
-/** Projects one session's entries and documents for the app, each entry once. */
+/** Projects one session's entries and documents for the app, each entry once; a plugin's message anew when its sender's name comes. */
 export class Projector {
   readonly #renderers = new RoamRenderers();
   readonly #views = new WeakMap<Entry, EntryView>();
@@ -141,6 +148,9 @@ export class Projector {
   /** Where the phone's own words find files again. */
   readonly #folders: () => readonly Folder[];
   readonly #own: OwnAgents | undefined;
+  readonly #names: SenderNames | undefined;
+  /** The entries drawn with a sender a plugin may name. */
+  readonly #signed = new Map<number, Entry>();
 
   constructor(
     session: string,
@@ -149,6 +159,7 @@ export class Projector {
     ownQueued: (item: QueuedItem) => boolean = () => true,
     folders: () => readonly Folder[] = () => [],
     own?: OwnAgents,
+    names?: SenderNames,
   ) {
     this.#session = session;
     this.#providerName = providerName;
@@ -156,15 +167,39 @@ export class Projector {
     this.#ownQueued = ownQueued;
     this.#folders = folders;
     this.#own = own;
+    this.#names = names;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own), OUTPUT_MAX);
+      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own, this.#names), OUTPUT_MAX);
       this.#views.set(entry, view);
+      if ((view.origin as { source?: string } | undefined)?.source !== undefined) this.#signed.set(entry.id, entry);
     }
     return previewBytes === undefined ? view : previewToolOutput(view, previewBytes);
+  }
+
+  /**
+   * Once the plugins have said who their messages are from: those of `sent` that are drawn otherwise now, and those of
+   * `before`, which the app has from another time, that were given a name.
+   */
+  async renamed(sent: readonly EntryView[], before: readonly Entry[]): Promise<EntryView[]> {
+    const names = this.#names;
+    if (names === undefined) return [];
+    const signed = [...sent, ...before.map((entry) => ({ ...this.entry(entry), origin: undefined }))].flatMap((view) => {
+      const entry = this.#signed.get(view.id);
+      const said = entry && saidByPlugin(entry);
+      return said ? [{ view, entry, said: { id: view.id, ...said } }] : [];
+    });
+    await names.learn(signed.map(({ said }) => said));
+    return signed.flatMap(({ view, entry }) => {
+      const { name, icon } = (view.origin ?? {}) as { name?: string; icon?: { name: string } };
+      const given = names.given(entry.id);
+      if (given === undefined || (given.name === name && given.symbol === icon?.name)) return [];
+      this.#views.delete(entry);
+      return [this.entry(entry)];
+    });
   }
 
   docs(view: View): Map<string, JsonRecord> {
@@ -247,6 +282,8 @@ export class ChatStream {
   #sentFailure: unknown;
   #timer: NodeJS.Timeout | undefined;
   #lastSentAt = 0;
+  /** Another one whenever the app may hold other entries than before. */
+  #holding = {};
 
   constructor(conversation: number, view: View, projector: Projector, send: (frame: Frame) => void, onError?: (error: unknown) => void) {
     this.#conversation = conversation;
@@ -280,6 +317,23 @@ export class ChatStream {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#attached = undefined;
+    this.#holding = {};
+  }
+
+  /**
+   * After `sent` went to the app: sends those once more that are drawn otherwise when their senders' names are known, and
+   * those of `before` that have one. What it sends is never looked at again.
+   */
+  async named(sent: readonly EntryView[], before: readonly Entry[] = []): Promise<void> {
+    const holding = this.#holding;
+    try {
+      const entries = await this.#projector.renamed(sent, before);
+      // One the app no longer has would come up again in the wrong place.
+      if (entries.length > 0 && this.#holding === holding) this.#emit({ type: "update", conversationId: this.#conversation, entries });
+    } catch (error) {
+      this.detach();
+      this.#onError?.(error);
+    }
   }
 
   /** The conversation's next view. */
@@ -314,6 +368,7 @@ export class ChatStream {
   }
 
   #snapshot(): void {
+    this.#holding = {};
     const live = this.#attached?.mode === "live";
     const { head, entries } = activeEntries(this.#view);
     this.#sentHead = head?.id ?? 0;
@@ -321,14 +376,16 @@ export class ChatStream {
     this.#sentDocs = this.#docs();
     const failure = live ? undefined : runFailure(this.#view);
     this.#sentFailure = failure?.task;
+    const shown = live ? [] : entries.map((entry) => this.#projector.entry(entry, this.#attached?.previewBytes));
     this.#emit({
       type: "snapshot",
       conversationId: this.#conversation,
       head: live ? 0 : this.#sentHead,
       hasOlder: !live && (head !== undefined || this.#view.before !== undefined),
-      entries: live ? [] : [...entries.map((entry) => this.#projector.entry(entry, this.#attached?.previewBytes)), ...(failure ? [failure.view] : [])],
+      entries: [...shown, ...(failure ? [failure.view] : [])],
       docs: Object.fromEntries(this.#sentDocs),
     });
+    void this.named(shown);
   }
 
   #update(resume: boolean): void {
@@ -340,6 +397,8 @@ export class ChatStream {
       return;
     }
     const fresh = live ? [] : active.filter(({ id }) => id > this.#sentTip);
+    // What the app has from before it was away may lack a name that came, or has another by now.
+    const before = resume ? active.filter(({ id }) => id <= this.#sentTip).slice(-HELD).filter(({ model }) => model?.[0]?.role === "user") : [];
     // A result that lands while attached goes whole: the app may hold its running output.
     const entries = fresh.map((entry) => this.#projector.entry(entry, resume ? this.#attached?.previewBytes : undefined));
     this.#sentTip = Math.max(this.#sentTip, ...fresh.map(({ id }) => id));
@@ -364,5 +423,6 @@ export class ChatStream {
       ...(entries.length > 0 || resume ? { entries } : {}),
       ...(changed ? { docs } : {}),
     });
+    void this.named(entries, before);
   }
 }

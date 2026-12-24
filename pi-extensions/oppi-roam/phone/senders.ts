@@ -1,9 +1,11 @@
-// What other agents send into a chat, as an Oppi server places it: the app draws its card for it, with the sender, what
-// it is and the text. And the calls by which this chat's agent writes to others, named as Oppi's own are.
+// What other agents and plugins send into a chat, as an Oppi server places it: the app draws its card for it, with the
+// sender, what it is and the text. And the calls by which this chat's agent writes to others, named as Oppi's own are.
 
 import { type Ctx, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { drawnInput, type InputAuthor, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { agentMessageEntry, type Entry, type JsonRecord, type MessageOrigin, MobileRendererRegistry } from "../core/oppi.js";
+import { saidByPlugin } from "./cards.ts";
+import { nameOf, type SenderNames } from "./plugin-senders.ts";
 import { allowed, type OpenSession } from "./session.ts";
 
 /** What the messages between a session's own agents don't say themselves. */
@@ -63,6 +65,21 @@ export function sentByAgent(entry: Entry, chat: string, own: OwnAgents): Entry |
   if (origin === undefined || message === undefined) return undefined;
   const content = saidParts(message.content as readonly JsonRecord[], entry);
   return { id: entry.id, ...agentMessageEntry(origin), model: [{ role: "user", timestamp: message.timestamp, content }] };
+}
+
+/**
+ * Entry `entry` of chat `chat` in the same form when a plugin sent it for no person, by the author Roam stored; undefined
+ * for any other. It says whose plugin it is beside any name, and leads nowhere: to today's app, as a view of this chat's.
+ */
+export function sentByPlugin(entry: Entry, chat: string, names: SenderNames | undefined): Entry | undefined {
+  const said = saidByPlugin(entry);
+  if (said === undefined) return undefined;
+  const { plugin, name, text } = said;
+  const source = names?.sourceOf(plugin) ?? plugin;
+  const given = names?.given(entry.id);
+  const icon = given?.symbol === undefined ? {} : { icon: { kind: "symbol", name: given.symbol } as const };
+  const origin: MessageOrigin = { kind: "view", sessionId: chat, name: given?.name ?? nameOf(name) ?? source, intent: "message", view: plugin, source, ...icon };
+  return { id: entry.id, ...agentMessageEntry(origin), model: [{ role: "user", timestamp: entry.model?.[0]?.timestamp, content: [{ type: "text", text }] }] };
 }
 
 /** Roam's tools that write to other agents, by what precedes the verb in their names, and what the app calls them. */

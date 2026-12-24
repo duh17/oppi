@@ -98,7 +98,8 @@ enum UserTimelinePathPillChrome {
 }
 
 /// Long press and double-tap on the message belong to native text selection;
-/// the row adds no copy gesture or menu of its own.
+/// the row adds no copy gesture or menu of its own, but for a plugin's message
+/// (`messageMenu`).
 final class UserTimelineRowContentView: UIView, UIContentView {
     /// UIControl so the outer timeline can cancel the touch and take a vertical
     /// drag. A tap recognizer on the first-row commit chip ate pull-to-top.
@@ -143,6 +144,10 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     /// Whether the header drew a sender's identity, so a row reused for something
     /// else puts the global avatar back instead of keeping the last sender's Genmoji.
     private var agentIconShowsSender = false
+    /// Copies a plugin's whole message or opens it in the reader, folded or open, from
+    /// wherever a long press does not select its text.
+    private let messageMenuHandler = TimelineRowContextMenuHandler()
+    private lazy var messageMenu = UIContextMenuInteraction(delegate: messageMenuHandler)
     private let agentTitleStack = UIStackView()
     private let agentSenderButton = UIButton(type: .custom)
     private let agentIntentLabel = UILabel()
@@ -597,6 +602,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
         agentHeader.isHidden = false
         applySenderIdentity(card, palette: palette)
+        let selectsText = !isFolded && isReviewCommentSelectionEnabled
+        hostMessageMenu(on: card.origin.source == nil ? nil : selectsText ? agentHeader : bubbleContainer)
 
         agentSenderButton.setTitle(senderName, for: .normal)
         // The name is the one tappable thing in the header: it reads in the
@@ -632,7 +639,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
         agentHeaderToggle.isAccessibilityElement = true
         agentHeaderToggle.accessibilityIdentifier = scope.map { "\($0).header" }
-        agentHeaderToggle.accessibilityLabel = card.origin.caption
+        agentHeaderToggle.accessibilityLabel = card.origin.spokenCaption
         agentHeaderToggle.accessibilityValue = canFold
             ? (card.isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
             : nil
@@ -653,13 +660,12 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     /// global avatar an assistant row shows for that session. Precedence is
     /// `AssistantIdentityPresentation`'s, not a rule invented here.
     private func applySenderIdentity(_ card: AgentMessageCard, palette: ThemePalette) {
-        let icon = card.sender?.agentIcon
         switch card.senderIdentity {
         case .globalAvatar:
             agentIconView.apply(.piAvatar)
         case .agent:
             agentIconView.apply(
-                .choice(icon, purpose: .agent, sandbox: false),
+                .choice(card.senderIcon, purpose: .agent, sandbox: false),
                 assetCache: currentConfiguration.iconAssetCache
             )
         }
@@ -673,8 +679,16 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         return true
     }
 
+    private func hostMessageMenu(on host: UIView?) {
+        guard messageMenu.view !== host else { return }
+        messageMenu.view?.removeInteraction(messageMenu)
+        messageMenuHandler.provider = self
+        host?.addInteraction(messageMenu)
+    }
+
     private func resetAgentCard(palette: ThemePalette) {
         agentHeader.isHidden = true
+        hostMessageMenu(on: nil)
         if agentIconShowsSender {
             // Reuse must not carry this sender's Agent icon, or leave its Genmoji
             // request running, under whatever this row draws next.
@@ -1264,5 +1278,24 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -5),
         ])
         return container
+    }
+}
+
+/// The menu of a plugin's message; any other message copies by selecting its text.
+extension UserTimelineRowContentView: TimelineRowInteractionProvider {
+    var copyableText: String? {
+        currentConfiguration.agentMessage?.origin.source == nil ? nil : currentConfiguration.text
+    }
+
+    var interactionFeedbackView: UIView { bubbleContainer }
+
+    var additionalMenuActions: [UIAction] {
+        guard let text = copyableText else { return [] }
+        return [
+            UIAction(title: String(localized: "Open Full Screen"), image: .icon(.actionFullScreen)) { [weak self] _ in
+                guard let self else { return }
+                ToolTimelineRowPresentationHelpers.presentFullScreenContent(.terminal(content: text, command: nil), from: self)
+            }
+        ]
     }
 }

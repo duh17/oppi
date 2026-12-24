@@ -79,6 +79,7 @@ import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessio
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeStreams, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
+import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
@@ -230,6 +231,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PairedPhones, { compose: composePhones });
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
   host.serve(PhoneRoutes, { compose: composeRoutes });
+  host.serve(PhoneSenders, { compose: composeSenders });
   host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
   serveRecipients(host);
@@ -323,6 +325,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
     const others = own.registry(PhoneRoutes);
+    const plugins = pluginsOf(runtime, own.registry(PhoneSenders));
     const icons = own.registry(Chosen);
     let told = "";
     own.on(others, ({ value: { features } }) => {
@@ -694,7 +697,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           return appEvents(handle, request, ctx);
         }),
         [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
-        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine())),
+        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins)),
       },
       routes: {
         // Pairing and token refresh: no sign-in yet, or an expired one.
@@ -1055,7 +1058,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", `${session}/changes`)]: route(sessionChanges),
         [at("GET", `${session}/diff`)]: route((request, ctx) => sessionDiff(request, port(), ctx, localMachine())),
         [at("GET", `${session}/tool-output/:call`)]: route((request, ctx) => toolOutput(request, ctx)),
-        [at("GET", `${session}/trace-outline`)]: route(outline),
+        [at("GET", `${session}/trace-outline`)]: route((request, ctx) => outline(request, ctx, plugins)),
         [at("POST", `${session}/attachments`)]: route(async (request, ctx) =>
           json(await createUpload(request.params.session ?? "", await bodyOf(request), ctx), 201),
         ),

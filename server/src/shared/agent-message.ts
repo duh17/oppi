@@ -1,5 +1,7 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
 import type { JsonValue } from "@earendil-works/chord/json";
+import { validateIconChoice } from "./icon-choice.js";
+import type { IconChoice } from "./types/icon.js";
 import type { MessageOrigin } from "./types/protocol.js";
 
 export type { MessageOrigin };
@@ -31,7 +33,7 @@ export function agentMessageEntry(
   textOffset?: number,
 ): { kind: string; data: { [key: string]: JsonValue } } {
   if (origin.kind === "view") {
-    const { kind, sessionId, name, intent, view } = origin;
+    const { kind, sessionId, name, intent, view, source, icon } = origin;
     return {
       kind: AGENT_MESSAGE_ENTRY_KIND,
       data: {
@@ -41,6 +43,7 @@ export function agentMessageEntry(
           intent,
           view,
           ...(name ? { name } : {}),
+          ...(source ? { source, ...(icon ? { icon } : {}) } : {}),
         },
         ...(textOffset ? { textOffset } : {}),
       },
@@ -82,6 +85,14 @@ export function sentBy(
 const INTENTS = new Set<SessionOrigin["intent"]>(["task", "report", "message"]);
 const OUTCOMES = new Set<NonNullable<SessionOrigin["outcome"]>>(["done", "failed"]);
 
+function iconOf(value: unknown): { icon?: IconChoice } {
+  try {
+    return { icon: validateIconChoice(value) };
+  } catch {
+    return {};
+  }
+}
+
 /** The origin of an entry, if it is a well-formed agent message. */
 export function agentMessageOrigin(
   kind: string | undefined,
@@ -97,6 +108,8 @@ export function agentMessageOrigin(
     intent,
     outcome,
     view,
+    source,
+    icon,
   } = origin as Record<string, unknown>;
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   const offset =
@@ -130,6 +143,9 @@ export function agentMessageOrigin(
         ...displayName,
         intent: "message",
         view: view.slice(0, 200),
+        ...(typeof source === "string" && source
+          ? { source: source.slice(0, 200), ...iconOf(icon) }
+          : {}),
       },
       ...offset,
     };

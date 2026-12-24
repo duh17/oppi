@@ -196,15 +196,21 @@ describe("a phone's chat", () => {
       { ...said(10, "<document-comments/>"), kind: "pi.markdown-documents.comments", data: comments },
       { id: 11, kind: "pi.sessions.chat", data: { author: person, said: "Lunch?", mentions: [], sentAt: 5 } },
     );
-    assert.deepEqual(shown.filter(({ model }) => model !== undefined), []);
+    // A plugin's words have the card of other agents' messages, which says whose they are.
+    const plugins = shown.filter(({ model }) => model !== undefined) as unknown as { origin: Record<string, string>; model: { content: { text: string }[] }[] }[];
     assert.deepEqual(
-      shown.map(({ card }) => [card?.title, card?.status, card?.body]),
+      plugins.map(({ origin, model }) => [origin.kind, origin.name, origin.view, model[0]!.content[0]!.text]),
       [
-        ["Hooks", undefined, "Deployed"],
+        ["view", "Hooks", "acme.hooks", "Deployed"],
+        ["view", "Mover", "acme.mover", "Moved here, as it was"],
+        ["view", "Mover", "acme.mover", "See {a} and [1]"],
+      ],
+    );
+    assert.deepEqual(
+      shown.filter(({ card }) => card !== undefined).map(({ card }) => [card?.title, card?.status, card?.body]),
+      [
         ["Agent", undefined, "Go on until the tests pass"],
         ["Someone", undefined, ""],
-        ["Mover", undefined, "Moved here, as it was"],
-        ["Mover", undefined, "See {a} and [1]"],
         ["Question expired", undefined, undefined],
         ["Declined", undefined, undefined],
         ["Ann took back the agent's Admin at Shop", undefined, undefined],
@@ -251,7 +257,7 @@ describe("a phone's chat", () => {
     assert.deepEqual(
       shown.map(({ card, model }) => [card?.title, card?.status, card?.body, model?.[0]?.content[0]?.text]),
       [
-        ["Moved from Oppi", undefined, "Moved from Oppi, where it stays as it was (c1).", undefined],
+        [undefined, undefined, undefined, "Moved from Oppi, where it stays as it was (c1)."],
         [undefined, undefined, undefined, "Last words"],
         ["End of the part moved from Oppi", undefined, "", undefined],
       ],

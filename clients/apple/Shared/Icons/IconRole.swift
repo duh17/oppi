@@ -93,6 +93,8 @@ enum IconRole: String, CaseIterable, Sendable {
     /// Enter or replace a pasted token.
     case actionEnterToken = "action.enterToken"
     case actionReload = "action.reload"
+    /// Opens something of the chat in the full-screen reader.
+    case actionFullScreen = "action.fullScreen"
     /// A bar button that opens a menu of the screen's other actions.
     case actionMore = "action.more"
     /// The mark in an answer that is picked.
@@ -115,6 +117,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case entityArchive = "entity.archive"
     /// An MCP server the owner added.
     case entityMcpServer = "entity.mcpServer"
+    /// A plugin that sent a message and names no icon of its own.
+    case entityPlugin = "entity.plugin"
     /// This device's phone tools: the Phone row on MCP Servers.
     case entityPhone = "entity.phone"
     /// The same row on iPad.

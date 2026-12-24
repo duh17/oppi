@@ -6,6 +6,7 @@ import { type Entry, type JsonRecord, parseConversationStreamAttach, parseConver
 import { ChatStream, type Frame, Projector } from "../phone/chat.ts";
 import { Gone, isGone } from "../phone/follow.ts";
 import { madeAt } from "../phone/places.ts";
+import { type Plugins, SenderNames } from "../phone/plugin-senders.ts";
 import { FIRST, type OwnAgents, taskIn } from "../phone/senders.ts";
 import { type ChatTarget, parseChatId } from "../phone/session.ts";
 import type { Crew, Part } from "./files.ts";
@@ -39,7 +40,7 @@ async function crewOf(ctx: Ctx, target: ChatTarget): Promise<Crew | undefined> {
 
 /** What stands in an archived chat that can't be read: a card that says so. */
 const UNREAD: Part = {
-  entries: [{ id: 1, kind: "pi.harness.input", data: { author: { kind: "plugin", plugin: "oppi.mobile", name: "Archived" } }, model: [{ role: "user", timestamp: 0, content: [{ type: "text", text: "" }, { type: "text", text: CANT_READ }] }] }],
+  entries: [{ id: 1, kind: "oppi.mobile.unread", data: { card: { kind: "custom", title: "Archived", body: CANT_READ, at: 0 } } }],
   more: false,
 };
 
@@ -107,19 +108,19 @@ export class ArchivedChat {
   readonly #stream: ChatStream;
   #stop: () => void = () => {};
 
-  private constructor(id: string, session: string, conversation: string, part: Part, own: OwnAgents, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx) {
+  private constructor(id: string, session: string, conversation: string, part: Part, own: OwnAgents, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx, plugins: Plugins | undefined) {
     this.#session = session;
     this.#conversation = conversation;
     this.#row = row;
     this.#send = send;
     this.#ctx = ctx;
-    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own);
     const entries = part.entries as readonly Entry[];
+    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own, new SenderNames(session, plugins, ctx));
     this.#stream = new ChatStream(Number(conversation), { entries, ...(part.more && entries[0] ? { before: entries[0].id } : {}), docs: {} }, this.#projector, send);
   }
 
   /** Opens archived chat `id`. `lost` is called when it is restored, deleted or no more the person's to read. */
-  static async open(ctx: Ctx, id: string, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, lost: () => void): Promise<ArchivedChat> {
+  static async open(ctx: Ctx, id: string, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, lost: () => void, plugins?: Plugins): Promise<ArchivedChat> {
     const target = parseChatId(id);
     const { follow } = await archivedAt(ctx, target.session);
     const { conversation, part, own } = await guarded(ctx, target.session, async ({ name }) => {
@@ -132,7 +133,7 @@ export class ArchivedChat {
       const first = target.kind === "subagent" && part !== UNREAD ? await ask("next", { session: target.session, conversation, after: 0, limit: FIRST, bytes: PAGE_BYTES }, ctx) : undefined;
       return { conversation, part, own: { main: name, task: first && taskIn(first.entries as readonly Entry[]) } };
     });
-    const chat = new ArchivedChat(id, target.session, conversation, part, own, row, send, ctx);
+    const chat = new ArchivedChat(id, target.session, conversation, part, own, row, send, ctx, plugins);
     chat.#stop = await follow(lost);
     return chat;
   }
@@ -181,7 +182,9 @@ export class ArchivedChat {
         const { entries, more } = await guarded(this.#ctx, this.#session, () =>
           ask("page", { session: this.#session, conversation: this.#conversation, before: beforeEntryId, limit: Math.min(limit, PAGE), bytes: PAGE_BYTES }, this.#ctx),
         );
-        this.#send({ type: "older", conversationId: Number(this.#conversation), entries: (entries as readonly Entry[]).map((entry) => this.#projector.entry(entry)), hasOlder: more });
+        const shown = (entries as readonly Entry[]).map((entry) => this.#projector.entry(entry));
+        this.#send({ type: "older", conversationId: Number(this.#conversation), entries: shown, hasOlder: more });
+        void this.#stream.named(shown);
         return undefined;
       }
       case "get_state":

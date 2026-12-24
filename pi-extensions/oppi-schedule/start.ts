@@ -16,14 +16,15 @@ import type { Kept, OpenRun, Store } from "./store.ts";
 
 type Place = NonNullable<Places>[string];
 
+/** What stands between the schedule's own words and ours. */
+const OURS = "\n\n---\nThis is a run";
+/** Whether `text`, which this plugin sent, is a run's: it also sends the answers to proposals. */
+export const isRunText = (text: string): boolean => text.includes(OURS);
 /** What a run's agent is told, after the schedule's own words. Never its name, which Roam lets an agent change. */
 export const runText = (prompt: string, run: Pick<Run, "kind" | "at">, now: number, timeZone: string): string => {
   const at = new Intl.DateTimeFormat("en", { dateStyle: "full", timeStyle: "short", timeZone }).format(run.at);
   const late = run.kind === "due" && now - run.at > 5 * 60_000;
-  return `${prompt}
-
----
-This is ${run.kind === "manual" ? "a run, started by hand," : "a run"} of a schedule${run.kind === "manual" ? "" : `, due ${at} (${timeZone})`}.${late ? " It starts late: this computer was off or asleep." : ""} Nobody is watching. Ask only if you can't go on without an answer. If there is nothing the person needs to read, end your answer with the line: Nothing to report`;
+  return `${prompt}${OURS}${run.kind === "manual" ? ", started by hand," : ""} of a schedule${run.kind === "manual" ? "" : `, due ${at} (${timeZone})`}.${late ? " It starts late: this computer was off or asleep." : ""} Nobody is watching. Ask only if you can't go on without an answer. If there is nothing the person needs to read, end your answer with the line: Nothing to report`;
 };
 
 /** The model a run uses that starts now: the schedule's own, else what Roam's own start page would begin a session with there. */
@@ -52,7 +53,7 @@ export function starter(roam: { readonly host: () => ServerRuntime["host"]; read
     findLeft: async ({ workspace, name }: Place, person: PersonId, since: number, ctx: Ctx): Promise<WorkspaceId | undefined> => {
       const rows = await sessions.madeBy(person, workspace, since, ctx);
       for (const row of rows) {
-        if (row.name !== name || (await store.hasSession({ session: row.workspace }, ctx))) continue;
+        if (row.name !== name || (await store.runIn({ session: row.workspace }, ctx)) !== null) continue;
         const facts = await sessions.facts(row.workspace, ctx);
         if (facts && (!facts.summary || (facts.summary.run === "idle" && facts.summary.busy === 0 && facts.summary.answeredAt === 0))) return row.workspace;
       }

@@ -1,6 +1,6 @@
 // What a chat holds that is nobody's typed words, as the app's cards: an answer that failed, a settled question, a
 // plugin's news, comments sent from a page. Their stored messages are written for the agent, often as data; shown as they
-// are, they would read as the person's own. Another agent's message has a card of its own (`senders.ts`).
+// are, they would read as the person's own. Another agent's or a plugin's message has a card of its own (`senders.ts`).
 
 import type { RequestView } from "@earendil-works/pi-roam/v1";
 import { drawnInput, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
@@ -125,6 +125,24 @@ export function withoutData(text: string): string {
   return text;
 }
 
+/** What the sender of input `entry` said, without Roam's sender block. */
+function wordsIn(entry: Entry): string {
+  const content = messageOf(entry)?.content;
+  return textOf(Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : content).trim();
+}
+
+/** What a plugin said for no person: the plugin and the name it signs with as Roam stored them, its words, and those shown. */
+export type PluginWords = { readonly plugin: string; readonly name: string; readonly words: string; readonly text: string };
+/** Undefined for any other entry, and for a plugin's without words, which is a card with its name alone (`cardOf`). */
+export function saidByPlugin(entry: Entry): PluginWords | undefined {
+  const author = inputAuthor(entry);
+  if (author?.kind !== "plugin") return undefined;
+  const drawn = drawnInput(entry);
+  const said = wordsIn(entry);
+  const text = drawn === undefined ? withoutData(said) : sentFrom(drawn.data, withoutData(said));
+  return text === "" ? undefined : { plugin: author.plugin, name: (drawn && words(record(drawn.data).name)) || author.name, words: said, text };
+}
+
 /** Entry `entry` as a card; undefined for one that is a message or a step, or shows nothing. */
 export function cardOf(entry: Entry, about: About): Card | undefined {
   const at = timeOf(entry);
@@ -141,7 +159,7 @@ export function cardOf(entry: Entry, about: About): Card | undefined {
   const author = inputAuthor(entry);
   const drawn = drawnInput(entry);
   if (author !== undefined && (author.kind !== "person" || drawn !== undefined)) {
-    const text = textOf(Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : content).trim();
+    const text = wordsIn(entry);
     if (drawn !== undefined) {
       const name = words(record(drawn.data).name);
       return { title: name || author.name, ...(name ? { status: author.name } : {}), body: sentFrom(drawn.data, withoutData(text)), at };

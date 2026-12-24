@@ -186,8 +186,8 @@ export const Store = schedulePlugin.local("store", {
     /** The runs whose session is to be put away. */
     leaving: method(obj({}), arr(RunOf)),
     left: method(obj({ run: RunId, chat: oneOf("away", "kept") })),
-    /** Whether a run has this session. */
-    hasSession: method(obj({ session: WorkspaceId }), bool()),
+    /** The run that has this session. */
+    runIn: method(obj({ session: WorkspaceId }), union([RunOf, nul()])),
     run: method(obj({ run: RunId }), union([RunOf, nul()])),
     newest: method(obj({ schedule: ScheduleId, limit: int({ min: 1, max: KEPT }) }), arr(Run)),
     /** The runs of before `at` that hadn't ended by then. */
@@ -524,8 +524,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
           tx.update(runs, { run }, { chat });
           return null;
         }, ctx),
-      hasSession: ({ session }, ctx) =>
-        self.tx(async (tx) => (await tx.page(runs, query(Runs).where((row) => eq(row.session, session)), 1)).items.length > 0, ctx),
+      runIn: ({ session }, ctx) =>
+        self.tx(async (tx) => {
+          const [row] = (await tx.page(runs, query(Runs).where((row) => eq(row.session, session)), 1)).items;
+          return row === undefined ? null : { schedule: row.schedule, run: runOf(row) };
+        }, ctx),
       run: ({ run }, ctx) =>
         self.tx(async (tx) => {
           const row = await tx.get(runs, { run });

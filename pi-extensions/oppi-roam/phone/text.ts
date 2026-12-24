@@ -18,5 +18,12 @@ export function mended<T>(value: T): T {
 const characters = new Intl.Segmenter("en", { granularity: "grapheme" });
 /** Where each whole character of `text` begins, and its end. For short texts. */
 export const edgesOf = (text: string): readonly number[] => [...Array.from(characters.segment(text), ({ index }) => index), text.length];
-/** The start of `text`, at most `max` long. */
-export const cut = (text: string, max: number): string => (text.length <= max ? text : text.slice(0, edgesOf(text.slice(0, max)).at(-2)));
+/**
+ * The start of `text`, at most `max` long, at a whole character. Where the first one alone is longer (joined emoji, a letter
+ * under many accents), as much of it as fits, never nothing: a name must not vanish.
+ */
+export const cut = (text: string, max: number): string => {
+  if (text.length <= max) return text;
+  const start = text.slice(0, max);
+  return (start.slice(0, edgesOf(start).at(-2)) || start.replace(/[\ud800-\udbff]$/, "")).replace(/\u200d$/, "");
+};

@@ -331,6 +331,25 @@ struct ConversationStreamTests {
         #expect(switched.presentation?.status == nil)
         #expect(switched.presentation?.body?.hasPrefix("gemini-3-pro: 429") == true)
         #expect(switched.presentation?.runnableActions == [])
+
+        // A plugin's message, then the same entry once more with the name its plugin gave: the
+        // row the app has already is drawn anew, in its place.
+        try apply("update_plugin_message")
+        reducer.applyConversationCommitted(ConversationTraceProjector.traceEvents(from: replica.entries))
+        let place = try #require(reducer.items.firstIndex { $0.id == "29" })
+        let count = replica.entries.count
+        try apply("update_plugin_sender")
+        #expect(replica.entries.count == count)
+        reducer.applyConversationCommitted(ConversationTraceProjector.traceEvents(from: replica.entries))
+        guard case .agentMessage(_, let words, let sender, _) = reducer.items[place] else {
+            Issue.record("Expected the plugin's message, got \(reducer.items[place])")
+            return
+        }
+        #expect(words == "Look at the pear rows.")
+        #expect(sender == MessageOrigin(
+            kind: "view", sessionId: "test-session-1", name: "Morning report", intent: "message",
+            view: "oppi.schedule", source: "Schedules", icon: .symbol("calendar")
+        ))
     }
 
     /// An action of a kind this app does not know is not drawn: an older app ignores the
