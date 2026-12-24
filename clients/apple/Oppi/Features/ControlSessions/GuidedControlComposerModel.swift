@@ -28,6 +28,9 @@ struct GuidedControlComposerConfiguration {
     var targetId: String?
     var targetName: String?
     var targetPath: String?
+    /// The workspace what is revised belongs to (a schedule's). On a server with places the session
+    /// runs there: an agent sees only what its own project has.
+    var targetWorkspaceId: String?
     /// The workspace the session runs in when the entry belongs to one (a chat's,
     /// Workspace Settings'); nil takes the window's or the last used one.
     var sessionWorkspaceId: String?
@@ -58,6 +61,9 @@ final class GuidedControlComposerModel {
     @ObservationIgnored private let locks: ScopedLockService
     /// Where a prepared session goes; nil opens it in the app's navigation.
     @ObservationIgnored var onSessionPrepared: ((WorkspaceSessionNavTarget) -> Void)?
+    /// Keeps a message the server made a session for but did not send, for that session's composer;
+    /// set by the controller.
+    @ObservationIgnored var drafts: ComposerDraftStore?
     /// The screen showing the composer; set by its controller. The AI sharing ask presents
     /// over it, so its sheet lands in this screen's window rather than whichever window is
     /// frontmost.
@@ -159,7 +165,13 @@ final class GuidedControlComposerModel {
     /// The workspace pill shows when the domain takes workspace context and
     /// the server has a workspace to pick.
     var showsWorkspacePicker: Bool {
-        Self.offersWorkspaceContext(for: configuration.domain) && !workspaces.isEmpty
+        Self.offersWorkspaceContext(for: configuration.domain) && !workspaces.isEmpty && fixedWorkspaceId == nil
+    }
+
+    /// The project a revise session on a server with places runs in and names, whatever is
+    /// selected; nil leaves the choice.
+    private var fixedWorkspaceId: String? {
+        connection.hasPlaces && configuration.intent == .revise ? configuration.targetWorkspaceId : nil
     }
 
     /// The workspace the starter message names: nil for domains without
@@ -168,11 +180,14 @@ final class GuidedControlComposerModel {
         Self.offersWorkspaceContext(for: configuration.domain) ? selectedWorkspace : nil
     }
 
+    /// Whether a session on this server can do what the composer is for; it hides where none can.
+    var isOffered: Bool { EditWithSession.offers(configuration.domain, on: connection) }
+
     /// The field takes what is typed whenever a server is there to send it to, unless
     /// the screen holds the composer back: a request typed while setup still runs is the
     /// person's, and setup never drops it.
     var takesInput: Bool {
-        connection.apiClient != nil && !isDisabled
+        connection.apiClient != nil && !isDisabled && isOffered
     }
 
     /// The composer can start the request: the field takes what is typed and setup
@@ -199,13 +214,15 @@ final class GuidedControlComposerModel {
 
     /// The thing this page configures changed (a rename, a path that
     /// arrived): later launches name it. The draft stays.
-    func updateTarget(id: String?, name: String?, path: String?) {
+    func updateTarget(id: String?, name: String?, path: String?, workspaceId: String? = nil) {
         guard configuration.targetId != id
             || configuration.targetName != name
-            || configuration.targetPath != path else { return }
+            || configuration.targetPath != path
+            || configuration.targetWorkspaceId != workspaceId else { return }
         configuration.targetId = id
         configuration.targetName = name
         configuration.targetPath = path
+        configuration.targetWorkspaceId = workspaceId
     }
 
     /// What the bar says it takes. With no client the page cannot start a session;
@@ -437,16 +454,20 @@ final class GuidedControlComposerModel {
                 launch = pendingLaunch
             } else {
                 // A server with no host workspace gets its Home first.
-                let workspace: Workspace
-                if let found = sessionWorkspace {
-                    workspace = found
+                let workspaceId: String
+                if let found = fixedWorkspaceId ?? sessionWorkspace?.id {
+                    workspaceId = found
                 } else {
-                    workspace = try await EditWithSession.homeWorkspace(connection: connection)
+                    workspaceId = try await EditWithSession.homeWorkspace(connection: connection).id
                 }
-                launch = makeLaunch(cleanRequest: cleanRequest, sessionWorkspaceId: workspace.id)
+                launch = makeLaunch(cleanRequest: cleanRequest, sessionWorkspaceId: workspaceId)
                 // A launch past the comment limits would fail: nothing is sent and the
                 // comments stay staged.
-                if let refusal = connection.promptContextSendRefusal(launch.request.context) {
+                // A server with places gets them in the message's text, whatever it takes beside it.
+                let context = launch.request.context
+                if let refusal = connection.hasPlaces
+                    ? PromptContextItem.sendLimitRefusal(context)
+                    : connection.promptContextSendRefusal(context) {
                     error = refusal
                     return
                 }
@@ -459,14 +480,23 @@ final class GuidedControlComposerModel {
             guard await locks.authorize(
                 .workspace(serverId: serverId, workspaceId: launch.request.workspaceId)
             ) else { return }
-            pendingLaunch = launch
+            // Only a server that knows the launch's key can be sent it again without a second session.
+            pendingLaunch = connection.hasPlaces ? nil : launch
+            var isUnsent = false
             let completion = try await GuidedControlSessionLaunchCoordinator.prepare(
                 launch: launch,
                 serverId: connection.currentServerId,
                 fallbackServerId: sessionStore.activeServerId,
                 currentDraftText: request,
                 currentComments: comments?.stagedComments ?? [],
-                start: { try await EditWithSession.start($0, connection: connection) }
+                start: { request in
+                    try await EditWithSession.start(request, connection: connection) { [drafts] session, text in
+                        isUnsent = true
+                        drafts?.keepUnsentMessage(
+                            text, serverID: serverId, workspaceID: request.workspaceId, sessionID: session.id
+                        )
+                    }
+                }
             )
             comments?.clearSent(ids: completion.sentCommentIdsToDispose)
             sessionStore.cacheSessionForNavigation(completion.session)
@@ -477,7 +507,9 @@ final class GuidedControlComposerModel {
             pendingLaunch = nil
             requestId = UUID().uuidString
             if completion.hasUnsentContentAfterDisposal {
-                error = "Your earlier request was delivered. Revised text or comments are still ready to send."
+                error = isUnsent
+                    ? "Your earlier request wasn't sent. It waits in the message field of the new chat “\(launch.request.name)”. Revised text or comments are still here."
+                    : "Your earlier request was delivered. Revised text or comments are still ready to send."
                 return
             }
 
@@ -497,16 +529,19 @@ final class GuidedControlComposerModel {
     }
 
     /// The launch this composer would start for `cleanRequest` in `sessionWorkspaceId`:
-    /// the workspace context only for domains that take one and only when one is selected.
+    /// the workspace context only for domains that take one and only when one is selected or fixed.
     func makeLaunch(cleanRequest: String, sessionWorkspaceId: String) -> GuidedControlSessionAtomicLaunch {
-        GuidedControlSessionAtomicLaunch.make(
+        let context = fixedWorkspaceId.map { id in (id: id, name: workspaces.first { $0.id == id }?.name) }
+            ?? workspaceContext.map { (id: $0.id, name: $0.name) }
+        return GuidedControlSessionAtomicLaunch.make(
             domain: configuration.domain,
             intent: configuration.intent,
             targetId: configuration.targetId,
             targetName: configuration.targetName,
             targetPath: configuration.targetPath,
-            workspaceId: workspaceContext?.id,
-            workspaceName: workspaceContext?.name,
+            workspaceId: context?.id,
+            workspaceName: context?.name,
+            hasPlaces: connection.hasPlaces,
             sessionWorkspaceId: sessionWorkspaceId,
             sourceDraftText: request,
             cleanRequest: cleanRequest,

@@ -29,6 +29,11 @@ final class SettingsAppearanceViewController: ListScreenController<SettingsAppea
         } else {
             String(localized: "Uses your iOS Display & Brightness setting, including Apple's automatic schedule.")
         }
+        // Custom Themes has no bar to describe one in where the server takes none.
+        let importing = EditWithSession.offers(.themes, on: root.windowConnectionOrStandIn)
+            ? String(localized: "Import themes from your server, or describe a new one and Oppi writes it.")
+            : String(localized: "Import themes from your server.")
+        let files = String(localized: "Themes are JSON files in the Oppi data directory (usually ~/.config/oppi/themes); Pi TUI themes in ~/.pi/agent/themes are converted automatically.")
         return [
             ListSection(.source, footer: themeStore.mode.detail, items: [.source]),
             ListSection(
@@ -43,7 +48,7 @@ final class SettingsAppearanceViewController: ListScreenController<SettingsAppea
             ),
             ListSection(
                 .custom,
-                footer: String(localized: "Import themes from your server, or describe a new one and Oppi writes it. Themes are JSON files in the Oppi data directory (usually ~/.config/oppi/themes); Pi TUI themes in ~/.pi/agent/themes are converted automatically."),
+                footer: "\(importing) \(files)",
                 items: [.customThemes]
             ),
         ]

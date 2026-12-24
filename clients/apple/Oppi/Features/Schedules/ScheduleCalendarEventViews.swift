@@ -110,6 +110,7 @@ enum ScheduleCalendarEventViews {
 final class ScheduleCalendarWeekEventView: UIControl {
     private(set) var event: ScheduleCalendarEvent?
     private let stack = UIStackView()
+    private lazy var titleTop = stack.topAnchor.constraint(equalTo: topAnchor, constant: 3)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -125,7 +126,7 @@ final class ScheduleCalendarWeekEventView: UIControl {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            titleTop,
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -145,9 +146,11 @@ final class ScheduleCalendarWeekEventView: UIControl {
     }
 
     func configure(_ block: ScheduleCalendarWeekLayout.EventBlock, calendar: Calendar, palette: ThemePalette, isTall: Bool) {
-        apply(block.event, title: block.event.title, calendar: calendar, palette: palette)
-        // The time fits on a wide column's block that is two lines tall.
-        if isTall, block.frame.height >= 36 {
+        // A narrow half of a column leaves its width to the title.
+        apply(block.event, title: block.event.title, showsGlyph: block.frame.width >= 60, calendar: calendar, palette: palette)
+        titleTop.constant = 3 + block.titleTop
+        // The time fits on a wide column's block with two free lines.
+        if isTall, min(block.frame.height, block.titleRoom) >= 36 {
             let time = ControlRowViews.label(block.event.timeRange(calendar: calendar), style: .caption2, color: palette.ui.comment, lines: 1)
             time.lineBreakMode = .byTruncatingTail
             stack.addArrangedSubview(time)
@@ -159,7 +162,7 @@ final class ScheduleCalendarWeekEventView: UIControl {
         apply(event, title: title, calendar: calendar, palette: palette)
     }
 
-    private func apply(_ event: ScheduleCalendarEvent, title text: String, calendar: Calendar, palette: ThemePalette) {
+    private func apply(_ event: ScheduleCalendarEvent, title text: String, showsGlyph: Bool = true, calendar: Calendar, palette: ThemePalette) {
         self.event = event
         backgroundColor = ScheduleCalendarEventViews.fill(palette)
         layer.borderColor = palette.ui.comment.withAlphaComponent(0.35).cgColor
@@ -168,7 +171,7 @@ final class ScheduleCalendarWeekEventView: UIControl {
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.addArrangedSubview(ControlRowViews.stack(
-            [ScheduleCalendarEventViews.glyph(palette, textStyle: .caption2), title],
+            (showsGlyph ? [ScheduleCalendarEventViews.glyph(palette, textStyle: .caption2)] : []) + [title],
             axis: .horizontal, spacing: 3, alignment: .center
         ))
         accessibilityLabel = ScheduleCalendarEventViews.spoken(event, calendar: calendar)

@@ -244,34 +244,6 @@ enum ListRowStyle {
     case card
 }
 
-/// Why the base is running the page's load now. A page whose store caches its own
-/// read (Skills and Extensions, the workspace list, a Tailnet probe) reads it again
-/// only for an ask: appearing again is the same page showing again.
-enum LoadTrigger {
-    /// The page appeared, or its subject changed.
-    case appearance
-    /// Something asked for a load: a pull to refresh, a Retry, `setNeedsLoad()`.
-    case ask
-}
-
-/// What a page loads, and what starts its load. The kit runs one load at a
-/// time (`load()`), cancels it when the page leaves and when its subject
-/// changes, and keeps the outcome (`isLoading`, `loadFailure`); a page says
-/// which of these it is and what its load asks for.
-enum LoadPolicy {
-    /// The page loads nothing: no task, and no pull to refresh control.
-    case none
-    /// A load when the page appears, when its subject changes, on pull to
-    /// refresh, and when `setNeedsLoad()` asks (a Retry, a foreground return,
-    /// a finished sign-in).
-    case eachAppearance
-    /// A load when the page first appears, and again only after a load that
-    /// succeeded, when its subject changes, or when `setNeedsLoad()` asks: a
-    /// page back from a pushed editor keeps what that editor saved, and a page
-    /// whose first load failed (or was cancelled) tries again when it appears.
-    case onceUntilSubjectChanges
-}
-
 /// Why a page's load could not run, in the words its failure row shows ("Server is
 /// offline"). A page throws one from `load()` when its server is not there yet;
 /// anything else it throws is the request's own error.
@@ -612,9 +584,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     func load() async throws {}
 
     /// Runs the page's `load()` now, cancelling one already running: a Retry, a
-    /// foreground return, a settled sign-in.
-    func setNeedsLoad() {
-        startLoad(.ask)
+    /// foreground return, a settled sign-in. A page that keeps up by itself says `.page`.
+    func setNeedsLoad(_ trigger: LoadTrigger = .ask) {
+        startLoad(trigger)
     }
 
     /// Takes the failure back, for a page that says a load failed another way:
@@ -651,7 +623,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
                 // replaced it; the page is still here otherwise.
                 guard !Task.isCancelled else { return }
                 isLoading = false
-                if !error.isLoadCancellation { loadFailure = failureReport(for: error) }
+                if trigger != .page, !error.isLoadCancellation { loadFailure = failureReport(for: error) }
             }
             finishPullToRefresh()
         }

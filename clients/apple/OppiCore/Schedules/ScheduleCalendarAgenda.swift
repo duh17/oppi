@@ -12,6 +12,8 @@ enum ScheduleCalendarOutcome: Hashable, Sendable {
     case starting
     /// The run failed to dispatch: no session ran.
     case didNotStart
+    /// The server left the run out on purpose, and says why: not a failure.
+    case skipped
     case running
     /// Blocked on the person: `.needsApproval`, `.question`, or `.signIn`.
     case needsYou(SessionStatusKind)
@@ -29,6 +31,7 @@ enum ScheduleCalendarOutcome: Hashable, Sendable {
         case .upcoming: String(localized: "Upcoming")
         case .starting: String(localized: "Starting")
         case .didNotStart: String(localized: "Didn't start")
+        case .skipped: String(localized: "Skipped")
         case .running: String(localized: "Running")
         case .needsYou: String(localized: "Needs you")
         case .failed: String(localized: "Failed")
@@ -56,25 +59,42 @@ enum ScheduleCalendarOutcome: Hashable, Sendable {
 
     var isActive: Bool { self == .running || self == .starting }
 
+    /// Not ended yet: under way, or waiting on the person.
+    var isOpen: Bool { isActive || isNeedsYou }
+
     /// The run is over or in progress: it has a session to open, or a reason it has none.
     var isPast: Bool { self != .upcoming }
 
+    /// Something ran, or was to and failed: what a day's marks speak for.
+    var ran: Bool { isPast && self != .skipped }
+
     /// A run's outcome. A new-session run reads its own session; a run that sent into an
     /// existing session never does, or every past send would turn Running whenever that
-    /// session is busy.
+    /// session is busy. `session` is what its own session says of it
+    /// (`ScheduleCalendarAgenda.SessionState`).
     static func resolve(
         run: ScheduleCalendarRun?,
-        session: ScheduleCalendarAgenda.SessionFacts?,
+        session: ScheduleCalendarOutcome?,
         sendsIntoExistingSession: Bool
     ) -> ScheduleCalendarOutcome {
         guard let run else { return .upcoming }
+        if run.skipped { return .skipped }
         guard let status = run.status else { return .other }
         if status == .failed { return .didNotStart }
         if sendsIntoExistingSession { return status == .completed ? .sent : .starting }
-        guard let session else { return status == .completed ? .done : .starting }
-        let kind: SessionStatusKind? = session.programStatus.flatMap {
-            // Unseen on purpose: done and error stay what they were.
-            SessionStatusKind.resolve(programStatus: $0, isStopped: session.status == .stopped, seenAt: nil)
+        return session ?? (status == .completed ? .done : .starting)
+    }
+
+    /// What one copy of a run's own session says: the server's mark where it sends one, as the
+    /// session lists go by it, else its program status.
+    fileprivate static func resolve(session: ScheduleCalendarAgenda.SessionFacts) -> ScheduleCalendarOutcome {
+        let kind: SessionStatusKind? = if let standing = session.standing {
+            SessionStatusKind.resolve(standing: standing, status: session.status)
+        } else {
+            session.programStatus.flatMap {
+                // Unseen on purpose: done and error stay what they were.
+                SessionStatusKind.resolve(programStatus: $0, isStopped: session.status == .stopped, seenAt: nil)
+            }
         }
         switch kind {
         case .working:
@@ -102,7 +122,85 @@ struct ScheduleCalendarAgenda: Sendable {
     struct SessionFacts: Equatable, Sendable {
         var status: SessionStatus
         var programStatus: ProgramStatus?
-        var cost: Double
+        /// The server's mark, which stands over `programStatus`; nil where it sends none.
+        var standing: SessionStanding?
+
+        init(_ session: ScheduleCalendarSession) {
+            status = session.status
+            programStatus = session.programStatus
+            standing = session.standing
+        }
+
+        init(_ session: Session) {
+            status = session.status
+            programStatus = session.programStatus
+            standing = session.standing
+        }
+
+        /// What the session says, for the outcomes that show it: failed and needs you.
+        fileprivate func message(for outcome: ScheduleCalendarOutcome) -> String? {
+            guard outcome == .failed || outcome.isNeedsYou,
+                  let message = (standing.map(\.reason) ?? programStatus?.message)?
+                      .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !message.isEmpty else { return nil }
+            return message
+        }
+    }
+
+    /// How a run went by its own session, else by its own error, for every screen that shows one.
+    struct SessionState: Hashable, Sendable {
+        let outcome: ScheduleCalendarOutcome
+        /// What the session says of it (`SessionFacts.message`); nil where only the run's error does.
+        let message: String?
+
+        /// `loaded` is the app's copy of the session, `calendar` the calendar's own facts of the
+        /// run; nil when neither is known. The loaded copy is newer, so it wins, except that a
+        /// mark which only reads Done doesn't undo a problem the calendar knows: a run can fail
+        /// though its session didn't (stopped at its time limit), and an empty mark says only
+        /// that nothing is unread. An unread answer does settle a question.
+        ///
+        /// `runError` is the run's own error. A run whose session the calendar says nothing of (put
+        /// away, or gone) failed if it has one, and the calendar then knows that.
+        ///
+        /// `unchangedSinceRead`: the loaded copy is what it was before the calendar was read, so on a
+        /// server that marks its sessions the calendar is the newer one. Then a run it says is over is
+        /// over, whatever the copy says: one can stay behind at Working when an answer that was on its
+        /// way lands after the end. A server without marks answers from what it saved, which can be
+        /// older than what it told the app.
+        init?(loaded: SessionFacts?, calendar: SessionFacts?, runError: String?, unchangedSinceRead: Bool = false) {
+            let known = calendar.map { SessionState($0) }
+                ?? (runError?.isEmpty == false ? SessionState(outcome: .failed) : nil)
+            guard let loaded else {
+                guard let known else { return nil }
+                self = known
+                return
+            }
+            let now = SessionState(loaded)
+            if unchangedSinceRead, loaded.standing != nil, now.outcome.isOpen, let known, !known.outcome.isOpen {
+                self = known
+            } else if let standing = loaded.standing, now.outcome == .done, let known,
+               known.outcome.isFailure || (known.outcome.isNeedsYou && standing.mark == nil) {
+                self = known
+            } else {
+                self = now
+            }
+        }
+
+        init(outcome: ScheduleCalendarOutcome, message: String? = nil) {
+            self.outcome = outcome
+            self.message = message
+        }
+
+        private init(_ facts: SessionFacts) {
+            outcome = .resolve(session: facts)
+            message = facts.message(for: outcome)
+        }
+    }
+
+    /// What each of `sessions` says, by id: kept from before the calendar is read, to tell later which
+    /// of the two is newer (`SessionState`).
+    static func facts(of sessions: [Session]) -> [String: SessionFacts] {
+        Dictionary(sessions.map { ($0.id, SessionFacts($0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The sessions a run's session launched, and theirs: the server's list, each patched with
@@ -129,13 +227,16 @@ struct ScheduleCalendarAgenda: Sendable {
         let outcome: ScheduleCalendarOutcome
         let runId: String?
         let sessionId: String?
+        /// Its session was put away and can be brought back: no session to open until then.
+        let archivedSessionId: String?
         let workspaceId: String
         /// The saved Agent the schedule launches, if any.
         let agentId: String?
         let model: String?
         /// What the run cost: its session's cost and its subagents'. Nil before a session
-        /// exists, and for a run sent into an existing session (that session's cost is not
-        /// this run's). Every total (a night cluster, the day) adds these.
+        /// exists, where the server doesn't know the session's cost, and for a run sent into an
+        /// existing session (that session's cost is not this run's). Every total (a night
+        /// cluster, the day) adds these.
         let cost: Double?
         /// What the run's session launched; empty for a run sent into an existing session.
         let subagents: Subagents
@@ -143,13 +244,17 @@ struct ScheduleCalendarAgenda: Sendable {
         let startedAt: Date?
         /// When the run's own session last settled.
         let settledAt: Date?
-        /// The dispatch error of a run that never started.
+        /// The run's own error: why it never started, was skipped, or failed where its session
+        /// doesn't say.
         let runError: String?
         /// The session's one line for a failed run (its error) or a blocked one (what it
         /// asks). Never a prompt or model output (`ProgramStatus.message`).
         let sessionMessage: String?
         let trigger: AgentScheduleTrigger
         let sendsIntoExistingSession: Bool
+
+        /// Whether a tap opens its session, there or put away.
+        var opensSession: Bool { sessionId != nil || archivedSessionId != nil }
 
         /// How long the run took, for a settled one; how long it has run, for a running one.
         func duration(now: Date) -> TimeInterval? {
@@ -158,7 +263,7 @@ struct ScheduleCalendarAgenda: Sendable {
             case .running, .starting: return max(0, now.timeIntervalSince(startedAt))
             case .done, .failed:
                 return settledAt.map { max(0, $0.timeIntervalSince(startedAt)) }
-            case .needsYou, .didNotStart, .upcoming, .sent, .other: return nil
+            case .needsYou, .didNotStart, .skipped, .upcoming, .sent, .other: return nil
             }
         }
     }
@@ -171,7 +276,8 @@ struct ScheduleCalendarAgenda: Sendable {
         /// A future night's occurrences rather than finished runs.
         let isUpcoming: Bool
         let isExpanded: Bool
-        var totalCost: Double { items.compactMap(\.cost).reduce(0, +) }
+        /// `ScheduleCalendarAgenda.totalCost(of:)` its items.
+        let totalCost: Double?
     }
 
     enum Row: Hashable, Sendable {
@@ -190,8 +296,9 @@ struct ScheduleCalendarAgenda: Sendable {
         var failed = 0
         var needsYou = 0
         var upcoming = 0
-        var cost: Double = 0
-        /// Something ran or is running: the day has outcomes and a cost to show.
+        /// Nil when the server knows none of the runs' costs: nothing to show.
+        var cost: Double?
+        /// Something ran or is running: the day has outcomes to show.
         var hasRuns: Bool { done + running + failed + needsYou > 0 }
         var isEmpty: Bool { !hasRuns && upcoming == 0 }
     }
@@ -211,29 +318,49 @@ struct ScheduleCalendarAgenda: Sendable {
 
     let items: [Item]
     let schedules: [String: ScheduleCalendarSchedule]
+    /// Every cost the server sends is one it knows. False where it marks its sessions or leaves
+    /// a run's cost out: there a session row's 0 means "not known".
+    private let knowsCosts: Bool
 
     /// `live` is the app's copy of the sessions the answer names, runs' sessions and their
     /// subagents alike: running and blocked changes arrive there before the next fetch, so
-    /// it wins over the answer.
-    init(response: ScheduleCalendarResponse, live: [String: Session] = [:]) {
+    /// it wins over the answer, but for what `SessionState` and a marking server's costs keep.
+    /// `asRead` is what the app's sessions said before the answer was asked for (`facts(of:)`).
+    init(response: ScheduleCalendarResponse, live: [String: Session] = [:], asRead: [String: SessionFacts] = [:]) {
         let schedules = Dictionary(response.schedules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.schedules = schedules
+        let knowsCosts = !live.values.contains { $0.standing != nil } && !response.entries.contains { entry in
+            guard let session = entry.run?.session else { return false }
+            return session.cost == nil || session.standing != nil || session.descendants.contains { $0.standing != nil }
+        }
+        self.knowsCosts = knowsCosts
         var seen = Set<String>()
         items = response.entries.compactMap { entry in
             guard let schedule = schedules[entry.scheduleId], seen.insert(entry.key).inserted else { return nil }
             let run = entry.run
-            let served = run?.session.map {
-                SessionFacts(status: $0.status, programStatus: $0.programStatus, cost: $0.cost)
-            }
             let existing = schedule.action.type == .existingSession
             // An existing session's facts cover everything sent into it, not this run.
-            let session = existing ? nil : run?.session.flatMap { served in
-                live[served.id].map { SessionFacts(status: $0.status, programStatus: $0.programStatus, cost: $0.cost) }
-            } ?? served
-            let subagents = Subagents(sessions: existing ? [] : (run?.session?.descendants ?? []).map {
-                live[$0.id] ?? $0
+            let served = existing ? nil : run?.session
+            let row = served.flatMap { live[$0.id] }
+            let loaded = row.map { SessionFacts($0) }
+            let session = SessionState(
+                loaded: loaded, calendar: served.map { SessionFacts($0) },
+                runError: existing ? nil : run?.error,
+                unchangedSinceRead: loaded != nil && served.flatMap { asRead[$0.id] } == loaded
+            )
+            let subagents = Subagents(sessions: (served?.descendants ?? []).map { listed in
+                guard var row = live[listed.id] else { return listed }
+                if row.cost == 0, !knowsCosts { row.cost = listed.cost }
+                return row
             })
-            let outcome = ScheduleCalendarOutcome.resolve(run: run, session: session, sendsIntoExistingSession: existing)
+            // A server that marks its sessions counts the subagents in the cost it gives here, so
+            // that wins over the session row's.
+            let ownCost = knowsCosts
+                ? row?.cost ?? served?.cost
+                : served?.cost ?? row.flatMap { $0.cost == 0 ? nil : $0.cost }
+            let outcome = ScheduleCalendarOutcome.resolve(
+                run: run, session: session?.outcome, sendsIntoExistingSession: existing
+            )
             return Item(
                 id: entry.key,
                 scheduleId: entry.scheduleId,
@@ -243,27 +370,26 @@ struct ScheduleCalendarAgenda: Sendable {
                 outcome: outcome,
                 runId: run?.id,
                 sessionId: run?.session?.id,
+                archivedSessionId: run?.archivedSessionId,
                 workspaceId: run?.session?.workspaceId ?? schedule.action.workspaceId,
                 agentId: schedule.action.agentId,
                 model: run?.session?.model ?? schedule.model,
-                cost: session.map { $0.cost + subagents.cost },
+                cost: ownCost.map { $0 + subagents.cost },
                 subagents: subagents,
                 startedAt: run.map { $0.startedAt ?? $0.createdAt },
                 settledAt: existing ? nil : run?.session?.settledAt,
-                runError: run?.status == .failed ? run?.error : nil,
-                sessionMessage: Self.message(session: session, outcome: outcome),
+                runError: run?.error,
+                sessionMessage: outcome == session?.outcome ? session?.message : nil,
                 trigger: schedule.trigger,
                 sendsIntoExistingSession: existing
             )
         }.sorted { $0.at != $1.at ? $0.at < $1.at : $0.id < $1.id }
     }
 
-    /// What the session says, for the outcomes that show it: failed and needs you.
-    private static func message(session: SessionFacts?, outcome: ScheduleCalendarOutcome) -> String? {
-        guard outcome == .failed || outcome.isNeedsYou,
-              let message = session?.programStatus?.message?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !message.isEmpty else { return nil }
-        return message
+    /// What `items` cost together, by the costs the server knows; nil when it knows none of them.
+    func totalCost(of items: [Item]) -> Double? {
+        let known = items.compactMap(\.cost)
+        return known.isEmpty && !knowsCosts ? nil : known.reduce(0, +)
     }
 
     /// The items whose time falls on `day`'s calendar day.
@@ -300,7 +426,9 @@ struct ScheduleCalendarAgenda: Sendable {
         if folded.count >= 2, let first = folded.first {
             let id = "cluster.\(Self.dayKey(day, calendar: calendar))"
             let expanded = expandedClusters.contains(id)
-            let cluster = Cluster(id: id, items: folded, isUpcoming: isFuture, isExpanded: expanded)
+            let cluster = Cluster(
+                id: id, items: folded, isUpcoming: isFuture, isExpanded: expanded, totalCost: totalCost(of: folded)
+            )
             // The cluster sits at its first run's time; expanded, its runs follow it as one
             // group, and the runs that broke out keep their places before or after it.
             let rest = nightItems.filter { !folds($0) }
@@ -341,19 +469,20 @@ struct ScheduleCalendarAgenda: Sendable {
         return rows
     }
 
-    /// `day`'s counts and spend. A run in a state this version does not know counts nowhere.
+    /// `day`'s counts and spend. A skipped run, or one in a state this version does not know,
+    /// counts nowhere.
     func summary(on day: Date, calendar: Calendar) -> Summary {
-        var summary = Summary()
-        for item in items(on: day, calendar: calendar) {
+        let items = items(on: day, calendar: calendar)
+        var summary = Summary(cost: totalCost(of: items))
+        for item in items {
             switch item.outcome {
             case .upcoming: summary.upcoming += 1
             case .running, .starting: summary.running += 1
             case .failed, .didNotStart: summary.failed += 1
             case .needsYou: summary.needsYou += 1
             case .done, .sent: summary.done += 1
-            case .other: break
+            case .skipped, .other: break
             }
-            summary.cost += item.cost ?? 0
         }
         return summary
     }
@@ -376,7 +505,7 @@ struct ScheduleCalendarAgenda: Sendable {
         for item in items(on: day, calendar: calendar) {
             health.hasFailure = health.hasFailure || item.outcome.isFailure
             health.needsYou = health.needsYou || item.outcome.isNeedsYou
-            health.ran = health.ran || item.outcome.isPast
+            health.ran = health.ran || item.outcome.ran
             health.hasUpcoming = health.hasUpcoming || item.outcome == .upcoming
         }
         return health
@@ -385,8 +514,8 @@ struct ScheduleCalendarAgenda: Sendable {
     /// A day's mark in Month, where ten daily routines make every day look alike, so it
     /// shows only the exceptions.
     enum MonthMark: Hashable, Sendable {
-        /// Something ran: how it went and what it cost.
-        case ran(hasFailure: Bool, needsYou: Bool, cost: Double)
+        /// Something ran: how it went and what it cost, nil when the server doesn't know.
+        case ran(hasFailure: Bool, needsYou: Bool, cost: Double?)
         /// Still to come, and something that does not run most days falls on it: a weekly
         /// review, a monthly check, a one-time run.
         case occasion
@@ -395,12 +524,12 @@ struct ScheduleCalendarAgenda: Sendable {
     /// `day`'s Month mark; nil for a day with nothing worth marking.
     func monthMark(on day: Date, calendar: Calendar) -> MonthMark? {
         let items = items(on: day, calendar: calendar)
-        let ran = items.filter(\.outcome.isPast)
+        let ran = items.filter(\.outcome.ran)
         if !ran.isEmpty {
             return .ran(
                 hasFailure: ran.contains { $0.outcome.isFailure },
                 needsYou: ran.contains { $0.outcome.isNeedsYou },
-                cost: ran.compactMap(\.cost).reduce(0, +)
+                cost: totalCost(of: ran)
             )
         }
         let occasion = items.contains { $0.outcome == .upcoming && !$0.trigger.runsMostDays }
@@ -413,9 +542,9 @@ struct ScheduleCalendarAgenda: Sendable {
             .suffix(limit).map(\.outcome))
     }
 
-    /// The schedule's latest run that has a session, for "Last Run's Session".
+    /// The schedule's latest run whose session opens, put away or not, for "Last Run's Session".
     func lastSession(of scheduleId: String, before now: Date) -> Item? {
-        items.last { $0.scheduleId == scheduleId && $0.sessionId != nil && $0.at <= now }
+        items.last { $0.scheduleId == scheduleId && $0.opensSession && $0.at <= now }
     }
 
     /// When the next occurrence still to come is due. Every occurrence at that time is

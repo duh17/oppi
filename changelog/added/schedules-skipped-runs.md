@@ -1,0 +1,1 @@
+- **Client:** A scheduled run the server skipped on purpose shows as Skipped, in grey with the reason, and no longer counts as failed. In the list, a run that still works or waits for you stays the schedule's last run.

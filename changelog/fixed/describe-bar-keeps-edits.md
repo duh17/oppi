@@ -1,0 +1,1 @@
+- **Client:** Text you change in a describe bar while its request is being sent stays there. It was cleared when the request went out.

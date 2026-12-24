@@ -14,7 +14,9 @@ struct EditWithSessionTests {
         defer { server.end() }
         let connection = makeConnection(server: server)
 
-        let session = try await EditWithSession.start(request(), connection: connection)
+        let session = try await EditWithSession.start(request(), connection: connection) { _, _ in
+            Issue.record("The message went out")
+        }
 
         #expect(session.id == "s1")
         let requests = server.requests
@@ -39,6 +41,82 @@ struct EditWithSessionTests {
         #expect(prompt["clientTurnId"] as? String == "launch-1")
         let context = try #require(prompt["context"] as? [[String: Any]])
         #expect(context.first?["note"] as? String == "Tighten this step.")
+    }
+
+    @Test("a server with places gets one request: the create, with the message and its comments in it")
+    func oneRequestOnAServerWithPlaces() async throws {
+        let server = EditSessionServer()
+        defer { server.end() }
+        server.prompted = true
+        let connection = makeConnection(server: server, hasPlaces: true)
+
+        let session = try await EditWithSession.start(request(), connection: connection) { _, _ in
+            Issue.record("The message went out")
+        }
+
+        #expect(session.id == "s1")
+        #expect(server.requests.map(\.route) == ["POST /workspaces/w1/sessions"])
+        let create = try #require(server.requests.first?.json)
+        #expect(create["name"] as? String == "Agent: A reviewer")
+        #expect(create["model"] as? String == "anthropic/claude-sonnet-4")
+        #expect(create["thinking"] as? String == "high")
+        #expect(create["context"] == nil)
+        let prompt = try #require(create["prompt"] as? String)
+        #expect(prompt.hasPrefix("Create the Agent.\n\n"))
+        #expect(prompt.contains("Run the checks") && prompt.contains("> Tighten this step."), "The comments go in the words")
+    }
+
+    @Test("a message the server with places did not send is handed back whole")
+    func anUnsentMessageIsHandedBack() async throws {
+        let server = EditSessionServer()
+        defer { server.end() }
+        server.prompted = false
+        var kept: [String] = []
+        _ = try await EditWithSession.start(request(), connection: makeConnection(server: server, hasPlaces: true)) { session, text in
+            kept.append("\(session.id): \(text)")
+        }
+        #expect(kept.count == 1)
+        #expect(kept.first?.hasPrefix("s1: Create the Agent.") == true && kept.first?.contains("> Tighten this step.") == true)
+        #expect(server.requests.count == 1)
+    }
+
+    @Test("a create that fails on a server with places is not sent again, and says to look first")
+    func aFailedCreateIsNotRepeated() async throws {
+        let server = EditSessionServer()
+        defer { server.end() }
+        server.refusesCreate = true
+        let connection = makeConnection(server: server, hasPlaces: true)
+        do {
+            _ = try await EditWithSession.start(request(), connection: connection) { _, _ in }
+            Issue.record("The create was refused")
+        } catch {
+            #expect(error.localizedDescription.contains("Choose a model first."))
+            #expect(error.localizedDescription.contains("Look in your sessions before you send again"))
+        }
+        #expect(server.requests.count == 1)
+    }
+
+    @Test("on a server with places only schedules are offered, and no domain's words send the agent to Oppi", arguments: [
+        ControlSessionDomain.agents, .extensions, .schedules, .skills, .themes, .workspaces,
+    ])
+    func wordsOnAServerWithPlaces(domain: ControlSessionDomain) {
+        let connection = makeTestAppRoot().coordinator.activeConnection
+        connection.setSplitStreamCapabilitiesForTesting()
+        #expect(EditWithSession.offers(domain, on: connection))
+        connection.serverCapabilities?.places = .init(version: 2)
+        #expect(EditWithSession.offers(domain, on: connection) == (domain == .schedules))
+
+        for intent in [ControlSessionIntent.create, .revise] {
+            for id in ["pi", "x1", nil] {
+                let text = EditWithSession.prompt(
+                    domain: domain, intent: intent, targetId: id, targetName: "Mine",
+                    targetPath: "~/.pi/agent/SYSTEM.md", workspaceId: "w1", workspaceName: "Garden",
+                    hasComments: true, hasPlaces: true, request: "Make it shorter"
+                )
+                #expect(!text.contains("oppi ") && !text.contains("~/.pi/agent") && !text.contains(".config/oppi"), "\(text)")
+                #expect(text.hasSuffix("My request:\nMake it shorter"))
+            }
+        }
     }
 
     @Test("the session runs in the preferred host workspace, else the window's, else the last used, never a sandbox")
@@ -71,10 +149,11 @@ struct EditWithSessionTests {
         )
     }
 
-    private func makeConnection(server: EditSessionServer) -> ServerConnection {
+    private func makeConnection(server: EditSessionServer, hasPlaces: Bool = false) -> ServerConnection {
         let connection = makeTestAppRoot().coordinator.activeConnection
         connection.setAPIClientForTesting(server.makeClient())
-        connection.setSplitStreamCapabilitiesForTesting(promptContext: true)
+        connection.setSplitStreamCapabilitiesForTesting(promptContext: !hasPlaces)
+        if hasPlaces { connection.serverCapabilities?.places = .init(version: 2) }
         return connection
     }
 }
@@ -97,6 +176,8 @@ final class EditSessionServer: Sendable {
     private struct State: Sendable {
         var requests: [Request] = []
         var refusesPrompt = false
+        var refusesCreate = false
+        var prompted: Bool?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -117,6 +198,18 @@ final class EditSessionServer: Sendable {
         set { state.withLock { $0.refusesPrompt = newValue } }
     }
 
+    /// Refuses the create itself.
+    var refusesCreate: Bool {
+        get { state.withLock { $0.refusesCreate } }
+        set { state.withLock { $0.refusesCreate = newValue } }
+    }
+
+    /// What the create says of its prompt; nil leaves the word out.
+    var prompted: Bool? {
+        get { state.withLock { $0.prompted } }
+        set { state.withLock { $0.prompted = newValue } }
+    }
+
     /// A client whose requests reach this test's server; build it inside the test.
     func makeClient() -> APIClient {
         makeTestURLProtocolClient(host: "edit-with-session.test")
@@ -132,15 +225,19 @@ final class EditSessionServer: Sendable {
     ) throws -> (Data, HTTPURLResponse)? {
         guard let url = request.url else { return nil }
         let method = request.httpMethod ?? "GET"
-        let refuses = state.withLock { state in
+        let (refuses, refusesCreate, prompted) = state.withLock { state in
             state.requests.append(Request(method: method, path: url.path, body: bodyData(request)))
-            return state.refusesPrompt
+            return (state.refusesPrompt, state.refusesCreate, state.prompted)
         }
         let session = #"{"id":"s1","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":0,"#
             + #""messageCount":0,"tokens":{"input":0,"output":0},"cost":0,"engine":"durable"}"#
         switch (method, url.path) {
-        case ("POST", "/workspaces/w1/sessions"), ("POST", "/workspaces/w1/sessions/s1/resume"),
-             ("GET", "/sessions/s1"):
+        case ("POST", "/workspaces/w1/sessions") where refusesCreate:
+            return try mockJSONResponse(status: 400, json: #"{"error":"Choose a model first."}"#, for: request)
+        case ("POST", "/workspaces/w1/sessions"):
+            let word = prompted.map { #","prompted":\#($0)"# } ?? ""
+            return try mockJSONResponse(json: #"{"session":\#(session)\#(word)}"#, for: request)
+        case ("POST", "/workspaces/w1/sessions/s1/resume"), ("GET", "/sessions/s1"):
             return try mockJSONResponse(json: #"{"session":\#(session)}"#, for: request)
         case ("POST", "/workspaces/w1/sessions/s1/command"):
             return try mockJSONResponse(

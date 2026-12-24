@@ -673,6 +673,39 @@ struct AgentScheduleAPIClientTests {
         #expect(runs.map(\.id) == ["run-new", "run-middle", "run-old"])
     }
 
+    @Test func openingAPutAwayRunPostsItsIdsAndDecodesItsSession() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+
+        TestURLProtocol.handler = { request in
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/schedules/sch:1/runs/sch:1:cron:1000/open")
+            #expect(String(decoding: requestBodyData(request), as: UTF8.self) == "{}")
+            return mockResponse(json: """
+            {"run":{"id":"sch:1:cron:1000","scheduleId":"sch:1","kind":"due","slotKey":"cron:1000","idempotencyKey":"sch:1:cron:1000","status":"completed","action":{"type":"new_session","workspaceId":"ws-1","promptChars":6},"createdAt":1000,"updatedAt":2000,"sessionId":"sess-1"}}
+            """)
+        }
+
+        let run = try await client.openAgentScheduleRun(scheduleId: "sch:1", runId: "sch:1:cron:1000")
+
+        #expect(run.sessionId == "sess-1")
+        #expect(run.archivedSessionId == nil)
+    }
+
+    @Test func aPutAwayRunDecodesApartFromAnOpenOne() throws {
+        func decode(_ field: String) throws -> AgentScheduleRunSummary {
+            try JSONDecoder().decode(AgentScheduleRunSummary.self, from: Data("""
+            {"id":"r","scheduleId":"s","kind":"due","slotKey":"k","idempotencyKey":"r","status":"completed","action":{"type":"new_session","workspaceId":"ws-1","promptChars":6},"createdAt":1000,"updatedAt":2000\(field)}
+            """.utf8))
+        }
+        let away = try decode(#","archivedSessionId":"sess-1""#)
+        #expect(away.sessionId == nil && away.archivedSessionId == "sess-1" && away.opensSession)
+        #expect(try JSONDecoder().decode(AgentScheduleRunSummary.self, from: JSONEncoder().encode(away)) == away)
+        let there = try decode(#","sessionId":"sess-1""#)
+        #expect(there.sessionId == "sess-1" && there.archivedSessionId == nil && there.opensSession)
+        #expect(try !decode("").opensSession)
+    }
+
     @Test func scheduleRunNowPostsRequestIdAndDecodesRun() async throws {
         let client = makeClient()
         defer { cleanup() }

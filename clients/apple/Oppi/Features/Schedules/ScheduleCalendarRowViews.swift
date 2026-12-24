@@ -25,7 +25,7 @@ struct ScheduleCalendarOutcomeStyle {
             self.init(color: palette.ui.orange, symbol: "questionmark.bubble.fill", fillsRow: true)
         case .done, .sent:
             self.init(color: palette.ui.green, symbol: "checkmark.circle.fill", fillsRow: false)
-        case .other:
+        case .skipped, .other:
             self.init(color: palette.ui.comment, symbol: "minus.circle", fillsRow: false)
         }
     }
@@ -107,6 +107,8 @@ struct ScheduleCalendarRowContext {
     let isNext: Bool
     /// Regular width names the badge in a row's chip; compact width shows only its icon.
     let isWide: Bool
+    /// Its put-away session is being brought back: a spinner ends the row.
+    var isOpening = false
 }
 
 /// Builders for the Day agenda's rows. Each builds the row's whole content; the cell
@@ -145,18 +147,17 @@ enum ScheduleCalendarRowViews {
     }
 
     /// What the run says, directly under its title: what a needs-you run asks, or why a
-    /// failed one failed. One line; VoiceOver reads all of it.
+    /// failed one failed or a skipped one was skipped. One line; VoiceOver reads all of it.
     private static func said(_ item: ScheduleCalendarAgenda.Item, context: ScheduleCalendarRowContext) -> UILabel? {
         guard let text = item.outcome.isNeedsYou ? item.sessionMessage : failureReason(item) else { return nil }
         return secondaryLine(text, context: context)
     }
 
-    /// Why a failed run failed: the session's error, or why the run never started.
-
+    /// Why a run failed (its session's error, else its own), never started, or was skipped.
     static func failureReason(_ item: ScheduleCalendarAgenda.Item) -> String? {
         switch item.outcome {
-        case .failed: item.sessionMessage
-        case .didNotStart: SchedulePresentation.runErrorSummary(item.runError)
+        case .failed: item.sessionMessage ?? SchedulePresentation.runErrorSummary(item.runError)
+        case .didNotStart, .skipped: SchedulePresentation.runErrorSummary(item.runError)
         default: nil
         }
     }
@@ -220,7 +221,7 @@ enum ScheduleCalendarRowViews {
         ) {
             lines.append(ControlRowViews.stack([chip, ControlRowViews.spacer()], axis: .horizontal, spacing: 0, alignment: .center))
         }
-        let body = ControlRowViews.stack(lines, spacing: 6)
+        let body = ending(ControlRowViews.stack(lines, spacing: 6), context: context)
         let rail = Self.rail(style, upcoming: item.outcome == .upcoming)
         return ControlRowViews.stack([rail, body], axis: .horizontal, spacing: 12, alignment: .fill)
     }
@@ -235,8 +236,24 @@ enum ScheduleCalendarRowViews {
         ControlRowViews.stack([
             timeColumn(item.at, context: context),
             rail(style, upcoming: item.outcome == .upcoming),
-            body,
+            ending(body, context: context),
         ], axis: .horizontal, spacing: 10, alignment: .fill)
+    }
+
+    /// The row's body, with a spinner after it while its session is on its way.
+    private static func ending(_ body: UIView, context: ScheduleCalendarRowContext) -> UIView {
+        guard context.isOpening else { return body }
+        return ControlRowViews.stack([body, openingSpinner(context.palette)], axis: .horizontal, spacing: 8, alignment: .center)
+    }
+
+    /// A put-away session on its way back, on a run's row here and on the schedule's page.
+    static func openingSpinner(_ palette: ThemePalette) -> UIView {
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.color = palette.ui.comment
+        spinner.setContentHuggingPriority(.required, for: .horizontal)
+        spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
+        spinner.startAnimating()
+        return spinner
     }
 
     static func timeColumn(_ date: Date, context: ScheduleCalendarRowContext) -> UIView {
@@ -366,7 +383,7 @@ enum ScheduleCalendarRowViews {
             return hugging(ControlRowViews.label(
                 ScheduleCalendarText.duration(duration), style: .subheadline, color: palette.ui.comment, lines: 1
             ))
-        case .didNotStart, .other:
+        case .didNotStart, .skipped, .other:
             return nil
         }
     }
@@ -485,9 +502,9 @@ enum ScheduleCalendarRowViews {
             }
         }
         head.append(ControlRowViews.spacer())
-        if !cluster.isUpcoming {
+        if !cluster.isUpcoming, let cost = cluster.totalCost {
             head.append(hugging(ControlRowViews.label(
-                SessionFormatting.costString(cluster.totalCost), style: .subheadline, color: palette.ui.fgDim, lines: 1
+                SessionFormatting.costString(cost), style: .subheadline, color: palette.ui.fgDim, lines: 1
             )))
         }
         let chevron = UIImageView(image: UIImage.scaledSymbol(
@@ -545,7 +562,8 @@ enum ScheduleCalendarRowViews {
     }
 
     /// "Today ✓5 ▶1 ⚠1 ?1 … $10.84 so far"; at accessibility sizes the counts say their words
-    /// and wrap. A day with nothing run yet says "3 upcoming" and no cost.
+    /// and wrap. A day with nothing run yet says "3 upcoming" and no cost, and one whose costs
+    /// the server doesn't know says none either.
     static func summary(
         _ summary: ScheduleCalendarAgenda.Summary,
         dayTitle: String,
@@ -589,9 +607,9 @@ enum ScheduleCalendarRowViews {
         // One line beside the cost; at accessibility sizes the groups wrap whole.
         label.numberOfLines = words ? 0 : 1
         label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        guard summary.hasRuns else { return label }
+        guard summary.hasRuns, let total = summary.cost else { return label }
         let costText = NSMutableAttributedString(
-            string: SessionFormatting.costString(summary.cost),
+            string: SessionFormatting.costString(total),
             attributes: [.font: UIFont.scaled(.subheadline, .bold), .foregroundColor: palette.ui.fg]
         )
         if isToday {

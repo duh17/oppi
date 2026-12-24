@@ -43,7 +43,6 @@ final class SchedulesViewController: UIViewController {
     private var calendar: CalendarViews?
     private var listError: String?
     private var calendarError: String?
-    private var hasAppeared = false
     /// A calendar view on screen shows this device's events (the Calendar in Schedules experiment).
     private var showsDeviceEvents = false
 
@@ -115,6 +114,7 @@ final class SchedulesViewController: UIViewController {
 
     private func choose(_ mode: Mode) {
         Self.chosenMode = mode
+        if mode == .list { calendar?.model.leave() }
         setNeedsUpdateProperties()
     }
 
@@ -128,16 +128,12 @@ final class SchedulesViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(true, animated: animated)
+        calendar?.model.expire()
     }
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         agents.load(connection.apiClient, refresh: true)
-        // Back on screen (from a pushed detail, another tab), the list reads again. A switch
-        // between the list and a calendar view is not an appearance of this screen, so it
-        // shows what is loaded.
-        if hasAppeared, mode == .list { list.setNeedsLoad() }
-        hasAppeared = true
         // The pass that counts a calendar showing the device's events (`showsDeviceEvents`).
         setNeedsUpdateProperties()
     }
@@ -145,6 +141,7 @@ final class SchedulesViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         showsDeviceEvents = false
+        calendar?.model.leave()
     }
 
     override func viewDidLayoutSubviews() {
@@ -179,6 +176,11 @@ final class SchedulesViewController: UIViewController {
             // A client installed after a first load failed for want of one loads again. A
             // load that failed for any other reason waits for Retry.
             views.model.clientAvailable(connection.apiClient != nil)
+            // Its view appears next, and asks. Between Day, Week, and Month the answer stays.
+            if [views.day, views.week, views.month].allSatisfy({ $0.parent !== self }) { views.model.expire() }
+            let sessions = connection.sessionStore.listProjectionSessions
+            _ = views.model.response
+            if viewIfLoaded?.window != nil { views.model.follow(sessions) }
             child = switch mode {
             case .week: views.week
             case .month: views.month
@@ -259,12 +261,16 @@ final class SchedulesViewController: UIViewController {
         let connection = connection
         let id = ObjectIdentifier(connection)
         if let calendar, calendar.connection == id { return calendar }
-        let model = ScheduleCalendarModel(cache: connection.scheduleCalendarCache) { from, to in
-            guard let apiClient = connection.apiClient else {
-                throw LoadFailure.noConnection(connection.availability)
+        let model = ScheduleCalendarModel(
+            cache: connection.scheduleCalendarCache,
+            sessions: { connection.sessionStore.listProjectionSessions },
+            fetch: { from, to in
+                guard let apiClient = connection.apiClient else {
+                    throw LoadFailure.noConnection(connection)
+                }
+                return try await apiClient.scheduleCalendar(from: from, to: to)
             }
-            return try await apiClient.scheduleCalendar(from: from, to: to)
-        }
+        )
         func actions() -> ScheduleCalendarActions {
             let actions = ScheduleCalendarActions(
                 root: root,
@@ -277,7 +283,7 @@ final class SchedulesViewController: UIViewController {
                 openSchedule: { [weak self] scheduleId in self?.openSchedule(scheduleId) }
             )
             // A schedule made for a calendar event joins the list too.
-            actions.onScheduleCreated = { [weak self] in self?.list.setNeedsLoad() }
+            actions.onScheduleCreated = { [weak self] in self?.list.setNeedsLoad(.page) }
             return actions
         }
         let day = ScheduleCalendarDayViewController(root: root, connection: connection, model: model, actions: actions(), agents: agents)
@@ -329,7 +335,7 @@ final class SchedulesViewController: UIViewController {
     private func openSchedule(_ scheduleId: String) {
         let detail = ScheduleDetailViewController(root: root, scheduleId: scheduleId) { [weak self] updated in
             self?.list.scheduleChanged(updated)
-            self?.calendar?.model.reload()
+            self?.calendar?.model.reload(byItself: true)
         }
         Router.push(detail, from: self)
     }

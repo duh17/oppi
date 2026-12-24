@@ -24,6 +24,16 @@ enum SchedulePresentation {
         }
     }
 
+    /// How a run's dispatch went, for a run whose session the app knows nothing of.
+    static func runStatusLabel(_ status: AgentScheduleRunStatus) -> String {
+        switch status {
+        case .pending, .claimed: ScheduleCalendarOutcome.starting.label
+        case .running: "Running"
+        case .completed: "Completed"
+        case .failed: ScheduleCalendarOutcome.failed.label
+        }
+    }
+
     static func prompt(in action: AgentScheduleAction) -> String {
         switch action {
         case .newSession(_, let prompt, _, _, _, _, _),

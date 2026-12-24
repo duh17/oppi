@@ -61,6 +61,16 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
         didSet { setNeedsUpdateProperties() }
     }
     private var minuteTimer: Timer?
+    private var watch = ScheduleSessionWatch()
+    /// What the app's sessions said before `runs` was asked for.
+    private var asRead: [String: ScheduleCalendarAgenda.SessionFacts] = [:]
+    /// The server's clock minus this device's, from `runs`.
+    private var serverClockOffset: TimeInterval = 0
+    /// A load the list started by itself has not landed: the next minute asks again.
+    private var missedLoad = false
+    private var settleTask: Task<Void, Never>?
+    /// How long after a session's change the list reads once more; a test shortens it.
+    var settleAfter: Duration = .seconds(5)
     /// Why the change the person asked for failed: the composer says it, and the
     /// list keeps the rows it shows.
     private(set) var actionError: String? {
@@ -109,6 +119,9 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
         super.viewDidDisappear(animated)
         minuteTimer?.invalidate()
         minuteTimer = nil
+        settleTask?.cancel()
+        settleTask = nil
+        watch.reset()
     }
 
     /// Countdowns move on each minute boundary.
@@ -116,15 +129,48 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
         minuteTimer?.invalidate()
         let next = (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60 + 60
         let timer = Timer(fire: Date().addingTimeInterval(next - now.timeIntervalSinceReferenceDate), interval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.now = ScheduleCalendarModel.systemClock() }
+            MainActor.assumeIsolated { self?.minutePassed() }
         }
         timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)
         minuteTimer = timer
     }
 
+    /// While a schedule's last run shows as not ended, or the server owes a run, the list reads again
+    /// each minute, as the calendar does.
+    func minutePassed() {
+        now = ScheduleCalendarModel.systemClock()
+        guard !isLoading else { return }
+        let showsOpenRun = makeOverview()?.facts.values.contains { $0.last?.outcome.isOpen == true } == true
+        if missedLoad || showsOpenRun || runs?.owesRun(serverNow: now.addingTimeInterval(serverClockOffset)) == true {
+            loadByItself()
+        }
+    }
+
+    /// Reads again without being asked. A load it replaces may be the person's.
+    private func loadByItself() {
+        setNeedsLoad(isLoading ? loadTrigger : .page)
+    }
+
+    /// The runs' sessions tell when the runs are out of date, by the calendar's rule
+    /// (`ScheduleCalendarModel.follow`): read at once, and once more a few seconds later.
+    private func followSessions() {
+        guard isShowing, let runs else { return }
+        let sessions = root.windowConnectionOrStandIn.sessionStore.listProjectionSessions
+        let workspaces = Set(schedules.filter { $0.action.type == .newSession }.map(\.action.workspaceId))
+        guard watch.asksForRead(sessions, response: runs, workspaces: workspaces) else { return }
+        loadByItself()
+        settleTask?.cancel()
+        settleTask = Task { [weak self, settleAfter] in
+            try? await Task.sleep(for: settleAfter)
+            guard !Task.isCancelled else { return }
+            self?.loadByItself()
+        }
+    }
+
     override func updateProperties() {
         super.updateProperties()
+        followSessions()
         filterItem.title = selectedStatus.filterTitle
         filterItem.menu = UIMenu(title: "Status", options: .singleSelection, children: AgentScheduleStatus.filterOrder.map { status in
             UIAction(title: status.filterTitle, state: status == selectedStatus ? .on : .off) { [weak self] _ in
@@ -135,19 +181,22 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
 
     // MARK: - Load
 
-    /// Once per Schedules screen: a switch back from Day, Week, or Month shows what is loaded.
-    /// The container asks again when the screen itself comes back (`setNeedsLoad`).
-    override var loadPolicy: LoadPolicy { .onceUntilSubjectChanges }
+    /// Whenever the list comes on screen, on a switch back from Day, Week, or Month too: what is
+    /// loaded shows meanwhile.
+    override var loadPolicy: LoadPolicy { .eachAppearance }
 
     /// The active server's connection: the base reloads the page by itself when it
     /// installs an API client again after a rebuild.
     override func loadConnection() -> ServerConnection? { root.windowConnectionOrStandIn }
 
-    /// The active server's schedules, and the calendar's runs around now: the base runs it on the first appearance (and the next after a failure), on
-    /// pull to refresh, after a Retry, when the container asks, and when the server or its
-    /// client changes. Throws the reason the list's state row
+    /// The active server's schedules, and the calendar's runs around now: the base runs it on every
+    /// appearance, on pull to refresh, after a Retry, when the server or its client changes, and when
+    /// the list follows its runs by itself, which says nothing of a failure. Throws the reason the list's state row
     /// shows; a calendar that fails to load leaves the cards without their runs.
     override func load() async throws {
+        let isByItself = loadTrigger == .page
+        if isByItself { missedLoad = true }
+        let before = ScheduleCalendarAgenda.facts(of: root.windowConnectionOrStandIn.sessionStore.listProjectionSessions)
         let apiClient = try requireAPIClient()
         async let calendarRuns = Self.runs(apiClient, around: ScheduleCalendarModel.systemClock())
         let loaded = try await apiClient.listAgentSchedules()
@@ -156,9 +205,14 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
         // replaces what this one shows.
         guard !Task.isCancelled else { return }
         schedules = loaded
-        runs = answer ?? runs
-        // The list was read again: what an action failed at is old news.
-        actionError = nil
+        if let answer {
+            asRead = before
+            serverClockOffset = answer.now.timeIntervalSince(ScheduleCalendarModel.systemClock())
+            runs = answer
+        }
+        missedLoad = isByItself && answer == nil
+        // The person had the list read again: what an action failed at is old news.
+        if !isByItself { actionError = nil }
     }
 
     private static func runs(_ apiClient: APIClient, around now: Date) async -> ScheduleCalendarResponse? {
@@ -178,7 +232,7 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
     private func makeOverview() -> ScheduleListOverview? {
         guard let runs else { return nil }
         let live = ScheduleCalendarDayViewController.liveSessions(for: runs, sessionStore: root.windowConnectionOrStandIn.sessionStore)
-        return ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: runs, live: live), now: now)
+        return ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: runs, live: live, asRead: asRead), now: now)
     }
 
     override func sections() -> [ListSection<Section, Item>] {
@@ -329,7 +383,7 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
                 if action == .restore { selectedStatus = .active }
                 actionError = nil
                 // Its next run comes or goes with the server's answer.
-                setNeedsLoad()
+                loadByItself()
             } catch {
                 self?.actionError = error.localizedDescription
             }

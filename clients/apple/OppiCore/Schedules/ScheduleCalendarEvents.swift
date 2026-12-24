@@ -176,7 +176,58 @@ extension ScheduleCalendarWeekLayout {
         let day: Int
         let event: ScheduleCalendarEvent
         /// In its column, as `Block.frame`.
-        let frame: CGRect
+        var frame: CGRect
+        /// Where its title goes, from its top: under the runs that cover it there.
+        var titleTop: CGFloat = 0
+        /// How much height is free from there to the next run over it, or its end.
+        var titleRoom: CGFloat = .infinity
+    }
+
+    /// Keeps each event's title and the runs over it apart. The title goes to the first free place in
+    /// its event; an event the runs leave none stands beside them, each in one half of the column.
+    static func separated(_ events: [EventBlock], from runs: [Block], metrics: Metrics) -> (events: [EventBlock], runs: [Block]) {
+        guard !events.isEmpty, !runs.isEmpty else { return (events, runs) }
+        // A running bar has words at its top only.
+        func bottom(_ run: Block) -> CGFloat { run.isRunningBar ? run.frame.minY + metrics.blockHeight : run.frame.maxY }
+        func covers(_ run: Block, _ event: EventBlock) -> Bool {
+            run.frame.minY < event.frame.maxY && bottom(run) > event.frame.minY
+        }
+        var events = events
+        var crowded = Set<String>()
+        for index in events.indices {
+            let event = events[index]
+            var top = event.frame.minY
+            var end = event.frame.maxY
+            for run in runs.filter({ covers($0, event) }).sorted(by: { $0.frame.minY < $1.frame.minY }) {
+                if run.frame.minY - top >= metrics.eventTitleHeight {
+                    end = run.frame.minY
+                    break
+                }
+                top = max(top, bottom(run))
+            }
+            if top == event.frame.minY || end - top >= metrics.eventTitleHeight {
+                events[index].titleTop = top - event.frame.minY
+                events[index].titleRoom = end - top
+            } else {
+                crowded.insert(event.id)
+            }
+        }
+        guard !crowded.isEmpty else { return (events, runs) }
+        let half = metrics.columnWidth / 2
+        let besides = events.filter { crowded.contains($0.id) }
+        for index in events.indices where crowded.contains(events[index].id) {
+            events[index].frame.origin.x /= 2
+            events[index].frame.size.width /= 2
+        }
+        let apart = runs.map { run -> Block in
+            guard besides.contains(where: { covers(run, $0) }) else { return run }
+            let frame = run.frame
+            return Block(
+                id: run.id, day: run.day, content: run.content,
+                frame: CGRect(x: half + frame.minX / 2, y: frame.minY, width: frame.width / 2, height: frame.height)
+            )
+        }
+        return (events, apart)
     }
 
     /// One column's event blocks. Overlapping events share the column side by side, each

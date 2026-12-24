@@ -7,7 +7,8 @@ struct ScheduleListOverview: Sendable {
     struct Facts: Hashable, Sendable {
         /// The next occurrence still to come in the range.
         var next: Date?
-        /// The latest run at or before now, running and waiting ones included.
+        /// The latest run at or before now, running and waiting ones included. One that has not ended
+        /// stands over the runs skipped after it, often because of it.
         var last: ScheduleCalendarAgenda.Item?
         /// The model a run asks for, as the server's dispatch picks it.
         var model: String?
@@ -46,7 +47,7 @@ struct ScheduleListOverview: Sendable {
         for item in agenda.items {
             if item.outcome == .upcoming {
                 if item.at > now, facts[item.scheduleId]?.next == nil { facts[item.scheduleId]?.next = item.at }
-            } else if item.at <= now {
+            } else if item.at <= now, item.outcome != .skipped || facts[item.scheduleId]?.last?.outcome.isOpen != true {
                 facts[item.scheduleId]?.last = item
             }
         }

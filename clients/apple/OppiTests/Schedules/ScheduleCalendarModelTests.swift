@@ -179,11 +179,21 @@ struct ScheduleCalendarModelTests {
         #expect(server.calls.count == 4)
         #expect(model.agenda(live: [:])?.items.map(\.outcome) == [.running])
 
-        // 9:03. Nothing owed: the session's changes arrive through the app's own events.
+        // 9:03. It still works: its end can come without a word of its session.
+        var ended = Self.run(.completed, session: true)
+        ended.session?.status = .stopped
+        entry = Self.nineOClock(ended)
         clock.now += 60
         model.tick()
         await settle(model)
-        #expect(server.calls.count == 4)
+        #expect(server.calls.count == 5)
+        #expect(model.agenda(live: [:])?.items.map(\.outcome) == [.done])
+
+        // 9:04. Nothing is open or owed.
+        clock.now += 60
+        model.tick()
+        await settle(model)
+        #expect(server.calls.count == 5)
     }
 
     @Test("what is due is the server's call: a phone running ahead does not poll for it")
@@ -292,6 +302,122 @@ struct ScheduleCalendarModelTests {
         await settle(again)
         #expect(again.failure != nil)
         #expect(again.isSelectedDayLoaded && again.agenda(live: [:])?.items.count == 1)
+    }
+
+    @Test("coming on screen asks however new the answer is; a listed session's end and a new session where a schedule runs ask once")
+    func followsSessions() async {
+        let clock = TestClock(Self.nine.addingTimeInterval(60))
+        let server = Server { Self.response($0, now: clock.now, entries: [Self.nineOClock(Self.run(.completed, session: true))]) }
+        let model = model(server, clock)
+        model.appear()
+        await settle(model)
+        model.expire()
+        model.appear()
+        await settle(model)
+        #expect(server.calls.count == 2)
+
+        func session(_ id: String, _ status: SessionStatus, in workspace: String = "home", after: TimeInterval = 0) -> Session {
+            makeTestSession(id: id, workspaceId: workspace, status: status, createdAt: Self.nine.addingTimeInterval(after))
+        }
+        func passes(_ sessions: [Session]) async {
+            for _ in 0..<3 { model.follow(sessions) }
+            await settle(model)
+            for _ in 0..<3 { model.follow(sessions) }
+            await settle(model)
+        }
+        let working = session("sess-nanny", .busy)
+        await passes([working, session("old", .busy), session("elsewhere", .busy, in: "garden", after: 90)])
+        #expect(server.calls.count == 2, "Nothing ended, and nothing new started where the schedule runs")
+
+        // A run started on another device: its session arrives with the app's events.
+        let started = session("sess-new", .busy, after: 90)
+        await passes([working, started])
+        #expect(server.calls.count == 3)
+
+        await passes([session("sess-nanny", .ready), started])
+        #expect(server.calls.count == 4)
+
+        // A load that fails isn't asked for again by the same session, but by the next minute; the
+        // calendar keeps its runs meanwhile.
+        var ended = Self.run(.completed, session: true)
+        ended.session?.status = .stopped
+        let entry = Self.nineOClock(ended)
+        server.answer = { _ in throw Offline() }
+        await passes([session("sess-third", .busy, after: 120)])
+        #expect(server.calls.count == 5)
+        #expect(model.isSelectedDayLoaded && model.agenda(live: [:])?.items.count == 1)
+        server.answer = { Self.response($0, now: clock.now, entries: [entry]) }
+        model.tick()
+        await settle(model)
+        #expect(server.calls.count == 6)
+        model.tick()
+        await settle(model)
+        #expect(server.calls.count == 6, "Once it is read, nothing asks again")
+    }
+
+    @Test("an end the server writes after the session's change is read a few seconds later; one that is off screen isn't")
+    func readsOnceMoreAfterAChange() async throws {
+        let clock = TestClock(Self.nine.addingTimeInterval(60))
+        var run = Self.run(.completed, session: true)
+        run.session?.programStatus = ProgramStatus(state: .blocked, kind: .question, since: Self.nine)
+        let waiting = run
+        let server = Server { Self.response($0, now: clock.now, entries: [Self.nineOClock(run)]) }
+        var sessions = [makeTestSession(id: "sess-nanny", workspaceId: "home")]
+        sessions[0].standing = SessionStanding(mark: .needsYou)
+        let model = ScheduleCalendarModel(calendar: Self.calendar, clock: { clock.now }, sessions: { sessions }, fetch: { from, to in
+            try await server.fetch(from: from, to: to)
+        })
+        model.settleAfter = .milliseconds(700)
+        func outcome() -> ScheduleCalendarOutcome? {
+            model.agenda(live: Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) }))?.items.first?.outcome
+        }
+        model.appear()
+        await settle(model)
+        model.follow(sessions)
+        #expect(outcome() == .needsYou(.question))
+
+        // Answered on another device: the mark goes first, the run's end is written after the read.
+        sessions[0].standing = SessionStanding(mark: nil)
+        model.follow(sessions)
+        await settle(model)
+        #expect(server.calls.count == 2)
+        #expect(outcome() == .needsYou(.question))
+        run.session?.programStatus = ProgramStatus(state: .done, since: clock.now)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.calls.count == 3 && outcome() == .done })
+
+        run = waiting
+        sessions[0].standing = SessionStanding(mark: .needsYou)
+        model.follow(sessions)
+        sessions[0].standing = SessionStanding(mark: nil)
+        model.follow(sessions)
+        await settle(model)
+        let calls = server.calls.count
+        model.leave()
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(1_000)) { server.calls.count == calls })
+    }
+
+    @Test("a stale Working row doesn't keep a failed run Running past the next minute")
+    func aStaleRowIsOverruled() async {
+        let clock = TestClock(Self.nine.addingTimeInterval(60))
+        var run = Self.run(.completed, session: true)
+        run.session?.programStatus = ProgramStatus(state: .working, since: Self.nine)
+        let server = Server { Self.response($0, now: clock.now, entries: [Self.nineOClock(run)]) }
+        var row = makeTestSession(id: "sess-nanny", workspaceId: "home", status: .busy)
+        row.standing = SessionStanding(mark: .working)
+        let model = ScheduleCalendarModel(calendar: Self.calendar, clock: { clock.now }, sessions: { [row] }, fetch: { from, to in
+            try await server.fetch(from: from, to: to)
+        })
+        model.appear()
+        await settle(model)
+        run.session?.programStatus = ProgramStatus(state: .error, message: "The model's answer failed", since: clock.now)
+        clock.now += 60
+        model.tick()
+        await settle(model)
+        #expect(model.agenda(live: [row.id: row])?.items.map(\.outcome) == [.failed])
+        clock.now += 60
+        model.tick()
+        await settle(model)
+        #expect(server.calls.count == 2, "Nothing is open")
     }
 
     // MARK: - Another week

@@ -164,6 +164,7 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
         var metrics = ScheduleCalendarWeekLayout.Metrics(columnWidth: width.rounded(.down))
         metrics.compactBlockHeight = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: 26).rounded()
         metrics.tallBlockHeight = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: 38).rounded()
+        metrics.eventTitleHeight = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: 20).rounded()
         return metrics
     }
 
@@ -177,6 +178,7 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
         let now = model.now
         let week = model.week
         let failure = model.failure
+        _ = model.openingEntry
         let isLoaded = response != nil && model.isSelectedDayLoaded
         let live = ScheduleCalendarDayViewController.liveSessions(for: response, sessionStore: connection.sessionStore)
         badges = ScheduleRowBadges(workspaces: connection.workspaceStore.workspaces, agents: agents.agents)
@@ -241,7 +243,7 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
             total.failed += day.failed
             total.needsYou += day.needsYou
             total.upcoming += day.upcoming
-            total.cost += day.cost
+            if let cost = day.cost { total.cost = (total.cost ?? 0) + cost }
         }
         let isThisWeek = week.contains { calendar.isDate($0, inSameDayAs: now) }
         let key = AnyHashable([AnyHashable(total), AnyHashable(isThisWeek), AnyHashable(palette.ui.bg)])
@@ -273,7 +275,7 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
         if total.running > 0 { spoken.append(String(localized: "\(total.running) running")) }
         if total.failed > 0 { spoken.append(String(localized: "\(total.failed) failed")) }
         if total.needsYou > 0 { spoken.append(String(localized: "\(total.needsYou) need you")) }
-        if total.hasRuns { spoken.append(SessionFormatting.costString(total.cost)) }
+        if total.hasRuns, let cost = total.cost { spoken.append(SessionFormatting.costString(cost)) }
         summary.accessibilityLabel = spoken.joined(separator: ", ")
     }
 
@@ -419,7 +421,10 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
         for block in layout.eventBlocks {
             guard block.day < columns.count else { continue }
             seen.insert(block.id)
-            let key = AnyHashable([AnyHashable(block.event), AnyHashable(block.frame.size.width), AnyHashable(block.frame.size.height), AnyHashable(palette.ui.bg)])
+            let key = AnyHashable([
+                AnyHashable(block.event), AnyHashable(block.frame.size.width), AnyHashable(block.frame.size.height),
+                AnyHashable(block.titleTop), AnyHashable(block.titleRoom), AnyHashable(palette.ui.bg),
+            ])
             let view: ScheduleCalendarWeekEventView
             if let existing = eventViews[block.id], existing.key == key {
                 view = existing.view
@@ -474,6 +479,7 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
             }
             if view.superview !== columns[block.day] { columns[block.day].addSubview(view) }
             view.frame = block.frame.insetBy(dx: 1.5, dy: 0)
+            view.isOpening = block.content.items.contains { $0.id == model.openingEntry }
         }
         for (id, entry) in blockViews where !seen.contains(id) {
             entry.view.removeFromSuperview()
@@ -649,8 +655,19 @@ private final class WeekBlockView: UIControl {
     required init?(coder: NSCoder) { nil }
 
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.6 : 1 }
+        didSet { dim() }
     }
+
+    /// The put-away session of a run in it is being brought back. No room for a spinner here.
+    var isOpening = false {
+        didSet {
+            guard isOpening != oldValue else { return }
+            accessibilityValue = isOpening ? String(localized: "Opening") : nil
+            dim()
+        }
+    }
+
+    private func dim() { alpha = isHighlighted || isOpening ? 0.6 : 1 }
 
     /// VoiceOver's activation does what a tap does.
     override func accessibilityActivate() -> Bool {
@@ -699,17 +716,21 @@ private final class WeekBlockView: UIControl {
             detail = Self.detail(item, now: now, calendar: calendar)
             spoken = [item.name, time(item.at), item.outcome.spokenLabel, detail].compactMap { $0 }.joined(separator: ", ")
             accessibilityIdentifier = "schedules.calendar.entry.\(item.id)"
-            accessibilityHint = item.sessionId != nil ? String(localized: "Opens the session") : String(localized: "Opens the schedule")
+            accessibilityHint = item.opensSession ? String(localized: "Opens the session") : String(localized: "Opens the schedule")
         case .cluster(let cluster):
             title = cluster.isUpcoming ? String(localized: "\(items.count) runs") : String(localized: "\(items.count) done")
             if cluster.isUpcoming, let first = items.first, let last = items.last {
                 detail = "\(time(first.at)) – \(time(last.at))"
             } else {
-                detail = SessionFormatting.costString(cluster.totalCost)
+                detail = cluster.totalCost.map(SessionFormatting.costString)
             }
-            spoken = cluster.isUpcoming
-                ? String(localized: "Overnight, \(items.count) runs: \(items.map(\.name).formatted(.list(type: .and)))")
-                : String(localized: "Overnight, \(items.count) runs, all done, \(SessionFormatting.costString(cluster.totalCost))")
+            if cluster.isUpcoming {
+                spoken = String(localized: "Overnight, \(items.count) runs: \(items.map(\.name).formatted(.list(type: .and)))")
+            } else if let detail {
+                spoken = String(localized: "Overnight, \(items.count) runs, all done, \(detail)")
+            } else {
+                spoken = String(localized: "Overnight, \(items.count) runs, all done")
+            }
             accessibilityIdentifier = "schedules.calendar.\(cluster.id)"
             accessibilityHint = String(localized: "Lists the runs")
         case .merged(let merged):
@@ -761,7 +782,7 @@ private final class WeekBlockView: UIControl {
         case .done, .sent:
             return [item.cost.map(SessionFormatting.costString), item.duration(now: now).map(ScheduleCalendarText.duration)]
                 .compactMap { $0 }.joined(separator: " · ")
-        case .failed, .didNotStart, .needsYou, .running, .starting, .other:
+        case .failed, .didNotStart, .skipped, .needsYou, .running, .starting, .other:
             return ([item.outcome.label] + [item.cost.map(SessionFormatting.costString)].compactMap { $0 }).joined(separator: " · ")
         }
     }
@@ -836,14 +857,17 @@ private final class WeekDayHeaderView: UIControl {
         var spoken = [date.formatted(date: .complete, time: .omitted)]
         if isToday { spoken.append(String(localized: "Today")) }
         if summary.hasRuns {
-            text.append(NSAttributedString(string: SessionFormatting.costString(summary.cost), attributes: [.font: font, .foregroundColor: palette.ui.fgDim]))
+            let cost = summary.cost.map(SessionFormatting.costString)
+            if let cost {
+                text.append(NSAttributedString(string: cost, attributes: [.font: font, .foregroundColor: palette.ui.fgDim]))
+            }
             if summary.failed > 0 { glyph("exclamationmark.triangle.fill", palette.ui.red) }
             if summary.needsYou > 0 { glyph("questionmark.bubble.fill", palette.ui.orange) }
             let runs = summary.done + summary.running + summary.failed + summary.needsYou
             spoken.append(runs == 1 ? String(localized: "1 run") : String(localized: "\(runs) runs"))
             if summary.failed > 0 { spoken.append(String(localized: "\(summary.failed) failed")) }
             if summary.needsYou > 0 { spoken.append(String(localized: "\(summary.needsYou) need you")) }
-            spoken.append(SessionFormatting.costString(summary.cost))
+            if let cost { spoken.append(cost) }
         } else if summary.upcoming > 0, isFuture || isToday {
             let runs = summary.upcoming == 1 ? String(localized: "1 run") : String(localized: "\(summary.upcoming) runs")
             text.append(NSAttributedString(string: runs, attributes: [.font: font, .foregroundColor: palette.ui.comment]))

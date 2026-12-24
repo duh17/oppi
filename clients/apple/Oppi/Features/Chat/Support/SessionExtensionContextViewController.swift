@@ -8,7 +8,8 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
     private let tools: [ContextToolSnapshot]
     private let isHostSession: Bool
     private let openHostFile: (String) -> Void
-    private let editWithOppi: () -> Void
+    /// Nil where the server's sessions can't change an extension.
+    private let editWithOppi: (() -> Void)?
 
     private let collectionView: UICollectionView
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
@@ -31,7 +32,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
         tools: [ContextToolSnapshot],
         isHostSession: Bool,
         openHostFile: @escaping (String) -> Void,
-        editWithOppi: @escaping () -> Void
+        editWithOppi: (() -> Void)?
     ) {
         self.resource = resource
         self.tools = tools.sorted { lhs, rhs in
@@ -109,7 +110,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
         snapshot.appendItems([.path], toSection: .summary)
         if hostFilePath != nil {
             snapshot.appendSections([.actions])
-            snapshot.appendItems([.viewSource, .edit], toSection: .actions)
+            snapshot.appendItems(editWithOppi == nil ? [.viewSource] : [.viewSource, .edit], toSection: .actions)
         }
         snapshot.appendSections([.tools])
         // A diffable list traps on a repeated item; a repeated tool name shows once.
@@ -221,7 +222,7 @@ final class SessionExtensionContextViewController: UIViewController, UICollectio
         case .viewSource:
             if let hostFilePath { openHostFile(hostFilePath) }
         case .edit:
-            editWithOppi()
+            editWithOppi?()
         default:
             break
         }

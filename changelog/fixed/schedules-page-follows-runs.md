@@ -1,0 +1,4 @@
+- **Client:** A schedule's page keeps up with its runs while it is open: a run started with **Run Now** gets its session link and its result without a refresh, and it reads Starting instead of Claimed.
+- **Client:** When the server refuses a schedule's edit, the form scrolls to the reason.
+- **Client:** The Schedules list and calendar keep up while they are open: a run that starts, ends or gets its answer on another device shows without a refresh.
+- **Client:** In the Schedules week, a calendar event and a run at the same hour no longer print over each other.

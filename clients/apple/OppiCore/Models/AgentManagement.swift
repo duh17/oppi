@@ -846,13 +846,21 @@ struct AgentScheduleRunSummary: Identifiable, Sendable, Equatable {
     var sessionId: String?
     var promptDispatch: String?
     var error: String?
+    /// A `failed` run the server left out on purpose; `error` says why.
+    var skipped = false
+    /// Its session was put away and can be brought back (`APIClient.openAgentScheduleRun`). Until
+    /// then no session the app can open has this id.
+    var archivedSessionId: String?
+
+    /// Whether a tap opens its session, there or put away.
+    var opensSession: Bool { sessionId != nil || archivedSessionId != nil }
 }
 
 extension AgentScheduleRunSummary: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, scheduleId, kind, slotKey, idempotencyKey, status, action
         case createdAt, updatedAt, claimedAt, leaseOwner, leaseExpiresAt, startedAt, completedAt
-        case sessionId, promptDispatch, error
+        case sessionId, promptDispatch, error, skipped, archivedSessionId
     }
 
     init(from decoder: Decoder) throws {
@@ -874,6 +882,8 @@ extension AgentScheduleRunSummary: Codable {
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         promptDispatch = try c.decodeIfPresent(String.self, forKey: .promptDispatch)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped) ?? false
+        archivedSessionId = try c.decodeIfPresent(String.self, forKey: .archivedSessionId)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -895,6 +905,8 @@ extension AgentScheduleRunSummary: Codable {
         try c.encodeIfPresent(sessionId, forKey: .sessionId)
         try c.encodeIfPresent(promptDispatch, forKey: .promptDispatch)
         try c.encodeIfPresent(error, forKey: .error)
+        if skipped { try c.encode(true, forKey: .skipped) }
+        try c.encodeIfPresent(archivedSessionId, forKey: .archivedSessionId)
     }
 }
 

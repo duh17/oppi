@@ -39,7 +39,17 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     private var runs: [AgentScheduleRunSummary] = [] {
         didSet { setNeedsUpdateProperties() }
     }
+    /// The runs as the server's calendar has them, by id, on a server that keeps its own marks:
+    /// most of the listed runs' sessions aren't loaded in the app.
+    private var calendarRuns: [String: ScheduleCalendarRun] = [:] {
+        didSet { setNeedsUpdateProperties() }
+    }
     private var agentNamesById: [String: String] = [:] {
+        didSet { setNeedsUpdateProperties() }
+    }
+    /// The run whose put-away session is being brought back, until its answer comes, another run
+    /// is tapped, or the page leaves.
+    private var openingRun: String? {
         didSet { setNeedsUpdateProperties() }
     }
     private var isMutating = false {
@@ -115,13 +125,31 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         setNeedsUpdateProperties()
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        followTask?.cancel()
+        followTask = nil
+        openingRun = nil
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         composer.insetContent(of: collectionView)
     }
 
     override func updateProperties() {
+        let open = openSessions
         super.updateProperties()
+        // Once a mark says its question was answered or its run ended, the calendar's facts are out
+        // of date: the question would show again when the answer is read, and a run cut at its time
+        // limit says so only there. A covered page loads when it appears.
+        let changed = open.filter { openSessions[$0.key] != $0.value }.keys
+        if isShowing, !changed.isEmpty {
+            changedRuns.formUnion(changed)
+            settles = true
+            loadRunsAgain()
+        }
+        followOpenRuns()
         title = schedule?.name ?? "Schedule"
         updateBarItems()
         updateComposer()
@@ -137,7 +165,9 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     /// Any loaded schedule can be revised, archived or not, until a change to
     /// it is in flight, as its menu item was.
     private func updateComposer() {
-        composer.model.updateTarget(id: schedule?.id, name: schedule?.name, path: nil)
+        composer.model.updateTarget(
+            id: schedule?.id, name: schedule?.name, path: nil, workspaceId: schedule?.action.workspaceId
+        )
         composer.model.isDisabled = isMutating
         composer.setHidden(schedule == nil)
     }
@@ -168,7 +198,107 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
 
     // MARK: - List
 
+    /// What a run's session says of it now, on a server that marks its sessions, by run: made in `sections()` for the rows drawn after it. A run without one (nothing is known
+    /// of its session, or it went into an existing session, which does more than this run) says how
+    /// its dispatch went.
+    private var runStates: [String: ScheduleCalendarAgenda.SessionState] = [:]
+    /// What the loaded sessions of the runs that are working or waiting say, by run, made with
+    /// `runStates`.
+    private var openSessions: [String: ScheduleCalendarOutcome] = [:]
+    /// The listed runs that have not ended, by any of what is known of them: made with `runStates`.
+    private var unfinishedRuns: Set<String> = []
+    /// What the loaded sessions said before the calendar was last asked about their runs.
+    private var asRead: [String: ScheduleCalendarAgenda.SessionFacts] = [:]
+    /// A mark changed: one more read follows after `settleInterval`, since the change can reach the
+    /// app before the run's end is written.
+    private var settles = false
+    /// The runs whose marks changed since the calendar was last read, or until it has settled.
+    private var changedRuns: Set<String> = []
+    /// How soon the page loads again for the listed runs that have not ended, by any of what is
+    /// known of them; nil when all have. Made with `runStates`.
+    private var followWait: Duration?
+    /// The wait under way before the page loads again, and how long it is.
+    private var followTask: Task<Void, Never>?
+    private var followingWait: Duration?
+    /// How long that wait is; a test shortens it.
+    var followInterval: Duration = .seconds(10)
+    /// The wait after a changed mark.
+    var settleInterval: Duration = .seconds(5)
+    /// The same while every run that has not ended waits for the person.
+    var waitingFollowInterval: Duration = .seconds(60)
+
+    private func makeRunStates() {
+        let marked = Dictionary(
+            connection.sessionStore.listProjectionSessions.filter { $0.standing != nil }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let keepsMarks = connection.hasPlaces
+        runStates = [:]
+        openSessions = [:]
+        // A read that a changed mark asked for and that failed is tried again.
+        followWait = changedRuns.isEmpty ? nil : followInterval
+        unfinishedRuns = []
+        for run in runs {
+            if run.skipped {
+                runStates[run.id] = .init(outcome: .skipped, message: SchedulePresentation.runErrorSummary(run.error))
+                continue
+            }
+            if run.status == .failed { continue }
+            guard run.action.type == .newSession else {
+                if run.status != .completed { followWait = followInterval }
+                continue
+            }
+            let listed = calendarRuns[run.id]
+            let known = listed?.session.map { ScheduleCalendarAgenda.SessionFacts($0) }
+            let loaded = run.sessionId.flatMap { marked[$0] }.map { ScheduleCalendarAgenda.SessionFacts($0) }
+            // An ordinary server's completed run says how its dispatch went, error or not.
+            var state = ScheduleCalendarAgenda.SessionState(
+                loaded: loaded, calendar: known, runError: keepsMarks ? run.error : nil,
+                unchangedSinceRead: loaded != nil && run.sessionId.flatMap { asRead[$0] } == loaded
+            )
+            // As the calendar has a run that opened no session: a quiet one.
+            if state == nil, listed != nil, run.status == .completed { state = .init(outcome: .done) }
+            runStates[run.id] = state
+
+            let now = ScheduleCalendarAgenda.SessionState(loaded: loaded, calendar: nil, runError: nil)?.outcome
+            let then = ScheduleCalendarAgenda.SessionState(loaded: nil, calendar: known, runError: nil)?.outcome
+            if let now, now.isOpen { openSessions[run.id] = now }
+            // The calendar can still say working after the mark says it ended, and only the
+            // calendar's next answer says how.
+            guard run.status != .completed || state?.outcome.isOpen == true || then?.isOpen == true else { continue }
+            unfinishedRuns.insert(run.id)
+            if state?.outcome.isNeedsYou != true {
+                followWait = followInterval
+            } else if followWait == nil {
+                followWait = waitingFollowInterval
+            }
+        }
+    }
+
+    /// While a listed run has not ended, the page loads again: its row gets its session, and how it
+    /// ended. A failed one of these is tried again after the next wait. A failed load the person asked
+    /// for is left to Retry, and what the person is doing or being told goes first.
+    private func followOpenRuns() {
+        let next = settles ? min(settleInterval, followWait ?? settleInterval) : followWait
+        guard isShowing, let next, !isLoading, !isMutating, loadFailure == nil, error == nil else {
+            followTask?.cancel()
+            followTask = nil
+            return
+        }
+        guard followTask == nil || followingWait != next else { return }
+        followTask?.cancel()
+        followingWait = next
+        followTask = Task { [weak self] in
+            try? await Task.sleep(for: next)
+            guard !Task.isCancelled, let self else { return }
+            followTask = nil
+            settles = false
+            setNeedsLoad(.page)
+        }
+    }
+
     override func sections() -> [ListSection<Section, Item>] {
+        makeRunStates()
         // Without a schedule there are no rows: the page is its state.
         guard let schedule else { return [] }
         // A diffable list traps on a repeated item; a repeated run id shows once.
@@ -236,6 +366,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             return AnyHashable([
                 AnyHashable(run.status.rawValue), AnyHashable(run.createdAt), AnyHashable(run.kind),
                 AnyHashable(run.sessionId), AnyHashable(SchedulePresentation.runErrorSummary(run.error)),
+                AnyHashable(runStates[id]), AnyHashable(run.archivedSessionId), AnyHashable(openingRun == id),
             ])
         case .prompt:
             // The row draws the schedule's prompt: a native edit or a guided
@@ -262,7 +393,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     private func runWithItems(_ action: AgentScheduleAction) -> [Item] {
         switch action {
         case .newSession(let workspaceId, _, let agentId, let model, let thinkingLevel, _, let name):
-            var items: [Item] = [.detail(title: "Workspace", value: humanWorkspaceName(workspaceId))]
+            var items: [Item] = [.detail(title: workspaceWord, value: humanWorkspaceName(workspaceId))]
             if let agent = humanAgentName(agentId) {
                 items.append(.detail(title: "Agent", value: agent))
             }
@@ -279,7 +410,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             return items
         case .existingSession(let workspaceId, let sessionId, _, let streamingBehavior):
             return [
-                .detail(title: "Workspace", value: humanWorkspaceName(workspaceId)),
+                .detail(title: workspaceWord, value: humanWorkspaceName(workspaceId)),
                 .detail(title: "Session", value: humanSessionTitle(sessionId)),
                 .detail(
                     title: "Delivery",
@@ -396,15 +527,19 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
     }
 
     private func configureRun(_ cell: SidebarListCell, run: AgentScheduleRunSummary, palette: ThemePalette) {
-        let status = run.status.rawValue.capitalized
+        let state = runStates[run.id]
+        let status = state?.outcome.label ?? SchedulePresentation.runStatusLabel(run.status)
         let detail = "\(run.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(SchedulePresentation.runSourceLabel(run.kind))"
-        let errorSummary = SchedulePresentation.runErrorSummary(run.error)
-        let label = [status, detail, errorSummary].compactMap { $0 }.joined(separator: ", ")
-        if run.sessionId != nil {
+        let errorSummary = state?.message ?? SchedulePresentation.runErrorSummary(run.error)
+        let label = [state?.outcome.spokenLabel ?? status, detail, errorSummary].compactMap { $0 }.joined(separator: ", ")
+        let opensSession = run.opensSession
+        let isOpening = openingRun == run.id
+        if opensSession {
             ListScreen.buttonRow(
                 cell,
                 identifier: "schedule.run.\(run.id)",
                 label: label,
+                value: isOpening ? String(localized: "Opening") : nil,
                 hint: "Opens the run session"
             ) { [weak self] in
                 self?.openRunSession(run)
@@ -415,10 +550,17 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
             cell.accessibilityLabel = label
         }
         let tone = Self.runTone(run.status, palette: palette)
-        let opensSession = run.sessionId != nil
+        let reasonColor = state?.outcome == .skipped ? palette.ui.comment : palette.ui.red
         cell.contentConfiguration = ControlViewContent { [palette] in
-            let icon = UIImageView(image: .icon(Self.runIcon(run.status), UIImage.SymbolConfiguration(textStyle: .title3)))
-            icon.tintColor = tone
+            let icon: UIView
+            if let state {
+                icon = ScheduleCalendarRowViews.glyph(
+                    ScheduleCalendarOutcomeStyle(state.outcome, palette: palette), palette: palette, textStyle: .title3
+                )
+            } else {
+                icon = UIImageView(image: .icon(Self.runIcon(run.status), UIImage.SymbolConfiguration(textStyle: .title3)))
+                icon.tintColor = tone
+            }
             icon.contentMode = .center
             icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 28).isActive = true
@@ -427,10 +569,12 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                 ControlRowViews.label(detail, style: .caption1, color: palette.ui.comment),
             ]
             if let errorSummary {
-                lines.append(ControlRowViews.label(errorSummary, style: .caption1, color: palette.ui.red, lines: 3))
+                lines.append(ControlRowViews.label(errorSummary, style: .caption1, color: reasonColor, lines: 3))
             }
             var row: [UIView] = [icon, ControlRowViews.stack(lines, spacing: 4)]
-            if opensSession {
+            if isOpening {
+                row.append(ScheduleCalendarRowViews.openingSpinner(palette))
+            } else if opensSession {
                 let chevron = UIImageView(image: UIImage(
                     systemName: "chevron.forward",
                     withConfiguration: UIImage.SymbolConfiguration(font: UIFont.scaled(.footnote, .semibold))
@@ -531,6 +675,7 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                         domain: .schedules,
                         targetId: schedule.id,
                         targetName: schedule.name,
+                        targetWorkspaceId: schedule.action.workspaceId,
                         sourceLabel: "\(schedule.name) prompt",
                         sourcePath: "Schedules/\(schedule.id)/Prompt.md",
                         // The pencil edits the schedule's own prompt, saved against
@@ -565,24 +710,64 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         case pause, resume, archive, restore
     }
 
-    /// The schedule, its runs, and the Agent names: the base runs it on every
-    /// appearance, on pull to refresh, and after a Retry.
+    /// The schedule, its runs with their sessions, and the Agent names: the base runs it
+    /// on every appearance, on pull to refresh, and after a Retry. A load the page starts by itself
+    /// to follow its runs leaves the Agents out, and reads the calendar only for the runs that can
+    /// have changed. None clears `error`: only the person's OK, or a
+    /// change that worked, does.
     override func load() async throws {
+        let readsAgents = loadTrigger != .page
         let apiClient = try requireAPIClient()
+        let before = ScheduleCalendarAgenda.facts(of: connection.sessionStore.listProjectionSessions)
         async let fetchedSchedule = apiClient.getAgentSchedule(scheduleId)
         async let fetchedRuns = apiClient.listAgentScheduleRuns(scheduleId: scheduleId, limit: 20)
-        async let fetchedAgents = apiClient.listAgents(includeArchived: true)
+        async let fetchedAgents = readsAgents ? apiClient.listAgents(includeArchived: true) : nil
         let loadedSchedule = try await fetchedSchedule
         let loadedRuns = try await fetchedRuns
+        var asked = loadedRuns
+        if !readsAgents {
+            let before = Dictionary(runs.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+            asked = loadedRuns.filter { run in
+                let isUnderWay = run.status != .completed && run.status != .failed
+                return isUnderWay || before[run.id] != run.status
+                    || unfinishedRuns.contains(run.id) || changedRuns.contains(run.id)
+            }
+        }
+        let readsCalendar = connection.hasPlaces && !asked.isEmpty
+        let listed = readsCalendar ? await Self.calendarRuns(of: asked, apiClient) : nil
         let agents = try? await fetchedAgents
         guard !Task.isCancelled else { return }
         schedule = loadedSchedule
         runs = loadedRuns
+        if let listed {
+            let askedIds = Set(asked.map(\.id))
+            for sessionId in asked.compactMap(\.sessionId) { asRead[sessionId] = before[sessionId] }
+            calendarRuns = calendarRuns.filter { !askedIds.contains($0.key) }.merging(listed) { $1 }
+        }
+        if !settles, listed != nil || !readsCalendar { changedRuns = [] }
         if let agents {
             agentNamesById = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         }
-        // A page that just loaded says nothing of a change that failed before.
-        error = nil
+    }
+
+    /// The calendar's `runs`, by id; nil when it can't be read. Of runs further apart than one
+    /// request may span, the newest.
+    private static func calendarRuns(
+        of runs: [AgentScheduleRunSummary],
+        _ apiClient: APIClient
+    ) async -> [String: ScheduleCalendarRun]? {
+        let times = runs.map(\.createdAt)
+        guard let oldest = times.min(), let newest = times.max() else { return nil }
+        // The range leaves its end out. A second inside the server's 62 days, as the request
+        // rounds both ends to milliseconds.
+        let end = newest.addingTimeInterval(1)
+        let start = max(oldest, end.addingTimeInterval(1 - 62 * 86_400))
+        guard let answer = try? await apiClient.scheduleCalendar(from: start, to: end) else { return nil }
+        let ids = Set(runs.map(\.id))
+        return Dictionary(
+            answer.entries.compactMap(\.run).filter { ids.contains($0.id) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     private func setEnabled(_ isEnabled: Bool) {
@@ -613,6 +798,8 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                     from: self
                 ), let self else { return }
                 runs = scheduleRunsByInsertingNewest(run, into: runs, limit: 20)
+                // The calendar's facts of it, and a load sent before it would drop its row.
+                loadRunsAgain()
                 if run.sessionId != nil {
                     openRunSession(run)
                 }
@@ -664,6 +851,8 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
                     if let version = updated.version { current.version = version }
                     schedule = current
                 }
+                // A load sent before the change would put the old state back.
+                if isLoading { loadRunsAgain() }
                 onChanged(updated)
                 error = nil
             } catch {
@@ -672,15 +861,70 @@ final class ScheduleDetailViewController: ListScreenController<ScheduleDetailVie
         }
     }
 
+    /// Reads the page again by itself. A load it replaces may be the person's, which reads the
+    /// Agents too.
+    private func loadRunsAgain() {
+        setNeedsLoad(isLoading ? loadTrigger : .page)
+    }
+
+    /// The server brings the run's put-away session back, then it opens, unless the person left
+    /// the page or tapped another run meanwhile.
+    private func bringBackSession(of run: AgentScheduleRunSummary) {
+        guard openingRun != run.id else { return }
+        let connection = connection
+        guard let apiClient = connection.apiClient else {
+            error = connection.noClientTitle
+            return
+        }
+        openingRun = run.id
+        let scheduleId = scheduleId
+        Task { [weak self] in
+            let answer: Result<AgentScheduleRunSummary, any Error>
+            do {
+                answer = .success(try await apiClient.openAgentScheduleRun(scheduleId: scheduleId, runId: run.id))
+            } catch {
+                answer = .failure(error)
+            }
+            guard let self else { return }
+            // The window may show another server by now, which has no such session.
+            let isWanted = openingRun == run.id && presentedViewController == nil && self.connection === connection
+            if openingRun == run.id { openingRun = nil }
+            switch answer {
+            case .success(let opened):
+                runs = runs.map { $0.id == opened.id ? opened : $0 }
+                // A load sent before would put the old row back.
+                if isLoading { loadRunsAgain() }
+                if isWanted, let sessionId = opened.sessionId { openChat(sessionId, of: opened) }
+            case .failure(let failure):
+                if isWanted { error = failure.localizedDescription }
+                // A run whose session is gone loses its chevron.
+                if isShowing { loadRunsAgain() }
+            }
+        }
+    }
+
     private func openRunSession(_ run: AgentScheduleRunSummary) {
-        guard let sessionId = run.sessionId,
-              let serverId = connection.workspaceStore.activeServerId else { return }
+        if let sessionId = run.sessionId {
+            openingRun = nil
+            openChat(sessionId, of: run)
+        } else if let sessionId = run.archivedSessionId, let serverId = connection.workspaceStore.activeServerId {
+            // A locked one asks before anything is sent, as the session lists' actions do.
+            let locks = connection.scopedLocks
+            let target = locks.sessionTarget(serverId: serverId, sessionId: sessionId, workspaceId: run.action.workspaceId)
+            if locks.gate(target, onUnlock: { [weak self] in self?.bringBackSession(of: run) }) { bringBackSession(of: run) }
+        }
+    }
+
+    private func openChat(_ sessionId: String, of run: AgentScheduleRunSummary) {
+        guard let serverId = connection.workspaceStore.activeServerId else { return }
         root.navigation.open(.chat(WorkspaceSessionNavTarget(serverId: serverId, sessionId: sessionId, workspaceId: run.action.workspaceId)))
     }
 
     private func humanWorkspaceName(_ workspaceId: String) -> String {
-        connection.workspaceStore.workspaces.first(where: { $0.id == workspaceId })?.name ?? "Unknown workspace"
+        connection.workspaceStore.workspaces.first(where: { $0.id == workspaceId })?.name ?? (connection.hasPlaces ? String(localized: "Unknown project") : "Unknown workspace")
     }
+
+    private var workspaceWord: String { connection.hasPlaces ? String(localized: "Project") : "Workspace" }
 
     private func humanSessionTitle(_ sessionId: String) -> String {
         connection.sessionStore.session(id: sessionId)?.displayTitle ?? "Existing session"

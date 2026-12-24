@@ -16,6 +16,8 @@ import Testing
 ///   `makeGitBlobMediaSource`, `makeSessionAttachmentMediaSource`, `makeSourceTrackMediaSource`: they
 ///   return an `AuthenticatedMediaSource` and send nothing, so no request reaches the protocol double.
 /// - `fileEditingCapability(for:)`: a synchronous read of the capabilities `/server/info` recorded.
+/// - `openAgentScheduleRun`: Pi Roam's schedule plugin serves it, for the runs it gives an
+///   `archivedSessionId`. The Oppi server sends none and has no such route (`AgentScheduleAPIClientTests`).
 /// - `uploadMetricKitPayload`, `uploadClientLogs`: both return before building a request unless
 ///   `TelemetrySettings.allowsRemoteDiagnosticsUpload` is on, which it is not under test.
 /// - `get`, `post`, `put`, `patch`, `delete` and their `as:` forms, `request` (five overloads),

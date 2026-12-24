@@ -268,6 +268,201 @@ struct GuidedControlComposerModelTests {
         #expect(!launch.request.text.contains("It is for the workspace"))
     }
 
+    /// The `oppi` CLI on a Pi Roam's computer reaches the owner's Oppi server, not that Pi's schedules.
+    @Test(arguments: [ControlSessionIntent.create, .revise])
+    func aServerWithPlacesProposesSchedulesWithItsOwnTools(intent: ControlSessionIntent) async throws {
+        let connection = await makeConnection(workspaces: [makeTestWorkspace(id: "w1", name: "Oppi")])
+        connection.setSplitStreamCapabilitiesForTesting()
+        let model = GuidedControlComposerModel(
+            configuration: GuidedControlComposerConfiguration(
+                domain: .schedules, intent: intent, targetId: "s1", targetName: "Vent check", placeholder: "Describe it…"
+            ),
+            connection: { connection },
+            navigation: SceneNavigation()
+        )
+        func text() -> String { model.makeLaunch(cleanRequest: "Every day at 7", sessionWorkspaceId: "w1").request.text }
+
+        #expect(text().contains("with the `oppi schedule` CLI"), "An ordinary server's text is unchanged")
+        #expect(!text().contains("Inbox"))
+
+        connection.serverCapabilities?.places = .init(version: 2)
+        #expect(!text().contains("oppi schedule"))
+        #expect(text().contains("this Pi's own schedule tools"))
+        #expect(text().contains("Never use the `oppi` command"))
+        #expect(text().contains("You can only propose it; I decide in the Inbox."))
+        #expect(text().hasSuffix("My request:\nEvery day at 7"))
+        if intent == .revise { #expect(text().contains("“Vent check” (`s1`)")) }
+    }
+
+    @Test func aMessageAServerWithPlacesDidNotSendWaitsInTheNewChatsComposer() async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        server.saysUnsent()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.places = .init(version: 2)
+        let serverId = try #require(connection.currentServerId)
+        let model = makeModel(domain: .schedules, connection: connection)
+        let drafts = ComposerDraftStore(
+            fileURL: FileManager.default.temporaryDirectory.appending(path: "guided-\(UUID().uuidString)/drafts.json"),
+            saveDelay: .seconds(60)
+        )
+        model.drafts = drafts
+        var targets: [WorkspaceSessionNavTarget] = []
+        model.onSessionPrepared = { targets.append($0) }
+        try await appear(model)
+        model.request = "Water the seedlings at 7"
+
+        await model.createSession()
+
+        #expect(targets.map(\.sessionId) == ["s1"], "The new chat opens")
+        let key = try #require(ComposerDraftKey(serverID: serverId, workspaceID: "guided-send-ws", sessionID: "s1"))
+        let kept = try #require(drafts.record(for: key)?.payload.text)
+        #expect(kept.hasSuffix("My request:\nWater the seedlings at 7"))
+        #expect(kept.contains("this Pi's own schedule tools"))
+        #expect(server.creates == 1)
+        #expect(model.error == nil)
+    }
+
+    /// An agent sees only its own project's schedules, so a revise session runs in the schedule's.
+    @Test func aRevisionOnAServerWithPlacesRunsInTheSchedulesOwnProject() async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        server.saysUnsent()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        let global = makeTestWorkspace(id: "guided-global-ws", name: "Global")
+        connection.workspaceStore.workspaces = [global, makeTestWorkspace(id: "guided-send-ws", name: "Greenhouse")]
+        connection.setSplitStreamCapabilitiesForTesting()
+        let serverId = try #require(connection.currentServerId)
+        let model = GuidedControlComposerModel(
+            configuration: GuidedControlComposerConfiguration(
+                domain: .schedules, intent: .revise, targetId: "vents", targetName: "Vent check",
+                targetWorkspaceId: "guided-send-ws", placeholder: "Describe a change…"
+            ),
+            connection: { connection },
+            navigation: SceneNavigation()
+        )
+        let drafts = ComposerDraftStore(
+            fileURL: FileManager.default.temporaryDirectory.appending(path: "guided-\(UUID().uuidString)/drafts.json"),
+            saveDelay: .seconds(60)
+        )
+        model.drafts = drafts
+        var targets: [WorkspaceSessionNavTarget] = []
+        model.onSessionPrepared = { targets.append($0) }
+        try await appear(model)
+        model.selectWorkspace(global)
+
+        // An ordinary server's runs where the person chose, as before.
+        #expect(model.showsWorkspacePicker)
+        #expect(model.sessionWorkspace?.id == "guided-global-ws")
+        #expect(model.makeLaunch(cleanRequest: "Later", sessionWorkspaceId: "guided-global-ws")
+            .request.text.contains("the workspace “Global”"))
+
+        connection.serverCapabilities?.places = .init(version: 2)
+        #expect(!model.showsWorkspacePicker, "The project isn't a choice here")
+        model.request = "Check the vents only in the morning"
+        await model.createSession()
+
+        #expect(server.sessionRequests == ["POST /workspaces/guided-send-ws/sessions"])
+        #expect(targets.map(\.workspaceId) == ["guided-send-ws"])
+        let key = try #require(ComposerDraftKey(serverID: serverId, workspaceID: "guided-send-ws", sessionID: "s1"))
+        let sent = try #require(drafts.record(for: key)?.payload.text)
+        #expect(sent.contains("It is for the project “Greenhouse” (`guided-send-ws`)."))
+        #expect(!sent.contains("Global"))
+    }
+
+    /// Text edited while the create is out stays in the bar, so the new chat doesn't open; the
+    /// app says where the first request waits.
+    @Test func anEditDuringASendThatIsNotPromptedStaysAndSaysWhereTheRequestWaits() async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        server.saysUnsent()
+        server.create.close()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.places = .init(version: 2)
+        let serverId = try #require(connection.currentServerId)
+        let model = makeModel(domain: .schedules, connection: connection)
+        let drafts = ComposerDraftStore(
+            fileURL: FileManager.default.temporaryDirectory.appending(path: "guided-\(UUID().uuidString)/drafts.json"),
+            saveDelay: .seconds(60)
+        )
+        model.drafts = drafts
+        var targets: [WorkspaceSessionNavTarget] = []
+        model.onSessionPrepared = { targets.append($0) }
+        try await appear(model)
+        model.request = "Water the seedlings at 7"
+
+        let send = Task { await model.createSession() }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.create.arrivals == 1 })
+        model.request = "Water the seedlings at 8"
+        server.create.open()
+        await send.value
+
+        #expect(server.creates == 1)
+        #expect(model.request == "Water the seedlings at 8")
+        #expect(targets.isEmpty)
+        let said = try #require(model.error)
+        #expect(!said.contains("delivered"))
+        #expect(said.contains("wasn't sent") && said.contains("Water the seedlings at 7”"), "\(said)")
+        let key = try #require(ComposerDraftKey(serverID: serverId, workspaceID: "guided-send-ws", sessionID: "s1"))
+        #expect(drafts.record(for: key)?.payload.text.hasSuffix("My request:\nWater the seedlings at 7") == true)
+    }
+
+    /// The first request went out, on any server; what the person typed over it meanwhile stays.
+    @Test(arguments: [false, true])
+    func anEditDuringASendThatSucceedsStays(hasPlaces: Bool) async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        server.saysSent()
+        server.create.close()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.places = hasPlaces ? .init(version: 2) : nil
+        let model = makeModel(domain: .schedules, connection: connection)
+        model.onSessionPrepared = { _ in }
+        try await appear(model)
+        model.request = "Water the seedlings at 7"
+
+        let send = Task { await model.createSession() }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.create.arrivals >= 1 })
+        model.request = "Water the seedlings at 8"
+        server.create.open()
+        await send.value
+
+        #expect(server.creates == 1)
+        #expect(model.request == "Water the seedlings at 8")
+        #expect(model.error == "Your earlier request was delivered. Revised text or comments are still ready to send.")
+    }
+
+    @Test func aComposerForWhatAServerWithPlacesLacksIsNotThere() async throws {
+        let connection = await makeConnection(workspaces: [makeTestWorkspace()])
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.places = .init(version: 2)
+        func isHidden(_ domain: ControlSessionDomain) -> Bool {
+            let controller = GuidedControlComposerController(
+                configuration: GuidedControlComposerConfiguration(domain: domain, intent: .create, placeholder: "Describe it…"),
+                root: makeTestAppRoot(),
+                connection: { connection }
+            )
+            controller.loadViewIfNeeded()
+            controller.setHidden(false)
+            return controller.view.isHidden
+        }
+        #expect(isHidden(.themes) && isHidden(.agents))
+        #expect(!isHidden(.schedules))
+        connection.serverCapabilities?.places = nil
+        #expect(!isHidden(.themes))
+    }
+
     @Test func agentsComposerLaunchNamesItsWorkspace() async throws {
         // No shared preference: other suites write the last-used workspace key, so this
         // test relies only on the first-workspace fallback, with IDs no other suite uses.
@@ -396,63 +591,53 @@ private final class RebuildGate {
 }
 
 /// A guided composer's server: it holds the setup's `/models` read until the test opens
-/// it, then answers the launch of `guided-send-ws`, counted so a repeated Send can be seen.
+/// it, then answers the launch of `guided-send-ws`, recorded so a repeated Send can be seen.
 private final class GuidedLaunchServer: @unchecked Sendable {
+    /// They hold the setup's `/models` read and the create while closed.
+    private let setup = TestURLProtocol.Gate(isOpen: false)
+    let create = TestURLProtocol.Gate(isOpen: true)
     private let lock = NSLock()
-    private var isSetupOpen = false
-    private var setupWaiters: [@Sendable () -> Void] = []
-    private var setupCount = 0
-    private var createCount = 0
+    private var recorded: [String] = []
+    /// What the create says of its message; nil leaves the word out.
+    private var prompted: Bool?
 
-    var setupReads: Int { lock.withLock { setupCount } }
-    var creates: Int { lock.withLock { createCount } }
+    var setupReads: Int { setup.arrivals }
+    var creates: Int { sessionRequests.filter { $0 == "POST /workspaces/guided-send-ws/sessions" }.count }
+    /// The answered requests about sessions, as "METHOD path".
+    var sessionRequests: [String] { lock.withLock { recorded } }
 
-    func openSetup() {
-        let waiters = lock.withLock {
-            isSetupOpen = true
-            defer { setupWaiters = [] }
-            return setupWaiters
-        }
-        for resume in waiters { resume() }
-    }
+    /// The create makes the session and says its message waits (`prompted: false`).
+    func saysUnsent() { lock.withLock { prompted = false } }
+    /// The create says its message went out (`prompted: true`).
+    func saysSent() { lock.withLock { prompted = true } }
+
+    func openSetup() { setup.open() }
 
     func route(_ request: URLRequest) throws -> (Data, HTTPURLResponse)? {
-        let path = request.url?.path ?? ""
-        switch (request.httpMethod ?? "GET", path) {
-        case ("GET", "/models"):
-            return try models(request)
-        case ("POST", "/workspaces/guided-send-ws/sessions"):
-            lock.withLock { createCount += 1 }
+        let route = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        switch route {
+        case "GET /models":
+            try setup.pass()
+            return try mockJSONResponse(
+                json: #"{"models":[{"id":"claude","name":"Claude","provider":"anthropic","contextWindow":200000,"isDefault":true}]}"#,
+                for: request
+            )
+        case "POST /workspaces/guided-send-ws/sessions":
+            try create.pass()
+            let prompted = lock.withLock {
+                recorded.append(route)
+                return self.prompted
+            }
+            return try mockJSONResponse(json: #"{"session":\#(Self.session)\#(prompted.map { #","prompted":\#($0)"# } ?? "")}"#, for: request)
+        case "POST /workspaces/guided-send-ws/sessions/s1/resume", "GET /sessions/s1":
+            lock.withLock { recorded.append(route) }
             return try mockJSONResponse(json: #"{"session":\#(Self.session)}"#, for: request)
-        case ("POST", "/workspaces/guided-send-ws/sessions/s1/resume"),
-             ("GET", "/sessions/s1"):
-            return try mockJSONResponse(json: #"{"session":\#(Self.session)}"#, for: request)
-        case ("POST", "/workspaces/guided-send-ws/sessions/s1/command"):
+        case "POST /workspaces/guided-send-ws/sessions/s1/command":
+            lock.withLock { recorded.append(route) }
             return try mockJSONResponse(json: #"{"messages":[]}"#, for: request)
         default:
             return nil
         }
-    }
-
-    private func models(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
-        let isOpen = lock.withLock {
-            setupCount += 1
-            return isSetupOpen
-        }
-        if !isOpen {
-            throw TestURLProtocol.Held { [self] resume in
-                let alreadyOpen = lock.withLock {
-                    if isSetupOpen { return true }
-                    setupWaiters.append(resume)
-                    return false
-                }
-                if alreadyOpen { resume() }
-            }
-        }
-        return try mockJSONResponse(
-            json: #"{"models":[{"id":"claude","name":"Claude","provider":"anthropic","contextWindow":200000,"isDefault":true}]}"#,
-            for: request
-        )
     }
 
     private static let session = #"{"id":"s1","workspaceId":"guided-send-ws","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}"#

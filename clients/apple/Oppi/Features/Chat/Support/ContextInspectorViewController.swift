@@ -1039,7 +1039,9 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             tools: tools(of: resource),
             isHostSession: model.isHostSession,
             openHostFile: { [weak self] path in self?.openHostFile(path) },
-            editWithOppi: { [weak self] in self?.editExtension(resource) }
+            editWithOppi: EditWithSession.offers(.extensions, on: connection)
+                ? { [weak self] in self?.editExtension(resource) }
+                : nil
         )
         Router.push(page, from: self)
     }

@@ -1,0 +1,1 @@
+- **Client:** On a Pi Roam, describing a schedule starts one session with your words in it, and the agent proposes the schedule with that Pi's own tools. Create and Edit with Session for Agents, themes, Skills, extensions and workspaces are left out there.

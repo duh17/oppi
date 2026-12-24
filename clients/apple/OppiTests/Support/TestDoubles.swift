@@ -150,6 +150,45 @@ class TestURLProtocol: URLProtocol, @unchecked Sendable {
         let until: @Sendable (_ resume: @escaping @Sendable () -> Void) -> Void
     }
 
+    /// Holds the requests that reach `pass()` while it is closed, and answers them once it opens.
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isOpen: Bool
+        private var waiters: [@Sendable () -> Void] = []
+        private var count = 0
+
+        init(isOpen: Bool) { self.isOpen = isOpen }
+
+        /// How often a request came to it; a held one comes again when it opens.
+        var arrivals: Int { lock.withLock { count } }
+
+        func close() { lock.withLock { isOpen = false } }
+
+        func open() {
+            let held = lock.withLock {
+                isOpen = true
+                defer { waiters = [] }
+                return waiters
+            }
+            for resume in held { resume() }
+        }
+
+        func pass() throws {
+            let passes = lock.withLock {
+                count += 1
+                return isOpen
+            }
+            if passes { return }
+            throw Held { [self] resume in
+                let alreadyOpen = lock.withLock {
+                    if !isOpen { waiters.append(resume) }
+                    return isOpen
+                }
+                if alreadyOpen { resume() }
+            }
+        }
+    }
+
     private func respond(to request: URLRequest, owner: String, with handler: @escaping Handler) {
         do {
             let (data, response) = try handler(request)
@@ -319,6 +358,22 @@ func mockBinaryResponse(
         headerFields: ["Content-Type": contentType, "Content-Length": "\(body.count)"]
     )))
     return (body, response)
+}
+
+/// Locks of their own, whose device authentication answers with `answers` in turn, then cancels.
+@MainActor
+func makeTestLocks(_ answers: [DeviceOwnerAuthentication.Outcome] = []) throws -> ScopedLockService {
+    let defaults = try #require(UserDefaults(suiteName: "TestLocks.\(UUID().uuidString)"))
+    var answers = answers[...]
+    let appLock = AppLockService(
+        defaults: defaults,
+        availability: { .available },
+        method: { .faceID },
+        authenticator: { _, _ in answers.popFirst() ?? .cancelled },
+        didTurnOn: {},
+        isProtectedDataAvailable: { true }
+    )
+    return ScopedLockService(defaults: defaults, appLock: appLock, didLock: { _ in }, isProtectedDataAvailable: { true })
 }
 
 /// A page test's routes, over the app's own refreshes: `answer` gets the routes the test

@@ -17,6 +17,7 @@ enum GuidedControlSessionInitialPrompt {
         targetPath: String?,
         workspaceId: String?,
         workspaceName: String?,
+        hasPlaces: Bool,
         userRequest: String,
         comments: ChatReviewCommentsController?
     ) -> PreparedPrompt {
@@ -31,6 +32,7 @@ enum GuidedControlSessionInitialPrompt {
                 workspaceId: workspaceId,
                 workspaceName: workspaceName,
                 hasComments: !context.isEmpty,
+                hasPlaces: hasPlaces,
                 request: userRequest
             ),
             context: context,
@@ -58,6 +60,7 @@ struct GuidedControlSessionAtomicLaunch {
         targetPath: String?,
         workspaceId: String?,
         workspaceName: String?,
+        hasPlaces: Bool,
         sessionWorkspaceId: String,
         sourceDraftText: String,
         cleanRequest: String,
@@ -75,6 +78,7 @@ struct GuidedControlSessionAtomicLaunch {
             targetPath: targetPath,
             workspaceId: workspaceId,
             workspaceName: workspaceName,
+            hasPlaces: hasPlaces,
             userRequest: cleanRequest,
             comments: comments
         )
@@ -128,19 +132,22 @@ enum GuidedControlSessionLaunchCoordinator {
 
     /// Starts the frozen launch, then works out what the composer keeps: comments are
     /// disposed of only when unchanged since they were sent, and the draft only when it is
-    /// still the text that went out.
+    /// still the text that went out. The draft and the comments are read once the start answered:
+    /// what the person changed meanwhile stays.
     static func prepare(
         launch: GuidedControlSessionAtomicLaunch,
         serverId: String?,
         fallbackServerId: String?,
-        currentDraftText: String,
-        currentComments: [ReviewComment],
+        currentDraftText: @autoclosure () -> String,
+        currentComments: @autoclosure () -> [ReviewComment],
         start: (EditWithSession.Request) async throws -> Session
     ) async throws -> Completion {
         guard let resolvedServerId = serverId ?? fallbackServerId else {
             throw LaunchError.serverUnavailable
         }
         let session = try await start(launch.request)
+        let currentDraftText = currentDraftText()
+        let currentComments = currentComments()
         let sentCommentIdsToDispose = launch.unchangedSentCommentIds(in: currentComments)
         let sentCommentIdSet = Set(sentCommentIdsToDispose)
         let shouldClearDraft = launch.shouldClearDraft(currentText: currentDraftText)
@@ -154,7 +161,7 @@ enum GuidedControlSessionLaunchCoordinator {
             ),
             sentCommentIdsToDispose: sentCommentIdsToDispose,
             shouldClearDraft: shouldClearDraft,
-            hasUnsentContentAfterDisposal: !shouldClearDraft || hasRemainingComments
+            hasUnsentContentAfterDisposal: (!shouldClearDraft && !currentDraftText.isEmpty) || hasRemainingComments
         )
     }
 }

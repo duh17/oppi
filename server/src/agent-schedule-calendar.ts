@@ -77,19 +77,25 @@ export interface ScheduleCalendarRun {
   completedAt?: number;
   error?: string;
   promptDispatch?: "delivered" | "not_sent";
+  /**
+   * With `failed`: the server left the run out on purpose, and `error` says why. The app shows it
+   * as skipped, not failed. This server never skips a run.
+   */
+  skipped?: true;
   session?: ScheduleCalendarSession;
 }
 
 /**
  * The run's session as it is now. `cost` and `programStatus` cover the whole session, so they
- * include any later human follow-up in it; `cost` is the session's own, without `descendants`.
+ * include any later human follow-up in it; `cost` is the session's own, without `descendants`. A
+ * server that doesn't know it leaves it out, and the app shows no cost; this one always knows it.
  */
 export interface ScheduleCalendarSession {
   id: string;
   workspaceId?: string;
   status: Session["status"];
   programStatus?: ProgramStatus;
-  cost: number;
+  cost?: number;
   model?: string;
   /** When the session last settled (its done, error, or idle program status began). */
   settledAt?: number;

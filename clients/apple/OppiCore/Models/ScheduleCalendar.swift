@@ -50,9 +50,14 @@ struct ScheduleCalendarRun: Sendable, Equatable {
     var createdAt: Date
     var startedAt: Date?
     var completedAt: Date?
+    /// Why the run failed or was skipped, whatever its dispatch status.
     var error: String?
     var promptDispatch: String?
     var session: ScheduleCalendarSession?
+    /// The server left the run out on purpose; `error` says why.
+    var skipped = false
+    /// As `AgentScheduleRunSummary.archivedSessionId`; there is no `session` then.
+    var archivedSessionId: String?
 }
 
 /// The run's session as the server holds it now. `cost` and `programStatus` cover the whole
@@ -63,7 +68,10 @@ struct ScheduleCalendarSession: Sendable, Equatable {
     var workspaceId: String?
     var status: SessionStatus
     var programStatus: ProgramStatus?
-    var cost: Double
+    /// The server's mark, where it marks its sessions.
+    var standing: SessionStanding?
+    /// Nil when the server doesn't know it.
+    var cost: Double?
     var model: String?
     /// When the session last settled (its done, error, or idle program status began).
     var settledAt: Date?
@@ -119,7 +127,7 @@ extension ScheduleCalendarEntry: Decodable {
 
 extension ScheduleCalendarRun: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, status, createdAt, startedAt, completedAt, error, promptDispatch, session
+        case id, kind, status, createdAt, startedAt, completedAt, error, promptDispatch, session, skipped, archivedSessionId
     }
 
     init(from decoder: Decoder) throws {
@@ -133,6 +141,8 @@ extension ScheduleCalendarRun: Decodable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         promptDispatch = try c.decodeIfPresent(String.self, forKey: .promptDispatch)
         session = try c.decodeIfPresent(ScheduleCalendarSession.self, forKey: .session)
+        skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped) ?? false
+        archivedSessionId = try c.decodeIfPresent(String.self, forKey: .archivedSessionId)
     }
 }
 
@@ -147,7 +157,8 @@ extension ScheduleCalendarSession: Decodable {
         workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
         status = try c.decode(SessionStatus.self, forKey: .status)
         programStatus = try c.decodeIfPresent(ProgramStatus.self, forKey: .programStatus)
-        cost = try c.decode(Double.self, forKey: .cost)
+        standing = try SessionStanding.ofRow(decoder)
+        cost = try c.decodeIfPresent(Double.self, forKey: .cost)
         model = try c.decodeIfPresent(String.self, forKey: .model)
         settledAt = try c.decodeMillisecondsIfPresent(.settledAt)
         descendants = try c.decodeIfPresent([SessionSummary].self, forKey: .descendants)?.map(\.session) ?? []

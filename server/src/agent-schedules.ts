@@ -160,6 +160,8 @@ export interface AgentScheduleRunSummary {
   sessionId?: string;
   promptDispatch?: "delivered" | "not_sent";
   error?: string;
+  /** With `failed`: left out on purpose (`ScheduleCalendarRun.skipped`). */
+  skipped?: true;
 }
 
 export interface CreateAgentScheduleRequest {

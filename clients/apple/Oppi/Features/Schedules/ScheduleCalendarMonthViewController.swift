@@ -391,6 +391,7 @@ private final class MonthDayCell: UIControl {
             if hasFailure { dot(palette.ui.red); spoken.append(String(localized: "a run failed")) }
             if needsYou { dot(palette.ui.orange); spoken.append(String(localized: "a run needs you")) }
             if !hasFailure, !needsYou { dot(palette.ui.green); spoken.append(String(localized: "all clean")) }
+            guard let cost else { break }
             let rounded = ScheduleCalendarMonthViewController.roundedCost(cost)
             text.append(NSAttributedString(string: "\u{2009}\(rounded)", attributes: [
                 .font: font, .foregroundColor: hasFailure ? palette.ui.red : palette.ui.fgDim,

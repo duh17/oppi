@@ -8,13 +8,14 @@ extension ScheduleCalendarActions {
     /// Presents Schedule Agent for `event`; a saved schedule reloads the calendar.
     func scheduleAgent(for event: ScheduleCalendarEvent) {
         guard let presenter else { return }
+        model.openingEntry = nil
         let editor = ScheduleNativeEditViewController(
             event: event,
             apiClient: connection.apiClient,
             connection: connection,
             serverName: root.windowServerName
         ) { [weak self] _, _ in
-            self?.model.reload()
+            self?.model.reload(byItself: true)
             self?.reportError(nil)
             self?.onScheduleCreated?()
         }

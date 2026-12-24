@@ -490,6 +490,7 @@ struct ReviewableControlMarkdownTests {
             targetPath: targetPath,
             workspaceId: nil,
             workspaceName: nil,
+            hasPlaces: false,
             sessionWorkspaceId: "w1",
             sourceDraftText: "Tighten the instructions.",
             cleanRequest: "Tighten the instructions.",

@@ -144,7 +144,7 @@ extension SessionStatusKind {
         return fromLifecycle(session: session, pendingAskCount: pendingAskCount, seenAt: seenAt)
     }
 
-    private static func resolve(standing: SessionStanding, status: SessionStatus) -> SessionStatusKind {
+    static func resolve(standing: SessionStanding, status: SessionStatus) -> SessionStatusKind {
         // A run under way outranks a mark from before it started.
         if status == .busy, standing.mark != .needsYou { return .working }
         return switch standing.mark {

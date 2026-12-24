@@ -638,6 +638,13 @@ private extension KeyedDecodingContainer where Key == SessionWireCodingKeys {
     }
 }
 
+extension SessionStanding {
+    /// The `mark` and `reason` of a session's row, for a payload that is not a whole session.
+    static func ofRow(_ decoder: Decoder) throws -> SessionStanding? {
+        try decoder.container(keyedBy: SessionWireCodingKeys.self).decodeStanding()
+    }
+}
+
 private extension KeyedEncodingContainer where Key == SessionWireCodingKeys {
     mutating func encodeStanding(_ standing: SessionStanding?) throws {
         guard let standing else { return }

@@ -54,6 +54,8 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
     let domain: ControlSessionDomain
     let targetId: String
     let targetName: String
+    /// The workspace the target belongs to, where it has one (`GuidedControlComposerConfiguration`).
+    private let targetWorkspaceId: String?
     let sourceLabel: String
     let sourcePath: String
     /// The real host file the revision names (`Selected existing host file`),
@@ -92,6 +94,7 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
         domain: ControlSessionDomain,
         targetId: String,
         targetName: String,
+        targetWorkspaceId: String? = nil,
         sourceLabel: String,
         sourcePath: String,
         targetPath: String? = nil,
@@ -110,6 +113,7 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
         self.domain = domain
         self.targetId = targetId
         self.targetName = targetName
+        self.targetWorkspaceId = targetWorkspaceId
         self.sourceLabel = sourceLabel
         self.sourcePath = sourcePath
         self.targetPath = targetPath
@@ -143,6 +147,7 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
         self.domain = domain
         self.targetId = targetId
         self.targetName = targetName
+        targetWorkspaceId = nil
         self.sourceLabel = sourceLabel
         self.sourcePath = hostFilePath
         self.targetPath = hostFilePath
@@ -173,8 +178,20 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
         )
     }
 
-    private var selectionContext: ReviewCommentSelectionContext {
-        ReviewCommentSelectionContext(
+    /// Edit with Session, where the server's sessions can change this document.
+    private var agentAction: DocumentAgentEditAction? {
+        guard offersRevision else { return nil }
+        return DocumentAgentEditAction { [weak self] in self?.presentGuidedRevision() }
+    }
+
+    private var offersRevision: Bool {
+        connection.map { EditWithSession.offers(domain, on: $0) } ?? true
+    }
+
+    /// Comments on the text go with a revision, so there are none without one.
+    private var selectionContext: ReviewCommentSelectionContext? {
+        guard offersRevision else { return nil }
+        return ReviewCommentSelectionContext(
             dispatcher: ReviewCommentSelectionRouter(
                 dispatch: { _ in },
                 inlineSave: { [weak self] body, request in
@@ -205,7 +222,7 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
             serverId: { [weak self] in
                 self?.connection?.currentServerId ?? self?.connection?.sessionStore.activeServerId
             },
-            agentAction: DocumentAgentEditAction { [weak self] in self?.presentGuidedRevision() },
+            agentAction: agentAction,
             backend: { [weak self] in
                 guard let self, let api = self.connection?.apiClient else { return nil }
                 return .make(for: subject, api: api)
@@ -241,7 +258,7 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
                 source: .hostFile,
                 reviewCommentSelectionContext: selectionContext,
                 skillFile: skillFile,
-                agentEdit: DocumentAgentEditAction { [weak self] in self?.presentGuidedRevision() }
+                agentEdit: agentAction
             ),
             services: .init(connection: connection)
         )
@@ -359,21 +376,26 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
 
     // MARK: Edit
 
-    private func presentGuidedRevision() {
-        guard guidedSheet == nil, let connection, let root else { return }
-        let configuration = GuidedControlComposerConfiguration(
+    /// What Edit with Session asks for.
+    var revision: GuidedControlComposerConfiguration {
+        GuidedControlComposerConfiguration(
             domain: domain,
             intent: .revise,
             targetId: targetId,
             targetName: targetName,
             targetPath: targetPath,
+            targetWorkspaceId: targetWorkspaceId,
             // Staged comments are the request: they send with no text.
             allowsEmptyRequest: true,
             placeholder: "Describe how this \(domain.title) should change…",
             stagedComments: comments
         )
+    }
+
+    private func presentGuidedRevision() {
+        guard guidedSheet == nil, let connection, let root else { return }
         let sheet = GuidedControlSessionViewController(
-            configuration: configuration,
+            configuration: revision,
             root: root,
             // A skill file opens under its own server's scope, not
             // necessarily the active one.

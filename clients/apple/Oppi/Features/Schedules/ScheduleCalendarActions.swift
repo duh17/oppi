@@ -42,19 +42,65 @@ final class ScheduleCalendarActions {
         self.openSchedule = openSchedule
     }
 
-    /// A tap: a run with a session opens it; anything else opens its schedule.
+    /// A tap: a run with a session opens it, put away or not; anything else opens its schedule.
     func open(_ item: ScheduleCalendarAgenda.Item) {
-        if item.sessionId != nil {
+        if item.opensSession {
             openSession(of: item)
         } else {
-            openSchedule(item.scheduleId)
+            showSchedule(item.scheduleId)
         }
     }
 
+    private func showSchedule(_ scheduleId: String) {
+        model.openingEntry = nil
+        openSchedule(scheduleId)
+    }
+
     func openSession(of item: ScheduleCalendarAgenda.Item) {
-        guard let sessionId = item.sessionId,
-              let serverId = connection.workspaceStore.activeServerId else { return }
-        root.navigation.open(.chat(WorkspaceSessionNavTarget(serverId: serverId, sessionId: sessionId, workspaceId: item.workspaceId)))
+        guard let sessionId = item.sessionId else {
+            guard let sessionId = item.archivedSessionId, let serverId = connection.workspaceStore.activeServerId else { return }
+            // A locked one asks before anything is sent, as the session lists' actions do.
+            let locks = connection.scopedLocks
+            let target = locks.sessionTarget(serverId: serverId, sessionId: sessionId, workspaceId: item.workspaceId)
+            if locks.gate(target, onUnlock: { [weak self] in self?.bringBackSession(of: item) }) { bringBackSession(of: item) }
+            return
+        }
+        model.openingEntry = nil
+        openChat(sessionId, workspaceId: item.workspaceId)
+    }
+
+    private func openChat(_ sessionId: String, workspaceId: String) {
+        guard let serverId = connection.workspaceStore.activeServerId else { return }
+        root.navigation.open(.chat(WorkspaceSessionNavTarget(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)))
+    }
+
+    /// The server brings the put-away session back, then it opens, unless the person left the
+    /// calendar or tapped something else meanwhile.
+    private func bringBackSession(of item: ScheduleCalendarAgenda.Item) {
+        guard let runId = item.runId, model.openingEntry != item.id else { return }
+        guard let apiClient = connection.apiClient else {
+            reportError(connection.noClientTitle)
+            return
+        }
+        model.openingEntry = item.id
+        let model = model
+        Task { [weak self] in
+            var failure: String?
+            var run: AgentScheduleRunSummary?
+            do {
+                run = try await apiClient.openAgentScheduleRun(scheduleId: item.scheduleId, runId: runId)
+            } catch {
+                failure = error.localizedDescription
+            }
+            // The entry has its session again, or no longer offers one.
+            model.reload(byItself: true)
+            guard model.openingEntry == item.id else { return }
+            model.openingEntry = nil
+            guard let self, let presenter, presenter.viewIfLoaded?.window != nil,
+                  presenter.presentedViewController == nil else { return }
+            reportError(failure)
+            if let run, let sessionId = run.sessionId { openChat(sessionId, workspaceId: run.action.workspaceId) }
+        }
     }
 
     /// All Sessions with the run's thread open. A run's session is its thread's root: a
@@ -62,6 +108,7 @@ final class ScheduleCalendarActions {
     func openThread(of item: ScheduleCalendarAgenda.Item) {
         guard let sessionId = item.sessionId,
               let serverId = connection.workspaceStore.activeServerId else { return }
+        model.openingEntry = nil
         root.navigation.showThread(serverId: serverId, rootId: sessionId)
     }
 
@@ -71,7 +118,7 @@ final class ScheduleCalendarActions {
         let schedule = agenda?.schedules[item.scheduleId]
         let scheduleId = item.scheduleId
         var actions: [MenuAction] = []
-        if item.sessionId != nil {
+        if item.opensSession {
             actions.append(MenuAction(title: String(localized: "Open Session"), symbol: "bubble.left", identifier: "openSession") { [weak self] in
                 self?.openSession(of: item)
             })
@@ -87,9 +134,9 @@ final class ScheduleCalendarActions {
             })
         }
         actions.append(MenuAction(title: String(localized: "Show Schedule"), symbol: "info.circle", identifier: "showSchedule") { [weak self] in
-            self?.openSchedule(scheduleId)
+            self?.showSchedule(scheduleId)
         })
-        if item.sessionId == nil, let last = agenda?.lastSession(of: scheduleId, before: model.now) {
+        if !item.opensSession, let last = agenda?.lastSession(of: scheduleId, before: model.now) {
             actions.append(MenuAction(title: String(localized: "Last Run's Session"), symbol: "bubble.left", identifier: "lastSession") { [weak self] in
                 self?.openSession(of: last)
             })
@@ -216,7 +263,7 @@ final class ScheduleCalendarActions {
         Task { [weak self] in
             do {
                 _ = try await apiClient.pauseAgentSchedule(scheduleId)
-                self?.model.reload()
+                self?.model.reload(byItself: true)
                 self?.reportError(nil)
             } catch {
                 self?.reportError(error.localizedDescription)

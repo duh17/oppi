@@ -170,10 +170,22 @@ final class ScheduleNativeEditViewController: ListScreenController<
                 )
                 guard allowed else { return }
             }
-            guard let saved = await draft.save(apiClient: apiClient) else { return }
+            guard let saved = await draft.save(apiClient: apiClient) else {
+                showError()
+                return
+            }
             onSaved(saved.schedule, saved.summary)
             Router.finish(self)
         }
+    }
+
+    /// The refusal's row is the form's last, usually off screen: brings it into view.
+    private func showError() {
+        setNeedsUpdateProperties()
+        updatePropertiesIfNeeded()
+        view.layoutIfNeeded()
+        guard let row = indexPath(for: .error) else { return }
+        collectionView.scrollToItem(at: row, at: .bottom, animated: true)
     }
 
     // MARK: - Sections
@@ -391,16 +403,17 @@ final class ScheduleNativeEditViewController: ListScreenController<
         case .workspace:
             let workspaces = draft.workspaces
             let listed = workspaces.first { $0.id == draft.workspaceId }
+            let current = draft.connection.hasPlaces ? String(localized: "Current project") : "Current workspace"
             cell.configure(
-                title: "Workspace",
+                title: draft.connection.hasPlaces ? String(localized: "Project") : "Workspace",
                 image: Self.workspaceIcon(listed, assets: assets),
                 identifier: "schedule.nativeEdit.workspace",
-                value: listed?.name ?? "Current workspace",
+                value: listed?.name ?? current,
                 menu: { [weak self] in
                     guard let self else { return [] }
                     var options: [SettingsMenuOption] = []
                     if listed == nil {
-                        options.append(SettingsMenuOption(title: "Current workspace", selected: true) {})
+                        options.append(SettingsMenuOption(title: current, selected: true) {})
                     }
                     options += workspaces.map { workspace in
                         SettingsMenuOption(

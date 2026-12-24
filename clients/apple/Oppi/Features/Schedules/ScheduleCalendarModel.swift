@@ -14,11 +14,13 @@ import Observation
 /// Week, Month) draws what is loaded without asking unless the answer is older than
 /// `freshFor` or does not cover the view's range.
 ///
-/// Nothing here retries a failed load on its own. A load starts when a view appears on an
-/// answer that is stale or missing, the person asks (pull, Retry, another week, Run Now,
-/// Pause), the connection gains its API client, or a minute passes while the server still
-/// owes a run: an occurrence that came due with no run yet, or a run whose dispatch has
-/// not finished.
+/// A failed load the person asked for waits for Retry. One the calendar started by itself says
+/// nothing, keeps what is shown, and is tried again on the next minute. A load starts when a view
+/// appears on an answer that is stale or missing, the person asks (pull, Retry, another week, Run
+/// Now, Pause), the calendar comes on screen (`expire`), a session it lists ends or one starts
+/// where a schedule it knows runs (`follow`), the connection gains its API client, or a minute
+/// passes while a run shows as not ended or the server still owes one: an occurrence that came due
+/// with no run yet, or a run whose dispatch has not finished.
 @MainActor
 @Observable
 final class ScheduleCalendarModel {
@@ -51,6 +53,10 @@ final class ScheduleCalendarModel {
     /// the run lands: that answer holds the real run.
     private(set) var startingEntries: [ScheduleCalendarEntry] = []
 
+    /// The entry whose put-away session is being brought back, by `ScheduleCalendarAgenda.Item.id`,
+    /// until its answer comes or something else is tapped.
+    var openingEntry: String?
+
     let calendar: Calendar
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private let fetch: @MainActor (Date, Date) async throws -> ScheduleCalendarResponse
@@ -65,6 +71,15 @@ final class ScheduleCalendarModel {
     /// When `response` landed, by this device's clock.
     @ObservationIgnored private var fetchedAt: Date?
     @ObservationIgnored private let cache: ScheduleCalendarCache
+    /// A load the calendar started by itself failed: the next minute asks again.
+    @ObservationIgnored private var missedLoad = false
+    @ObservationIgnored private var watch = ScheduleSessionWatch()
+    /// The app's loaded sessions now, and what they said before `response` was asked for.
+    @ObservationIgnored private let sessions: @MainActor () -> [Session]
+    @ObservationIgnored private var asRead: [String: ScheduleCalendarAgenda.SessionFacts] = [:]
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    /// How long after a session's change the range is read once more; a test shortens it.
+    @ObservationIgnored var settleAfter: Duration = .seconds(5)
 
     /// How long an answer serves a view that appears without asking the server again. The
     /// minute tick still asks while the server owes a run.
@@ -74,11 +89,13 @@ final class ScheduleCalendarModel {
         calendar: Calendar = .autoupdatingCurrent,
         clock: @escaping @MainActor () -> Date = ScheduleCalendarModel.systemClock,
         cache: ScheduleCalendarCache = ScheduleCalendarCache(),
+        sessions: @escaping @MainActor () -> [Session] = { [] },
         fetch: @escaping @MainActor (Date, Date) async throws -> ScheduleCalendarResponse
     ) {
         self.calendar = calendar
         self.clock = clock
         self.cache = cache
+        self.sessions = sessions
         let start = clock()
         now = start
         selectedDay = start
@@ -109,7 +126,7 @@ final class ScheduleCalendarModel {
     func agenda(live: [String: Session]) -> ScheduleCalendarAgenda? {
         guard var response else { return nil }
         response.entries += startingEntries
-        return ScheduleCalendarAgenda(response: response, live: live)
+        return ScheduleCalendarAgenda(response: response, live: live, asRead: asRead)
     }
 
     /// The selected day's week, first weekday first.
@@ -168,20 +185,24 @@ final class ScheduleCalendarModel {
         reload()
     }
 
-    /// Fetches the wanted range again: a pull, Retry, after Pause or a schedule's edit.
-    func reload() {
+    /// Fetches the wanted range again: a pull or Retry; `byItself` where nobody asked to read (a
+    /// session ended, after Pause or a schedule's edit).
+    func reload(byItself: Bool = false) {
         guard let range = wantedRange else { return }
         loadTask?.cancel()
         isLoading = true
         loadingRange = range
         failure = nil
+        missedLoad = false
         // Every Run Now accepted before this load began is in its answer.
         let settled = acceptedStarting
+        let before = ScheduleCalendarAgenda.facts(of: sessions())
         loadTask = Task { [weak self, fetch] in
             do {
                 let answer = try await fetch(range.start, range.end)
                 guard !Task.isCancelled, let self else { return }
                 let landed = clock()
+                asRead = before
                 response = answer
                 loadedRange = range
                 fetchedAt = landed
@@ -195,6 +216,7 @@ final class ScheduleCalendarModel {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 failure = error.localizedDescription
+                missedLoad = byItself
                 isLoading = false
             }
         }
@@ -218,6 +240,35 @@ final class ScheduleCalendarModel {
         }
     }
 
+    /// The calendar is about to come on screen, from another screen or the list: the next `appear`
+    /// asks again, however new the answer is.
+    func expire() {
+        fetchedAt = nil
+        watch.reset()
+    }
+
+    /// The app's loaded sessions, told on every pass of the container on screen. When they say the
+    /// answer is out of date (`ScheduleSessionWatch`), the range is fetched again at once, and once
+    /// more after `settleAfter`: a session's change can reach the app before its run's end is written.
+    func follow(_ sessions: [Session]) {
+        guard let response, watch.asksForRead(sessions, response: response) else { return }
+        reload(byItself: true)
+        settleTask?.cancel()
+        settleTask = Task { [weak self, settleAfter] in
+            try? await Task.sleep(for: settleAfter)
+            guard !Task.isCancelled else { return }
+            self?.reload(byItself: true)
+        }
+    }
+
+    /// The calendar went off screen: nothing is read for it, and a session on its way back opens only
+    /// for who waits for it here.
+    func leave() {
+        settleTask?.cancel()
+        settleTask = nil
+        openingEntry = nil
+    }
+
     /// Whether the connection has its API client, told on every pass of the container. Only
     /// the client's arrival loads, for a first load that failed for want of one; a failed
     /// load is otherwise left to Retry, so a server that keeps failing is not asked in a loop.
@@ -230,24 +281,20 @@ final class ScheduleCalendarModel {
     /// The minute changed. While the server owes a run the range is fetched again, each
     /// minute until the answer holds it: the server's runner records a due run on its own
     /// tick, up to a few minutes after the slot, so one fetch on the minute usually lands
-    /// before the run exists.
+    /// before the run exists. While a run shows as not ended, waiting ones too, it is fetched again as
+    /// well: its end can reach the app without a word of its session.
     func tick() {
         now = clock()
         guard let response, !isLoading else { return }
         let serverNow = now.addingTimeInterval(serverClockOffset)
-        if !acceptedStarting.isEmpty || response.entries.contains(where: { Self.awaitsRun($0, serverNow: serverNow) }) {
-            reload()
+        if missedLoad || !acceptedStarting.isEmpty || response.owesRun(serverNow: serverNow) || showsOpenRun {
+            reload(byItself: true)
         }
     }
 
-    /// An occurrence that came due with no run yet (the server lists it only while its
-    /// runner can still record it), or a run whose dispatch has not finished.
-    private static func awaitsRun(_ entry: ScheduleCalendarEntry, serverNow: Date) -> Bool {
-        guard let run = entry.run else { return entry.at <= serverNow }
-        switch run.status {
-        case .pending, .claimed, .running: return true
-        case .completed, .failed, nil: return false
-        }
+    private var showsOpenRun: Bool {
+        let live = Dictionary(sessions().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return agenda(live: live)?.items.contains { $0.outcome.isOpen } == true
     }
 
     /// A Run Now the server has not answered yet: drawn as Starting at now.
@@ -271,7 +318,7 @@ final class ScheduleCalendarModel {
     /// replaces the Starting row. If that load fails, the row stays until one lands.
     func startingAccepted(_ key: String) {
         acceptedStarting.insert(key)
-        reload()
+        reload(byItself: true)
     }
 
     /// The span's weeks, and the week before them. A month's six weeks and one more stay

@@ -181,13 +181,50 @@ struct ScheduleCalendarEventsTests {
         let layout = ScheduleCalendarWeekLayout(
             agenda: Self.agenda([("nanny", Self.at(9, 0), false), ("evening", Self.at(17, 0), false)]),
             week: week, now: Self.now, calendar: Self.calendar, metrics: Self.metrics,
-            events: [Self.event("standup", Self.at(8, 45), minutes: 30), Self.event("holiday", Self.at(0, 0), minutes: 1_440, allDay: true)]
+            events: [Self.event("standup", Self.at(8, 0), minutes: 120), Self.event("holiday", Self.at(0, 0), minutes: 1_440, allDay: true)]
         )
         #expect(layout.eventBlocks.map(\.event.id) == ["standup"])
         let nanny = try #require(layout.blocks.first { $0.content.items.first?.name == "nanny" })
         let evening = try #require(layout.blocks.first { $0.content.items.first?.name == "evening" })
         #expect(nanny.frame.minX == Self.metrics.runningIndent)
         #expect(evening.frame.minX == 0)
+    }
+
+    @Test("an event's title goes where no run covers it; a short event under a run stands beside it", arguments: [100, 140])
+    func eventTitlesAndRunsApart(columnWidth: CGFloat) throws {
+        let week = (0..<7).compactMap { Self.calendar.date(byAdding: .day, value: $0 - 3, to: Self.calendar.startOfDay(for: Self.now)) }
+        let metrics = ScheduleCalendarWeekLayout.Metrics(columnWidth: columnWidth)
+        let layout = ScheduleCalendarWeekLayout(
+            agenda: Self.agenda([
+                ("seeds", Self.at(9, 0), false), ("vents", Self.at(11, 45), false),
+                ("frost", Self.at(16, 0), false), ("alone", Self.at(20, 0), false),
+            ]),
+            week: week, now: Self.now, calendar: Self.calendar, metrics: metrics,
+            events: [
+                Self.event("dentist", Self.at(9, 0), minutes: 90), Self.event("market", Self.at(12, 0), minutes: 180),
+                Self.event("pickup", Self.at(16, 0), minutes: 30), Self.event("dinner", Self.at(18, 0), minutes: 60),
+            ]
+        )
+        let events = Dictionary(uniqueKeysWithValues: layout.eventBlocks.map { ($0.event.id, $0) })
+        let runs = Dictionary(uniqueKeysWithValues: layout.blocks.compactMap { block in
+            block.content.items.first.map { ($0.name, block.frame) }
+        })
+        for event in layout.eventBlocks {
+            let title = CGRect(
+                x: event.frame.minX, y: event.frame.minY + event.titleTop,
+                width: event.frame.width, height: metrics.eventTitleHeight
+            ).insetBy(dx: 0.01, dy: 0.01)
+            #expect(event.frame.contains(title), "\(event.event.id)")
+            for (name, run) in runs { #expect(!title.intersects(run), "\(event.event.id) under \(name)") }
+        }
+        #expect(abs(try #require(events["dentist"]).titleTop - metrics.blockHeight) < 0.001, "Under the run at the same hour")
+        let market = try #require(events["market"])
+        #expect(market.titleTop > 0 && market.titleTop < metrics.blockHeight, "Under the run that reaches into it")
+        #expect(market.frame.width == columnWidth)
+        #expect(events["pickup"]?.frame.width == columnWidth / 2)
+        #expect(try #require(runs["frost"]).minX >= columnWidth / 2)
+        #expect(events["dinner"]?.titleTop == 0)
+        #expect(runs["alone"]?.width == columnWidth, "A run over no event is as before")
     }
 
     // MARK: - Schedule Agent

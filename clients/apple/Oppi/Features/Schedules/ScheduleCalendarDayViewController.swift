@@ -202,6 +202,7 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
         let now = model.now
         let selected = model.selectedDay
         let expanded = model.expandedClusters
+        _ = model.openingEntry
         let failure = model.failure
         let isLoaded = response != nil && model.isSelectedDayLoaded
         let isAccessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -343,7 +344,7 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
                         let isNext = item.outcome == .upcoming && item.at == nextTime
                         add(.entry(item.id), .entry(item, showsTime: showsTime, isNext: isNext), to: section, key: AnyHashable([
                             AnyHashable(item), AnyHashable(showsTime), AnyHashable(isNext),
-                            AnyHashable(ticking ? now : .distantPast),
+                            AnyHashable(ticking ? now : .distantPast), AnyHashable(item.id == model.openingEntry),
                         ]))
                         if item.sessionId != nil, !item.subagents.isEmpty {
                             let summary = SessionThreadStripSummary(descendants: item.subagents.sessions, classify: classify)
@@ -498,7 +499,8 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
             isAccessibilitySize: traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
             showsTime: showsTime,
             isNext: isNext,
-            isWide: AdaptiveWidth.isWide(traitCollection)
+            isWide: AdaptiveWidth.isWide(traitCollection),
+            isOpening: item != nil && item?.id == model.openingEntry
         )
     }
 
@@ -551,7 +553,8 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
             cell.isAccessibilityElement = true
             cell.accessibilityTraits = .button
             cell.accessibilityLabel = spokenEntry(item, context: context)
-            cell.accessibilityHint = item.sessionId != nil
+            cell.accessibilityValue = context.isOpening ? String(localized: "Opening") : nil
+            cell.accessibilityHint = item.opensSession
                 ? String(localized: "Opens the session")
                 : String(localized: "Opens the schedule")
             cell.accessibilityIdentifier = "schedules.calendar.entry.\(item.id)"
@@ -668,7 +671,10 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
         if cluster.isUpcoming {
             return String(localized: "Overnight, \(cluster.items.count) runs: \(names)")
         }
-        return String(localized: "Overnight, \(cluster.items.count) runs, all done, \(SessionFormatting.costString(cluster.totalCost)): \(names)")
+        guard let cost = cluster.totalCost else {
+            return String(localized: "Overnight, \(cluster.items.count) runs, all done: \(names)")
+        }
+        return String(localized: "Overnight, \(cluster.items.count) runs, all done, \(SessionFormatting.costString(cost)): \(names)")
     }
 
     private static func spokenSummary(_ summary: ScheduleCalendarAgenda.Summary, dayTitle: String, isToday: Bool) -> String {
@@ -679,8 +685,8 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
         if summary.needsYou > 0 { parts.append(String(localized: "\(summary.needsYou) need you")) }
         if summary.upcoming > 0 { parts.append(String(localized: "\(summary.upcoming) upcoming")) }
         // A day with nothing run yet has no cost to say.
-        if summary.hasRuns {
-            let cost = SessionFormatting.costString(summary.cost)
+        if summary.hasRuns, let total = summary.cost {
+            let cost = SessionFormatting.costString(total)
             parts.append(isToday ? String(localized: "\(cost) so far") : cost)
         }
         return parts.joined(separator: ", ")

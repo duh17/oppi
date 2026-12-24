@@ -32,6 +32,53 @@ struct ScheduleListOverviewTests {
         #expect(digest.next == nil, "Nothing of the digest's is still to come in the range")
     }
 
+    @Test("a run cut at its time limit is the last run as Failed, though its loaded session has an empty mark or an unread answer",
+          arguments: ["null", #""unread""#])
+    func aCutRunIsTheLastRun(mark: String) throws {
+        let response = try Self.response()
+        let sessionId = try #require(response.entries.last { $0.scheduleId == "digest07" && $0.run != nil }?.run?.session?.id)
+        let row = try JSONDecoder().decode(SessionSummary.self, from: Data("""
+        {"id":"\(sessionId)","status":"ready","createdAt":1000,"lastActivity":2000,"messageCount":1,
+         "tokens":{"input":0,"output":0},"cost":0,"mark":\(mark)}
+        """.utf8))
+        let agenda = ScheduleCalendarAgenda(response: response, live: [sessionId: row.session])
+        let last = ScheduleListOverview(agenda: agenda, now: response.now).facts["digest07"]?.last
+        #expect(last?.outcome == .failed)
+        #expect(last?.sessionMessage != nil)
+        #expect(last?.cost == 1.65)
+    }
+
+    @Test("a run that waits, works or starts stays the last run over the ones skipped after it; a newer run that ran wins",
+          arguments: [3_600.0, 86_400])
+    func anOpenRunStandsOverSkippedOnes(interval: TimeInterval) throws {
+        let question = #""status":"completed","session":{"id":"s","status":"ready","programStatus":{"state":"blocked","kind":"question","since":1000}}"#
+        let working = #""status":"completed","session":{"id":"s","status":"busy","programStatus":{"state":"working","since":1000}}"#
+        let done = #""status":"completed","session":{"id":"s","status":"ready","programStatus":{"state":"done","since":1000}}"#
+        let failed = #""status":"failed","error":"No model""#
+        let skipped = #""status":"failed","skipped":true,"error":"Skipped: the run before waits for your answer""#
+        /// The last run of a schedule whose runs came `interval` apart, the latest one just now.
+        func last(_ runs: [String]) throws -> ScheduleCalendarAgenda.Item? {
+            var response = try Self.response()
+            let now = response.now
+            response.entries = try runs.enumerated().map { index, fields in
+                let at = Int((now.timeIntervalSince1970 - Double(runs.count - 1 - index) * interval) * 1_000)
+                return try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
+                {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+                 "run":{"id":"run-\(index)","kind":"due","createdAt":\(at),\(fields)}}
+                """.utf8))
+            }
+            return ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: response), now: now).facts["nanny917"]?.last
+        }
+        let waits = try last([done, question, skipped, skipped])
+        #expect(waits?.runId == "run-1" && waits?.outcome == .needsYou(.question))
+        #expect(try last([working, skipped])?.outcome == .running)
+        #expect(try last([#""status":"claimed""#, skipped])?.outcome == .starting)
+        #expect(try last([question, skipped, done])?.outcome == .done)
+        #expect(try last([question, skipped, failed])?.outcome == .didNotStart)
+        #expect(try last([done, skipped])?.outcome == .skipped)
+        #expect(try last([question, done, skipped])?.outcome == .skipped)
+    }
+
     @Test(arguments: [
         (0.25, ScheduleListOverview.Group.today),
         (15.0, .today),

@@ -107,16 +107,12 @@ final class QuickSessionPresentation {
         )
         guard await ScopedLockService.shared.authorize(lockTarget) else {
             navigation.pendingQuickSessionNav = nil
-            if let message = pending.autoSendMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !message.isEmpty,
-               let key = ComposerDraftKey(
-                   serverID: pending.target.serverId,
-                   workspaceID: pending.target.workspace.id,
-                   sessionID: pending.sessionId
-               ) {
-                root.composerDraftStore.setDraft(
-                    ComposerDraftPayload(text: message, repoPointers: [], attachments: []),
-                    for: key
+            if let message = pending.autoSendMessage {
+                root.composerDraftStore.keepUnsentMessage(
+                    message,
+                    serverID: pending.target.serverId,
+                    workspaceID: pending.target.workspace.id,
+                    sessionID: pending.sessionId
                 )
             }
             return

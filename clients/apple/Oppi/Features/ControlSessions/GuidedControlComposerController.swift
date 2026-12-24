@@ -27,6 +27,7 @@ final class GuidedControlComposerController: UIViewController {
     private let screenErrorLabel = UILabel()
     private let screenErrorRow = UIView()
     private var screenError: String?
+    private var isHeldOff = false
     /// The staged-comment pill and, while open, its drawer.
     /// The pill row draws at the pill's height; its touch band reaches into the stack's top margin
     /// and the spacing below.
@@ -60,6 +61,7 @@ final class GuidedControlComposerController: UIViewController {
             connection: connection ?? { root.windowConnectionOrStandIn },
             navigation: root.navigation
         )
+        model.drafts = root.composerDraftStore
         model.onSessionPrepared = onSessionPrepared
         super.init(nibName: nil, bundle: nil)
         // The AI sharing ask presents over the composer's screen, whatever window is frontmost.
@@ -115,6 +117,13 @@ final class GuidedControlComposerController: UIViewController {
     /// to revise). Everything the bar owns goes with it: the keyboard, a
     /// dictation take, and the model and thinking pickers.
     func setHidden(_ hidden: Bool) {
+        isHeldOff = hidden
+        applyHidden()
+    }
+
+    /// Also off a server whose sessions can't do what the bar is for (`EditWithSession.offers`).
+    private func applyHidden() {
+        let hidden = isHeldOff || !model.isOffered
         guard isViewLoaded, view.isHidden != hidden else { return }
         if hidden { dismissEverything() }
         view.isHidden = hidden
@@ -207,6 +216,7 @@ final class GuidedControlComposerController: UIViewController {
 
     override func updateProperties() {
         super.updateProperties()
+        applyHidden()
         let colors = colors
         if let error = model.error {
             errorLabel.attributedText = Self.errorText(error, colors: colors)

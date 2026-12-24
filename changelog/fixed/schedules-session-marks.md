@@ -1,0 +1,1 @@
+- **Client:** On servers that mark their sessions, Schedules shows a run that waits for your answer as Needs you and a failed one as Failed, in the list, the calendar and the schedule's page. A cost the server doesn't know is left out instead of shown as `$0.000`.

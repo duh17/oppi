@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 /// The calendar's day, from the server's answer in `protocol/schedule-calendar.json`
@@ -93,7 +94,7 @@ struct ScheduleCalendarAgendaTests {
         }
         #expect(cluster.id == "cluster.2026-11-11")
         #expect(cluster.items.map(\.runId) == ["run-kypu", "run-journal"])
-        #expect(abs(cluster.totalCost - 0.72) < 0.001)
+        #expect(abs((cluster.totalCost ?? 0) - 0.72) < 0.001)
         #expect(night.dropFirst().map(Self.runId) == ["run-night"], "Running breaks out at its time")
 
         let (expanded, _) = agenda.rows(on: now, now: now, calendar: Self.calendar, expandedClusters: [cluster.id])
@@ -222,7 +223,7 @@ struct ScheduleCalendarAgendaTests {
         #expect(summary.needsYou == 1)
         #expect(summary.upcoming == 3, "The two at 9:00 and Nanny's 5 PM, which is tomorrow in UTC but today here")
         // The night run's $4.88 plus its child's $3.10 and grandchild's $0.74.
-        #expect(abs(summary.cost - (0.42 + 4.88 + 3.10 + 0.74 + 1.65 + 0.58)) < 0.001)
+        #expect(abs((summary.cost ?? 0) - (0.42 + 4.88 + 3.10 + 0.74 + 1.65 + 0.58)) < 0.001)
 
         let health = agenda.health(on: response.now, calendar: Self.calendar)
         #expect(health.hasFailure && health.needsYou && health.ran && health.hasUpcoming)
@@ -298,10 +299,279 @@ struct ScheduleCalendarAgendaTests {
             Issue.record("The night opens with its cluster")
             return
         }
-        #expect(abs(cluster.totalCost - (0.42 + 0.3 + 3.10)) < 0.001)
+        #expect(abs((cluster.totalCost ?? 0) - (0.42 + 0.3 + 3.10)) < 0.001)
         let sent = try #require(agenda.items.first { $0.runId == "run-hawaii" })
         #expect(sent.cost == nil && sent.subagents.isEmpty)
         #expect(agenda.summary(on: sentAt, calendar: Self.calendar).cost == 0)
+    }
+
+    // MARK: - A server that marks its sessions
+
+    /// Runs of one schedule from 9 AM on, a minute apart, each with its session's fields as JSON.
+    private static func answer(_ sessions: [String]) throws -> ScheduleCalendarResponse {
+        var response = try Self.response()
+        let nine = Self.date("2026-11-11T17:00:00Z")
+        response.now = nine.addingTimeInterval(3_600)
+        response.entries = try sessions.enumerated().map { index, fields in
+            let at = Int(nine.timeIntervalSince1970 * 1_000) + index * 60_000
+            return try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
+            {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+             "run":{"id":"run-\(index)","kind":"due","status":"completed","createdAt":\(at),
+                    "session":{"id":"sess-\(index)",\(fields)}}}
+            """.utf8))
+        }
+        return response
+    }
+
+    /// A session list's row of `sess-0`.
+    private static func row(_ fields: String, cost: Double = 0) throws -> [String: Session] {
+        let row = try JSONDecoder().decode(SessionSummary.self, from: Data("""
+        {"id":"sess-0","createdAt":1000,"lastActivity":2000,"messageCount":1,
+         "tokens":{"input":0,"output":0},"cost":\(cost),\(fields)}
+        """.utf8))
+        return [row.id: row.session]
+    }
+
+    @Test("a session's mark decides its run's outcome, from the list's row or the calendar's answer", arguments: [
+        (#""status":"ready","mark":"needs_you""#, ScheduleCalendarOutcome.needsYou(.question), nil),
+        (#""status":"busy","mark":"needs_you""#, .needsYou(.question), nil),
+        (#""status":"error","mark":"failed","reason":"No credit""#, .failed, "No credit"),
+        (#""status":"busy","mark":"working""#, .running, nil),
+        (#""status":"ready","mark":"unread""#, .done, nil),
+        (#""status":"ready","mark":null"#, .done, nil),
+    ] as [(String, ScheduleCalendarOutcome, String?)])
+    func theMarkDecides(fields: String, outcome: ScheduleCalendarOutcome, said: String?) throws {
+        let live = try Self.row(fields)
+        let settled = try Self.answer([#""status":"ready","cost":0.2"#])
+        let fromTheRow = try #require(ScheduleCalendarAgenda(response: settled, live: live).items.first)
+        #expect(fromTheRow.outcome == outcome)
+        #expect(fromTheRow.sessionMessage == said)
+
+        let marked = try Self.answer([fields + #","cost":0.2"#])
+        let fromTheAnswer = try #require(ScheduleCalendarAgenda(response: marked).items.first)
+        #expect(fromTheAnswer.outcome == outcome)
+        #expect(fromTheAnswer.sessionMessage == said)
+    }
+
+    @Test("a skipped run says so, in grey with its reason, and marks no day as failed; without the field it didn't start")
+    @MainActor
+    func aSkippedRun() throws {
+        func answer(_ extra: String) throws -> ScheduleCalendarResponse {
+            var response = try Self.answer([#""status":"ready""#])
+            let at = Int(response.entries[0].at.timeIntervalSince1970 * 1_000)
+            response.entries = [try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
+            {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+             "run":{"id":"r","kind":"due","status":"failed","createdAt":\(at),"error":"The Pi was off"\(extra)}}
+            """.utf8))]
+            return response
+        }
+        let response = try answer(#","skipped":true"#)
+        let agenda = ScheduleCalendarAgenda(response: response)
+        let item = try #require(agenda.items.first)
+        #expect(item.outcome == .skipped)
+        #expect(ScheduleCalendarRowViews.failureReason(item) == "The Pi was off")
+        let palette = ThemeID.dark.palette
+        #expect(ScheduleCalendarOutcomeStyle(item.outcome, palette: palette).color == palette.ui.comment)
+        #expect(agenda.summary(on: response.now, calendar: Self.calendar).failed == 0)
+        #expect(agenda.health(on: response.now, calendar: Self.calendar) == .init())
+        #expect(agenda.monthMark(on: response.now, calendar: Self.calendar) == nil)
+        let last = ScheduleListOverview(agenda: agenda, now: response.now).facts["nanny917"]?.last
+        #expect(last?.outcome == .skipped)
+
+        let plain = ScheduleCalendarAgenda(response: try answer(""))
+        #expect(plain.items.first?.outcome == .didNotStart)
+        #expect(plain.health(on: response.now, calendar: Self.calendar).hasFailure)
+    }
+
+    @Test("a completed run with an error and no session failed with that error, everywhere; skipped still wins")
+    @MainActor
+    func aFailedRunWhoseSessionIsPutAway() throws {
+        // At 1, 2 and 3 AM: two clean runs, then one the server gives only the error of.
+        func answer(_ extra: String) throws -> ScheduleCalendarResponse {
+            var response = try Self.answer(Array(repeating: #""status":"ready","mark":null"#, count: 3))
+            for index in response.entries.indices {
+                response.entries[index].at = Self.date("2026-11-11T09:00:00Z").addingTimeInterval(Double(index) * 3_600)
+            }
+            response.entries[2].run = try JSONDecoder().decode(ScheduleCalendarRun.self, from: Data("""
+            {"id":"away","kind":"due","status":"completed","createdAt":1794393600000,"error":"no_credit: at Anthropic"\(extra)}
+            """.utf8))
+            return response
+        }
+        let response = try answer("")
+        let agenda = ScheduleCalendarAgenda(response: response)
+        let last = try #require(ScheduleListOverview(agenda: agenda, now: response.now).facts["nanny917"]?.last)
+        #expect(last.runId == "away")
+        #expect(last.outcome == .failed)
+        #expect(ScheduleCalendarRowViews.failureReason(last) == "no credit: at Anthropic")
+        let day = agenda.summary(on: response.now, calendar: Self.calendar)
+        #expect(day.failed == 1 && day.done == 2)
+        let night = agenda.rows(on: response.now, now: response.now, calendar: Self.calendar).night
+        guard case .cluster(let cluster) = night.first else {
+            Issue.record("The night opens with its cluster: \(night)")
+            return
+        }
+        #expect(cluster.items.map(\.runId) == ["run-0", "run-1"])
+        #expect(night.dropFirst().map(Self.runId) == ["away"], "A failure isn't in the clean group")
+        #expect(agenda.health(on: response.now, calendar: Self.calendar).hasFailure)
+        #expect(agenda.monthMark(on: response.now, calendar: Self.calendar) == .ran(hasFailure: true, needsYou: false, cost: nil))
+
+        let skipped = ScheduleCalendarAgenda(response: try answer(#","skipped":true"#))
+        #expect(skipped.items.last?.outcome == .skipped)
+        #expect(!skipped.health(on: response.now, calendar: Self.calendar).hasFailure)
+    }
+
+    @Test("a run whose session is put away has no session, opens one all the same, and is the last run's session")
+    func aPutAwaySession() throws {
+        var response = try Self.answer([#""status":"ready""#, #""status":"ready""#, #""status":"ready""#])
+        for (index, field) in [(1, #","archivedSessionId":"sess-away""#), (2, "")] {
+            response.entries[index].run = try JSONDecoder().decode(ScheduleCalendarRun.self, from: Data("""
+            {"id":"run-\(index)","kind":"due","status":"completed","createdAt":1794393600000\(field)}
+            """.utf8))
+        }
+        let agenda = ScheduleCalendarAgenda(response: response)
+        #expect(agenda.items.map(\.sessionId) == ["sess-0", nil, nil])
+        #expect(agenda.items.map(\.archivedSessionId) == [nil, "sess-away", nil])
+        #expect(agenda.items.map(\.opensSession) == [true, true, false])
+        #expect(agenda.lastSession(of: "nanny917", before: response.now)?.runId == "run-1")
+    }
+
+    private static let cut = #""status":"ready","cost":0.2,"programStatus":{"state":"error","message":"Stopped at its time limit","since":1000}"#
+    private static let asks = #""status":"ready","cost":0.2,"programStatus":{"state":"blocked","kind":"question","message":"Which one?","since":1000}"#
+
+    @Test("a problem the calendar knows stands over a loaded mark that would read Done, but not over one that says more", arguments: [
+        (cut, #""status":"ready","mark":null"#, ScheduleCalendarOutcome.failed, "Stopped at its time limit"),
+        (cut, #""status":"ready","mark":"unread""#, .failed, "Stopped at its time limit"),
+        (cut, #""status":"busy","mark":null"#, .running, nil),
+        (cut, #""status":"ready","mark":"needs_you""#, .needsYou(.question), nil),
+        (cut, #""status":"ready","mark":"failed","reason":"No credit""#, .failed, "No credit"),
+        (asks, #""status":"ready","mark":null"#, .needsYou(.question), "Which one?"),
+        (asks, #""status":"ready","mark":"unread""#, .done, nil),
+        (asks, #""status":"busy","mark":"working""#, .running, nil),
+    ] as [(String, String, ScheduleCalendarOutcome, String?)])
+    func theCalendarsProblem(served: String, loaded: String, outcome: ScheduleCalendarOutcome, said: String?) throws {
+        let response = try Self.answer([served])
+        let agenda = ScheduleCalendarAgenda(response: response, live: try Self.row(loaded))
+        let item = try #require(agenda.items.first)
+        #expect(item.outcome == outcome)
+        #expect(item.sessionMessage == said)
+        #expect(agenda.monthMark(on: response.now, calendar: Self.calendar)
+            == .ran(hasFailure: outcome == .failed, needsYou: outcome.isNeedsYou, cost: 0.2))
+    }
+
+    @Test("a loaded session that hasn't changed since before the calendar was read doesn't keep an ended run open", arguments: [
+        (cut, #""status":"busy","mark":"working""#, ScheduleCalendarOutcome.failed, "Stopped at its time limit"),
+        (#""status":"ready","programStatus":{"state":"done","since":2000}"#, #""status":"ready","mark":"needs_you""#, .done, nil),
+        (#""status":"busy","programStatus":{"state":"working","since":1000}"#, #""status":"busy","mark":"working""#, .running, nil),
+        (asks, #""status":"ready","mark":"unread""#, .done, nil),
+    ] as [(String, String, ScheduleCalendarOutcome, String?)])
+    func theNewerOneWins(served: String, loaded: String, outcome: ScheduleCalendarOutcome, said: String?) throws {
+        let response = try Self.answer([served])
+        let live = try Self.row(loaded)
+        let facts = ScheduleCalendarAgenda.facts(of: Array(live.values))
+        let item = try #require(ScheduleCalendarAgenda(response: response, live: live, asRead: facts).items.first)
+        #expect(item.outcome == outcome)
+        #expect(item.sessionMessage == said)
+        // One that changed since is the newer one.
+        let before = ScheduleCalendarAgenda.facts(of: Array(try Self.row(#""status":"ready","mark":"failed""#).values))
+        #expect(ScheduleCalendarAgenda(response: response, live: live, asRead: before).items.first?.outcome
+            == ScheduleCalendarAgenda(response: response, live: live).items.first?.outcome)
+    }
+
+    @Test("an ordinary server saves a session a little late: one that works stays Running over an answer read after it")
+    func anOrdinaryServersLateAnswer() throws {
+        let live = try Self.row(#""status":"busy","programStatus":{"state":"working","since":2000}"#)
+        let agenda = ScheduleCalendarAgenda(
+            response: try Self.answer([#""status":"ready","programStatus":{"state":"idle","since":1000}"#]),
+            live: live, asRead: ScheduleCalendarAgenda.facts(of: Array(live.values))
+        )
+        #expect(agenda.items.first?.outcome == .running)
+    }
+
+    @Test("an ordinary server's loaded session stands over the calendar's problem", arguments: [cut, asks])
+    func anOrdinaryLoadedSessionWins(served: String) throws {
+        let settled = try Self.row(#""status":"ready","programStatus":{"state":"done","since":2000}"#, cost: 0.5)
+        let item = try #require(ScheduleCalendarAgenda(response: try Self.answer([served]), live: settled).items.first)
+        #expect(item.outcome == .done)
+        #expect(item.sessionMessage == nil)
+        #expect(item.cost == 0.5)
+    }
+
+    @Test("without a mark a run goes by its program status, as before")
+    func withoutAMark() throws {
+        let response = try Self.answer([#""status":"ready","cost":0.2"#])
+        let asking = try Self.row(#""status":"ready","programStatus":{"state":"blocked","kind":"permission","message":"Push?","since":1000}"#)
+        let item = try #require(ScheduleCalendarAgenda(response: response, live: asking).items.first)
+        #expect(item.outcome == .needsYou(.needsApproval))
+        #expect(item.sessionMessage == "Push?")
+        let failed = try Self.row(#""status":"stopped","programStatus":{"state":"error","message":"529","since":1000}"#)
+        #expect(ScheduleCalendarAgenda(response: response, live: failed).items.first?.outcome == .failed)
+    }
+
+    @Test("a cost the server doesn't know is in no row, total, night or month, and draws nothing")
+    @MainActor
+    func unknownCost() throws {
+        let unknown = #""status":"ready","mark":null"#
+        let response = try Self.answer([unknown, unknown])
+        // The list's row says 0 for what it doesn't know.
+        let agenda = ScheduleCalendarAgenda(response: response, live: try Self.row(unknown))
+        #expect(agenda.items.map(\.outcome) == [.done, .done])
+        #expect(agenda.items.allSatisfy { $0.cost == nil })
+        let summary = agenda.summary(on: response.now, calendar: Self.calendar)
+        #expect(summary.done == 2)
+        #expect(summary.cost == nil)
+        #expect(agenda.monthMark(on: response.now, calendar: Self.calendar) == .ran(hasFailure: false, needsYou: false, cost: nil))
+
+        var night = response
+        for index in night.entries.indices { night.entries[index].at.addTimeInterval(-7 * 3_600) }
+        guard case .cluster(let cluster) = ScheduleCalendarAgenda(response: night)
+            .rows(on: response.now, now: response.now, calendar: Self.calendar).night.first else {
+            Issue.record("The night opens with its cluster")
+            return
+        }
+        #expect(cluster.totalCost == nil)
+
+        for isAccessibilitySize in [false, true] {
+            let context = ScheduleCalendarRowContext(
+                palette: ThemeID.dark.palette, now: response.now, calendar: Self.calendar, badge: nil, assetCache: nil,
+                isAccessibilitySize: isAccessibilitySize, showsTime: true, isNext: false, isWide: true
+            )
+            let drawn = [
+                ScheduleCalendarRowViews.entry(agenda.items[0], context: context),
+                ScheduleCalendarRowViews.cluster(cluster, badges: [], context: context),
+                ScheduleCalendarRowViews.summary(summary, dayTitle: "Today", isToday: true, context: context),
+            ].flatMap(Self.texts)
+            #expect(drawn.contains { $0.contains("2 runs done") }, "The rows are drawn")
+            #expect(!drawn.contains { $0.contains("$") || $0.contains("so far") }, "\(drawn)")
+        }
+    }
+
+    @Test("on a server that marks its sessions the calendar's cost wins; without one, the loaded session's unless it is 0")
+    func aMarkedServersCost() throws {
+        let response = try Self.answer([#""status":"ready","cost":1.25"#, #""status":"ready","mark":null"#])
+        let marked = #""status":"ready","mark":null"#
+        let kept = ScheduleCalendarAgenda(response: response, live: try Self.row(marked))
+        #expect(kept.items.map(\.cost) == [1.25, nil])
+        #expect(kept.summary(on: response.now, calendar: Self.calendar).cost == 1.25, "The total holds what is known")
+        // The calendar's covers the subagents; the loaded session's doesn't.
+        let own = ScheduleCalendarAgenda(response: response, live: try Self.row(marked, cost: 0.5))
+        #expect(own.items.map(\.cost) == [1.25, nil])
+        let unknown = try Self.answer([marked])
+        #expect(ScheduleCalendarAgenda(response: unknown, live: try Self.row(marked, cost: 0.5)).items.first?.cost == 0.5)
+        #expect(ScheduleCalendarAgenda(response: unknown, live: try Self.row(marked)).items.first?.cost == nil)
+    }
+
+    @Test("an ordinary server's 0 is a cost of nothing, in a run and in the day")
+    func anOrdinaryZero() throws {
+        let response = try Self.answer([#""status":"ready","cost":0.3"#])
+        let agenda = ScheduleCalendarAgenda(response: response, live: try Self.row(#""status":"ready""#))
+        #expect(agenda.items.first?.cost == 0)
+        #expect(agenda.summary(on: response.now, calendar: Self.calendar).cost == 0)
+        #expect(agenda.monthMark(on: response.now, calendar: Self.calendar) == .ran(hasFailure: false, needsYou: false, cost: 0))
+    }
+
+    @MainActor
+    private static func texts(in view: UIView) -> [String] {
+        [(view as? UILabel)?.text].compactMap { $0 } + view.subviews.flatMap(texts)
     }
 
     @Test("countdowns and durations in their written and spoken forms")

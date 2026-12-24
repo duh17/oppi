@@ -722,6 +722,14 @@ final class ComposerDraftStore {
         return record
     }
 
+    /// Keeps a message that was not sent as the draft of the session it was for.
+    func keepUnsentMessage(_ text: String, serverID: String, workspaceID: String, sessionID: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty,
+              let key = ComposerDraftKey(serverID: serverID, workspaceID: workspaceID, sessionID: sessionID) else { return }
+        setDraft(ComposerDraftPayload(text: text, repoPointers: [], attachments: []), for: key)
+    }
+
     func attachmentData(for key: ComposerDraftKey, attachmentID: String) -> Data? {
         attachmentDataByKey[key]?[attachmentID]
     }

@@ -1311,20 +1311,10 @@ final class AppOpener {
         sessionId: String,
         workspaceIdHint: String?
     ) {
-        guard let prompt = receipt.unsentPrompt?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !prompt.isEmpty,
-              let workspaceId = receipt.workspaceId ?? workspaceIdHint,
-              let key = ComposerDraftKey(
-                  serverID: serverId,
-                  workspaceID: workspaceId,
-                  sessionID: sessionId
-              ) else {
-            return
-        }
-        composerDraftStore.setDraft(
-            ComposerDraftPayload(text: prompt, repoPointers: [], attachments: []),
-            for: key
+        guard let prompt = receipt.unsentPrompt,
+              let workspaceId = receipt.workspaceId ?? workspaceIdHint else { return }
+        composerDraftStore.keepUnsentMessage(
+            prompt, serverID: serverId, workspaceID: workspaceId, sessionID: sessionId
         )
     }
 

@@ -360,6 +360,18 @@ extension APIClient {
         ).run
     }
 
+    /// Brings back the put-away session of a run that has an `archivedSessionId`; the answer has its
+    /// `sessionId`, which opens at once. Asked again, it answers the same.
+    func openAgentScheduleRun(scheduleId: String, runId: String) async throws -> AgentScheduleRunSummary {
+        let encodedScheduleId = try percentEncodePathSegment(scheduleId)
+        let encodedRunId = try percentEncodePathSegment(runId)
+        return try await post(
+            "/schedules/\(encodedScheduleId)/runs/\(encodedRunId)/open",
+            body: EmptyBody(),
+            as: AgentScheduleRunResponse.self
+        ).run
+    }
+
     func listAgentScheduleRuns(scheduleId: String, limit: Int = 20) async throws -> [AgentScheduleRunSummary] {
         let encodedScheduleId = try percentEncodePathSegment(scheduleId)
         let runs = try await get(

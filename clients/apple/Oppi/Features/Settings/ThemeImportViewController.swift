@@ -118,7 +118,9 @@ final class ThemeImportViewController: ListScreenController<ThemeImportViewContr
         guard !remoteThemes.isEmpty else { return [ListSection(.state, items: [])] }
         return [ListSection(
             .themes,
-            footer: "Tap a theme to import and apply it. Swipe or touch and hold to edit it with Oppi.",
+            footer: composer.model.isOffered
+                ? "Tap a theme to import and apply it. Swipe or touch and hold to edit it with Oppi."
+                : "Tap a theme to import and apply it.",
             items: remoteThemes.map { .theme($0.filename) }
         )]
     }
@@ -195,13 +197,15 @@ final class ThemeImportViewController: ListScreenController<ThemeImportViewContr
             delete.image = UIImage(systemName: "trash")
             actions.append(delete)
         }
-        let edit = UIContextualAction(style: .normal, title: "Edit with Session") { [weak self] _, _, done in
-            self?.revisingTheme = summary
-            done(true)
+        if composer.model.isOffered {
+            let edit = UIContextualAction(style: .normal, title: "Edit with Session") { [weak self] _, _, done in
+                self?.revisingTheme = summary
+                done(true)
+            }
+            edit.image = UIImage(systemName: "text.bubble")
+            edit.backgroundColor = palette.ui.blue
+            actions.append(edit)
         }
-        edit.image = UIImage(systemName: "text.bubble")
-        edit.backgroundColor = palette.ui.blue
-        actions.append(edit)
         let config = UISwipeActionsConfiguration(actions: actions)
         config.performsFirstActionWithFullSwipe = false
         return config
@@ -209,11 +213,14 @@ final class ThemeImportViewController: ListScreenController<ThemeImportViewContr
 
     /// Touch and hold: Edit with Session, and Delete from Device once imported.
     private func contextMenu(_ summary: RemoteThemeSummary, isImported: Bool) -> UIMenu {
-        let edit = UIAction(title: "Edit with Session", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
-            self?.revisingTheme = summary
+        var children: [UIMenuElement] = []
+        if composer.model.isOffered {
+            let edit = UIAction(title: "Edit with Session", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+                self?.revisingTheme = summary
+            }
+            edit.accessibilityIdentifier = "themes.row.\(summary.filename).edit"
+            children.append(edit)
         }
-        edit.accessibilityIdentifier = "themes.row.\(summary.filename).edit"
-        var children: [UIMenuElement] = [edit]
         if isImported {
             children.append(UIAction(
                 title: "Delete from Device",

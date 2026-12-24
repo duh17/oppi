@@ -16,7 +16,9 @@ import Foundation
 ///   outcome.
 /// - A block that would overlap the one above it in its column moves down under it.
 /// - Calendar events (`EventBlock`) sit behind the runs across their real duration; a run
-///   block over one is inset by `runningIndent`, so the event's edge stays visible.
+///   block over one is inset by `runningIndent`, so the event's edge stays visible. The event's
+///   title goes where no run covers it; an event with no such place stands beside its runs
+///   (`separated`).
 struct ScheduleCalendarWeekLayout: Sendable {
     struct Metrics: Equatable, Sendable {
         var columnWidth: CGFloat
@@ -27,6 +29,8 @@ struct ScheduleCalendarWeekLayout: Sendable {
         var tallBlockHeight: CGFloat = 38
         var sideBySideMinWidth: CGFloat = 120
         var runningIndent: CGFloat = 9
+        /// What an event's one-line title takes.
+        var eventTitleHeight: CGFloat = 20
         var gap: CGFloat = 2
 
         var isWideColumn: Bool { columnWidth >= sideBySideMinWidth }
@@ -94,11 +98,13 @@ struct ScheduleCalendarWeekLayout: Sendable {
         for (index, day) in week.enumerated() {
             let timed = ScheduleCalendarEvent.on(day, in: events, calendar: calendar).timed
             let dayEvents = Self.eventColumn(timed, day: day, index: index, calendar: calendar, metrics: metrics)
-            eventBlocks += dayEvents
-            blocks += Self.column(
+            let runs = Self.column(
                 agenda: agenda, day: day, index: index, now: now, calendar: calendar, metrics: metrics,
                 events: dayEvents.map(\.frame)
             )
+            let apart = Self.separated(dayEvents, from: runs, metrics: metrics)
+            eventBlocks += apart.events
+            blocks += apart.runs
         }
         self.blocks = blocks
         self.eventBlocks = eventBlocks
@@ -132,7 +138,7 @@ struct ScheduleCalendarWeekLayout: Sendable {
             case .needsYou: 5
             case .running: 4
             case .starting: 3
-            case .other: 2
+            case .skipped, .other: 2
             case .done, .sent: 1
             case .upcoming: 0
             }
@@ -165,7 +171,9 @@ struct ScheduleCalendarWeekLayout: Sendable {
         var rest = items
         if folded.count >= 2 {
             let id = "cluster.\(ScheduleCalendarAgenda.dayKey(day, calendar: calendar))"
-            wanted.append((id, .cluster(.init(id: id, items: folded, isUpcoming: isFuture, isExpanded: false)), 0))
+            wanted.append((id, .cluster(.init(
+                id: id, items: folded, isUpcoming: isFuture, isExpanded: false, totalCost: agenda.totalCost(of: folded)
+            )), 0))
             let foldedIds = Set(folded.map(\.id))
             rest.removeAll { foldedIds.contains($0.id) }
         }
