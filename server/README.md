@@ -184,7 +184,7 @@ oppi workspace | worktree | session # manage workspaces, worktrees, and sessions
 oppi agent | schedule | dictionary  # manage saved Agents, schedules, and dictation terms
 oppi extensions | mcp | devices     # manage plugins/extensions, MCP, and paired devices
 oppi stream | datasource | view     # live streams, data sources, and plugin views
-oppi render <file> | layout check   # verify charts/live docs and pane layouts
+oppi render <file>                  # verify charts and live docs
 oppi quota | models | update        # provider quota, models, and npm updates
 oppi token rotate | uninstall       # rotate owner token or uninstall Oppi
 ```

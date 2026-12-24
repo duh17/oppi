@@ -531,6 +531,7 @@ describe("oppi config set <job>.provider", () => {
     const refusal = providerChangeRefusal(job as "asr" | "tts", voice, provider);
     if (value === undefined) expect(refusal).toBeUndefined();
     else expect(refusal).toContain(`\n    oppi config set ${job} '${value}'`);
+    expect(refusal ?? "").not.toContain("without its login");
   });
 
   it.each([undefined, "yuwp"] as const)(
@@ -588,6 +589,7 @@ describe("oppi config set <job>.provider", () => {
       expect(message).toContain(`oppi config set asr '${command}'`);
       expect(message).toContain("with your own address in place of <your Fish Realtime address>");
       expect(message).not.toContain("hunter2");
+      expect(message).toContain("shown without its login");
     }
     // Pasted as it is, the placeholder is refused rather than saved.
     const pasted = Storage.validateConfig(

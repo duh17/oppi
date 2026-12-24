@@ -12,8 +12,8 @@ extension ServerConnection {
     var appEventStreamAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 1 }
     /// The app-event stream numbers its events and replays what a reconnect missed (v2).
     var appEventResumeAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 2 }
-    /// Durable Sessions is on (`capabilities.sessionEngines`, or an older server's
-    /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
+    /// Durable Sessions is on (`capabilities.sessionEngines`): Quick Session offers the engine
+    /// pill and names the engine it shows.
     var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
     /// The server runs classic sessions, Incognito included (`capabilities.sessionEngines.engines`).
     /// On until capabilities load, but for a server known to have places, which runs none, and on every

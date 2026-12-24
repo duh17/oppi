@@ -81,11 +81,6 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
     /// Incremented whenever the bubble flashes scroll indicators on entering review.
     private(set) var scrollIndicatorFlashCount = 0
 
-    /// Whether the soft bottom fade mask is currently active over overflowing text.
-    var showsBottomTextFade: Bool {
-        textFadeHost.layer.mask === bottomFadeMask
-    }
-
     /// Conservative maximum review height (40% cap or minimum 3-line review with
     /// notice and actions, capped at `availableTerminalHeight - 16 pt`), used
     /// once when the bubble appears so placement does not flip mid-sentence or at Stop.

@@ -601,9 +601,6 @@ final class SSHTerminalRexMinimapView: UIView {
     /// Asks to show a pane: the same request a swipe or a menu choice makes.
     var select: (String) -> Void = { _ in }
 
-    /// Where the highlight is, for a test to read while it moves.
-    var highlightFrame: CGRect { highlight.frame }
-
     /// How long after a switch settles the map starts to fade out.
     var hideDelay = SSHTerminalRexMinimapView.defaultHideDelay
     /// The shown pane's window has more than one pane to draw. The map shows

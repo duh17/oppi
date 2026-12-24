@@ -131,6 +131,14 @@ export function isGitRepository(trust: GitTrust, dir: string): boolean {
   return resolveSandboxRepo(trust, dir) !== null;
 }
 
+/**
+ * Whether a sandbox workspace has a `.git` at all: one that `isGitRepository` turns down is
+ * refused, not absent.
+ */
+export function hasSandboxGitFolder(trust: GitTrust): boolean {
+  return trust.kind === "sandbox" && lstatOrNull(join(trust.root, ".git")) !== null;
+}
+
 /** Run git for `trust`. Never throws, but for a remote one: failures come back in `error`. */
 export async function execGit(
   trust: GitTrust,

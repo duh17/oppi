@@ -38,6 +38,7 @@ import type { AgentScheduleAction } from "./agent-schedules.js";
 import type { AiSharingRecipient, ModelInfo, SideModel } from "./shared/types/protocol.js";
 import { normalizeRegisteredPathPattern } from "./routes/registry.js";
 import { defaultModelRefFromGlobalSettings, ModelCatalog } from "./model-catalog.js";
+import { isRequiredModelUnavailableError } from "./model-resolution.js";
 import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
 import type { ProgramStatusSync } from "./program-status.js";
 import { appAlertsForPending } from "./session-attention.js";
@@ -148,11 +149,7 @@ import { AuthModule, type AuthGateRequest } from "./auth-module.js";
 import { DevicePairing } from "./shared/device-pairing.js";
 import { RenderPreviewBroker } from "./render-preview.js";
 import { PhoneTools } from "./phone-tools.js";
-import {
-  getPackageInfo,
-  removeRetiredRuntimeStatusFile,
-  RETIRED_RUNTIME_STATUS_FILENAME,
-} from "./version.js";
+import { getPackageInfo } from "./version.js";
 import { ServerUpdateService } from "./server-update.js";
 import type { ServerRestartMode } from "./types/server-update.js";
 import { DictationManager } from "./dictation-manager.js";
@@ -849,10 +846,22 @@ export class Server {
 
   /**
    * Who a new session's prompt goes to, before the session is made: with `model`, or without one
-   * as a session of either engine starts, on the server's own runtime.
+   * as a session of either engine starts, on the server's own runtime. Nobody gets it when the
+   * server lacks `model`: the launch then fails instead of taking the default, or the session's
+   * own runtime knows the model, and the check at the send (`session-input.ts`) decides.
    */
   private async newSessionRecipient(model?: string): Promise<AiSharingRecipient | undefined> {
-    const seed = (await seedModel(this.modelRuntime, homedir(), { model } as Session)).model;
+    const launch = { modelPolicy: "required" };
+    try {
+      return await this.seedRecipient({ model: model?.trim(), launch } as Session);
+    } catch (error) {
+      if (isRequiredModelUnavailableError(error)) return undefined;
+      throw error;
+    }
+  }
+
+  private async seedRecipient(session: Session): Promise<AiSharingRecipient | undefined> {
+    const seed = (await seedModel(this.modelRuntime, homedir(), session)).model;
     const found = seed && this.modelRuntime.getModel(seed.provider, seed.modelId);
     return found && modelRecipient(this.modelRuntime, found);
   }
@@ -864,15 +873,15 @@ export class Server {
     if (action.type === "existing_session") {
       const live = await this.sessionRuntimes.modelRecipient(action.sessionId);
       if (live) return live;
+      const model = this.storage.getSession(action.sessionId)?.model;
+      return this.seedRecipient({ model } as Session);
     }
     return this.newSessionRecipient(
-      action.type === "existing_session"
-        ? this.storage.getSession(action.sessionId)?.model
-        : (action.model ??
-            (action.agentId
-              ? this.storage.getAgentDefinitionStore().resolveAgent(action.agentId)?.definition
-                  .sessionDefaults?.model
-              : undefined)),
+      action.model ??
+        (action.agentId
+          ? this.storage.getAgentDefinitionStore().resolveAgent(action.agentId)?.definition
+              .sessionDefaults?.model
+          : undefined),
     );
   }
 
@@ -1178,14 +1187,6 @@ export class Server {
 
     // Prime model catalog so first picker open is fast.
     await this.models.refresh();
-
-    // The old npm/Pi self-updater left this cache behind after Sparkle took over.
-    // Delete it so a stale version cannot be mistaken for live status.
-    if (removeRetiredRuntimeStatusFile(this.storage.getDataDir())) {
-      log.info("startup.removed_retired_runtime_status", {
-        file: RETIRED_RUNTIME_STATUS_FILENAME,
-      });
-    }
 
     this.serverUpdate.start();
 

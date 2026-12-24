@@ -97,7 +97,7 @@ interface YuwpAnswer {
    * usually shows at once, so the next use asks again. Undefined until the first ask ends.
    */
   answer?: "yuwp" | "other" | "failed";
-  /** When the last ask ended. */
+  /** When the last ask ended, on the monotonic clock. */
   askedAt: number;
   asking?: Promise<void>;
 }
@@ -113,7 +113,7 @@ export function yuwpAnswer(address: string, fetchFn: typeof globalThis.fetch): Y
     entry = { askedAt: -Infinity };
     answers.set(base, entry);
   }
-  if (Date.now() - entry.askedAt > ANSWER_FRESH_MS) void ask(base, entry, fetchFn);
+  if (performance.now() - entry.askedAt > ANSWER_FRESH_MS) void ask(base, entry, fetchFn);
   return entry;
 }
 
@@ -122,7 +122,7 @@ function ask(base: string, entry: YuwpAnswer, fetchFn: typeof globalThis.fetch):
   entry.asking ??= requestInfo(base, fetchFn).then(({ answer, complete }) => {
     // Only a complete reply clears Yuwp: a busy or restarting one times out or gets a 502.
     if (complete || entry.answer !== "yuwp") entry.answer = answer;
-    entry.askedAt = Date.now();
+    entry.askedAt = performance.now();
     entry.asking = undefined;
   });
   return entry.asking;
@@ -180,7 +180,7 @@ export async function xaiAddressRefusal(
   if (!address) return undefined;
   if (isSetForYuwp(address, voice)) return yuwpAddressRefusal(job, voice, address);
   const entry = yuwpAnswer(address, fetchFn);
-  const trusted = entry.answer === "other" && Date.now() - entry.askedAt < ANSWER_TRUSTED_MS;
+  const trusted = entry.answer === "other" && performance.now() - entry.askedAt < ANSWER_TRUSTED_MS;
   if (entry.answer !== "yuwp" && !trusted) {
     const asking = ask(serviceBase(address), entry, fetchFn);
     await (signal ? untilAborted(asking, signal) : asking);
@@ -193,7 +193,7 @@ const logged = new Set<string>();
 /** What the person reads when a job on xAI has Yuwp's address; the log gets it once. */
 export function yuwpAddressRefusal(job: VoiceJob, voice: VoiceConfig, address: string): string {
   const command = setCommand(job, { ...voice[job], [ADDRESS_KEY[job]]: undefined });
-  const message = `${job}.${ADDRESS_KEY[job]} (${withoutSecrets(address)}) is Yuwp's address, not xAI's, so your xAI sign-in is not sent there. Run${toFillIn(job, voice)}: ${command}`;
+  const message = `${job}.${ADDRESS_KEY[job]} (${withoutSecrets(address)}${hasSecrets(address) ? ", shown without its login or query" : ""}) is Yuwp's address, not xAI's, so your xAI sign-in is not sent there. Run${toFillIn(job, voice)}: ${command}`;
   if (!logged.has(message)) {
     logged.add(message);
     log.warn("voice.xai_address_refused", { job, message });
@@ -237,6 +237,11 @@ export function providerChangeRefusal(
     ...(live?.note ? [`  ${live.note}`] : []),
     ...(toXai
       ? [`  If ${shown} is your own proxy to xAI, add it to that object as "${key}".`]
+      : []),
+    ...(hasSecrets(address)
+      ? [
+          `  ${shown} is shown without its login or query. Add what is missing if you use that address again.`,
+        ]
       : []),
   ].join("\n");
 }

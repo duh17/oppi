@@ -654,9 +654,6 @@ final class SSHTerminalDictateButton: UIControl {
         didSet { alpha = isEnabled ? 1 : 0.45 }
     }
 
-    /// Whether the take shows as the orb (starting, listening, or finishing).
-    var showsTake: Bool { !mic.isHidden }
-
     func apply(tint: UIColor) {
         rest.apply(tint: tint)
     }

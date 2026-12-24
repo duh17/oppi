@@ -1714,6 +1714,36 @@ describe("sandbox workspace worktree routes", () => {
     }
   });
 
+  it("answers why there is no git status for a Git folder outside the workspace", async () => {
+    const outside = sandboxRepo();
+    const root = mkdtempSync(join(tmpdir(), "oppi-sandbox-worktree-routes-"));
+    writeFileSync(join(root, ".git"), `gitdir: ${join(outside, ".git")}\n`);
+    try {
+      const { ctx } = sandboxCtx(root, root);
+      const dispatch = createWorkspaceRoutes(ctx, createRouteHelpers());
+      for (const path of [
+        "/workspaces/ws-1/git/status",
+        "/workspaces/ws-1/worktrees/main/status",
+      ]) {
+        const res = makeResponse();
+        await dispatch({
+          method: "GET",
+          path,
+          url: new URL(`http://localhost${path}`),
+          req: {} as never,
+          res: res as never,
+        });
+        expect(res.statusCode, path).toBe(409);
+        expect(JSON.parse(res.body)).toEqual({
+          error: expect.stringContaining("Git isn't available in this sandbox workspace"),
+        });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("still serves the main checkout's git status", async () => {
     const root = sandboxRepo();
     const dataDir = mkdtempSync(join(tmpdir(), "oppi-sandbox-worktree-routes-data-"));

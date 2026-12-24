@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
@@ -376,6 +376,24 @@ describe("the models for titles and suggestions in GET /models", () => {
     expect(await listSideModels(models, listed, dir)).toEqual(
       uses.map((use) => expect.objectContaining({ use, provider: "lab", host: "a.example.com" })),
     );
+  });
+
+  it("leaves out only the model whose sign-in is slow", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+    onTestFinished(() => void vi.restoreAllMocks());
+    const signingIn = {
+      isUsingOAuth: () => true,
+      getAuth: async ({ provider }: Model<Api>) => {
+        if (provider === "slow") throw new Error("aborted");
+        return { auth: { apiKey: "k" } };
+      },
+      getModel: (provider: string) => model({ provider }),
+    } as unknown as ModelRuntime;
+    writeFileSync(join(dir, "auto-name.json"), JSON.stringify({ model: "slow/m" }));
+    writeFileSync(join(dir, "composer-suggestions.json"), JSON.stringify({ model: "lab/m" }));
+    expect(await listSideModels(signingIn, plugins(true, true), dir)).toEqual([
+      expect.objectContaining({ use: "suggestions", provider: "lab" }),
+    ]);
   });
 
   it("lists nothing without a setting, or for a model the server lacks", async () => {

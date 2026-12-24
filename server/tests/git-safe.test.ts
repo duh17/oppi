@@ -32,7 +32,11 @@ import {
   isGitRepository,
   SandboxGitRefusedError,
 } from "../src/shared/git-safe.js";
-import { getGitStatus, getWorkspaceGitSummary } from "../src/shared/git-status.js";
+import {
+  getGitStatus,
+  getWorkspaceGitSummary,
+  GitStatusUnavailableError,
+} from "../src/shared/git-status.js";
 import type { Workspace } from "../src/types.js";
 import { buildWorkspaceReviewDiff } from "../src/shared/workspace-review-diff.js";
 import {
@@ -402,6 +406,19 @@ describe("sandbox git: repository-controlled execution", () => {
 });
 
 describe("sandbox git: confinement to the mount", () => {
+  it("says that a Git folder it refuses is unavailable, and a folder without one is no repository", async () => {
+    const plain = tempDir("oppi-git-safe-mount-");
+    const plainTrust = gitTrustForWorkspace(sandboxWorkspace(plain));
+    expect((await getGitStatus(plain, plainTrust)).isGitRepo).toBe(false);
+
+    // Refused only once git would run: the folder itself is confined.
+    const { mount } = armedRepo();
+    writeFileSync(join(mount, ".git", "config"), Buffer.alloc(1024 * 1024 + 1, "#"));
+    const trust = gitTrustForWorkspace(sandboxWorkspace(mount));
+    expect(isGitRepository(trust, mount)).toBe(true);
+    await expect(getGitStatus(mount, trust)).rejects.toThrow(GitStatusUnavailableError);
+  });
+
   it("treats a gitfile pointing outside the mount as not a repository", async () => {
     const outside = armedRepo();
     const mount = tempDir("oppi-git-safe-mount-");
@@ -415,7 +432,7 @@ describe("sandbox git: confinement to the mount", () => {
       ahead: null,
       behind: null,
     });
-    expect((await getGitStatus(mount, trust)).isGitRepo).toBe(false);
+    await expect(getGitStatus(mount, trust)).rejects.toThrow(GitStatusUnavailableError);
     await expect(getCommitGraph(mount, trust, 0, 10)).rejects.toThrow("Commit graph unavailable");
     const result = await execGit(trust, mount, ["rev-parse", "HEAD"]);
     expect(result.error).toBeInstanceOf(SandboxGitRefusedError);
@@ -429,7 +446,7 @@ describe("sandbox git: confinement to the mount", () => {
     const trust = gitTrustForWorkspace(sandboxWorkspace(mount));
 
     expect(isGitRepository(trust, mount)).toBe(false);
-    expect((await getGitStatus(mount, trust)).isGitRepo).toBe(false);
+    await expect(getGitStatus(mount, trust)).rejects.toThrow(GitStatusUnavailableError);
     expect(markerLines(outside.marker)).toEqual([]);
   });
 

@@ -1,0 +1,1 @@
+- **Server:** Git in a sandbox workspace says why it is unavailable when the workspace's Git folder points outside it or can't be read safely. It read as a folder without Git, or as one without changes. `oppi worktree status` prints that reason instead of the worktree's details.

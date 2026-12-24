@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import type { ProviderQuotasStatus } from "../src/provider-quota.js";
+import type { ProviderQuotasStatus } from "../src/provider-quota/index.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const LEGACY_TOKEN = "synthetic-legacy-codex-token";

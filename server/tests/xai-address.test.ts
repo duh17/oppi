@@ -56,8 +56,8 @@ beforeEach(async () => {
   asked = 0;
   credentials = 0;
   reply = NOT_FOUND;
-  clock = Date.now();
-  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  clock = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
   await listen();
 });
 afterEach(async () => {
@@ -116,10 +116,10 @@ describe("an address set for xAI", () => {
 
   it("makes only the first use of a silent proxy wait", async () => {
     reply = SILENT;
-    const started = performance.now();
+    const started = Date.now();
     // Uses at the same time share one request.
     expect(await Promise.all([refusal(), refusal()])).toEqual([undefined, undefined]);
-    expect(performance.now() - started).toBeGreaterThan(1_000);
+    expect(Date.now() - started).toBeGreaterThan(1_000);
     expect(asked).toBe(1);
     expect(await refusalAtOnce()).toBeUndefined();
     expect(asked).toBe(1);

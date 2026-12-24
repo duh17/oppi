@@ -58,8 +58,6 @@ final class SSHTerminalPaneTransition {
     var placeholderTitle: String? { page?.card.title }
     /// The page shows the pane's card: the pane has no screen to draw.
     var isPlaceholderShown: Bool { page != nil && page?.screen == nil }
-    /// The card is the New Pane card, and a release now would open one.
-    var isNewPaneArmed: Bool { page?.card.showsNewPaneCard == true && page?.card.isArmed == true }
     /// The card is the New Pane card.
     var isShowingNewPaneCard: Bool { page?.card.showsNewPaneCard == true }
     /// A pane is being opened: the card waits for the owner's answer.

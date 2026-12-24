@@ -479,22 +479,6 @@ enum SandboxWebHost {
     })();
     """#
 
-    /// Inserts `content` right after `<head>`, in a new `<head>` after `<html>`,
-    /// or else after the doctype or at document start.
-    static func insertingAtHeadStart(_ content: String, into html: String) -> String {
-        var updated = html
-        if let head = html.range(of: #"<head\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-            updated.insert(contentsOf: content, at: head.upperBound)
-        } else if let root = html.range(of: #"<html\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-            updated.insert(contentsOf: "<head>\(content)</head>", at: root.upperBound)
-        } else if let doctype = html.range(of: #"^\s*<!doctype\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-            updated.insert(contentsOf: content, at: doctype.upperBound)
-        } else {
-            updated = content + html
-        }
-        return updated
-    }
-
     static func imageNavigationDecision(
         url: URL?,
         navigationType: WKNavigationType

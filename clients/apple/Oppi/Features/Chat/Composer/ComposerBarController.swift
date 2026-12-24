@@ -740,7 +740,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let busyModeButton = ComposerGlassPillButton()
     let keyStripContainer = UIView()
     var keyStripHeightConstraint: NSLayoutConstraint?
-    private var keyStripView: UIView?
     let leadingScroll = ComposerPillScrollView()
     let leadingStack = ComposerPillStackView()
     let spacer = UIView()
@@ -750,7 +749,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
     var presentedPicker: UIViewController?
     var presentedActionID: String?
-    private var presentedCover: UIViewController?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -932,21 +930,5 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
         busyTipNaturalHeight = next
         applyChrome()
         return true
-    }
-
-    func installKeyStrip(_ view: UIView?) {
-        if keyStripView === view { return }
-        keyStripView?.removeFromSuperview()
-        keyStripView = view
-        guard let view else { return }
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.backgroundColor = .clear
-        keyStripContainer.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: keyStripContainer.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: keyStripContainer.trailingAnchor),
-            view.topAnchor.constraint(equalTo: keyStripContainer.topAnchor),
-            view.bottomAnchor.constraint(equalTo: keyStripContainer.bottomAnchor),
-        ])
     }
 }

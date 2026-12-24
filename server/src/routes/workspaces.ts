@@ -406,16 +406,20 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
 
     const sessionCounts = workspaceWorktreeSessionCounts(wsId);
     const activeSessionCounts = workspaceWorktreeActiveSessionCounts(wsId);
-    const status = await getGitStatus(worktree.path, gitTrustForWorkspace(workspace));
-    helpers.json(res, {
-      workspaceId: wsId,
-      worktree: {
-        ...worktree,
-        sessionCount: sessionCounts.get(worktree.id) ?? 0,
-        activeSessionCount: activeSessionCounts.get(worktree.id) ?? 0,
-      },
-      status,
-    });
+    try {
+      const status = await getGitStatus(worktree.path, gitTrustForWorkspace(workspace));
+      helpers.json(res, {
+        workspaceId: wsId,
+        worktree: {
+          ...worktree,
+          sessionCount: sessionCounts.get(worktree.id) ?? 0,
+          activeSessionCount: activeSessionCounts.get(worktree.id) ?? 0,
+        },
+        status,
+      });
+    } catch (error) {
+      if (!answerStatusError(helpers, res, error)) throw error;
+    }
   }
 
   async function handlePreviewWorkspaceWorktree(
@@ -603,8 +607,11 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     const checkout = await workspaceCheckoutFromQuery(workspace, wsId, url, res);
     if (!checkout) return;
 
-    const status = await getGitStatus(checkout.path, gitTrustForWorkspace(workspace));
-    helpers.json(res, status);
+    try {
+      helpers.json(res, await getGitStatus(checkout.path, gitTrustForWorkspace(workspace)));
+    } catch (error) {
+      if (!answerStatusError(helpers, res, error)) throw error;
+    }
   }
 
   /**

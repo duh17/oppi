@@ -36,18 +36,6 @@ extension DictationMicrophone {
         }
     }
 
-    nonisolated static func failCaptureConversion<Element: Sendable>(
-        _ error: Error,
-        into continuation: AsyncStream<Element>.Continuation,
-        events: AsyncThrowingStream<DictationEvent, Error>.Continuation
-    ) {
-        // Publish before closing input: server finalization must not win with a
-        // successful but incomplete transcript. Closing input also prevents a later
-        // healthy buffer from restoring this take's delivery heartbeat.
-        events.finish(throwing: error)
-        continuation.finish()
-    }
-
     /// Port types only: never upload Bluetooth names or hardware identifiers.
     nonisolated static func sessionRouteMetadata() -> [String: String] {
         #if os(iOS)

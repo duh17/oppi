@@ -577,7 +577,9 @@ struct AISharingConsentTests {
         var mistral = try #require(AISharingConsent.Recipient.modelProvider("mistral", host: "api.mistral.ai", destination: nil))
         mistral.isSideModel = true
         #expect(AISharingConsentSheetViewController.Copy.title(for: mistral) == "Use Mistral for Titles and Suggestions?")
-        #expect(AISharingConsentSheetViewController.Copy.message(for: mistral).contains("Allow also covers chats that use Mistral."))
+        let message = AISharingConsentSheetViewController.Copy.message(for: mistral)
+        #expect(message.contains("Allow also covers chats that use Mistral."))
+        #expect(!message.contains("asks once"), "another host is asked about again")
     }
 
     @Test func aiServicesNamesTheHostsAPermissionIsFor() throws {

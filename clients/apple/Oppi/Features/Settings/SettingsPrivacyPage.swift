@@ -169,6 +169,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         cell.configure(
             title: SettingsPrivacyCopy.aiServiceTitle(grant.recipient),
             caption: caption,
+            value: isDeclined ? String(localized: "Not Allowed") : nil,
             systemImage: systemImage,
             identifier: "settings.aiServices.\(isDeclined ? "declined" : grant.recipient.kind.rawValue).\(grant.recipient.id)"
         ) { [weak self, weak cell] in
@@ -178,9 +179,6 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 self?.confirmWithdraw(grant, anchor: cell)
             }
         }
-        cell.accessories = isDeclined
-            ? [.label(text: String(localized: "Not Allowed"), options: .init(tintColor: SettingsStyle.current.value))]
-            : []
     }
 
     private lazy var aiServicesNoneRow = UICollectionView.CellRegistration<SettingsStateRowCell, Item> { cell, _, _ in

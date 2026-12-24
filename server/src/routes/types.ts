@@ -7,7 +7,7 @@ import type { Session, Workspace } from "../types.js";
 import type { ModelCatalog, ModelInfo } from "../model-catalog.js";
 import type { SearchIndex } from "../search-index.js";
 import type { ProviderAuthManager } from "../provider-auth/provider-auth-manager.js";
-import type { ProviderQuotasStatus } from "../provider-quota.js";
+import type { ProviderQuotasStatus } from "../provider-quota/index.js";
 import type { AppEventEmitter } from "../app-event-stream.js";
 import type { SessionRuntimes } from "../runtime-router.js";
 import type { RequestPrincipal } from "../request-principal.js";

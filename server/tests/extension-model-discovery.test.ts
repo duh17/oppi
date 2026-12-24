@@ -23,7 +23,7 @@ import {
   defaultProviderQuotaAdapters,
   fetchProviderQuotas,
   quotaAdaptersForProviders,
-} from "../src/provider-quota.js";
+} from "../src/provider-quota/index.js";
 import { providerPromptSections } from "../src/prompt-sections.js";
 import {
   applyPendingProviderRegistrations,

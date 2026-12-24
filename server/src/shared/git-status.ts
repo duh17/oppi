@@ -10,7 +10,14 @@
 import { join } from "node:path";
 
 import { parseNumstat } from "./git-names.js";
-import { execGit, isGitRepository, type GitTrust } from "./git-safe.js";
+import {
+  execGit,
+  hasSandboxGitFolder,
+  isGitRepository,
+  SandboxGitRefusedError,
+  type GitTrust,
+} from "./git-safe.js";
+import { HttpStatusError } from "./http-status-error.js";
 import { readPlainFile } from "./plain-file.js";
 import { expandHome } from "./path-utils.js";
 import type { GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
@@ -110,9 +117,20 @@ function parseBranchHeaderAheadBehind(header: string): {
   };
 }
 
+/** A sandbox workspace has a Git folder the server does not read; apps show the message. */
+export class GitStatusUnavailableError extends HttpStatusError {
+  constructor() {
+    super(
+      409,
+      "Git isn't available in this sandbox workspace: its Git folder points outside the workspace folder, or can't be read safely.",
+    );
+  }
+}
+
 /**
  * Get git status for a directory. Returns a complete GitStatus object.
  * If the directory is not a git repo, returns { isGitRepo: false, ... }.
+ * Throws `GitStatusUnavailableError` for a sandbox repository git is refused for.
  */
 export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitStatus> {
   const resolved = expandHome(dir);
@@ -137,20 +155,23 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
   };
 
   if (!isGitRepository(trust, resolved)) {
+    if (hasSandboxGitFolder(trust)) throw new GitStatusUnavailableError();
     return empty;
   }
 
   // Run all git commands in parallel
-  const [branchOut, shaOut, statusOut, stashOut, logOut, upstreamOut, numstatOut] =
-    await Promise.all([
-      git(trust, resolved, ["branch", "--show-current"]),
-      git(trust, resolved, ["rev-parse", "--short", "HEAD"]),
-      git(trust, resolved, [...STATUS_ARGS, "-z"]),
-      git(trust, resolved, ["stash", "list"]),
-      git(trust, resolved, ["log", "-1", "--format=%s%n%aI"]),
-      git(trust, resolved, ["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
-      git(trust, resolved, ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"]),
-    ]);
+  const [branchOut, shaOut, status, stashOut, logOut, upstreamOut, numstatOut] = await Promise.all([
+    git(trust, resolved, ["branch", "--show-current"]),
+    git(trust, resolved, ["rev-parse", "--short", "HEAD"]),
+    execGit(trust, resolved, [...STATUS_ARGS, "-z"], { timeout: GIT_TIMEOUT_MS }),
+    git(trust, resolved, ["stash", "list"]),
+    git(trust, resolved, ["log", "-1", "--format=%s%n%aI"]),
+    git(trust, resolved, ["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
+    git(trust, resolved, ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"]),
+  ]);
+
+  if (status.error instanceof SandboxGitRefusedError) throw new GitStatusUnavailableError();
+  const statusOut = status.error ? null : String(status.stdout);
 
   // Branch (empty string means detached HEAD)
   const branch = branchOut?.trim() || null;

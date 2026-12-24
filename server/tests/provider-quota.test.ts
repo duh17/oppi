@@ -14,7 +14,7 @@ import {
   normalizeProviderQuotaWindows,
   type ProviderQuotaAdapter,
   type ProviderQuotaWindow,
-} from "../src/provider-quota.js";
+} from "../src/provider-quota/index.js";
 
 describe("extension-provided quotas", () => {
   const source = { providerId: "custom", displayName: "Custom", fetch: vi.fn() };

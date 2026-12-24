@@ -4,7 +4,7 @@ import {
   fetchXaiProviderQuota,
   type ProviderQuota,
   type ProviderQuotaAdapter,
-} from "../src/provider-quota.js";
+} from "../src/provider-quota/index.js";
 import { ProviderQuotaCache, QUOTA_CACHE_TTL_MS } from "../src/provider-quota/cache.js";
 
 function quota(

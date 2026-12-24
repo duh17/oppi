@@ -175,7 +175,8 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 : ""
 
             if recipient.isSideModel {
-                let settings = String(localized: "Oppi asks once for each service on each server. You can withdraw this in Settings > Privacy & Security.")
+                // Another host asks again, so "once" is not true of it.
+                let settings = String(localized: "You can withdraw this in Settings > Privacy & Security.")
                 return String(localized: "Your server is set to use \(name)\(hostSuffix(recipient, besides: target.name)) for chat titles and suggestions. It gets the messages they are made from. Allow also covers chats that use \(name). With Not Now, the chat\u{2019}s own provider makes them if it can.") + "\n\n" + settings
             }
             let moved = movedMessage(recipient)

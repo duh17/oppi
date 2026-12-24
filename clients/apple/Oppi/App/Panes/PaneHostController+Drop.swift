@@ -80,13 +80,6 @@ extension PaneHostController: UIDropInteractionDelegate {
         return routedChat
     }
 
-    /// Brings the primary's cell into view and gives it focus: out of
-    /// another cell's zoom, and in place of the pane a compact window shows.
-    func showRoutedCell() {
-        if let zoomed = panes.cellLayout.zoomed, zoomed != panes.mainLeafID { zoom(nil) }
-        focus(cell: panes.mainLeafID)
-    }
-
     /// Where a drop at `point` would land, and the zone it lights (nil when
     /// what it fills would land out of sight); nil where it would do nothing.
     func dropTarget(at point: CGPoint, payload: PaneDragPayload.Content?) -> (target: PaneDropTarget, zone: CGRect?)? {

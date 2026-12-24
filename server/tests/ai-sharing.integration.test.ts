@@ -90,7 +90,11 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 }, 45_000);
 
-function call(method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
+function call(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; json: Json }> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       `https://127.0.0.1:${server.port}${path}`,
@@ -208,6 +212,19 @@ describe.each(["durable", "classic"])("a %s session", { timeout: 60_000 }, (engi
       sharing: HERE,
     });
     expect(sent).toMatchObject({ status: 201, json: { prompted: true } });
+  });
+
+  it("says that a model it lacks is missing, and asks about no other", async () => {
+    const answer = await call("POST", `/workspaces/${workspaceId}/sessions`, {
+      engine,
+      model: "lab/gone",
+      prompt: "Where does this go?",
+      sharing: { providers: [] },
+    });
+    expect(answer.status).toBe(409);
+    expect(answer.json.error).toContain('"lab/gone" is not available');
+    expect(answer.json).not.toHaveProperty("sharingRequired");
+    expect(received).toEqual([]);
   });
 });
 

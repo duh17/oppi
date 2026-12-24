@@ -64,8 +64,6 @@ extension ComposerBarController {
         )
     }
 
-    var askSubmittedRequestID: String? { askClearing.submittedRequestID }
-
     var isAskCollapsed: Bool { askClearing.isCollapsed }
 
     func setAskCollapsed(_ collapsed: Bool) {

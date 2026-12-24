@@ -322,33 +322,6 @@ extension ComposerAction {
 
 @MainActor
 extension ComposerActionRow {
-    static var previewModelThinking: ComposerActionRow {
-        ComposerActionRow(
-            leading: [
-                ComposerAction(
-                    id: "session.toolbar.model",
-                    icon: nil,
-                    title: "gpt-5.5",
-                    tint: nil,
-                    accessibilityLabel: "Model",
-                    accessibilityValue: "gpt-5.5",
-                    showsChevron: false,
-                    kind: .tap(.init {})
-                ),
-                ComposerAction(
-                    id: "session.toolbar.thinking",
-                    icon: nil,
-                    title: "max",
-                    tint: UIColor(red: 0.75, green: 0.62, blue: 1, alpha: 1),
-                    accessibilityLabel: "Thinking level",
-                    accessibilityValue: "Max",
-                    showsChevron: false,
-                    kind: .tap(.init {})
-                ),
-            ]
-        )
-    }
-
     static func sessionToolbar(
         modelTitle: String,
         modelProvider: String?,

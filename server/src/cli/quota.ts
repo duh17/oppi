@@ -4,7 +4,7 @@ import type {
   ProviderQuotaPacing,
   ProviderQuotaWindow,
   ProviderQuotasStatus,
-} from "../provider-quota.js";
+} from "../provider-quota/index.js";
 import { createLocalApiCommandContext } from "./command-support.js";
 import type { LocalApiConnection } from "./local-api-client.js";
 import { exitCli, setCapturedCliExitCode, writeHumanLine, writeJsonEnvelope } from "./output.js";

@@ -15,6 +15,10 @@ final class SettingsEntryRowCell: UICollectionViewListCell {
     private let captionLabel = UILabel()
     private var stackAfterIcon: NSLayoutConstraint?
     private var stackAtMargin: NSLayoutConstraint?
+    private lazy var stackTrailing = textStack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor)
+
+    /// The gap between the text and the value, as in `SettingsIndexRowCell`.
+    private static let valueSpacing: CGFloat = 8
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -47,7 +51,7 @@ final class SettingsEntryRowCell: UICollectionViewListCell {
             iconView.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 24),
-            textStack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            stackTrailing,
             textStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -65,10 +69,12 @@ final class SettingsEntryRowCell: UICollectionViewListCell {
     /// - Parameters:
     ///   - caption: the line under the title; `isWarning` draws it in the
     ///     warning color (an entry that will not be used).
+    ///   - value: the entry's state, beside the text.
     func configure(
         title: String,
         caption: String?,
         isWarning: Bool = false,
+        value: String? = nil,
         systemImage: String? = nil,
         identifier: String,
         action: @escaping () -> Void
@@ -79,6 +85,10 @@ final class SettingsEntryRowCell: UICollectionViewListCell {
         captionLabel.text = caption
         captionLabel.textColor = isWarning ? style.warning : style.value
         captionLabel.isHidden = caption == nil
+        stackTrailing.constant = value == nil ? 0 : -Self.valueSpacing
+        if let value {
+            accessories = [.label(text: value, options: .init(tintColor: style.value))]
+        }
         iconView.image = systemImage.flatMap { UIImage(systemName: $0) }
         iconView.isHidden = systemImage == nil
         iconView.tintColor = style.accent

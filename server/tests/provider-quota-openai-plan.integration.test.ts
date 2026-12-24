@@ -14,7 +14,7 @@ import { runCli } from "../src/cli/runner.js";
 import { createCliConfigStorage } from "../src/cli/connection-config.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import type { ProviderQuotasStatus } from "../src/provider-quota.js";
+import type { ProviderQuotasStatus } from "../src/provider-quota/index.js";
 
 const LEGACY_TOKEN = "synthetic-legacy-codex-token";
 const OFFICIAL_TOKEN = "synthetic-official-chatgpt-token";

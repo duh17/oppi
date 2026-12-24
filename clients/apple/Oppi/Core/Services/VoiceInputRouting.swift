@@ -118,10 +118,6 @@ struct CohereRoutingGates {
         }
         return nil
     }
-
-    func canUseCohere(for locale: Locale, spec: CohereModelSpec = .nano) async -> Bool {
-        await fallbackReason(for: locale, spec: spec) == nil
-    }
 }
 
 @MainActor

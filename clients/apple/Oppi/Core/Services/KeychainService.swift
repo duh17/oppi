@@ -17,12 +17,6 @@ enum KeychainService {
         let accessibility: CFString
     }
 
-    /// Non-secret metadata read from `kSecReturnAttributes` (never requests `kSecValueData`).
-    struct GenericPasswordMetadataRecord: Sendable, Equatable {
-        let account: String
-        let generic: Data?
-    }
-
     private static let service = SharedConstants.keychainService
     private static let accessGroup = SharedConstants.keychainAccessGroup
     private static let serverAccountPrefix = SharedConstants.serverAccountPrefix
@@ -43,17 +37,13 @@ enum KeychainService {
     static func upsertGenericPassword(
         _ data: Data,
         account: String,
-        genericMetadata: Data? = nil,
         in scope: GenericPasswordScope
     ) throws {
         let query = genericPasswordQuery(account: account, in: scope)
-        var updateAttributes: [String: Any] = [
+        let updateAttributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: scope.accessibility,
         ]
-        if let genericMetadata {
-            updateAttributes[kSecAttrGeneric as String] = genericMetadata
-        }
         let updateStatus = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
         if updateStatus == errSecSuccess {
             return
@@ -65,9 +55,6 @@ enum KeychainService {
         var addQuery = query
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = scope.accessibility
-        if let genericMetadata {
-            addQuery[kSecAttrGeneric as String] = genericMetadata
-        }
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
@@ -97,44 +84,6 @@ enum KeychainService {
             throw KeychainError.readFailed(errSecDecode)
         }
         return data
-    }
-
-    /// List account names and `kSecAttrGeneric` metadata for all items in `scope`.
-    /// Never sets `kSecReturnData`, so secret payloads never leave the Keychain.
-    static func listGenericPasswordMetadata(
-        in scope: GenericPasswordScope
-    ) throws -> [GenericPasswordMetadataRecord] {
-        var query = genericPasswordBaseQuery(in: scope)
-        query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            return []
-        }
-        guard status == errSecSuccess else {
-            throw KeychainError.readFailed(status)
-        }
-        guard let items = result as? [[String: Any]] else {
-            throw KeychainError.readFailed(errSecDecode)
-        }
-        return items.compactMap { item in
-            guard let account = item[kSecAttrAccount as String] as? String else { return nil }
-            let generic = item[kSecAttrGeneric as String] as? Data
-            return GenericPasswordMetadataRecord(account: account, generic: generic)
-        }
-    }
-
-    /// Delete one generic-password item. Deleting a missing item succeeds.
-    static func deleteGenericPassword(
-        account: String,
-        in scope: GenericPasswordScope
-    ) throws {
-        let status = SecItemDelete(genericPasswordQuery(account: account, in: scope) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KeychainError.deleteFailed(status)
-        }
     }
 
     private static func genericPasswordBaseQuery(in scope: GenericPasswordScope) -> [String: Any] {

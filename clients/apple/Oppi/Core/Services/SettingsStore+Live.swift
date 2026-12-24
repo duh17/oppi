@@ -24,7 +24,7 @@ extension SettingsStore {
     }
 
     /// What a stored write to a server's setting triggers, whichever screen saved it:
-    /// - Durable Sessions: the connection's `durableSessions` capability follows it, so
+    /// - Durable Sessions: the connection's `sessionEngines` capability follows it, so
     ///   Quick Session's engine switch appears or goes without waiting for `/server/info`.
     /// - A feature switch: the connection's `offers(_:)` follows it at once; the server's
     ///   `features_changed` then reads `/server/info` again for what the switch also changed

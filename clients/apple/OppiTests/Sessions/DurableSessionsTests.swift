@@ -19,8 +19,6 @@ private func serverInfo(capabilities extra: String) throws -> ServerInfo {
 private enum EngineCapability {
     static let durableDefault = #","sessionEngines":{"version":1,"default":"durable"}"#
     static let classicDefault = #","sessionEngines":{"version":1,"default":"classic"}"#
-    /// A server from before `sessionEngines`, with Durable Sessions on. Off, it sends nothing.
-    static let olderServerOn = #","durableSessions":{"version":1}"#
     /// A durable-only server: Durable is the one engine it runs.
     static let durableOnly = #","sessionEngines":{"version":1,"default":"durable","engines":["durable"]}"#
 }
@@ -129,7 +127,7 @@ struct DurableSessionsTests {
         #expect(!decide(offered: false, agent: .failed).blocksLaunch)
     }
 
-    @Test func theServerOffersDurableWhileItsDurableSessionsIsOnInEitherShape() throws {
+    @Test func theServerOffersDurableWhileItsDurableSessionsIsOn() throws {
         func offersDurable(_ extra: String) throws -> Bool {
             try serverInfo(capabilities: extra).capabilities?.offersDurableSessions == true
         }
@@ -137,10 +135,7 @@ struct DurableSessionsTests {
         #expect(try !offersDurable(EngineCapability.classicDefault))
         // An engine this build does not know is not durable, and still decodes.
         #expect(try !offersDurable(#","sessionEngines":{"version":1,"default":"next"}"#))
-        #expect(try offersDurable(EngineCapability.olderServerOn))
         #expect(try !offersDurable(""))
-        // A server that sends both is a current one: its default decides.
-        #expect(try !offersDurable(EngineCapability.classicDefault + EngineCapability.olderServerOn))
     }
 
     @Test func aServerWithoutClassicLaunchesDurableWithNoPillAndNamesNoEngine() {
@@ -184,10 +179,10 @@ struct DurableSessionsTests {
         #expect(!saved.offersClassicSessions)
     }
 
-    /// A save of the server's Durable Sessions switch moves the offer at once, on a current
-    /// server and on an older one, whichever way it started.
-    @Test(arguments: [EngineCapability.durableDefault, EngineCapability.classicDefault, EngineCapability.olderServerOn, ""])
-    func aSavedDurableSessionsSwitchMovesTheOfferOnEitherShape(extra: String) throws {
+    /// A save of the server's Durable Sessions switch moves the offer at once, whichever way it
+    /// started.
+    @Test(arguments: [EngineCapability.durableDefault, EngineCapability.classicDefault])
+    func aSavedDurableSessionsSwitchMovesTheOffer(extra: String) throws {
         var capabilities = try #require(serverInfo(capabilities: extra).capabilities)
         capabilities.noteDurableSessions(false)
         #expect(!capabilities.offersDurableSessions)
@@ -198,9 +193,8 @@ struct DurableSessionsTests {
     }
 }
 
-/// Quick Session's create request on each `/server/info` shape. A server from before
-/// `sessionEngines` starts a create that names no engine classic, so wherever the pill shows,
-/// its engine goes out by name; without the pill the request names none.
+/// Quick Session's create request on each `/server/info` shape: wherever the pill shows, its
+/// engine goes out by name; without the pill the request names none.
 @MainActor
 @Suite("Durable Sessions by server shape", .serialized)
 struct DurableSessionsServerShapeTests {
@@ -211,8 +205,7 @@ struct DurableSessionsServerShapeTests {
     }
 
     nonisolated static let shapes = [
-        Shape(testDescription: "older server, Durable Sessions on", capability: EngineCapability.olderServerOn, showsPill: true),
-        Shape(testDescription: "older server, Durable Sessions off", capability: "", showsPill: false),
+        Shape(testDescription: "a server that names no engines", capability: "", showsPill: false),
         Shape(testDescription: "current server, durable default", capability: EngineCapability.durableDefault, showsPill: true),
         Shape(testDescription: "current server, classic default", capability: EngineCapability.classicDefault, showsPill: false),
     ]
