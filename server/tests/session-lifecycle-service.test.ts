@@ -45,6 +45,7 @@ import {
   WorkspaceWorktreeError,
 } from "../src/worktrees.js";
 import * as worktrees from "../src/worktrees.js";
+import { fileFrom } from "./harness/async.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const WORKTREE_REBIND_NOTICE = "Resuming on Main checkout. The worktree is gone.";
@@ -1572,9 +1573,7 @@ describe("SessionLifecycleService", () => {
           worktreeId: created.id,
           force: true,
         });
-        await vi.waitFor(() => {
-          expect(existsSync(join(stateDir, "remove-started"))).toBe(true);
-        });
+        await fileFrom(join(stateDir, "remove-started"), removal);
 
         await expect(service.openFocusedSession({ session, workspace })).rejects.toMatchObject({
           name: "SessionLifecycleError",

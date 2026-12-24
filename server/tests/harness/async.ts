@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { WebSocket } from "ws";
 
 interface WaitForOptions {
@@ -20,6 +22,22 @@ export async function waitForCondition(
       throw new Error(`Timed out waiting for ${description}`);
     }
     await delay(intervalMs);
+  }
+}
+
+/**
+ * Resolves once `path` exists, which the process `work` runs writes; fails if `work` ends before.
+ * No deadline but the test's own: only starting that process can take a second on a busy machine.
+ */
+export async function fileFrom(path: string, work: Promise<unknown>): Promise<void> {
+  let ended = false;
+  const end = (): void => {
+    ended = true;
+  };
+  work.then(end, end);
+  while (!existsSync(path)) {
+    if (ended) throw new Error(`The work ended without writing ${path}`);
+    await delay(10);
   }
 }
 

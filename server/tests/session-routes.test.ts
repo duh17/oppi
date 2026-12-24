@@ -16,6 +16,7 @@ import {
   removeWorkspaceWorktree,
   resolveWorkspaceWorktree,
 } from "../src/worktrees.js";
+import { fileFrom } from "./harness/async.js";
 import { makeRequest, makeResponse, MockWritableResponse } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
@@ -683,9 +684,7 @@ describe("sessions module", () => {
         worktreeId: created.id,
         force: true,
       });
-      await vi.waitFor(() => {
-        expect(existsSync(join(stateDir, "remove-started"))).toBe(true);
-      });
+      await fileFrom(join(stateDir, "remove-started"), removal);
       expect(existsSync(created.path)).toBe(true);
       expect(await resolveWorkspaceWorktree(workspace, created.id, { dataDir })).toBeUndefined();
 
