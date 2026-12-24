@@ -18,11 +18,12 @@ import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { loadProvider } from "@earendil-works/pi-roam/v1/worker";
-import { AiSharingRequiredError } from "../core/oppi.js";
+import { AiSharingRequiredError, sharingRefusal } from "../core/oppi.js";
 import { markSent, sentBefore } from "../phone/consent.ts";
 import { defaultsRoutes } from "../phone/defaults.ts";
 import { placesNow, sessionsNow } from "../phone/places.ts";
-import { answeringModels, openSession } from "../phone/session.ts";
+import { answerRoute } from "../phone/routes.ts";
+import { answeringModels, modelsIn, openSession } from "../phone/session.ts";
 import { REPLACED_HOST, requireAllowed, SIGN_IN_NAMES_ADDRESS } from "../phone/sharing.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { BASE } from "../plugin.ts";
@@ -653,6 +654,24 @@ it("tells no address to one who may not act in a chat, and asks one who may", as
   // One who may send and isn't told in the list is asked all the same, by name and host.
   await as(eve, open.session, async (say) => refused(await say({ type: "prompt", message: "Hi", clientTurnId: "t", sharing: NOTHING }), await model("pear"), HOME));
   open.close();
+});
+
+it("gives another plugin's route the same check, which tells no address to one who may not start a session there", async () => {
+  const pear = await model("pear");
+  const { thing: provider, model: name } = (await pi.server.host.root((root) => modelsIn(root as Ctx, farm as never, "new"), context)).find(({ id }) => id === pear.id)!;
+  const answer: Parameters<typeof answerRoute>[0]["served"][number]["answer"] = async ({ json, requireAllowed: check }) => {
+    await check(((await json()) as { sharing?: object }).sharing, { place: farm, model: { provider, model: name } });
+    return { sent: true };
+  };
+  const routes = { features: new Set<string>(), served: [{ plugin: "acme.shelf", method: "POST", steps: ["", "shelf"], answer }] };
+  const ask = (who: PagePerson, sharing?: object) =>
+    pi.as(who, (ctx) => answerRoute(routes, { method: "POST", query: "", json: async () => ({ sharing }) } as never, "/shelf", pi.server.host, ctx as Ctx)).catch((error: unknown) => error);
+  const no = await ask(ann, NOTHING);
+  assert.ok(no instanceof AiSharingRequiredError);
+  refused(sharingRefusal(no), pear, HOME);
+  for (const sharing of [allows([pear, HOME]), undefined]) assert.deepEqual(await ask(ann, sharing), { sent: true });
+  const vic = await person(pi.server, { name: "Vic 3", in: [farm as never], role: "viewer" }, context);
+  assert.match(String(await ask(vic, NOTHING)), /Your role here doesn't let you start a session here/);
 });
 
 it("says nothing of an answer to a question this chat doesn't have", async () => {

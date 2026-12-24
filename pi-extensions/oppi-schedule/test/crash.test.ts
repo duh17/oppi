@@ -17,7 +17,7 @@ import { copyPlugins, eventually, HOUR, HOURLY, MINUTE, ROOT, START } from "./ro
 
 /** Where the copy halts, and the line of `start.ts` it halts before. */
 const POINTS = {
-  "after the claim": "      const model = definition.model",
+  "after the claim": "      const model = keepsTo",
   "after the session is made": "      if (run.session === null) await store.made(",
   "after it is recorded": "      await sessions.root(async (own) => {\n        const control",
   "after the message is sent": '      await store.follow({ run: run.run, state: "working" }, ctx);',

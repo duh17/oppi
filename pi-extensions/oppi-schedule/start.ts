@@ -26,16 +26,22 @@ export const runText = (prompt: string, run: Pick<Run, "kind" | "at">, now: numb
 This is ${run.kind === "manual" ? "a run, started by hand," : "a run"} of a schedule${run.kind === "manual" ? "" : `, due ${at} (${timeZone})`}.${late ? " It starts late: this computer was off or asleep." : ""} Nobody is watching. Ask only if you can't go on without an answer. If there is nothing the person needs to read, end your answer with the line: Nothing to report`;
 };
 
-export function starter(roam: { readonly host: () => ServerRuntime["host"]; readonly store: Reference<typeof Store>; readonly sessions: Sessions; readonly places: () => Places; readonly now: () => number }) {
-  const { store, sessions } = roam;
-  /** What Roam's own start page would begin a session with. */
-  const defaultAt = async (workspace: WorkspaceId, person: PersonId, ctx: Ctx): Promise<ModelChoice> => {
+/** The model a run uses that starts now: the schedule's own, else what Roam's own start page would begin a session with there. */
+export const modelsFor =
+  ({ host, sessions }: { readonly host: () => ServerRuntime["host"]; readonly sessions: Sessions }) =>
+  async ({ definition, person }: Kept, workspace: WorkspaceId, ctx: Ctx): Promise<ModelChoice> => {
+    if (definition.model !== null) return definition.model;
     const { model } = await sessions.as(person, (own) => nearestDefaults(workspace, own as never), ctx);
-    const [first] = model === null ? await modelsAt(roam.host(), workspace, ctx) : [];
+    const [first] = model === null ? await modelsAt(host(), workspace, ctx) : [];
     const found = model ?? (first && { provider: first.provider, model: first.model, thinking: "medium" as const });
     if (found === undefined) throw new Refusal("This project has no model to use. Add a model provider in Pi Roam.");
     return found;
   };
+export type ModelFor = ReturnType<typeof modelsFor>;
+
+export function starter(roam: { readonly host: () => ServerRuntime["host"]; readonly store: Reference<typeof Store>; readonly sessions: Sessions; readonly places: () => Places; readonly now: () => number }) {
+  const { store, sessions } = roam;
+  const modelFor = modelsFor(roam);
 
   return {
     /**
@@ -52,8 +58,10 @@ export function starter(roam: { readonly host: () => ServerRuntime["host"]; read
       }
       return undefined;
     },
-    start: async ({ definition, person }: Kept, { workspace, name }: Place, { run }: OpenRun, ctx: Ctx): Promise<void> => {
-      const model = definition.model ?? (await defaultAt(workspace, person, ctx));
+    /** `keepsTo`: the model that was decided for this run before. */
+    start: async (kept: Kept, { workspace, name }: Place, { run }: OpenRun, keepsTo: ModelChoice | undefined, ctx: Ctx): Promise<void> => {
+      const { definition, person } = kept;
+      const model = keepsTo ?? (await modelFor(kept, workspace, ctx));
       const session = await sessions.as(person, async (own) => {
         const place = await own.get(Workspace, { workspace });
         // Also when its session is there already: the right may have gone since.

@@ -130,7 +130,7 @@ it("lets nobody in without a phone's token", async () => {
 it("shows a handler nothing that leads to the phone's token", async () => {
   const { status, json, text } = await ask("POST", "/shelf/snoop", { body: "no JSON" });
   assert.equal(status, 200);
-  assert.deepEqual(json.given, ["json", "method", "params", "path", "query"]);
+  assert.deepEqual(json.given, ["json", "method", "params", "path", "query", "requireAllowed"]);
   assert.match(json.error, /no JSON/);
   // It did look: at the request, and at who asks.
   for (const seen of ["/shelf/snoop", ann.name]) assert.ok(json.texts.includes(seen), seen);

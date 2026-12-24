@@ -230,6 +230,8 @@ self.contribute(PhoneRoutes, {
 
 `feature` names the part of the app to show while your routes under `/<feature>` are there; `schedules` is the only one so far. A handler gets `method`, `path`, `params`, `query` and `json()` (at most 1 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
 
+If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An older app sends no `sharing`, and is asked nothing.
+
 Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase letters, digits and dashes, or a parameter, which can't be the first. Paths that begin with one of Oppi's own first steps, such as `/sessions` or `/workspaces`, are refused; `OURS` in `phone/routes.ts` lists them. When two plugins give the same route, the first by plugin name keeps it. Pi Roam reports each route that is refused, and the others stay.
 
 ### Pi Roam contracts it imports

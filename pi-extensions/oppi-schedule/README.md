@@ -57,6 +57,8 @@ A tap on an old run in the Oppi app brings its archived session back for good, a
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 
+**Run Now** from a current app goes only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. This needs the Oppi plugin of the same version or newer. Runs at their own times ask nobody, and neither does **Run again** in the question about a failed run.
+
 **Restore and Activate** brings an archived schedule back switched on, as Resume does: in your name, from its next time on. Times that passed meanwhile are not made up for.
 
 ## When a schedule is moved

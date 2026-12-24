@@ -8,6 +8,7 @@ import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server
 import { Book } from "./book.ts";
 import { calendarOf, MAX_RANGE_MS } from "./calendar.ts";
 import { Clock } from "./clock.ts";
+import { CheckRefused, consentOf, type RequireAllowed } from "./consent.ts";
 import { type Definition, type Draft, type Entry, type Model, type Run, type RunId, ScheduleKind, type Status, type Trigger } from "./contract.ts";
 import { entriesFor } from "./entries.ts";
 import { messages, whyOf } from "./messages.ts";
@@ -18,7 +19,7 @@ import { type Chats, sessionsOf } from "./session.ts";
 import { type ScheduleId, Store } from "./store.ts";
 
 type Json = Record<string, any>;
-type PhoneRequest = { readonly params: Readonly<Record<string, string>>; readonly query: URLSearchParams; readonly json: () => Promise<unknown> };
+type PhoneRequest = { readonly params: Readonly<Record<string, string>>; readonly query: URLSearchParams; readonly json: () => Promise<unknown>; readonly requireAllowed?: RequireAllowed };
 type Route = (request: PhoneRequest, ctx: Ctx) => Promise<unknown>;
 type RoutesOf = { readonly feature: string; readonly routes: Readonly<Record<string, Route>> };
 const PhoneRoutes = plugin("oppi.mobile").registry<RoutesOf, unknown>("routes", { version: 1 });
@@ -34,6 +35,7 @@ const worded = (route: Route): Route => async (request, ctx) => {
   try {
     return await route(request, ctx);
   } catch (error) {
+    if (error instanceof CheckRefused) throw error.cause;
     const words = wordsOf(error);
     // Once the phone has given up, what breaks off here is no fault.
     if (words === undefined && !ctx.abortSignal?.aborted) reportError("schedule: a route of the phone", error, ctx);
@@ -126,7 +128,9 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
     const book = own.registry(Book);
     const clock = own.registry(Clock);
     const runtime = own.registry(ServerRuntime);
-    const sessions = sessionsOf({ host: () => runtime.value.host, things, people: own.get(People, {}) });
+    const people = own.get(People, {});
+    const sessions = sessionsOf({ host: () => runtime.value.host, things, people });
+    const requireRunAllowed = consentOf(own, { host: () => runtime.value.host, store, sessions, people });
 
     const personOf = (ctx: Ctx) => (ctx.principal as unknown as { person: PersonId }).person;
     const entriesNow = (ctx: Ctx) => entriesFor({ kind: "person", person: personOf(ctx) }, { store, things, places: book.value }, ctx);
@@ -298,8 +302,14 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       "POST /schedules/:id/run": async (request, ctx) => {
         const entry = await find(request, ctx);
         if (entry === undefined) return undefined;
-        const { requestId } = (await request.json()) as Json;
-        const run = await allowed(withTicks(await open(entry, ctx), "edit"), ctx).runNow({ request: String(requestId).slice(0, 100) }, ctx);
+        const { requestId, sharing } = (await request.json()) as Json;
+        const asked = String(requestId).slice(0, 100);
+        const held = await open(entry, ctx);
+        const edit = () => allowed(withTicks(held, "edit"), ctx);
+        edit();
+        // An app from before `sharing` sends none, and is asked nothing, as by an Oppi server.
+        if (sharing !== undefined) await requireRunAllowed(request.requireAllowed, { schedule: entry.schedule as ScheduleId, workspace: entry.workspace, request: asked, sharing }, ctx);
+        const run = await edit().runNow({ request: asked }, ctx);
         for (const end = Date.now() + SESSION_MS; ; await sleep(100, ctx)) {
           const found = await store.run({ run }, ctx);
           if (found === null) return undefined;

@@ -1,47 +1,19 @@
 // An old run opened again by a paired phone, through the real Oppi plugin beside this one.
 
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { eventually, ROOT, roam, type Roam, type Schedule } from "./roam.ts";
-
-const OPPI = join(ROOT, "../oppi-roam");
-const skip = !existsSync(join(OPPI, "core/oppi.js")) && "the Oppi plugin isn't built beside this one (npm run build there)";
+import { OPPI, paired, skip } from "./paired.ts";
+import { eventually, roam, type Roam, type Schedule } from "./roam.ts";
 
 describe("an old run on a paired phone", { skip }, () => {
   let r: Roam;
   let gate = 0;
   let token = "";
-  const ask = async (method: string, path: string, body?: unknown) => {
-    const answer = await fetch(`http://127.0.0.1:${gate}${path}`, {
-      method,
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    return { status: answer.status, json: (await answer.json()) as any };
-  };
+  let ask: Awaited<ReturnType<typeof paired>>["ask"];
 
   before(async () => {
     r = await roam({ plugins: [OPPI] });
-    const free = createServer().listen(0, "127.0.0.1");
-    await new Promise((resolve) => free.once("listening", resolve));
-    gate = (free.address() as AddressInfo).port;
-    await new Promise((resolve) => free.close(resolve));
-    writeFileSync(join(r.data, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port: gate }), { mode: 0o600 });
-    await (await r.server.host.registry(ServerRuntime, context)).value.config.check(context);
-    const command = (await r.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
-    const { url } = await eventually("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
-    const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());
-    const { pairingToken } = JSON.parse(Buffer.from(signedPayload, "base64url").toString());
-    const { kty, crv, x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
-    const paired = await eventually("the gate", () => ask("POST", "/pair", { pairingToken, deviceName: "Ann's iPhone", devicePublicKey: { kty, crv, x, y } }).catch(() => undefined));
-    assert.equal(paired.status, 200);
-    token = paired.json.accessToken;
+    ({ gate, token, ask } = await paired(r));
   });
   after(() => r?.close());
 
