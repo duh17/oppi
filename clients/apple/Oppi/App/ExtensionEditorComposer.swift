@@ -130,6 +130,7 @@ enum ExtensionEditorComposer {
         }
 
         func configureEditorVoiceInput(_ manager: VoiceInputManager) {
+            manager.loadPreferences()
             editorVoiceComposerGeneration = ComposerShared.prepareStandaloneVoiceInput(
                 manager: manager,
                 serverId: editorVoiceServerId,

@@ -2,27 +2,30 @@ import CohereKit
 import UIKit
 
 /// Settings > Voice & Dictation: how voice replies play, where dictation runs
-/// (Engine: On-device or Server), which model dictates on this device
+/// (Engine: On-device, Server, or the dictation server the person set up), that
+/// server's page, this device's own Words, which model dictates on this device
 /// (Apple or the catalog's Cohere model, with its download), and the dictation
 /// animation (with a live preview of the composer's mic), all saved on this
 /// device. Below them, for the window's server: the plugin pages the server
 /// lists on this topic (its Dictation Dictionary), and, while that server
 /// dictates through a speech provider, whether this device sends the
 /// dictionary's selected phrases there. With no paired server (the local home)
-/// only the on-device choices show.
+/// only the on-device choices, the dictation server and Words show.
 @MainActor
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
     typealias OnDeviceModel = AppPreferences.Voice.OnDeviceModel
 
-    enum Section: Hashable, Sendable { case replies, engine, models, dictation, server, sendHints }
+    enum Section: Hashable, Sendable { case replies, engine, setUp, models, dictation, server, sendHints }
     enum Item: Hashable, Sendable {
-        case replies, engine, model(OnDeviceModel), finalPassChanges, animation, micPreview, sendHints
+        case replies, engine, customServer, words, model(OnDeviceModel), finalPassChanges, animation, micPreview, sendHints
         /// A server plugin's page on this topic (`ServerConnection.settingsEntries(topic:)`), by entry id.
         case plugin(String)
     }
 
     private let root: AppRootEnvironment
     private let modelStore: CohereModelStore
+    private let dictationServer: DictationServerStore
+    private let words: DictationWordsStore
 
     /// The speech provider the window's server dictates through, once read; nil while it
     /// has none (server dictation off) or before the read.
@@ -30,9 +33,13 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     init(
         root: AppRootEnvironment,
-        modelStore: CohereModelStore = .shared
+        modelStore: CohereModelStore = .shared,
+        dictationServer: DictationServerStore = .shared,
+        words: DictationWordsStore = .shared
     ) {
         self.root = root
+        self.dictationServer = dictationServer
+        self.words = words
         self.modelStore = modelStore
         super.init(
             title: String(localized: "Voice & Dictation"),
@@ -79,7 +86,15 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     /// Where a take goes, as a take routes it. A server whose capabilities are not loaded yet
     /// counts as dictating, so the stored choice shows until the server says otherwise.
     private var route: DictationRoute {
-        selection.route(serverDictationAvailable: serverTakesDictation != false)
+        selection.route(
+            serverDictationAvailable: serverTakesDictation != false,
+            customServerAvailable: dictationServer.takesDictation
+        )
+    }
+
+    /// The dictation server while it is the chosen engine, working or not.
+    private var chosenServer: DictationServer? {
+        selection.mode == .customServer ? dictationServer.server : nil
     }
 
     /// Whether this device can run Cohere at all: not on a device the probe found too small
@@ -87,9 +102,16 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     private var canRunCohere: Bool { modelStore.deviceSupport != .unsupported }
 
     /// The engine the menu shows: Server only while a take would go there, so a stored Server
-    /// choice on a server without dictation shows On-device, which is what runs.
+    /// choice on a server without dictation shows On-device, which is what runs. A chosen
+    /// dictation server shows also while it does not work: the footer says what dictates then.
     private var shownMode: AppPreferences.Voice.EngineMode {
-        route == .server ? .remote : .onDevice
+        if chosenServer != nil { return .customServer }
+        return route == .server ? .remote : .onDevice
+    }
+
+    private func label(_ mode: AppPreferences.Voice.EngineMode) -> String {
+        guard mode == .customServer, let server = dictationServer.server else { return mode.label }
+        return server.name
     }
 
     /// The checked model: the stored one, or Apple when this device cannot run Cohere, since
@@ -98,23 +120,34 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         selection.onDeviceModel == .cohereNano && !canRunCohere ? .apple : selection.onDeviceModel
     }
 
-    /// The engines this page offers: Server is left out on a server known to lack it.
+    /// The engines this page offers: Server is left out on a server known to lack it, and the
+    /// dictation server joins once one is set.
     private var engineModes: [AppPreferences.Voice.EngineMode] {
         AppPreferences.Voice.supportedModes.filter { mode in
             !(mode == .remote && serverTakesDictation == false)
-        }
+        } + (dictationServer.server == nil ? [] : [.customServer])
     }
 
-    /// What dictates, for the Settings main page: "Server", "Apple", or the Cohere model's
-    /// name. Cohere counts once its model is ready on a device that runs it; until then
-    /// Apple dictates. A take can still drop to Apple for memory, heat, or language.
+    /// Whether a take goes to the person's dictation server now.
+    static func dictatesWithCustomServer(_ dictationServer: DictationServerStore = .shared) -> Bool {
+        AppPreferences.Voice.engineSelection.mode == .customServer && dictationServer.takesDictation
+    }
+
+    /// What dictates, for the Settings main page: "Server", the dictation server's host, "Apple",
+    /// or the Cohere model's name. Cohere counts once its model is ready on a device that runs
+    /// it; until then Apple dictates. A take can still drop to Apple for memory, heat, or language.
     static func dictatingEngineName(
         serverDictation: Bool?,
-        modelStore: CohereModelStore = .shared
+        modelStore: CohereModelStore = .shared,
+        dictationServer: DictationServerStore = .shared
     ) -> String {
-        switch AppPreferences.Voice.engineSelection.route(serverDictationAvailable: serverDictation != false) {
+        switch AppPreferences.Voice.engineSelection.route(
+            serverDictationAvailable: serverDictation != false, customServerAvailable: dictationServer.takesDictation
+        ) {
         case .server:
             return String(localized: "Server")
+        case .customServer:
+            return dictationServer.server?.name ?? AppPreferences.Voice.EngineMode.customServer.label
         case .onDevice(.apple):
             return String(localized: "Apple")
         case .onDevice(.cohereNano):
@@ -158,23 +191,25 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     override func sections() -> [ListSection<Section, Item>] {
         let replyMode = AppPreferences.Voice.replyMode
         var sections: [ListSection<Section, Item>] = []
-        // Agent voice replies and On-device or Server are choices only once a server is paired.
+        // Agent voice replies are a choice only once a server is paired, and Engine once there is
+        // a paired or a dictation server beside this device.
         if hasServer {
             sections.append(ListSection(
                 .replies,
                 footer: String(localized: "\(replyMode.detail) Session-specific changes still happen in chat."),
                 items: [.replies]
             ))
-            sections.append(ListSection(
-                .engine,
-                footer: Self.engineFooter(
-                    selection: selection,
-                    serverDictation: serverTakesDictation,
-                    deviceName: deviceName
-                ),
-                items: [.engine]
-            ))
         }
+        if hasServer || dictationServer.server != nil {
+            sections.append(ListSection(.engine, footer: engineFooter, items: [.engine]))
+        }
+        sections.append(ListSection(
+            .setUp,
+            footer: dictationServer.server == nil
+                ? String(localized: "Dictate through a server of your choice that speaks OpenAI\u{2019}s transcription API: your own computer, or a company\u{2019}s service.")
+                : nil,
+            items: [.words, .customServer]
+        ))
         sections.append(modelsSection())
         sections.append(ListSection(
             .dictation,
@@ -221,6 +256,32 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         )
     }
 
+    private var engineFooter: String {
+        if let server = chosenServer {
+            return Self.customServerFooter(
+                server: server, status: dictationServer.status, deviceName: deviceName
+            )
+        }
+        return Self.engineFooter(
+            selection: selection,
+            serverDictation: serverTakesDictation,
+            deviceName: deviceName
+        )
+    }
+
+    /// Where audio goes with the dictation server chosen, and why it stays here while that server
+    /// does not work.
+    static func customServerFooter(
+        server: DictationServer, status: DictationServerStore.Status, deviceName: String
+    ) -> String {
+        if case .failed(let problem) = status {
+            return problem.explanation(host: server.name, device: deviceName) + " "
+                + String(localized: "Until then, the model below dictates on this \(deviceName); audio never leaves it.")
+        }
+        return String(localized: "Audio goes to \(server.name), the dictation server you set up.") + " "
+            + String(localized: "The model below dictates when it can\u{2019}t be reached.")
+    }
+
     /// Where audio goes. Server dictation that the server cannot take runs on this device,
     /// with the model below.
     static func engineFooter(
@@ -254,7 +315,9 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
         case .replies: AnyHashable(AppPreferences.Voice.replyMode)
-        case .engine: AnyHashable([AnyHashable(shownMode), AnyHashable(engineModes)])
+        case .engine: AnyHashable([AnyHashable(label(shownMode)), AnyHashable(engineModes)])
+        case .customServer: AnyHashable([AnyHashable(dictationServer.server?.name), AnyHashable(serverProblem?.title)])
+        case .words: AnyHashable(words.words.count)
         case .model(let model):
             AnyHashable([
                 AnyHashable(model),
@@ -300,7 +363,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             cell.configure(
                 title: String(localized: "Dictation Engine"),
                 identifier: "settings.voice.engine",
-                value: shownMode.label,
+                value: label(shownMode),
                 menu: { [weak self] in
                     guard let self else { return [] }
                     return engineModes.map { mode in
@@ -331,10 +394,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     private func engineMenuOption(for mode: AppPreferences.Voice.EngineMode) -> SettingsMenuOption {
         let subtitle = switch mode {
         case .remote: String(localized: "Your paired server's speech service")
+        case .customServer: String(localized: "The dictation server you set up")
         case .onDevice: String(localized: "Runs on this \(deviceName)")
         }
         return SettingsMenuOption(
-            title: mode.label,
+            title: label(mode),
             subtitle: subtitle,
             selected: mode == shownMode
         ) { [weak self] in
@@ -344,6 +408,8 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             var selection = selection
             selection.mode = mode
             store(selection)
+            // It was not asked while another engine was chosen.
+            if mode == .customServer { dictationServer.refresh() }
         }
     }
 
@@ -372,8 +438,40 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         }
     }
 
+    private var serverProblem: DictationServerProblem? {
+        if case .failed(let problem) = dictationServer.status { return problem }
+        return nil
+    }
+
+    private lazy var customServerRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        cell.configure(
+            title: String(localized: "Dictation Server"),
+            image: nil,
+            value: serverProblem?.title ?? dictationServer.server?.name ?? String(localized: "None"),
+            valueNeedsAttention: serverProblem != nil,
+            identifier: "settings.voice.dictationServer"
+        ) { [weak self] in
+            guard let self else { return }
+            Router.push(DictationServerViewController(store: dictationServer), from: self)
+        }
+    }
+
+    private lazy var wordsRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        cell.configure(
+            title: String(localized: "Words"),
+            image: nil,
+            value: words.words.isEmpty ? String(localized: "None") : String(words.words.count),
+            identifier: "settings.voice.words"
+        ) { [weak self] in
+            guard let self else { return }
+            Router.push(DictationWordsViewController(root: root, store: words), from: self)
+        }
+    }
+
     override func prepareRegistrations() {
-        _ = (menuRow, previewRow, modelRow, pluginRow)
+        _ = (menuRow, previewRow, modelRow, pluginRow, customServerRow, wordsRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -382,6 +480,8 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .micPreview: collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
         case .model: collectionView.dequeueConfiguredReusableCell(using: modelRow, for: indexPath, item: item)
         case .plugin: collectionView.dequeueConfiguredReusableCell(using: pluginRow, for: indexPath, item: item)
+        case .customServer: collectionView.dequeueConfiguredReusableCell(using: customServerRow, for: indexPath, item: item)
+        case .words: collectionView.dequeueConfiguredReusableCell(using: wordsRow, for: indexPath, item: item)
         case .finalPassChanges, .sendHints: super.dequeue(item, at: indexPath)
         }
     }

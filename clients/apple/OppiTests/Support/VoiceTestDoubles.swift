@@ -49,10 +49,13 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
     }
 
     var allowServerDictationResult = true
+    /// Runs while the person has the sheet in front of them.
+    var onAllowServerDictation: (@MainActor () -> Void)?
     var allowServerDictationRequests: [(recipient: AISharingConsent.Recipient, serverId: String?)] = []
 
     func allowServerDictation(to recipient: AISharingConsent.Recipient, serverId: String?) async -> Bool {
         allowServerDictationRequests.append((recipient, serverId))
+        onAllowServerDictation?()
         return allowServerDictationResult
     }
 }
@@ -87,7 +90,7 @@ final class MockVoiceProvider: DictationEngine, VoiceEnginePreparationControl, V
         self.id = id
         self.engine = engine
         self.capabilities = capabilities ?? DictationEngineCapabilities(
-            onDevice: engine != .serverDictation,
+            onDevice: !engine.isRemote,
             pausePass: engine == .cohere,
             finalPass: engine == .cohere || engine == .serverDictation,
             wordTiming: engine == .cohere,

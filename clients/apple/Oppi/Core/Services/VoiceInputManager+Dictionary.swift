@@ -85,13 +85,14 @@ extension VoiceInputManager {
         }
         let timeout = lateDictionaryFetchTimeout
         let cache = dictionaryCache
+        let words = words
         Task {
             defer { relay?.finish() }
             guard let fetched = await api.fetchDictationTakeDictionary(
                 workspaceId: workspaceId, serverId: serverId, timeout: timeout
             ) else { return }
             if let serverId { cache.store(fetched.selected, serverId: serverId, workspaceId: workspaceId) }
-            relay?.deliver(DictationVocabulary(phrases: fetched.selected))
+            relay?.deliver(DictationVocabulary(phrases: words.adding(to: fetched.selected)))
         }
     }
 

@@ -164,7 +164,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             : SettingsPrivacyCopy.aiServiceCaption(grant, serverName: serverName(grant.serverId))
         let systemImage = switch grant.recipient.kind {
         case .modelProvider: "sparkles"
-        case .dictation, .liveVoice, .speech: "waveform"
+        case .dictation, .liveVoice, .speech, .dictationServer: "waveform"
         }
         cell.configure(
             title: SettingsPrivacyCopy.aiServiceTitle(grant.recipient),
@@ -351,7 +351,7 @@ enum SettingsPrivacyCopy {
     static func aiServiceTitle(_ recipient: AISharingConsent.Recipient) -> String {
         switch recipient.kind {
         case .modelProvider: recipient.name
-        case .dictation: String(localized: "Dictation: \(recipient.name)")
+        case .dictation, .dictationServer: String(localized: "Dictation: \(recipient.name)")
         case .liveVoice: String(localized: "Live Voice: \(recipient.name)")
         case .speech: String(localized: "Read Aloud: \(recipient.name)")
         }
@@ -370,6 +370,7 @@ enum SettingsPrivacyCopy {
             String(localized: "Model provider at \(hosts.formatted(.list(type: .and))), through \(server)")
         case .modelProvider: String(localized: "Model provider, through \(server)")
         case .dictation, .liveVoice, .speech: String(localized: "Voice, through \(server)")
+        case .dictationServer: String(localized: "Voice, straight from this device")
         }
     }
 

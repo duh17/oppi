@@ -25,7 +25,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
 | **Session Rows** | Row details, icon size, **Agent Summary** thread strip, and **Row Detail** (what a lead's compact rows show) |
 | **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
-| **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device** or **Server**), **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
+| **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device**, **Server**, or your own **Dictation Server**), **Words**, **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
@@ -47,6 +47,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 
 - **On-device** (default): the **On-Device Model** turns it into text on this device, and the audio never leaves it.
 - **Server**: your paired server's speech service ([Voice](server-admin.md#voice)), offered only when the server has one. On a server without one, the on-device model dictates.
+- *Your dictation server's name*: a transcription server you choose, straight from the app. Offered once you [set one up](#dictation-server).
 
 **On-Device Model** picks that model:
 
@@ -54,6 +55,29 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 - **Cohere Nano · 8-bit**: more accurate, in 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, and Vietnamese. Text appears while you speak. It detects the language you speak, and when a take mixes Chinese, Japanese, or Korean with another language, the final pass reads each stretch in its own language. It needs an iPhone or iPad with enough memory; on another device its row is dimmed and says so.
 
 **Download** on the Cohere Nano row fetches the model from Cohere Labs on Hugging Face, a 916 MB download that takes about 548 MB once the app prepares it for this device, and chooses it. It asks first on cellular data and keeps going while Oppi is in the background; if it fails, **Resume** continues it (or **Retry** tries again). Until the model is ready, Apple dictates. A take also uses Apple when the device is short on memory or too hot, or when your keyboard is in a language Cohere Nano does not know, and if Cohere Nano fails during a take, Apple transcribes the recorded audio, so the take is kept. **Delete Model**, in the ready row's menu, removes the model. [Privacy](privacy.md#dictation-and-voice) says what the download sends and what stays on this device.
+
+#### Dictation Server
+
+**Voice & Dictation → Dictation Server** takes any server that speaks OpenAI's documented transcription API (live text over a Realtime transcription session): one on your own computer, or a company's service, whose terms then apply to your audio.
+
+- **Address** and **Key**: type them, or use **Scan QR Code** or **Paste Code or Address**. A code is `{"base_url": "https://…", "api_key": "…"}`. The address has to be `https://`; `/v1` is added when it names no version. On a Tailscale address, Oppi's own [Tailscale](onboarding.md#tailscale) works, and so does the Tailscale app. **Save** makes the server your **Dictation Engine**. The app uses one server at a time and asks before it replaces the one you have.
+- **Status** says whether it works: the app opens a live session without sending audio. If it doesn't work, the page says why: the server can't be reached, it refused the key, it needs a model, or something else answers at that address. **Check Again** repeats it.
+- **Model** and **Model for Whole Recordings** are optional: without one, the server chooses. They offer the server's own list when it has one; otherwise type the name. The second is used for recordings: when the connection is too weak for live text, each phrase goes as a small recording during the take, and when live text was lost, what is missing goes that way after you stop.
+- **Remove Dictation Server** deletes the address and the key from this device, and gives back the engine you had before.
+
+It works wherever you can dictate: every chat, Quick Session, the terminal, and the app without a server. The first time, the app names the server and asks before it sends audio. While the server is known not to work, the on-device model dictates from the start of the take. On a connection too weak for live text, each phrase's text comes a little after you finish it. If the connection is lost while you speak, recording goes on; when you stop, the app sends what the server doesn't have yet as recordings, and if the server doesn't take those either, Apple transcribes it on this device. When that fails too, or the take ran past 30 minutes without live text, the app keeps the text it has and says that the end may be missing. A notice says why when it is something you can fix, such as a missing model or a refused key, and opens this page.
+
+The app sends your [Words](#words) with the audio, as the API's `keywords`, and no language. It never sends a paired server's [Dictation Dictionary](server-admin.md#dictation-dictionary) there. A server that refuses keywords gets the audio without them, and its page says so.
+
+#### Words
+
+**Voice & Dictation → Words** is one list of names and terms to expect when you dictate, kept on this device. It needs no server. **+** adds one or several, one per line; tap a word to change or delete it, or swipe it. The list holds up to 100 words of at most 256 bytes each, 8192 bytes in all.
+
+- On-device dictation (Apple and Cohere Nano) uses it together with your paired server's Dictation Dictionary. The two share those same limits, and the server's phrases come first.
+- Your [dictation server](#dictation-server) gets it with the audio. Words with `<` or `>` are left out there, because the API refuses them.
+- **Server** dictation doesn't use it: that has its own Dictation Dictionary, which stays as it is.
+
+While a paired server with dictionary phrases is connected, **Copy from** *its name* **Dictionary** shows them, all workspaces' lists included, and copies those you don't have yet. Nothing changes on the server.
 
 **Show Final-Pass Changes** (on by default) applies when the final pass changes words you saw while speaking. The composer marks the changes in the text (new words in green, removed words struck through) and says how many words changed, with **Show** and **Undo**. **Show** opens the final text as a word diff: removed words struck through, new words in green, and unchanged stretches folded into "…" that open when you tap them; case and punctuation changes stay behind their own toggle. **Undo** goes back to the text you saw. The notice stays until you edit, send, or dictate again.
 

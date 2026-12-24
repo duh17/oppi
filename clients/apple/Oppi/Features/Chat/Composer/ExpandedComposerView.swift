@@ -519,7 +519,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             currentText: composerDisplayText
         )
         if let failure = ComposerShared.captureFailure(voiceInputManager, owner: .expandedComposer) {
-            failureView.apply(message: failure.message, colors: colors)
+            failureView.apply(failure, colors: colors)
             failureWrap.isHidden = false
         } else if let finalPass, finalPass.showsNotice {
             failureView.applyFinalPassNotice(summary: finalPass.diff.noticeSummary, colors: colors)

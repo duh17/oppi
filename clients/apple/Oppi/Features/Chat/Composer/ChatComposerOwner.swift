@@ -262,7 +262,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     private func applyFailureNotice(_ content: ComposerBarContent) {
         if let failure = ComposerShared.captureFailure(content.voiceInputManager, owner: .inlineComposer) {
-            failureView.apply(message: failure.message, colors: content.colors)
+            failureView.apply(failure, colors: content.colors)
             failureView.isHidden = false
         } else if let finalPass = ComposerShared.finalPass(
             content.voiceInputManager,

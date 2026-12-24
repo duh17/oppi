@@ -115,8 +115,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var pasteNoticeTask: Task<Void, Never>?
     private var openNotice: String?
     private var openNoticeTask: Task<Void, Never>?
-    /// What the open notice's Retry button runs, while that notice offers one.
-    private var openNoticeRetry: (() -> Void)?
+    /// The open notice's button, while that notice offers one.
+    private var openNoticeAction: SSHTerminalTextBannerView.Action?
     /// The paired server's home folder, once known: the root every owner-host
     /// file path opens inside.
     private var pairedHome: String?
@@ -520,7 +520,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         sawClosedForBackground = channel.closedForBackground
         // A notice asking for Retry cannot be retried on a connection that went
         // away, so it leaves with it.
-        if !connected, openNoticeRetry != nil { clearOpenNotice() }
+        if !connected, openNoticeAction != nil { clearOpenNotice() }
         if phase == .active { reconnectAfterReturn() }
         if !locked { reconnectAfterReturn() }
         // This pass re-runs on every update; leave once per showing. A session
@@ -1579,9 +1579,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             openBanner.apply(
                 text: openNotice,
                 color: themeID.palette.ui.fg,
-                action: openNoticeRetry.map { handler in
-                    SSHTerminalTextBannerView.Action(title: String(localized: "Retry"), handler: handler)
-                }
+                action: openNoticeAction
             )
         }
     }
@@ -1724,9 +1722,27 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// another.
     private func noticeDictationFailure(_ failure: VoiceCaptureFailure?) {
         guard failure != shownDictationFailure else { return }
+        let shown = shownDictationFailure
         shownDictationFailure = failure
-        guard let failure else { return }
-        showOpenNotice(String(localized: "Dictation stopped. \(failure.message)"))
+        guard let failure else {
+            // The dictation notice's own timeout, or the next take, ended it.
+            if shown?.kind == .dictationServer, openNotice == shown?.summary { clearOpenNotice() }
+            return
+        }
+        switch failure.kind {
+        case .stopped:
+            showOpenNotice(String(localized: "Dictation stopped. \(failure.message)"))
+        case .dictationServer:
+            showOpenNotice(
+                failure.summary ?? failure.message,
+                action: .init(title: String(localized: "Open")) { [weak self] in
+                    guard let self else { return }
+                    clearOpenNotice()
+                    setNeedsUpdateProperties()
+                    DictationServerViewController.present(from: self)
+                }
+            )
+        }
     }
 
     /// Saves each pick on the host, then types the paths, space-separated and
@@ -2277,20 +2293,20 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         }
     }
 
-    private func showOpenNotice(_ text: String, retry: (() -> Void)? = nil) {
+    private func showOpenNotice(_ text: String, action: SSHTerminalTextBannerView.Action? = nil) {
         openNotice = text
-        openNoticeRetry = retry
+        openNoticeAction = action
         openNoticeTask?.cancel()
-        // A notice that offers a retry waits for it: the person may have to start
+        // A notice that offers an action waits for it: the person may have to start
         // the program by hand first, and the reason is still worth reading then.
-        // It leaves on Retry, on success, or when the connection goes.
+        // It leaves on that action, on success, or when the connection goes.
         openNoticeTask = nil
-        if retry == nil {
+        if action == nil {
             openNoticeTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled else { return }
                 self?.openNotice = nil
-                self?.openNoticeRetry = nil
+                self?.openNoticeAction = nil
                 self?.setNeedsUpdateProperties()
             }
         }
@@ -2299,7 +2315,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     private func clearOpenNotice() {
         openNotice = nil
-        openNoticeRetry = nil
+        openNoticeAction = nil
         openNoticeTask?.cancel()
         openNoticeTask = nil
     }
@@ -2469,7 +2485,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             } catch {
                 showOpenNotice(
                     multiplexer.failureNotice(opening: target, error: error),
-                    retry: { [weak self] in
+                    action: .init(title: String(localized: "Retry")) { [weak self] in
                         guard let self, channel.connected else { return }
                         openFolderInMultiplexer(target, multiplexer: multiplexer, run: run)
                     }

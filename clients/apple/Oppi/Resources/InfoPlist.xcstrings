@@ -87,13 +87,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppi uses the microphone for dictation and Live Voice calls with your agent."
+            "value" : "Oppi uses the microphone for dictation and Live Voice calls with your agent. With a dictation server you choose, your audio goes to that server, which may be your own computer or a company's service."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppi 使用麦克风进行听写，以及与你的智能体进行 Live Voice 通话。"
+            "value" : "Oppi 使用麦克风进行听写，以及与你的智能体进行 Live Voice 通话。如果你选择了听写服务器，音频会发送到该服务器，它可能是你自己的电脑，也可能是某家公司的服务。"
           }
         }
       }

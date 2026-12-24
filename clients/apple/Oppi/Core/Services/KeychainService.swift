@@ -86,6 +86,17 @@ enum KeychainService {
         return data
     }
 
+    /// Delete one generic-password item. Deleting a missing item succeeds.
+    static func deleteGenericPassword(
+        account: String,
+        in scope: GenericPasswordScope
+    ) throws {
+        let status = SecItemDelete(genericPasswordQuery(account: account, in: scope) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError.deleteFailed(status)
+        }
+    }
+
     private static func genericPasswordBaseQuery(in scope: GenericPasswordScope) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

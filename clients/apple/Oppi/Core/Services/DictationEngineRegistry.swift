@@ -5,6 +5,7 @@ extension DictationEngineID {
     static let appleModernSpeech = Self(rawValue: "apple_modern_speech")
     static let appleClassicDictation = Self(rawValue: "apple_classic_dictation")
     static let oppiServer = Self(rawValue: "oppi_server_dictation")
+    static let dictationServer = Self(rawValue: "dictation_server")
     static let cohere = Self(rawValue: "cohere_on_device")
 }
 
@@ -73,6 +74,7 @@ struct VoiceProviderRegistry {
             AppleOnDeviceVoiceProvider(engine: .modernSpeech),
             AppleOnDeviceVoiceProvider(engine: .classicDictation),
             OppiDictationProvider(),
+            DictationServerProvider(),
             CohereVoiceProvider.shared,
         ])
     }

@@ -18,7 +18,7 @@ Include:
 - what you did, what you expected, and what happened;
 - the app version (**Settings → Storage & About**) and the server version (**Server Settings → About This Server**, or `oppi version`);
 - whether the phone reaches the server over the local network, Tailscale, or a public URL;
-- for dictation problems, whether **Settings → Voice & Dictation → Dictation Engine** is **On-device** or **Server**, and which **On-Device Model** (**Apple** or **Cohere Nano**) is chosen.
+- for dictation problems, whether **Settings → Voice & Dictation → Dictation Engine** is **On-device**, **Server**, or your own dictation server (with its **Status**, never its key), and which **On-Device Model** (**Apple** or **Cohere Nano**) is chosen.
 
 Remove:
 

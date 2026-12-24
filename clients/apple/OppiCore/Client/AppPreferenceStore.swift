@@ -9,10 +9,12 @@ enum AppPreferenceStore {
 
     /// User-facing preferences for dictation engine selection and voice replies.
     enum Voice {
-        /// Where a take's audio goes: this device, or the paired server's speech service.
+        /// Where a take's audio goes: this device, the paired server's speech service, or the
+        /// server the person set up.
         enum EngineMode: String, CaseIterable, Identifiable, Sendable {
             case onDevice
             case remote
+            case customServer
 
             var id: String { rawValue }
 
@@ -20,6 +22,7 @@ enum AppPreferenceStore {
                 switch self {
                 case .onDevice: return "On-device"
                 case .remote: return "Server"
+                case .customServer: return "Dictation Server"
                 }
             }
         }
@@ -31,8 +34,8 @@ enum AppPreferenceStore {
         }
 
         /// The one stored dictation choice every reader takes: where audio goes, and the
-        /// model that dictates on this device when Engine is On-device or the server has
-        /// no dictation.
+        /// model that dictates on this device when Engine is On-device, the server has no
+        /// dictation, or the dictation server does not work.
         struct DictationEngineSelection: Hashable, Sendable {
             var mode: EngineMode
             var onDeviceModel: OnDeviceModel = .apple
@@ -61,7 +64,8 @@ enum AppPreferenceStore {
             }
         }
 
-        /// User-facing engine choices.
+        /// Engine choices that need nothing added. A dictation server joins them while
+        /// one is set.
         static let supportedModes: [EngineMode] = [.remote, .onDevice]
 
         static let engineModeKey = "\(AppIdentifiers.subsystem).voice.engineMode"
@@ -93,8 +97,9 @@ enum AppPreferenceStore {
         /// values in place needs no launch migration, and an older build still reads
         /// what it wrote. An unknown engine or model (from a newer build) reads as the
         /// default.
-        static var engineSelection: DictationEngineSelection {
-            let defaults = UserDefaults.standard
+        static var engineSelection: DictationEngineSelection { engineSelection(in: .standard) }
+
+        static func engineSelection(in defaults: UserDefaults) -> DictationEngineSelection {
             let model = defaults.string(forKey: onDeviceModelKey).flatMap(OnDeviceModel.init(rawValue:)) ?? .apple
             switch defaults.string(forKey: engineModeKey) {
             case "cohere": return DictationEngineSelection(mode: .onDevice, onDeviceModel: .cohereNano)
@@ -103,9 +108,9 @@ enum AppPreferenceStore {
             }
         }
 
-        static func setEngineSelection(_ selection: DictationEngineSelection) {
-            UserDefaults.standard.set(selection.mode.rawValue, forKey: engineModeKey)
-            UserDefaults.standard.set(selection.onDeviceModel.rawValue, forKey: onDeviceModelKey)
+        static func setEngineSelection(_ selection: DictationEngineSelection, in defaults: UserDefaults = .standard) {
+            defaults.set(selection.mode.rawValue, forKey: engineModeKey)
+            defaults.set(selection.onDeviceModel.rawValue, forKey: onDeviceModelKey)
         }
 
         static var replyMode: ReplyMode {

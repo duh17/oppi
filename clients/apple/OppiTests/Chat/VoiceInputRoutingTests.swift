@@ -169,6 +169,24 @@ struct DictationRouteSelectionTests {
         }
     }
 
+    /// The dictation server takes only its own engine's takes, and only while it is not known to fail.
+    @Test func theDictationServerTakesOnlyItsOwnTakes() async {
+        let resolver = VoiceInputRouteResolver(cohereGates: Gate.pass.gates) { engine, _ in engine == .classicDictation }
+        for (mode, available, expected) in [
+            (AppPreferences.Voice.EngineMode.customServer, true, VoiceInputManager.TranscriptionEngine.customServer),
+            (.customServer, false, .cohere),
+            (.onDevice, true, .cohere),
+            (.remote, true, .serverDictation),
+        ] {
+            let resolved = await resolver.resolveRoute(
+                selection: Selection(mode: mode, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true, customServerAvailable: available,
+                locale: Locale(identifier: "en-US"), fallback: .classicDictation
+            )
+            #expect(resolved.engine == expected, "\(mode) available=\(available)")
+        }
+    }
+
     /// Engine Server on a server without dictation takes the chosen on-device model, not Apple.
     @Test func serverWithoutDictationUsesTheChosenCohereModel() async {
         let resolved = await resolve(Selection(mode: .remote, onDeviceModel: .cohereNano), server: false, gate: .pass)

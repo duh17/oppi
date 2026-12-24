@@ -76,7 +76,7 @@ enum ComposerShared {
     static func micEngineBadge(for manager: VoiceInputManager) -> MicEngineBadge {
         switch manager.routeIndicator {
         case .onDevice: return .onDevice
-        case .remote: return .remote
+        case .remote, .customServer: return .remote
         }
     }
 

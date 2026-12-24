@@ -113,9 +113,7 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
         preparation: DictationPreparation,
         clock: any DictationClock
     ) throws -> any DictationEngineSession {
-        // The session is main-actor bound; the box only carries it out of `assumeIsolated`.
-        struct SessionBox: @unchecked Sendable { let session: any DictationEngineSession }
-        return try MainActor.assumeIsolated { () throws -> SessionBox in
+        try RemoteDictationTake.onMainActor {
             guard serverConnection != nil else {
                 throw VoiceInputError.serverNotConnected
             }
@@ -123,7 +121,7 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
                 throw VoiceInputError.internalError("Dictation take not prepared")
             }
             preparedTransport = nil
-            return SessionBox(session: try Self.makeTakeSession(
+            return try Self.makeTakeSession(
                 transport: transport,
                 request: request,
                 preparation: preparation,
@@ -131,8 +129,8 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
                 audioSourceFactory: audioSourceFactory,
                 offlineFallback: offlineFallback,
                 readyTimeout: readyTimeout
-            ))
-        }.session
+            )
+        }
     }
 
     /// One take's session: the kit's remote engine over `transport`, capturing through
@@ -146,28 +144,19 @@ final class OppiDictationProvider: DictationEngine, VoiceEnginePreparationContro
         offlineFallback: any DictationOfflineFallback,
         readyTimeout: Duration
     ) throws -> any DictationEngineSession {
-        let engine = RemoteDictationEngine(
+        try RemoteDictationTake.makeSession(
             id: .oppiServer,
-            audio: { @MainActor in
+            request: request,
+            preparation: preparation,
+            clock: clock,
+            audioSourceFactory: { @MainActor in
                 let source = audioSourceFactory()
                 transport.captureSource = source
                 return source
             },
-            transport: { transport },
-            fallback: TakeVocabularyFallback(base: offlineFallback, vocabulary: request.vocabulary),
-            readyTimeout: readyTimeout
+            offlineFallback: offlineFallback,
+            readyTimeout: readyTimeout,
+            transport: { transport }
         )
-        return try engine.makeSession(request, preparation: preparation, clock: clock)
-    }
-}
-
-/// Apple's offline pass with the take's dictionary phrases, which the kit's fallback call
-/// does not carry.
-private struct TakeVocabularyFallback: DictationOfflineFallback {
-    let base: any DictationOfflineFallback
-    let vocabulary: DictationVocabulary
-
-    func transcribe(_ kept: DictationKeptAudio, locale: Locale) async throws -> String {
-        try await base.transcribeWithVocabulary(kept, locale: locale, vocabulary: vocabulary)
     }
 }

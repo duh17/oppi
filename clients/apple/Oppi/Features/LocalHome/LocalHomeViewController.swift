@@ -6,8 +6,8 @@ import UIKit
 /// (`ComposerDraftStore.localDictationFileURL`).
 ///
 /// A take runs on the shared `VoiceInputManager` under a local composer with no
-/// server (`beginLocalComposer`), so it dictates with the person's on-device
-/// model (Apple, or Cohere when chosen and installed) and never the server.
+/// server (`beginLocalComposer`), so it dictates with the person's dictation server or
+/// on-device model (Apple, or Cohere when chosen and installed) and never a paired server.
 /// Its words go in at the cursor, replacing a selection, through the
 /// composer's start and stop (`ComposerShared`).
 ///
@@ -235,16 +235,12 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
     /// Over the text view, beside it rather than inside: the text view keeps
     /// its subviews' accessibility elements after they hide.
     private func buildEmptyState() {
-        emptyTitle.text = String(localized: "Dictate on this device")
         emptyTitle.font = .preferredFont(forTextStyle: .title3)
         emptyTitle.adjustsFontForContentSizeCategory = true
         emptyTitle.numberOfLines = 0
         emptyTitle.textAlignment = .center
         emptyTitle.accessibilityTraits = .header
 
-        emptyMessage.text = String(
-            localized: "Your words stay on this device. Connect a computer to run Pi from here."
-        )
         emptyMessage.font = .preferredFont(forTextStyle: .subheadline)
         emptyMessage.adjustsFontForContentSizeCategory = true
         emptyMessage.numberOfLines = 0
@@ -304,6 +300,18 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         let colors = ComposerThemeColors(palette: root.themeStore.activeThemeID.palette)
         view.backgroundColor = colors.bg
         navigationController?.navigationBar.tintColor = colors.blue
+        if SettingsVoiceViewController.dictatesWithCustomServer(manager.dictationServer),
+           let server = manager.dictationServer.server {
+            emptyTitle.text = String(localized: "Dictate through \(server.name)")
+            emptyMessage.text = String(
+                localized: "Your voice goes to that server, and the text stays on this device. Connect a computer to run Pi from here."
+            )
+        } else {
+            emptyTitle.text = String(localized: "Dictate on this device")
+            emptyMessage.text = String(
+                localized: "Your words stay on this device. Connect a computer to run Pi from here."
+            )
+        }
         emptyTitle.textColor = colors.fg
         emptyMessage.textColor = colors.comment
         emptyConnectButton.configuration?.baseForegroundColor = colors.blue
@@ -362,7 +370,7 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
     }
 
     private func applyStatus(_ presentation: ComposerShared.MicButtonPresentation, colors: ComposerThemeColors) {
-        let failure = ComposerShared.captureFailure(manager, owner: Self.owner)?.message ?? startFailure
+        let failure = ComposerShared.captureFailure(manager, owner: Self.owner)?.messageWithWay ?? startFailure
         let status: String
         var color = colors.comment
         if !draftLoaded {
@@ -383,8 +391,12 @@ final class LocalHomeViewController: UIViewController, UITextViewDelegate {
         } else if presentation.isBlockedByOtherOwner {
             status = String(localized: "Another screen is dictating.")
         } else {
-            let engine = SettingsVoiceViewController.dictatingEngineName(serverDictation: false)
-            status = String(localized: "Tap to dictate on this device with \(engine).")
+            let engine = SettingsVoiceViewController.dictatingEngineName(
+                serverDictation: false, dictationServer: manager.dictationServer
+            )
+            status = SettingsVoiceViewController.dictatesWithCustomServer(manager.dictationServer)
+                ? String(localized: "Tap to dictate with \(engine).")
+                : String(localized: "Tap to dictate on this device with \(engine).")
         }
         statusLabel.text = status
         statusLabel.textColor = color

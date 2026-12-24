@@ -96,6 +96,8 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 String(localized: "Start Live Voice?")
             case .speech:
                 String(localized: "Read Aloud Through Your Server?")
+            case .dictationServer:
+                String(localized: "Dictate Through \(recipient.name)?")
             }
         }
 
@@ -122,6 +124,12 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                     recipient,
                     what: String(localized: "When you have a message read aloud, your server sends its text to \(name) to turn it into speech.")
                 ) + "\n\n" + settings
+            case .dictationServer:
+                return String(localized: """
+                While you dictate, Oppi streams your voice to \(name), the dictation server you set up, to turn it into text. It also gets the names and terms in your Words list, so it can spell them.
+
+                It may be your own computer or a company's service. A company handles the audio and the words under its terms and privacy policy.
+                """) + "\n\n" + String(localized: "Oppi asks once for each dictation server. You can withdraw this in Settings > Privacy & Security.")
             }
         }
 
@@ -317,7 +325,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
 
         let image: UIImage? = switch recipient.kind {
         case .modelProvider: UIImage(systemName: "hand.raised")
-        case .dictation, .liveVoice, .speech: UIImage(systemName: "waveform")
+        case .dictation, .liveVoice, .speech, .dictationServer: UIImage(systemName: "waveform")
         }
         let icon = UIImageView(image: image)
         icon.tintColor = palette.ui.blue

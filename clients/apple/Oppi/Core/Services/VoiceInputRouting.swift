@@ -4,14 +4,20 @@ import os
 /// Where a dictation selection sends a take before the per-take gates.
 enum DictationRoute: Hashable, Sendable {
     case server
+    case customServer
     case onDevice(AppPreferences.Voice.OnDeviceModel)
 }
 
 extension AppPreferences.Voice.DictationEngineSelection {
     /// The server only while Engine is Server and the server dictates
-    /// (`capabilities.dictationStream`); otherwise the chosen on-device model.
-    func route(serverDictationAvailable: Bool) -> DictationRoute {
-        mode == .remote && serverDictationAvailable ? .server : .onDevice(onDeviceModel)
+    /// (`capabilities.dictationStream`), the dictation server only while it is the Engine and not
+    /// known to fail (`DictationServerStore.takesDictation`); otherwise the chosen on-device model.
+    func route(serverDictationAvailable: Bool, customServerAvailable: Bool = false) -> DictationRoute {
+        switch mode {
+        case .remote where serverDictationAvailable: .server
+        case .customServer where customServerAvailable: .customServer
+        case .remote, .customServer, .onDevice: .onDevice(onDeviceModel)
+        }
     }
 }
 
@@ -45,7 +51,7 @@ struct VoiceRouteResolution: Sendable, Equatable {
         _ registry: VoiceProviderRegistry,
         fallback: VoiceInputManager.TranscriptionEngine
     ) -> Self {
-        guard registry.provider(for: engine) == nil, engine != .serverDictation else {
+        guard registry.provider(for: engine) == nil, !engine.isRemote else {
             return self
         }
         if registry.provider(for: fallback) != nil {
@@ -153,12 +159,17 @@ final class VoiceInputRouteResolver {
     func resolveRoute(
         selection: AppPreferences.Voice.DictationEngineSelection,
         serverDictationAvailable: Bool = false,
+        customServerAvailable: Bool = false,
         locale: Locale = .current,
         fallback: VoiceInputManager.TranscriptionEngine
     ) async -> VoiceRouteResolution {
-        switch selection.route(serverDictationAvailable: serverDictationAvailable) {
+        switch selection.route(
+            serverDictationAvailable: serverDictationAvailable, customServerAvailable: customServerAvailable
+        ) {
         case .server:
             return VoiceRouteResolution(engine: .serverDictation)
+        case .customServer:
+            return VoiceRouteResolution(engine: .customServer)
         case .onDevice(.apple):
             return VoiceRouteResolution(
                 engine: await resolveOnDeviceEngine(preferred: fallback, locale: locale)
@@ -176,7 +187,7 @@ final class VoiceInputRouteResolver {
         preferred: VoiceInputManager.TranscriptionEngine,
         locale: Locale
     ) async -> VoiceInputManager.TranscriptionEngine {
-        guard preferred != .serverDictation, preferred != .cohere else { return preferred }
+        guard !preferred.isRemote, preferred != .cohere else { return preferred }
         if await isAvailable(preferred, locale) {
             return preferred
         }

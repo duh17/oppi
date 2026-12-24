@@ -74,6 +74,7 @@ extension QuickSessionModel {
         }
 
         let manager = VoiceInputManager.shared
+        manager.loadPreferences()
         voiceInputManager = manager
         await ComposerShared.cancelVoiceInputOnDismiss(manager: manager)
         if Task.isCancelled { return }

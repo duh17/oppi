@@ -686,7 +686,7 @@ const TAGS = {
   fallback_reason: {
     kind: "name",
     description:
-      "Why an operation fell back instead of using its primary path: for chart blocks, a reason kind (`invalid_json`, `file_unreadable`, …) or outside-subset key (`mark:geoshape`, `transform:loess`); for dictation routing, why Cohere fell back to Apple (`device_unsupported`, `model_not_ready`, `locale_unsupported`, `insufficient_memory`, `thermal`). Never spec text, a field name, a title, or data.",
+      "Why an operation fell back instead of using its primary path: for chart blocks, a reason kind (`invalid_json`, `file_unreadable`, …) or outside-subset key (`mark:geoshape`, `transform:loess`); for dictation routing, why Cohere fell back to Apple (`device_unsupported`, `model_not_ready`, `locale_unsupported`, `insufficient_memory`, `thermal`), or `server_failed` when the dictation server did not start the take. Never spec text, a field name, a title, or data.",
   },
   feature: {
     kind: "enum",

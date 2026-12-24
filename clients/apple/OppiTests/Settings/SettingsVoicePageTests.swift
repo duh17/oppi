@@ -20,7 +20,8 @@ struct SettingsVoicePageTests {
         withServer: Bool,
         pluginSidebar: [PluginScreenSidebarEntry] = [],
         dictation: Bool = false,
-        capabilitiesLoaded: Bool = true
+        capabilitiesLoaded: Bool = true,
+        dictationServer: DictationServerStore? = nil
     ) throws -> Harness {
         let replyMode = AppPreferences.Voice.replyMode
         let engine = AppPreferences.Voice.engineSelection
@@ -42,7 +43,7 @@ struct SettingsVoicePageTests {
             }
         }
         let root = makeTestAppRoot(coordinator: coordinator)
-        let page = SettingsVoiceViewController(root: root)
+        let page = SettingsVoiceViewController(root: root, dictationServer: dictationServer ?? makeDictationServerStore())
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
@@ -117,7 +118,7 @@ struct SettingsVoicePageTests {
         let page = SettingsVoiceViewController(root: root)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1400)
         window.rootViewController = page
         window.makeKeyAndVisible()
         defer { hideTestWindow(window) }
@@ -200,6 +201,30 @@ struct SettingsVoicePageTests {
         #expect(alone.page.indexPath(for: .replies) == nil)
         #expect(!footers(alone.page).contains { $0.contains("on your paired server") })
         #expect(AppPreferences.Voice.engineSelection.mode == .remote)
+    }
+
+    @Test("With no paired server, a dictation server is an engine by its host, and the footer says when this device dictates instead")
+    func aDictationServerIsAnEngine() async throws {
+        let standIn = try await DictationServerStandIn.start()
+        defer { standIn.stop() }
+        let store = makeDictationServerStore()
+        let h = try makeHarness(withServer: false, dictationServer: store)
+        defer { h.restore() }
+        #expect(await waitForMainActorCondition { button(.customServer, in: h.page)?.accessibilityValue == "None" })
+        #expect(h.page.indexPath(for: .engine) == nil)
+
+        try store.save(standIn.entry)
+        await store.check()
+        AppPreferences.Voice.setEngineSelection(.init(mode: .customServer))
+        h.page.setNeedsUpdateProperties()
+        #expect(await waitForMainActorCondition { button(.engine, in: h.page)?.accessibilityValue == "127.0.0.1" })
+        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: h.page))).map(\.title) == ["On-device", "127.0.0.1"])
+        #expect(footers(h.page).contains { $0.contains("Audio goes to 127.0.0.1") })
+
+        standIn.change { $0.needsModel = true }
+        await store.check()
+        #expect(await waitForMainActorCondition { footers(h.page).contains { $0.contains("needs a model") && $0.contains("never leaves it") } })
+        #expect(button(.engine, in: h.page)?.accessibilityValue == "127.0.0.1", "the choice stays")
     }
 
     @Test("Before the server's capabilities load, the full engine list and its footer stay")

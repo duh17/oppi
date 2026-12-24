@@ -59,9 +59,28 @@ enum VoiceTakeDraftLook: Equatable, Sendable {
 /// Why a take ended short: it failed, or the server said its text may be incomplete.
 /// The take's text stays with its composer either way; this is only the notice.
 struct VoiceCaptureFailure: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case stopped
+        /// The take is complete, but the dictation server did not transcribe it as it should:
+        /// the notice says why and leads to that server's page.
+        case dictationServer
+    }
+
     let take: VoiceCaptureTakeIdentity
     let source: String
     let message: String
+    var kind = Kind.stopped
+    /// The message in a few words, for a place with two short lines.
+    var summary: String?
+
+    /// The message where no button can lead to the page.
+    var messageWithWay: String {
+        switch kind {
+        case .stopped: message
+        case .dictationServer:
+            message + " " + String(localized: "See Settings \u{2192} Voice & Dictation \u{2192} Dictation Server.")
+        }
+    }
 }
 
 /// On-device speech-to-text using `SpeechAnalyzer` (iOS 26+).
@@ -112,13 +131,18 @@ final class VoiceInputManager {
         case modernSpeech
         case classicDictation
         case serverDictation
+        case customServer
         case cohere
+
+        /// The take's audio leaves this device.
+        var isRemote: Bool { self == .serverDictation || self == .customServer }
 
         var logName: String {
             switch self {
             case .modernSpeech: return "speech"
             case .classicDictation: return "dictation"
             case .serverDictation: return "server"
+            case .customServer: return "dictation_server"
             case .cohere: return "cohere"
             }
         }
@@ -127,7 +151,8 @@ final class VoiceInputManager {
             switch self {
             case .modernSpeech: .speech
             case .classicDictation: .dictation
-            case .serverDictation: .server
+            // A remote take either way; `sttProvider` (the engine's id) tells the two apart.
+            case .serverDictation, .customServer: .server
             case .cohere: .cohere
             }
         }
@@ -137,6 +162,7 @@ final class VoiceInputManager {
             case .modernSpeech: .appleModernSpeech
             case .classicDictation: .appleClassicDictation
             case .serverDictation: .oppiServer
+            case .customServer: .dictationServer
             case .cohere: .cohere
             }
         }
@@ -152,11 +178,13 @@ final class VoiceInputManager {
     enum RouteIndicator: Equatable, Sendable {
         case onDevice
         case remote
+        case customServer
 
         var accessibilityLabel: String {
             switch self {
             case .onDevice: return "On-device"
             case .remote: return "Server"
+            case .customServer: return "Dictation server"
             }
         }
     }
@@ -215,11 +243,12 @@ final class VoiceInputManager {
     #if DEBUG
     /// Publishes a failed take for the owner, as the capture pipeline would, so a
     /// harness can show the real notice without microphone hardware.
-    func debugPublishCaptureFailure(owner: String, message: String) {
+    func debugPublishCaptureFailure(owner: String, message: String, kind: VoiceCaptureFailure.Kind = .stopped) {
         captureFailure = VoiceCaptureFailure(
             take: VoiceCaptureTakeIdentity(requestID: nextStartRequestID + 1, composerGeneration: composerGeneration),
             source: owner,
-            message: message
+            message: message,
+            kind: kind
         )
     }
 
@@ -406,6 +435,8 @@ final class VoiceInputManager {
             switch activeEngine {
             case .serverDictation:
                 return .remote
+            case .customServer:
+                return .customServer
             case .modernSpeech, .classicDictation, .cohere:
                 return .onDevice
             }
@@ -416,6 +447,8 @@ final class VoiceInputManager {
             return .onDevice
         case .remote:
             return .remote
+        case .customServer:
+            return dictationServer.takesDictation ? .customServer : .onDevice
         }
     }
 
@@ -426,6 +459,10 @@ final class VoiceInputManager {
     private let routeResolver: VoiceInputRouteResolver
     private let sessionMonitor: VoiceInputSessionMonitor
     private let systemAccess: any VoiceInputSystemAccessing
+    /// The server the person set up: whether a take goes there, and what the take learned of it.
+    let dictationServer: DictationServerStore
+    /// This device's own names and terms, for on-device takes.
+    let words: DictationWordsStore
     private let dictationClock: any DictationClock
     private weak var playbackCoordinator: (any VoicePlaybackCaptureCoordinating)?
     private weak var interruptedPlaybackCoordinator: (any VoicePlaybackCaptureCoordinating)?
@@ -533,6 +570,8 @@ final class VoiceInputManager {
         routeResolver: VoiceInputRouteResolver = VoiceInputRouteResolver(),
         sessionMonitor: VoiceInputSessionMonitor = VoiceInputSessionMonitor(),
         systemAccess: any VoiceInputSystemAccessing = VoiceInputSystemAccess.live,
+        dictationServer: DictationServerStore = .shared,
+        words: DictationWordsStore = .shared,
         dictationClock: any DictationClock = SystemDictationClock(),
         screenAwakeController: ScreenAwakeController? = nil,
         systemEvents: NotificationCenter? = nil,
@@ -544,6 +583,8 @@ final class VoiceInputManager {
         self.routeResolver = routeResolver
         self.sessionMonitor = sessionMonitor
         self.systemAccess = systemAccess
+        self.dictationServer = dictationServer
+        self.words = words
         self.dictationClock = dictationClock
         self.screenAwakeController = screenAwakeController
         self.systemEvents = systemEvents
@@ -639,7 +680,8 @@ final class VoiceInputManager {
         return claimComposer(owner, credentials: credentials, connection: connection)
     }
 
-    /// The local home's composer: no server, so takes run on-device and fetch no dictionary.
+    /// The local home's composer: no paired server, so takes run on the person's dictation server
+    /// or on-device, and fetch no dictionary.
     @discardableResult
     func beginLocalComposer() -> Int {
         claimComposer(VoiceComposerOwner(serverId: nil, kind: .standalone), credentials: nil, connection: nil)
@@ -743,14 +785,26 @@ final class VoiceInputManager {
     // MARK: - Locale Resolution
     /// Resolve the effective engine, considering mode + server availability. Server dictation
     /// needs `connection`'s `capabilities.dictationStream`; without it the take goes on-device.
+    /// So does a take whose dictation server is known not to work.
     private func effectiveRoute(
         for locale: Locale,
         connection: ServerConnection?
     ) async -> VoiceRouteResolution {
+        await route(
+            engineSelection, serverDictationAvailable: connection?.dictationStreamAvailable ?? false, locale: locale
+        )
+    }
+
+    private func route(
+        _ selection: EngineSelection,
+        serverDictationAvailable: Bool = false,
+        locale: Locale
+    ) async -> VoiceRouteResolution {
         let fallback = Self.preferredEngine(for: locale)
         let resolution = await routeResolver.resolveRoute(
-            selection: engineSelection,
-            serverDictationAvailable: connection?.dictationStreamAvailable ?? false,
+            selection: selection,
+            serverDictationAvailable: serverDictationAvailable,
+            customServerAvailable: dictationServer.takesDictation,
             locale: locale,
             fallback: fallback
         )
@@ -957,6 +1011,8 @@ final class VoiceInputManager {
         let frozenServerId = composerOwner?.serverId
 
         let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
+        // Before any suspension: the check this can start must not change the route it explains.
+        dictationServer.beginTake(chosen: engineSelection.mode == .customServer)
         let route = await effectiveRoute(for: locale, connection: frozenConnection)
         let engine = route.engine
         let localeID = Self.telemetryLocale(for: engine, keyboardLocale: locale)
@@ -977,11 +1033,12 @@ final class VoiceInputManager {
         // reads its phrases only at stop, so it does not wait: it starts with the device's copy,
         // and a fetch that finishes before stop replaces it. Apple on-device dictation consumes
         // phrases without server-send consent, bounded by `dictionaryFetchTimeout`, else the
-        // device's copy.
+        // device's copy. A dictation-server take sends none and does not wait: the device's copy
+        // serves the take only if this device ends up transcribing it.
         let lateVocabularyRelay = engine == .cohere
             ? makeLateVocabularyRelay(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
             : nil
-        let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil || engine == .cohere {
+        let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil || engine == .cohere || engine == .customServer {
             false
         } else if engine == .serverDictation {
             frozenServerId.map { DictationDictionaryConsent.hasAnyEnabled(serverId: $0) } ?? false
@@ -1027,14 +1084,19 @@ final class VoiceInputManager {
             throw CancellationError()
         }
 
-        activeLanguageLabel = Self.activeLanguageLabel(for: engine, keyboardLocale: locale)
-        // Server dictation streams the microphone to the server's speech backend: nothing is
-        // recorded until this device allows it. Not Now ends the take like a cancel.
-        if engine == .serverDictation {
-            let allowed = await systemAccess.allowServerDictation(
-                to: .voice(.dictation, backends: frozenTake.connection?.voiceBackends),
-                serverId: frozenTake.connection?.currentServerId
-            )
+        // Remote dictation streams the microphone to the server's speech backend, or to the
+        // person's dictation server: nothing is recorded until this device allows it. Not Now
+        // ends the take like a cancel.
+        let consent: (recipient: AISharingConsent.Recipient, scope: String?)? = switch engine {
+        case .serverDictation:
+            (.voice(.dictation, backends: frozenTake.connection?.voiceBackends), frozenTake.connection?.currentServerId)
+        case .customServer:
+            dictationServer.server.map { ($0.consentRecipient, DictationServer.consentScope) }
+        case .modernSpeech, .classicDictation, .cohere:
+            nil
+        }
+        if let consent {
+            let allowed = await systemAccess.allowServerDictation(to: consent.recipient, serverId: consent.scope)
             guard activeStartRequestID == requestID, state == .preparingModel else {
                 ownsOperation = false
                 throw CancellationError()
@@ -1046,8 +1108,7 @@ final class VoiceInputManager {
             }
         }
         dictationSessionStart = startTime
-        activeEngine = engine
-        takeDraftLook = engine.paintsWholeTakeAsDraft ? .wholeTakeSecondary : .volatileSuffix
+        showEngine(engine, locale: locale)
         wholeTakeDraftSettledPrefixUTF16 = 0
         beginPlaybackCaptureInterruptionIfNeeded()
 
@@ -1075,7 +1136,10 @@ final class VoiceInputManager {
             ownsOperation = false
             throw CancellationError()
         }
-        let take = VoiceTakeTelemetry(
+        // What the take runs on: `engine`, or this device's once the dictation server failed to
+        // start it.
+        var takeEngine = engine
+        var take = VoiceTakeTelemetry(
             voiceEngine: engine.telemetryEngine,
             locale: localeID,
             trigger: source,
@@ -1083,14 +1147,16 @@ final class VoiceInputManager {
         )
         activeTake = take
 
+        let dictionaryPhrases = Self.contextualStringsForTake(
+            selected: frozenTake.selected, engine: engine,
+            sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
+        )
         let takeRequest = DictationTakeRequest(
             locale: locale,
             preferredLanguages: Self.preferredLocaleLanguages(),
             vocabulary: DictationVocabulary(
-                phrases: Self.contextualStringsForTake(
-                    selected: frozenTake.selected, engine: engine,
-                    sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
-                )
+                // A paired server gets its own dictionary's phrases only, never this device's Words.
+                phrases: engine == .serverDictation ? dictionaryPhrases : words.adding(to: dictionaryPhrases)
             ),
             finalPass: .wholeTake,
             keepAudio: false
@@ -1101,19 +1167,47 @@ final class VoiceInputManager {
             let provider = try provider(for: engine)
             try validateServerDictationAvailabilityIfNeeded(for: engine, take: frozenTake)
             try ensureStartRequestActive(requestID)
+            // Another window can change the server while the sheet or the microphone prompt is up,
+            // and the person allowed the one that was named.
+            if engine == .customServer, dictationServer.server?.consentRecipient != consent?.recipient {
+                throw CancellationError()
+            }
 
-            let timings = try await startProviderRecording(
-                requestID: requestID,
-                startTime: startTime,
-                locale: locale,
-                routeEngine: engine,
-                provider: provider,
-                serverCredentials: frozenTake.credentials,
-                serverConnection: frozenTake.connection,
-                request: takeRequest,
-                lateVocabularyRelay: lateVocabularyRelay,
-                modelPath: &modelPath
-            )
+            let timings: StartupTimings
+            do {
+                timings = try await startProviderRecording(
+                    requestID: requestID,
+                    startTime: startTime,
+                    locale: locale,
+                    routeEngine: engine,
+                    provider: provider,
+                    serverCredentials: frozenTake.credentials,
+                    serverConnection: frozenTake.connection,
+                    request: takeRequest,
+                    lateVocabularyRelay: lateVocabularyRelay,
+                    modelPath: &modelPath
+                )
+            } catch let error where engine == .customServer && !(error is CancellationError) && !Self.isCaptureStartFailure(error) {
+                takeEngine = try await fallBackFromCustomServer(error, requestID: requestID, locale: locale)
+                take = VoiceTakeTelemetry(
+                    voiceEngine: takeEngine.telemetryEngine,
+                    locale: Self.telemetryLocale(for: takeEngine, keyboardLocale: locale),
+                    trigger: source,
+                    fallbackReason: "server_failed"
+                )
+                activeTake = take
+                timings = try await startProviderRecording(
+                    requestID: requestID,
+                    startTime: startTime,
+                    locale: locale,
+                    routeEngine: takeEngine,
+                    provider: self.provider(for: takeEngine),
+                    serverCredentials: nil,
+                    serverConnection: nil,
+                    request: takeRequest,
+                    modelPath: &modelPath
+                )
+            }
 
             state = .recording
             #if os(iOS)
@@ -1122,7 +1216,7 @@ final class VoiceInputManager {
 
             // Emit telemetry AFTER state transition — off the critical path
             emitStartupTelemetry(timings)
-            logger.error("Voice setup: recording started in \(timings.phases.totalMs)ms total (engine: \(engine.logName), locale: \(localeID))")
+            logger.error("Voice setup: recording started in \(timings.phases.totalMs)ms total (engine: \(takeEngine.logName), locale: \(localeID))")
             return
         } catch is CancellationError {
             var failedTake = take
@@ -1154,7 +1248,7 @@ final class VoiceInputManager {
             let failure = error as NSError
             ClientLog.error("VoiceInput", "Dictation start failed", metadata: [
                 "phase": "setup",
-                "engine": engine.logName,
+                "engine": takeEngine.logName,
                 "source": source,
                 "errorDomain": failure.domain,
                 "errorCode": String(failure.code),
@@ -1170,9 +1264,9 @@ final class VoiceInputManager {
                 ),
                 sessionId: activeSessionId
             )
-            if engine == .serverDictation {
+            if takeEngine.isRemote {
                 logger.error(
-                    "Server dictation setup failed: \(userFacingMessage, privacy: .public)"
+                    "Remote dictation setup failed: \(userFacingMessage, privacy: .public)"
                 )
             } else {
                 logger.error("Voice setup failed: \(userFacingMessage, privacy: .public)")
@@ -1190,6 +1284,57 @@ final class VoiceInputManager {
             }
             throw error
         }
+    }
+
+    /// What the mic and the draft show for the take's engine.
+    private func showEngine(_ engine: TranscriptionEngine, locale: Locale) {
+        activeLanguageLabel = Self.activeLanguageLabel(for: engine, keyboardLocale: locale)
+        activeEngine = engine
+        takeDraftLook = engine.paintsWholeTakeAsDraft ? .wholeTakeSecondary : .volatileSuffix
+    }
+
+    /// The dictation server failed before the microphone ran: clears its attempt and gives the
+    /// on-device engine that takes the same take over.
+    private func fallBackFromCustomServer(
+        _ error: any Error, requestID: Int, locale: Locale
+    ) async throws -> TranscriptionEngine {
+        try ensureStartRequestActive(requestID)
+        recordCustomServerFailure(error, phase: "setup")
+        dictationServer.noteDeviceTookOver()
+        cancelEnginePreparation(for: .customServer)
+        await sessionMonitor.cancel()
+        try ensureStartRequestActive(requestID)
+        pendingStartupSessionError = nil
+        let route = await route(
+            EngineSelection(mode: .onDevice, onDeviceModel: engineSelection.onDeviceModel), locale: locale
+        )
+        try ensureStartRequestActive(requestID)
+        showEngine(route.engine, locale: locale)
+        return route.engine
+    }
+
+    /// The dictation server's live session was lost while the take records. Recording goes on into
+    /// the audio the session keeps, and Stop has the whole of it transcribed, by the server or
+    /// else on this device; the words heard so far stay shown.
+    private func continueWithoutLiveText(_ error: any Error) {
+        recordCustomServerFailure(error, phase: "recording")
+        if let take = activeTake {
+            Telemetry.record(
+                take.captureErrorEvent(errorKind: VoiceInputTelemetry.classifyCaptureError(error)),
+                sessionId: activeSessionId
+            )
+        }
+    }
+
+    /// The failure's kind only: its description could name the server.
+    private func recordCustomServerFailure(_ error: any Error, phase: String) {
+        let failure = error as NSError
+        ClientLog.error("VoiceInput", "Dictation server failed", metadata: [
+            "phase": phase,
+            "errorDomain": failure.domain,
+            "errorCode": String(failure.code),
+        ])
+        dictationServer.noteTakeFailure(error)
     }
 
     /// The dictation notice for a take the server marked as possibly incomplete.
@@ -1247,22 +1392,27 @@ final class VoiceInputManager {
 
         let finalizeMs = finalizeStart.elapsedMs()
         let sessionMs = dictationSessionStart?.elapsedMs() ?? finalizeMs
-        recordFinalPass(sessionMonitor.lastFinalPass, durationMs: finalizeMs, stopPath: stopPath)
+        let finalPass = sessionMonitor.lastFinalPass
+        recordFinalPass(finalPass, durationMs: finalizeMs, stopPath: stopPath)
+        let lostServerTake = activeEngine == .customServer && finalPass.result != .finished
+        let result = lostServerTake
+            ? dictationServer.takeText(final: liveTranscript, live: recognizedPreview)
+            : liveTranscript
         emitDictationStopTelemetry(
             finalizeMs: finalizeMs,
             sessionMs: sessionMs,
             audioDurationMs: audioDurationMs,
             previewTranscript: recognizedPreview,
-            finalTranscript: liveTranscript,
+            finalTranscript: result,
             engineMetrics: sessionMonitor.lastMetrics,
             cohereMetrics: sessionMonitor.lastCohereMetrics
         )
 
-        let result = liveTranscript
         let completedSource = activeRecordingSource
         let completedTakeTelemetry = activeTake
         let completedPrefix = activeTakeTextPrefix
-        let wasIncomplete = takeTranscriptIncomplete
+        let wasIncomplete = takeTranscriptIncomplete || (lostServerTake
+            && dictationServer.takeMissesWords(keptLiveText: finalPass.fallback == .liveText, text: result))
 
         // The text stays in the draft; the dictation notice says it may be short.
         if wasIncomplete, let stoppingTake, let source = completedSource {
@@ -1270,6 +1420,12 @@ final class VoiceInputManager {
                 take: stoppingTake,
                 source: source,
                 message: Self.incompleteTakeMessage
+            )
+        } else if stopPath == .stop, let stoppingTake, let source = completedSource,
+                  let notice = dictationServer.takeNotice() {
+            captureFailure = VoiceCaptureFailure(
+                take: stoppingTake, source: source, message: notice.message, kind: .dictationServer,
+                summary: notice.summary
             )
         }
 
@@ -1524,7 +1680,7 @@ final class VoiceInputManager {
             // The server session also ends its events with its start failure; a capture
             // failure published there still gets the built-in microphone retry below.
             if let startupError = consumePendingStartupSessionError(for: requestID),
-               routeEngine != .serverDictation || !Self.isCaptureStartFailure(startupError) {
+               !routeEngine.isRemote || !Self.isCaptureStartFailure(startupError) {
                 throw VoiceInputError.surfacing(startupError)
             }
             if startError is CancellationError { throw startError }
@@ -1533,7 +1689,7 @@ final class VoiceInputManager {
             // after activation succeeded, so activation-only fallback misses it.
             // Never retry a server/network error as an audio route failure.
             let isCaptureFailure = Self.isCaptureStartFailure(startError)
-            guard routeEngine != .serverDictation || isCaptureFailure else { throw startError }
+            guard !routeEngine.isRemote || isCaptureFailure else { throw startError }
             ClientLog.error("VoiceInput", "Capture start failed; retrying built-in microphone", metadata: [
                 "phase": "capture_start",
                 "engine": routeEngine.logName,
@@ -1552,7 +1708,7 @@ final class VoiceInputManager {
             try await Task.sleep(for: captureRebuildSettleDelay)
             try ensureStartRequestActive(requestID)
 
-            if routeEngine == .serverDictation {
+            if routeEngine.isRemote {
                 // makeSession consumes the readiness task and recording stream.
                 // Cancellation invalidated both; a fresh engine needs a fresh take.
                 (provider as? any VoiceEnginePreparationControl)?.cancelPreparation()
@@ -2032,6 +2188,9 @@ final class VoiceInputManager {
                 _ = await self.finishTakeWithoutStop(message: Self.captureLimitMessage, path: .lengthCap)
             }
 
+        case .engineLost(let error) where activeEngine == .customServer:
+            continueWithoutLiveText(error)
+
         case .engineLost(let error):
             let errorKind = VoiceInputTelemetry.classifyCaptureError(error)
             Task { @MainActor [weak self] in
@@ -2207,7 +2366,7 @@ final class VoiceInputManager {
         switch activeEngine {
         case .classicDictation, .modernSpeech:
             return true
-        case .serverDictation, .cohere, nil:
+        case .serverDictation, .customServer, .cohere, nil:
             return false
         }
     }

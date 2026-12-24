@@ -242,7 +242,7 @@ extension VoiceInputManager.TranscriptionEngine {
     var typesOutLiveReplacements: Bool {
         switch self {
         case .cohere: false
-        case .serverDictation, .classicDictation, .modernSpeech: true
+        case .serverDictation, .customServer, .classicDictation, .modernSpeech: true
         }
     }
 }

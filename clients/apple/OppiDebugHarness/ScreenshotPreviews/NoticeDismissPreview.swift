@@ -3,7 +3,9 @@ import UIKit
 
 /// The two transient notices that share `NoticeDismissTimer`, each over its
 /// real view: the composer's "Dictation stopped" notice (a real
-/// `VoiceInputManager` publishing a take iOS interrupted) and the message queue error.
+/// `VoiceInputManager` publishing a take iOS interrupted, or with
+/// `SCREENSHOT_DICTATION_NOTICE=server` a dictation server that needs a model) and the message
+/// queue error.
 /// The auto-dismiss timer never fires here, so a capture or a UI test holds the
 /// notice until it taps the real Dismiss button.
 extension NoticeTimerEnvironment {
@@ -44,9 +46,13 @@ final class NoticeDismissDictationPreviewController: UIViewController {
             composer.view.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor),
         ])
         composer.didMove(toParent: self)
+        let forServer = ProcessInfo.processInfo.environment["SCREENSHOT_DICTATION_NOTICE"] == "server"
         manager.debugPublishCaptureFailure(
             owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
-            message: VoiceInputManager.interruptedTakeMessage(nil)
+            message: forServer
+                ? DictationServerProblem.needsModel.explanation(host: "speech.example.com", device: "iPhone") + " This iPhone took over."
+                : VoiceInputManager.interruptedTakeMessage(nil),
+            kind: forServer ? .dictationServer : .stopped
         )
     }
 }

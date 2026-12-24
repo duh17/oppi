@@ -41,6 +41,7 @@ import UIKit
 /// (Server Settings with its WireGuard row; `-missing`: the server's
 /// configuration is gone; `-empty`: there are none).
 /// Choices and deletes there save to memory and to nothing else.
+/// The dictation server's pages (`dictation-server-…`): `DictationServerPreviewFixture`.
 /// `SCREENSHOT_COLOR_SCHEME=dark|light|oled|night|custom:Paper` selects that theme.
 final class SettingsSweepPreviewController: PreviewRootController {
     // The fixtures the pages read, held as long as the preview the way the
@@ -757,6 +758,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 prepare: { _ = try? await client.serverInfo() },
                 content: { skillFilePage() }
             )
+        case let serverPage where DictationServerPreviewFixture.covers(serverPage):
+            return stack { DictationServerPreviewFixture.screen(page: serverPage, root: root) }
         case "voice-cohere-none",
              "voice-cohere-downloading",
              "voice-cohere-preparing",

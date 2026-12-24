@@ -280,6 +280,7 @@ final class OppiApp {
         PairingApprovalController.shared.sceneDidBecomeActive(coordinator: coordinator)
         // Idle timer changes made in the background were held until now.
         ScreenAwakeController.shared.applicationDidBecomeActive()
+        DictationServerStore.shared.sceneDidBecomeActive()
         // Resume any Cohere model conversion that waited for foreground.
         CohereModelStore.shared.startConversionIfNeeded()
     }

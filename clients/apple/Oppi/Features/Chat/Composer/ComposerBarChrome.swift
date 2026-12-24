@@ -758,10 +758,12 @@ final class ComposerRepoFilePillView: UIView {
 }
 
 /// The composer's dictation notice slot: shows either the "Dictation stopped"
-/// failure notice (Retry + Dismiss, with touch-hold on the auto-dismiss timer)
+/// failure notice (Retry + Dismiss, with touch-hold on the auto-dismiss timer),
+/// the same card for a dictation server that needs a look (its page + Dismiss),
 /// or the compact final-pass notice ("Final pass changed N word(s) · Show · Undo").
 final class ComposerDictationFailureView: UIView {
     var onRetry: (() -> Void)?
+    var onOpenServer: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onInteractionChange: ((Bool) -> Void)?
     var onShowFinalPass: ((UIView) -> Void)?
@@ -780,7 +782,9 @@ final class ComposerDictationFailureView: UIView {
     private let failureStack = UIStackView()
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
+    /// Retry, or the way to the dictation server's page, by the notice's kind.
     private let retryButton = UIButton(type: .system)
+    private var kind = VoiceCaptureFailure.Kind.stopped
     private lazy var dismissButton = NoticeChrome.dismissButton(identifier: "composer.dictationFailure.dismiss") { [weak self] in
         self?.onDismiss?()
     }
@@ -810,6 +814,11 @@ final class ComposerDictationFailureView: UIView {
         undoFinalPass: (() -> Void)? = nil
     ) {
         onRetry = retry
+        onOpenServer = { [weak self] in
+            guard let screen = self?.nearestViewController else { return }
+            manager()?.dismissCaptureFailure()
+            DictationServerViewController.present(from: screen)
+        }
         onDismiss = { manager()?.dismissCaptureFailure() }
         onInteractionChange = { manager()?.setCaptureFailureInteracting($0) }
         onShowFinalPass = showFinalPass
@@ -820,7 +829,6 @@ final class ComposerDictationFailureView: UIView {
         super.init(frame: frame)
         accessibilityIdentifier = "composer.dictationFailure"
         titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
-        titleLabel.text = "Dictation stopped"
         titleLabel.numberOfLines = 0
         titleLabel.lineBreakMode = .byWordWrapping
         messageLabel.font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -828,7 +836,6 @@ final class ComposerDictationFailureView: UIView {
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.accessibilityIdentifier = "composer.dictationFailure.message"
         var retryConfig = UIButton.Configuration.plain()
-        retryConfig.title = "Retry dictation"
         retryConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
@@ -836,9 +843,14 @@ final class ComposerDictationFailureView: UIView {
         }
         retryConfig.contentInsets = .zero
         retryButton.configuration = retryConfig
-        retryButton.accessibilityIdentifier = "composer.dictationFailure.retry"
-        retryButton.accessibilityLabel = "Retry dictation"
-        retryButton.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
+        retryButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            switch kind {
+            case .stopped: onRetry?()
+            case .dictationServer: onOpenServer?()
+            }
+        }, for: .touchUpInside)
+        apply(kind)
 
         // The X is centered on the title's first line, not the header's middle:
         // the title can wrap at large text sizes.
@@ -937,10 +949,28 @@ final class ComposerDictationFailureView: UIView {
         }
     }
 
-    func apply(message: String, colors: ComposerThemeColors) {
+    private func apply(_ kind: VoiceCaptureFailure.Kind) {
+        self.kind = kind
+        let action: String
+        switch kind {
+        case .stopped:
+            titleLabel.text = "Dictation stopped"
+            action = "Retry dictation"
+            retryButton.accessibilityIdentifier = "composer.dictationFailure.retry"
+        case .dictationServer:
+            titleLabel.text = String(localized: "Dictation server")
+            action = String(localized: "Open Dictation Server")
+            retryButton.accessibilityIdentifier = "composer.dictationFailure.openServer"
+        }
+        retryButton.configuration?.title = action
+        retryButton.accessibilityLabel = action
+    }
+
+    func apply(_ failure: VoiceCaptureFailure, colors: ComposerThemeColors) {
         setMode(finalPass: false)
-        if isHidden || messageLabel.text != message { messageView?.flashWhenOverflowing() }
-        messageLabel.text = message
+        if isHidden || messageLabel.text != failure.message { messageView?.flashWhenOverflowing() }
+        messageLabel.text = failure.message
+        apply(failure.kind)
         titleLabel.textColor = colors.fg
         messageLabel.textColor = colors.fg
         retryButton.configuration?.baseForegroundColor = colors.fg

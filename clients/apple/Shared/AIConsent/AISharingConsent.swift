@@ -60,6 +60,9 @@ struct AISharingConsent {
             case liveVoice
             /// The server's text-to-speech backend for read aloud: a message's text.
             case speech
+            /// The transcription server the person set up in the app: microphone audio, sent
+            /// straight from this device with no paired server in between.
+            case dictationServer
         }
 
         let kind: Kind
