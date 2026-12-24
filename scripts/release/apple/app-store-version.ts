@@ -7,7 +7,7 @@
  *   bun scripts/release/apple/app-store-version.ts rename   --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts recreate --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts attach   --version 1.2 --build 62 [--apply]
- *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--release-at <iso> | --release-after-approval] [--apply]
+ *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--release-at <iso> | --release-after-approval | --release-manually] [--apply]
  *   bun scripts/release/apple/app-store-version.ts hold-release --version 1.2.1 [--apply]
  *
  * `show` is read-only: every App Store version of the app, the build attached to
@@ -27,7 +27,8 @@
  * Before submitting it sets the version's release option to "after approval, no
  * earlier than" (releaseType SCHEDULED) the next Tuesday 09:00 America/Los_Angeles,
  * or `--release-at`; `--release-after-approval` instead releases it as soon as App Review
- * approves it (releaseType AFTER_APPROVAL). Phased release is never turned on here.
+ * approves it (releaseType AFTER_APPROVAL), and `--release-manually` leaves it waiting until somebody
+ * releases it in App Store Connect (releaseType MANUAL). Phased release is never turned on here.
  *
  * `hold-release` is the Wednesday 18:00 guard: a submitted version that App Review
  * has not approved yet is switched to manual release, so it cannot go out late in
@@ -295,6 +296,30 @@ export function nextReleaseSlot(now: Date): string {
     if (slot.getTime() > now.getTime()) return slot.toISOString().replace(".000Z", "Z");
   }
   throw new Error("no Tuesday within a week");
+}
+
+/** What `submit`'s flags say about when the version goes out: at the next release slot unless one says otherwise. */
+export function releaseOption(
+  options: Record<string, string | true>,
+  now: Date,
+): { attributes: { releaseType: string; earliestReleaseDate: string | null }; when: string } {
+  const given = ["release-at", "release-after-approval", "release-manually"].filter((key) => key in options);
+  if (given.length > 1) throw new Error(`Pass only one of ${given.map((key) => `--${key}`).join(" and ")}.`);
+  const [flag] = given;
+  if (flag && flag !== "release-at" && options[flag] !== true) throw new Error(`--${flag} takes no value.`);
+  if (flag === "release-manually") {
+    return { attributes: { releaseType: "MANUAL", earliestReleaseDate: null }, when: "wait after approval until somebody releases it" };
+  }
+  if (flag === "release-after-approval") {
+    return { attributes: { releaseType: "AFTER_APPROVAL", earliestReleaseDate: null }, when: "release as soon as App Review approves it" };
+  }
+  let earliestReleaseDate = nextReleaseSlot(now);
+  if (flag) {
+    const at = new Date(String(options[flag]));
+    if (!(at.getTime() > now.getTime())) throw new Error("--release-at must be a future ISO date-time.");
+    earliestReleaseDate = at.toISOString().replace(".000Z", "Z");
+  }
+  return { attributes: { releaseType: "SCHEDULED", earliestReleaseDate }, when: `release after approval, no earlier than ${earliestReleaseDate}` };
 }
 
 /** Version states App Review has approved; `hold-release` leaves these alone. */
@@ -589,6 +614,7 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
   const buildNumber = opt(options, "build");
   const refusal = publicUseRefusalFor(REPO_ROOT, buildNumber);
   if (refusal) die(`Refusing: ${refusal}.`);
+  const release = releaseOption(options.options, new Date());
   const app = await findApp(bundleId);
   const version = await findVersion(app.id, platform, versionString);
   if (!version) die(`No ${platform} App Store version ${versionString}.`);
@@ -613,23 +639,8 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
     hasItem = items.data.some((item: Json) => item.relationships?.appStoreVersion?.data?.id === version.id);
   }
 
-  const afterApproval = options.options["release-after-approval"] === true;
-  const releaseAt = typeof options.options["release-at"] === "string" ? new Date(options.options["release-at"]) : null;
-  if (afterApproval && releaseAt) die("Pass --release-at or --release-after-approval, not both.");
-  if (releaseAt && !(releaseAt.getTime() > Date.now())) die("--release-at must be a future ISO date-time.");
-  const earliestReleaseDate = afterApproval
-    ? null
-    : releaseAt
-      ? releaseAt.toISOString().replace(".000Z", "Z")
-      : nextReleaseSlot(new Date());
-  const releaseWhen = earliestReleaseDate
-    ? `release after approval, no earlier than ${earliestReleaseDate}`
-    : "release as soon as App Review approves it";
-  const releaseStep = releaseOptionStep(
-    version.id,
-    earliestReleaseDate ? { releaseType: "SCHEDULED", earliestReleaseDate } : { releaseType: "AFTER_APPROVAL", earliestReleaseDate: null },
-    releaseWhen,
-  );
+  const { attributes, when: releaseWhen } = release;
+  const releaseStep = releaseOptionStep(version.id, attributes, releaseWhen);
 
   const placeholder = "<id from the POST above>";
   const plannedId = existing?.id ?? placeholder;
@@ -716,7 +727,7 @@ const HELP = `Usage:
   bun scripts/release/apple/app-store-version.ts rename --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts recreate --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts attach --version <v> --build N [--apply]
-  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--release-at <iso> | --release-after-approval] [--apply]
+  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--release-at <iso> | --release-after-approval | --release-manually] [--apply]
   bun scripts/release/apple/app-store-version.ts hold-release --version <v> [--apply]
 
 Print the requests and write nothing unless --apply is passed. Never run --apply
