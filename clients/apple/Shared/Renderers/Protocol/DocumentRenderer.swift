@@ -188,14 +188,6 @@ struct RenderTheme: Sendable {
         return CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: x[3])
     }
 
-    /// Every token a mermaid renderer may paint, including syntax-mapped inks.
-    var paletteInks: [CGColor] {
-        [
-            foreground, foregroundDim, background, backgroundDark, comment,
-            keyword, string, number, function, type, link, heading,
-        ] + diagramAccents
-    }
-
     /// Neutral fallback for tests and platforms without theme context.
     static let fallback = Self(
         foreground: CGColor(gray: 0.9, alpha: 1),

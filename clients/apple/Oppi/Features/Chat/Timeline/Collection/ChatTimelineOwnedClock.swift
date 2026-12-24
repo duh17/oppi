@@ -259,7 +259,6 @@ extension ChatTimelineController {
     #if DEBUG
         var isObservingOwnedTimelineForTesting: Bool { ownedClock.isObserving }
         var ownedTimelineRenderWindowForTesting: Int { ownedClock.renderWindow }
-        var ownedQuietSettledEndsForTesting: [String: Date] { ownedClock.quietSettledEnds }
         var outlineAvailabilityPublishedDuringHostUpdateForTesting: Bool {
             ownedClock.outlineAvailabilityPublishedDuringHostUpdate
         }

@@ -187,22 +187,6 @@ function isBlankOnly(phrase: string): boolean {
   return true;
 }
 
-/** Strip leading/trailing blank code points using the shared dictation blank policy. */
-export function trimDictationContextBlanks(phrase: string): string {
-  const chars = [...phrase];
-  while (chars.length > 0) {
-    const code = chars[0]?.codePointAt(0);
-    if (code === undefined || !isDictationContextBlankCodePoint(code)) break;
-    chars.shift();
-  }
-  while (chars.length > 0) {
-    const code = chars[chars.length - 1]?.codePointAt(0);
-    if (code === undefined || !isDictationContextBlankCodePoint(code)) break;
-    chars.pop();
-  }
-  return chars.join("");
-}
-
 /**
  * Validate optional per-take vocabulary. Missing or empty arrays omit the field.
  * Control characters and UTF-8 byte limits apply to the supplied string before any trim.

@@ -108,14 +108,9 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     private var debugDeferredFitNs: UInt64 = 0
     private var debugLayoutReplaceCount = 0
     private var debugLayoutReplacementReasons: [MarkdownReaderLayoutReplacementReason] = []
-    private var debugGeometryCommitCount = 0
     private var debugWillDisplayRenderAheadMissCount = 0
-    /// Offset or anchor writes while a gesture owns the viewport.
-    private var debugVisibleHeightCorrectionDuringInteractionCount = 0
     private var debugOffsetWriteReasons: [MarkdownReaderOffsetWriteReason] = []
     private var debugIsPerformingDirectScroll = false
-    private var debugIsInsideScrollCallback = false
-    private var debugSynchronousScrollSettlementCount = 0
     private var debugMaxRenderAheadItemsPerSlice = 0
     private var debugInitialSynchronousPreparationItemCount = 0
     private var debugSourcePreparationRanOnMainThread: Bool?
@@ -315,9 +310,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
             if reason != .preserveAnchor { self.heldFoldHeading = nil }
             #if DEBUG
             self.debugOffsetWriteReasons.append(reason)
-            if self.isCollectionUserInteracting {
-                self.debugVisibleHeightCorrectionDuringInteractionCount += 1
-            }
             #endif
         }
 
@@ -1136,9 +1128,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
                     anchorID: captureViewportAnchorID()
                 )
                 if commit.accepted {
-                    #if DEBUG
-                    debugGeometryCommitCount += 1
-                    #endif
                     itemHeights = heightLedger.heights()
                     // Swapping here would de-index the very cells this pass
                     // prepared; they would keep drawing at their old size.
@@ -1624,11 +1613,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     ) {
         guard renderedSegments.indices.contains(item),
               renderedSegmentIDs.indices.contains(item) else { return }
-        #if DEBUG
-        if debugIsInsideScrollCallback {
-            debugSynchronousScrollSettlementCount += 1
-        }
-        #endif
         let id = renderedSegmentIDs[item]
         if heightLedger.finalHeight(for: id, canonicalWidth: canonicalWidth) != nil {
             // An image cell can leave the hierarchy without being dequeued for
@@ -1683,14 +1667,11 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
             waitsForPreparedInternalGeometry = false
         }
         if !waitsForPreparedInternalGeometry {
-            let commit = heightLedger.commitFinal(
+            _ = heightLedger.commitFinal(
                 token: token,
                 height: height,
                 anchorID: captureViewportAnchorID()
             )
-            #if DEBUG
-            if commit.accepted { debugGeometryCommitCount += 1 }
-            #endif
         }
         // Parked at a fixed frame like a recycled cell's views: a table left
         // without a width re-plans at each width its own constraints give it
@@ -1896,9 +1877,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
                 anchorID: captureViewportAnchorID()
             )
             guard commit.accepted else { continue }
-            #if DEBUG
-            debugGeometryCommitCount += 1
-            #endif
             committed = true
         }
         guard committed else { return }
@@ -1943,9 +1921,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
             anchorID: captureViewportAnchorID()
         )
         guard commit.accepted else { return }
-        #if DEBUG
-        debugGeometryCommitCount += 1
-        #endif
         itemHeights = heightLedger.heights()
         if isCollectionUserInteracting {
             if heightChanged {
@@ -2038,9 +2013,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
                 anchorID: captureViewportAnchorID()
             )
             if commit.accepted {
-                #if DEBUG
-                debugGeometryCommitCount += 1
-                #endif
                 itemHeights = heightLedger.heights()
                 changed = true
             }
@@ -2344,10 +2316,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        #if DEBUG
-        debugIsInsideScrollCallback = true
-        defer { debugIsInsideScrollCallback = false }
-        #endif
         // A tap can stop deceleration without `scrollViewDidEndDecelerating`.
         // Queue the retry from the final scroll callback so `isTracking` gets
         // re-checked after the touch has cleared on the next main-queue turn.
@@ -2513,37 +2481,11 @@ extension NativeFullScreenMarkdownBody {
     var debugLayoutReplacementReasonsForTesting: [MarkdownReaderLayoutReplacementReason] {
         debugLayoutReplacementReasons
     }
-    var debugAppliedSegmentKindsForTesting: [String] {
-        debugAppliedItems.sorted().compactMap { item in
-            guard renderedSegments.indices.contains(item) else { return nil }
-            return switch renderedSegments[item] {
-            case .text: "text"
-            case .codeBlock: "code"
-            case .table: "table"
-            case .thematicBreak: "break"
-            case .image: "image"
-            case .video: "video"
-            case .audio: "audio"
-            case .usdz: "usdz"
-            case .liveStream: "live-stream"
-            case .mermaidDiagram: "mermaid"
-            case .geoJSONMap: "geojson"
-            case .vegaLiteChart: "vega-lite"
-            case .dataTable: "data-table"
-            case .layout: "layout"
-            case .latexBlock: "latex"
-            }
-        }
-    }
     var debugRenderedSegmentsForTesting: [FlatSegment] { renderedSegments }
     var debugRenderedSegmentIDsForTesting: [MarkdownReaderSegmentID] { renderedSegmentIDs }
     var debugRenderedSourceTextForTesting: String? { renderedSnapshot?.text }
     var debugCanonicalContentWidthForTesting: CGFloat? { preparedCanonicalWidth }
-    var debugGeometryCommitCountForTesting: Int { debugGeometryCommitCount }
     var debugWillDisplayRenderAheadMissCountForTesting: Int { debugWillDisplayRenderAheadMissCount }
-    var debugSynchronousScrollSettlementCountForTesting: Int {
-        debugSynchronousScrollSettlementCount
-    }
     var debugMaxRenderAheadItemsPerSliceForTesting: Int {
         debugMaxRenderAheadItemsPerSlice
     }
@@ -2551,16 +2493,8 @@ extension NativeFullScreenMarkdownBody {
         debugInitialSynchronousPreparationItemCount
     }
     var debugIsRenderAheadActiveForTesting: Bool { renderAheadTask != nil }
-    /// Counts viewport offset or anchor writes during an in-progress gesture.
-    var debugVisibleHeightCorrectionDuringInteractionCountForTesting: Int {
-        debugVisibleHeightCorrectionDuringInteractionCount
-    }
     var debugOffsetWriteReasonsForTesting: [MarkdownReaderOffsetWriteReason] {
         debugOffsetWriteReasons
-    }
-    func debugResetOffsetWriteReasonsForTesting() {
-        debugOffsetWriteReasons.removeAll()
-        debugVisibleHeightCorrectionDuringInteractionCount = 0
     }
     var debugVisibleCellCountForTesting: Int { collectionView.visibleCells.count }
     var debugParkedHostForTesting: UIView { parkedSegmentHost }
@@ -2634,16 +2568,6 @@ extension NativeFullScreenMarkdownBody {
         return itemHeights[item]
     }
 
-    func debugForceRenderAheadMissForTesting(item: Int, estimate: CGFloat) {
-        guard renderedSegmentIDs.indices.contains(item) else { return }
-        heightLedger.setEstimatedHeight(estimate, for: renderedSegmentIDs[item])
-        itemHeights = heightLedger.heights()
-        replaceCollectionLayout(
-            preserveViewport: true,
-            reason: .testing
-        )
-    }
-
     func debugIsItemPresentedForTesting(_ item: Int) -> Bool {
         guard let cell = collectionView.cellForItem(
             at: IndexPath(item: item, section: 0)
@@ -2658,13 +2582,6 @@ extension NativeFullScreenMarkdownBody {
             for: renderedSegmentIDs[item],
             canonicalWidth: canonicalWidth
         ) != nil
-    }
-
-    func debugEvictGraphicalArtifactForTesting(_ item: Int) {
-        guard renderedSegmentIDs.indices.contains(item) else { return }
-        let id = renderedSegmentIDs[item]
-        parkedSegmentViews.removeValue(forKey: id)?.forEach { $0.removeFromSuperview() }
-        DocumentRenderPipeline.debugRemoveAllCachedRendersForTesting()
     }
 
     func debugFittingHeightForTesting(_ item: Int) -> CGFloat? {

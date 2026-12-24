@@ -39,9 +39,3 @@ export function stripAnsiEscapes(text: string): string {
 
   return text.replace(NON_SGR_ESCAPE_RE, "");
 }
-
-/** Strip every ANSI sequence, including SGR styling, from untrusted values. */
-export function stripAllAnsiEscapes(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return stripAnsiEscapes(text).replace(/\x1b\[[\d;]*m/g, "");
-}

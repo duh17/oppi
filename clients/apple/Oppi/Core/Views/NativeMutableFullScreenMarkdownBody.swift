@@ -1118,7 +1118,6 @@ extension NativeFullScreenThinkingBody {
 
     var debugTextViewForTesting: UITextView { textView }
     var debugFollowsTailForTesting: Bool { followPolicy.followsTail }
-    var debugActiveScrollViewForTesting: UIScrollView { activeScrollView }
 
     var debugVirtualizationDiagnosticsForTesting: VirtualizationDiagnostics? {
         guard isVirtualized else { return nil }

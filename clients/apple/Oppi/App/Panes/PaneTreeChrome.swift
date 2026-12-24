@@ -379,13 +379,6 @@ final class PaneSplitDividerView: UIView {
     override func accessibilityIncrement() { onStep?(PaneDividerView.accessibilityStep) }
     override func accessibilityDecrement() { onStep?(-PaneDividerView.accessibilityStep) }
 
-    /// Ends a drag in flight where it was last drawn.
-    func cancelDrag() {
-        guard pan.state == .began || pan.state == .changed else { return }
-        pan.isEnabled = false
-        pan.isEnabled = true
-    }
-
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         let translation = recognizer.translation(in: self)
         switch recognizer.state {

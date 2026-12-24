@@ -5,7 +5,7 @@ import {
   terminalLineVisibleText,
   withAnsiCapture,
 } from "../src/ansi.js";
-import { stripAllAnsiEscapes, stripAnsiEscapes } from "../src/ansi-strip.js";
+import { stripAnsiEscapes } from "../src/ansi-strip.js";
 
 describe("ANSI capture", () => {
   it("enables ANSI styling inside non-TTY capture scopes", () => {
@@ -29,10 +29,6 @@ describe("ANSI capture", () => {
       if (previous === undefined) delete process.env.NO_COLOR;
       else process.env.NO_COLOR = previous;
     }
-  });
-
-  it("strips all ANSI styling from dynamic terminal values", () => {
-    expect(stripAllAnsiEscapes("\x1b[31mred\x1b[0m text")).toBe("red text");
   });
 });
 

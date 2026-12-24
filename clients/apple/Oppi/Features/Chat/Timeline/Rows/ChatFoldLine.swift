@@ -10,7 +10,6 @@ enum ChatFoldLine {
     static let minimumHeight: CGFloat = 44
     static let verticalInset: CGFloat = 11
     static let markTextGap: CGFloat = 6
-    static let chevronGap: CGFloat = 6
     static let stackedTextGap: CGFloat = 2
     /// The line's opacity while a finger is down on it.
     static let pressedAlpha: CGFloat = 0.4

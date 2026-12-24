@@ -560,13 +560,6 @@ enum ProviderSignInNotice {
     static func markShown(providerId: String, defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: key(providerId))
     }
-
-    #if DEBUG
-    /// Screenshot previews show the notice again.
-    static func forgetForPreview(providerId: String, defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: key(providerId))
-    }
-    #endif
 }
 
 @MainActor

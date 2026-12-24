@@ -424,7 +424,6 @@ extension ChatViewController: ChatComposerSource {
             suppressKeyboard: false,
             focusRequestID: 0,
             keyboardLanguage: nil,
-            keyStripHeight: 0,
             mediaImportEpoch: 0,
             attachmentUploads: uploads.map { batch in
                 ComposerAttachmentUploads(

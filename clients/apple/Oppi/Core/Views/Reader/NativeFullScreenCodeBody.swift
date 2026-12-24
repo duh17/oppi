@@ -1340,37 +1340,6 @@ final class NativeFullScreenCodeBody: UIView, UIScrollViewDelegate, UICollection
             indexRanOnMainThread: nil
         )
     }
-
-    struct CodeGutterAlignmentDiagnostics: Equatable {
-        let rowCount: Int
-        let maxRowDelta: CGFloat
-        let firstLogicalLineGap: CGFloat
-        let lineHeight: CGFloat
-    }
-
-    func codeGutterAlignmentDiagnosticsForTesting() -> CodeGutterAlignmentDiagnostics {
-        layoutIfNeeded()
-        updateGutterForCurrentLayout()
-
-        let drawnRows = gutterView.rows
-        let expectedRows = lineNumberRowsForCurrentLayout()
-        let maxRowDelta = zip(drawnRows, expectedRows)
-            .map { abs($0.y - $1.y) }
-            .max() ?? 0
-        let firstLogicalLineGap: CGFloat
-        if drawnRows.count >= 2 {
-            firstLogicalLineGap = drawnRows[1].y - drawnRows[0].y
-        } else {
-            firstLogicalLineGap = 0
-        }
-
-        return CodeGutterAlignmentDiagnostics(
-            rowCount: drawnRows.count,
-            maxRowDelta: maxRowDelta,
-            firstLogicalLineGap: firstLogicalLineGap,
-            lineHeight: codeFont.lineHeight
-        )
-    }
 #endif
 
 }

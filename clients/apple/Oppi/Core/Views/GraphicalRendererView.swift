@@ -576,15 +576,6 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
     func debugSelectForTesting(at layoutPoint: CGPoint) {
         selectSemanticObject(at: layoutPoint)
     }
-
-    func debugSelectTargetForTesting(_ id: String) {
-        guard let semanticMap, let point = SemanticHitSampling.point(for: id, in: semanticMap) else { return }
-        selectSemanticObject(at: point)
-    }
-
-    func debugPanForTesting(to offset: CGPoint) {
-        scrollView.setContentOffset(offset, animated: false)
-    }
 #endif
 }
 

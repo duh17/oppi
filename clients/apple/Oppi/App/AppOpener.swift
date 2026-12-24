@@ -1513,7 +1513,6 @@ final class AppOpener {
         }
     }
 
-    var _hasFinishedLaunchForTesting: Bool { hasFinishedLaunch }
     var _parkedRequestForTesting: AppOpenRequest? { parked }
 #endif
 }

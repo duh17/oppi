@@ -1475,25 +1475,14 @@ extension NativeMarkdownImageView {
         animatedRasterMimeType ?? svgPreviewMimeType
     }
 
-    var debugWebRendererSettledForTesting: Bool {
-        guard svgPreviewData != nil,
-              let webView = svgRenderer?.webViewForTesting else { return false }
-        return !webView.isLoading && !webView.isHidden
-    }
-
     var debugWebRendererForTesting: WKWebView? {
         svgRenderer?.webViewForTesting
-    }
-
-    var debugDataPreviewTapTargetForTesting: UIControl? {
-        svgTapOverlay
     }
 
     func debugOpenRasterPreviewForTesting() {
         handleTap()
     }
 
-    var debugPreparedDisplayWidthForTesting: CGFloat? { preferredDisplayWidth }
     var debugHasPreparedArtifactForTesting: Bool {
         imageView.image != nil || svgPreviewData != nil
     }

@@ -128,19 +128,10 @@ extension ComposerBarController {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         leadingScroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        keyStripContainer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        keyStripContainer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let keyHeight = keyStripContainer.heightAnchor.constraint(
-            equalToConstant: ComposerInputMetrics.controlDiameter
-        )
-        keyStripHeightConstraint = keyHeight
-        keyHeight.isActive = true
-        keyStripContainer.isHidden = true
 
         actionRowStack.addArrangedSubview(attachButton)
         actionRowStack.addArrangedSubview(expandInActionRow)
         actionRowStack.addArrangedSubview(busyModeButton)
-        actionRowStack.addArrangedSubview(keyStripContainer)
         actionRowStack.addArrangedSubview(leadingScroll)
         actionRowStack.addArrangedSubview(spacer)
         actionRowStack.addArrangedSubview(trailingStack)

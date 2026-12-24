@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  applySessionDefaultFlags,
   parseAgentSelectionFlag,
   parseCsvList,
   resolveNoToolsFlag,
@@ -39,33 +38,6 @@ describe("Pi launch-flag helpers", () => {
     expect(resolveThinkingFromFlags({ thinking: "low" }, "high")).toBe("low");
     expect(resolveThinkingFromFlags({}, "high")).toBe("high");
     expect(resolveThinkingFromFlags({}, undefined)).toBeUndefined();
-  });
-
-  it("overlays first-class flags onto definition sessionDefaults", () => {
-    expect(
-      applySessionDefaultFlags(
-        {
-          name: "Reviewer",
-          sessionDefaults: { model: "old-model", tools: ["bash"], thinkingLevel: "low" },
-        },
-        {
-          tools: "read, grep",
-          "exclude-tools": "bash",
-          "no-builtin-tools": "true",
-          thinking: "high",
-        },
-        { canonicalId: "new-model", thinkingLevel: "max" },
-      ),
-    ).toEqual({
-      name: "Reviewer",
-      sessionDefaults: {
-        model: "new-model",
-        tools: ["read", "grep"],
-        excludeTools: ["bash"],
-        noTools: "builtin",
-        thinkingLevel: "high",
-      },
-    });
   });
 });
 

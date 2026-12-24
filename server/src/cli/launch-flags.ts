@@ -129,27 +129,3 @@ export function parseAgentSelectionFlag(value: string): string[] | null {
   if (trimmed === "none") return [];
   return parseCsvList(trimmed);
 }
-
-export function applySessionDefaultFlags(
-  definition: Record<string, unknown>,
-  flags: Record<string, string>,
-  resolvedModel?: ResolvedCliModel,
-): Record<string, unknown> {
-  const thinking = resolveThinkingFromFlags(flags, resolvedModel?.thinkingLevel);
-  const policy = resolveToolPolicyFromFlags(flags);
-  const hasOverlay =
-    resolvedModel !== undefined ||
-    thinking !== undefined ||
-    policy.tools !== undefined ||
-    policy.excludeTools !== undefined ||
-    policy.noTools !== undefined;
-  if (!hasOverlay) return definition;
-
-  const current = isRecord(definition.sessionDefaults) ? { ...definition.sessionDefaults } : {};
-  if (resolvedModel) current.model = resolvedModel.canonicalId;
-  if (thinking !== undefined) current.thinkingLevel = thinking;
-  if (policy.tools !== undefined) current.tools = policy.tools;
-  if (policy.excludeTools !== undefined) current.excludeTools = policy.excludeTools;
-  if (policy.noTools !== undefined) current.noTools = policy.noTools;
-  return { ...definition, sessionDefaults: current };
-}

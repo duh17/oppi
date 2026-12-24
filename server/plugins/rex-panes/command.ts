@@ -190,24 +190,8 @@ export function tilde(dir: string, home = homedir()): string {
   return dir;
 }
 
-/** The most of a directory a row's subtitle shows, and of a program's name. */
-const DIR_CHARS = 40;
+/** The most of a program's name a row's subtitle shows. */
 const PROGRAM_CHARS = 24;
-
-/** `dir` cut to fit a subtitle: its root, then as many of its last parts as fit (`~/…/a/b`). */
-export function shortDir(dir: string, max = DIR_CHARS): string {
-  if (dir.length <= max) return dir;
-  const parts = dir.split("/");
-  const root = parts[0] === "~" ? "~/" : "/";
-  let tail = parts.at(-1) ?? "";
-  for (let at = parts.length - 2; at > 0; at -= 1) {
-    const longer = `${parts[at]}/${tail}`;
-    if (root.length + 2 + longer.length > max) break;
-    tail = longer;
-  }
-  const shown = `${root}…/${tail}`;
-  return shown.length <= max ? shown : `…${dir.slice(-(max - 1))}`;
-}
 
 /** A word cut to `max` characters, its end replaced by `…`. */
 export function shortWord(word: string, max = PROGRAM_CHARS): string {

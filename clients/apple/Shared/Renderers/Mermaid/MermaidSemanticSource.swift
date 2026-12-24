@@ -42,11 +42,6 @@ struct MermaidSourceIndex: Sendable {
         )
     }
 
-    static func stripComment(_ line: String) -> String {
-        let cut = commentCut(in: line)
-        return String(decoding: Array(line.utf8.prefix(cut)), as: UTF8.self)
-    }
-
     static func commentCut(in line: String) -> Int {
         var inDoubleQuote = false
         var byte = 0

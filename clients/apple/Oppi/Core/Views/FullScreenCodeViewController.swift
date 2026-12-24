@@ -1353,34 +1353,6 @@ extension FullScreenCodeViewController {
         return view.convert(button.frame, from: superview)
     }
 
-    func makeViewingOptionsControllerForTesting() -> UIViewController? {
-        let presentation = makePresentation()
-        guard let family = presentation.readerFamily,
-              let preferences = presentation.readerPreferences else { return nil }
-        let controller = FullScreenViewingOptionsController(
-            family: family,
-            preferences: preferences,
-            onTextScaleChanged: { [weak self] scale in
-                self?.setReaderTextScale(scale)
-            },
-            onWrappingChanged: { [weak self] wraps in
-                self?.setReaderWrapping(wraps)
-            },
-            onSpacingChanged: { [weak self] spacing in
-                self?.setReaderSpacing(spacing)
-            },
-            onReset: { [weak self] in
-                self?.resetReaderPreferences()
-            }
-        )
-        controller.loadViewIfNeeded()
-        return controller
-    }
-
-    func setReaderWrappingForTesting(_ wraps: Bool) {
-        setReaderWrapping(wraps)
-    }
-
     func setReaderTextScaleForTesting(_ scale: CGFloat) {
         setReaderTextScale(scale)
     }

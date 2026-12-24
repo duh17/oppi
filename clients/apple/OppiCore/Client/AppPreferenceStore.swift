@@ -229,10 +229,6 @@ enum AppPreferenceStore {
         static var keepAwakeDuration: Duration? {
             timeoutPreset.duration
         }
-
-        static func setTimeoutPreset(_ preset: TimeoutPreset) {
-            UserDefaults.standard.set(preset.rawValue, forKey: timeoutPresetKey)
-        }
     }
 
     // MARK: - Remote images

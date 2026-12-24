@@ -44,7 +44,6 @@ extension GuidedControlComposerController: ChatComposerSource {
             suppressKeyboard: false,
             focusRequestID: 0,
             keyboardLanguage: nil,
-            keyStripHeight: 0,
             mediaImportEpoch: 0
         )
     }

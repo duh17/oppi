@@ -8,12 +8,6 @@ enum ThinkingOrbAttribution {
         "Oppi adapts Thinking Orbs geometry for Working, Searching, Solving, Composing, and Breathing. Jakub Antalik created the original thinking-orbs designs and engine. Haplo LLC made the Swift ThinkingOrbs port. Oppi adds Metal rasterization and voice-reactive motion; this is not original Oppi artwork."
     static let originalDesignURLString = "https://github.com/Jakubantalik/thinking-orbs"
     static let swiftPortURLString = "https://github.com/haplollc/ThinkingOrbs"
-    static var originalDesignURL: URL {
-        URL(string: originalDesignURLString) ?? URL(fileURLWithPath: "/")
-    }
-    static var swiftPortURL: URL {
-        URL(string: swiftPortURLString) ?? URL(fileURLWithPath: "/")
-    }
     static let sourceCommit = "e2c07bbdec4db797fb302300ef0159b1806a909f"
 
     /// Full MIT text with both copyrights, as required by the upstream license.

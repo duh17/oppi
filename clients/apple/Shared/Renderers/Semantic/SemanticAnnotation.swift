@@ -228,17 +228,6 @@ enum SemanticHighlightStyle {
 }
 
 enum SemanticHitSampling {
-    static func point(for targetID: String, in map: SemanticAnnotationMap) -> CGPoint? {
-        let regions = map.regions.filter { $0.targetID == targetID }
-        let ordered = regions.sorted { preference($0.geometry) > preference($1.geometry) }
-        for region in ordered {
-            guard let point = point(in: region.geometry),
-                  region.geometry.contains(point, tolerance: 0) else { continue }
-            return point
-        }
-        return regions.first.flatMap { point(in: $0.geometry) }
-    }
-
     static func point(in geometry: SemanticGeometry) -> CGPoint? {
         switch geometry {
         case .rectangle(let rect), .ellipse(let rect):
@@ -257,14 +246,6 @@ enum SemanticHitSampling {
             return CGPoint(x: bounds.midX, y: bounds.midY)
         case .strokedPath(let path, _):
             return path.representativeStrokePoint()
-        }
-    }
-
-    private static func preference(_ geometry: SemanticGeometry) -> Int {
-        switch geometry {
-        case .rectangle, .ellipse: return 3
-        case .polygon, .path, .strokedPath: return 2
-        case .polyline: return 1
         }
     }
 }

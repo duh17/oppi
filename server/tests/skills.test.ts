@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SkillRegistry, extractFrontmatterField, type SkillsChangedEvent } from "../src/skills.js";
+import { SkillRegistry, type SkillsChangedEvent } from "../src/skills.js";
 import { serverResourceId } from "../src/server-resource-id.js";
 
 // ─── Helpers ───
@@ -293,28 +293,5 @@ describe("SkillRegistry", () => {
       expect(registry.get("ignored")).toBeUndefined();
       expect(events).toHaveLength(0);
     });
-  });
-});
-
-// ─── Frontmatter Extraction ───
-
-describe("extractFrontmatterField", () => {
-  it("extracts a simple field", () => {
-    const content = `---\nname: test\ncontainer: true\n---\n# Hello`;
-    expect(extractFrontmatterField(content, "container")).toBe("true");
-  });
-
-  it("extracts quoted field", () => {
-    const content = `---\ndescription: "hello world"\n---\n# Hello`;
-    expect(extractFrontmatterField(content, "description")).toBe("hello world");
-  });
-
-  it("returns undefined when field missing", () => {
-    const content = `---\nname: test\n---\n# Hello`;
-    expect(extractFrontmatterField(content, "container")).toBeUndefined();
-  });
-
-  it("returns undefined when no frontmatter", () => {
-    expect(extractFrontmatterField("# No frontmatter", "name")).toBeUndefined();
   });
 });

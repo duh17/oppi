@@ -11,7 +11,6 @@ import {
   DICTATION_CONTEXT_MAX_TOTAL_BYTES,
   parseDictationClientMessage,
   parseDictationContextualStrings,
-  trimDictationContextBlanks,
 } from "../src/dictation-types.js";
 
 function utf8Repeat(ch: string, bytes: number): string {
@@ -151,12 +150,6 @@ describe("parseDictationContextualStrings", () => {
       ok: true,
       contextualStrings: ["Foo\uFEFF"],
     });
-  });
-
-  it("client trim uses the same blank policy including FEFF and ZWSP", () => {
-    expect(trimDictationContextBlanks("\uFEFFFoo\uFEFF")).toBe("Foo");
-    expect(trimDictationContextBlanks("\u200BFoo\u200B")).toBe("Foo");
-    expect(trimDictationContextBlanks("\u00A0")).toBe("");
   });
 
   it("rejects control characters on the raw string before trimming", () => {

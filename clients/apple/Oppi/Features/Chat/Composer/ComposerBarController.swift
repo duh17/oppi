@@ -76,7 +76,6 @@ struct ComposerBarContent {
     var suppressKeyboard: Bool
     var focusRequestID: Int
     var keyboardLanguage: String?
-    var keyStripHeight: CGFloat
     var mediaImportEpoch: UInt64
     /// The send's uploads on its attachments; nil when no send uploaded (Quick
     /// Session and the other composers send without it).
@@ -738,8 +737,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let trailingAttachButton = ComposerGlassPillButton()
     let expandInActionRow = UIButton(type: .system)
     let busyModeButton = ComposerGlassPillButton()
-    let keyStripContainer = UIView()
-    var keyStripHeightConstraint: NSLayoutConstraint?
     let leadingScroll = ComposerPillScrollView()
     let leadingStack = ComposerPillStackView()
     let spacer = UIView()

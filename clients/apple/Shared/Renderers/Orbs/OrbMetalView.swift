@@ -52,7 +52,6 @@ final class OrbMetalView: UIView {
     private let renderer: OrbMetalRenderer?
     private(set) var unavailableReason: String?
     private let fallbackLayer = CAShapeLayer()
-    private let ledger = OrbFrameLedger()
     private let displayLinkProxy = DisplayLinkProxy()
     nonisolated(unsafe) private var cadenceLink: CADisplayLink?
     nonisolated(unsafe) private var defaultObserverTokens: [NSObjectProtocol] = []
@@ -64,15 +63,10 @@ final class OrbMetalView: UIView {
     private var stillFramePresented = false
     private var isCovered = false
 
-    var framesSubmitted: Int { ledger.submitted }
-    var framesCompleted: Int { ledger.completed }
-    var framesFailed: Int { ledger.failed }
-    var framesSkipped: Int { ledger.skipped }
     private(set) var isDriving = false
     /// Smoothed input last fed into geometry, independent of GPU drawables.
     private(set) var lastPresentedSpectrum: DictationLevelFrame = .zero
     private(set) var lastPresentedGeometryTime: Double = 0
-    var rendererForTests: OrbMetalRenderer? { renderer }
 
     var isFrozen: Bool {
         forceReduceMotion || (honorsSystemReduceMotion && systemReduceMotionEnabled)
@@ -105,8 +99,11 @@ final class OrbMetalView: UIView {
             view.invalidateStillFrame()
         }
         configureLayer()
-        renderer?.onFinished = { [ledger] cost in
-            ledger.noteFinished(cost)
+        renderer?.onFinished = { cost in
+            // On a GPU thread: must not hop to the main actor.
+            if !cost.completed, let reason = cost.errorDescription {
+                OrbLog.logger.error("Orb GPU failed: \(reason, privacy: .public)")
+            }
         }
         listenForLifecycle()
         sceneActive = currentSceneIsActive()
@@ -152,11 +149,6 @@ final class OrbMetalView: UIView {
             observation.invalidate()
         }
         visibilityObservations = []
-    }
-
-    func stopAndDismantle() {
-        stopLink()
-        clearVisibilityObservation()
     }
 
     override var isHidden: Bool {
@@ -426,19 +418,13 @@ final class OrbMetalView: UIView {
     private func submit(_ frame: OrbFrame, designSize: Double) -> Bool {
         guard let renderer, let metalLayer else { return false }
         guard bounds.width > 0, bounds.height > 0 else { return false }
-        if renderer.inFlightCount >= OrbMetalRenderer.ringSize {
-            ledger.addSkipped()
-            return false
-        }
+        if renderer.inFlightCount >= OrbMetalRenderer.ringSize { return false }
         let scale = max(traitCollection.displayScale, 1)
         if metalLayer.drawableSize.width < 1 || metalLayer.drawableSize.height < 1 {
             metalLayer.contentsScale = scale
             metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         }
-        guard let drawable = metalLayer.nextDrawable() else {
-            ledger.addSkipped()
-            return false
-        }
+        guard let drawable = metalLayer.nextDrawable() else { return false }
         let cost = renderer.encode(
             dots: frame.dots,
             designSize: designSize,
@@ -446,11 +432,7 @@ final class OrbMetalView: UIView {
             tint: currentTint,
             palette: currentPalette
         )
-        if cost.submitted {
-            ledger.addSubmitted()
-            return true
-        }
-        ledger.addFailed()
+        if cost.submitted { return true }
         if let reason = cost.errorDescription {
             OrbLog.logger.error("Orb encode failed: \(reason, privacy: .public)")
         }
@@ -602,50 +584,6 @@ final class OrbMetalView: UIView {
 
         @objc func tick(_ link: CADisplayLink) {
             owner?.handleDisplayLink(link)
-        }
-    }
-}
-
-/// GPU-thread-safe submit/complete counters. Completion handlers must not hop
-/// to the main actor.
-private final class OrbFrameLedger: @unchecked Sendable {
-    private struct Counters {
-        var submitted = 0
-        var completed = 0
-        var failed = 0
-        var skipped = 0
-    }
-
-    private let lock = NSLock()
-    private var counters = Counters()
-
-    var submitted: Int { lock.withLock { counters.submitted } }
-    var completed: Int { lock.withLock { counters.completed } }
-    var failed: Int { lock.withLock { counters.failed } }
-    var skipped: Int { lock.withLock { counters.skipped } }
-
-    func addSubmitted() {
-        lock.withLock { counters.submitted += 1 }
-    }
-
-    func addFailed() {
-        lock.withLock { counters.failed += 1 }
-    }
-
-    func addSkipped() {
-        lock.withLock { counters.skipped += 1 }
-    }
-
-    func noteFinished(_ cost: OrbMetalFrameCost) {
-        lock.withLock {
-            if cost.completed {
-                counters.completed += 1
-            } else {
-                counters.failed += 1
-            }
-        }
-        if !cost.completed, let reason = cost.errorDescription {
-            OrbLog.logger.error("Orb GPU failed: \(reason, privacy: .public)")
         }
     }
 }

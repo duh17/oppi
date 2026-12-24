@@ -185,11 +185,6 @@ struct MarkdownReaderHeightLedger {
         )
     }
 
-    mutating func setEstimatedHeight(_ height: CGFloat, for id: MarkdownReaderSegmentID) {
-        guard orderedIDs.contains(id), height.isFinite else { return }
-        geometryByID[id] = .estimated(ceil(max(1, height)))
-    }
-
     func geometry(for id: MarkdownReaderSegmentID) -> Geometry? {
         geometryByID[id]
     }

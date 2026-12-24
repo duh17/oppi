@@ -486,7 +486,6 @@ final class NativeLatexBlockView: UIView {
 extension NativeLatexBlockView {
     var debugIsShowingFormulaForTesting: Bool { isShowingFormula }
     var debugFormulaImageForTesting: UIImage? { formulaImageView.image }
-    var debugRenderWidthForTesting: CGFloat? { currentRenderIdentity?.availableWidth }
     var debugRenderCountForTesting: Int { debugRenderCount }
     var debugFormulaHeightConstantForTesting: CGFloat? { formulaHeightConstraint?.constant }
     var debugFormulaHeightConstraintIsActiveForTesting: Bool {

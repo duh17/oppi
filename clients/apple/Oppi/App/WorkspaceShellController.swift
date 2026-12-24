@@ -63,11 +63,8 @@ final class WorkspaceShellController: UIViewController {
     /// The lock cover while it covers the layout, else the mounted layout.
     override var childForStatusBarStyle: UIViewController? { lockCover ?? layout }
 
-    /// A pane playing full screen (`ScenePanes.fullScreenCell`) hides the
-    /// status bar and the home indicator.
-    override var prefersStatusBarHidden: Bool { lockCover == nil && navigation.panes.fullScreenCell != nil }
-    override var prefersHomeIndicatorAutoHidden: Bool { prefersStatusBarHidden }
-    private var drawnFullScreen = false
+    /// UIKit hides the status bar on an iPhone held sideways by default.
+    override var prefersStatusBarHidden: Bool { false }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -129,12 +126,6 @@ final class WorkspaceShellController: UIViewController {
             applyPresentation(measured: true)
         }
         wasMediaOverlayActive = mediaOverlayActive
-        let fullScreen = navigation.panes.fullScreenCell != nil
-        if fullScreen != drawnFullScreen {
-            drawnFullScreen = fullScreen
-            setNeedsStatusBarAppearanceUpdate()
-            setNeedsUpdateOfHomeIndicatorAutoHidden()
-        }
 
         // A locked active server covers everything under it: lists, sidebar,
         // pushed pages, and settings that follow the active host. The layout
@@ -353,14 +344,12 @@ final class WorkspaceSplitController: UISplitViewController, UISplitViewControll
         super.updateProperties()
         overrideUserInterfaceStyle = root.themeStore.userInterfaceStyle
         view.backgroundColor = root.themeStore.backgroundColor
-        // A pane playing full screen takes the sidebar's room too; the
-        // sidebar comes back as the person left it.
         // The columns move before the detail column's screens change. A
         // screen pushed first would start its push in the old column and
         // keep that frame while the columns move, leaving the sidebar's room
         // empty; a new root laid out inside the columns' animation would
         // grow out of a corner with them.
-        applyColumnVisibility(navigation.panes.fullScreenCell != nil ? .detailOnly : navigation.splitColumnVisibility)
+        applyColumnVisibility(navigation.splitColumnVisibility)
         area?.stack.setRoutes(navigation.mainPaneRoute.routes(split: true))
     }
 

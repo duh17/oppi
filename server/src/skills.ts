@@ -351,15 +351,6 @@ export class SkillRegistry extends EventEmitter {
 
 // ─── Shared Helpers ───
 
-/** Extract an arbitrary field from SKILL.md YAML frontmatter. */
-export function extractFrontmatterField(content: string, field: string): string | undefined {
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (!fmMatch) return undefined;
-  const re = new RegExp(`^${field}:\\s*"?([^"\\n]+)"?\\s*$`, "m");
-  const match = fmMatch[1].match(re);
-  return match ? match[1].trim() : undefined;
-}
-
 /** Recursively list files, skipping junk directories and binary extensions. */
 function listFilesRecursive(baseDir: string, prefix = ""): string[] {
   const SKIP_DIRS = new Set([

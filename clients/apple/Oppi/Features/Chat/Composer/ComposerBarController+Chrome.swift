@@ -103,11 +103,6 @@ extension ComposerBarController {
         overlayExpand.tintColor = colors.comment
         expandInActionRow.tintColor = colors.comment
 
-        let keyHeight = content.keyStripHeight
-        keyStripHeightConstraint?.constant = keyHeight
-        keyStripContainer.setHiddenIfChanged(keyHeight <= 0 || !showActionRow)
-        spacer.setHiddenIfChanged(keyHeight > 0)
-
         applyActionPills(content.actionRow, colors: colors, showActionRow: showActionRow)
         // Buttons first: the draft's width depends on which of them show.
         applyPrimaryButton(content: content, colors: colors)

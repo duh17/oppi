@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { shellText, shortDir, tilde, unwrap } from "./command.ts";
+import { shellText, tilde, unwrap } from "./command.ts";
 
 describe("unwrap", () => {
   test("finds the program and directory inside a login shell's cd-and-run script", () => {
@@ -41,16 +41,9 @@ describe("unwrap", () => {
 });
 
 describe("a row's words", () => {
-  test("show home as ~ and cut a long directory to its root and last parts", () => {
+  test("show home as ~", () => {
     expect(tilde("/Users/me/workspace/oppi", "/Users/me")).toBe("~/workspace/oppi");
     expect(tilde("/Users/meow/x", "/Users/me")).toBe("/Users/meow/x");
-    expect(shortDir("~/workspace/oppi")).toBe("~/workspace/oppi");
-    expect(shortDir("~/workspace/clients/apple/Oppi/Features/Rex/UI/Panes")).toBe(
-      "~/…/apple/Oppi/Features/Rex/UI/Panes",
-    );
-    const one = `/${"a".repeat(60)}`;
-    expect(shortDir(one)).toHaveLength(40);
-    expect(shortDir(one).startsWith("…")).toBe(true);
   });
 
   test("quote a command's words only where a shell needs it", () => {

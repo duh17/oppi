@@ -28,16 +28,8 @@ enum AppPreferences {
     enum ScreenAwake {
         typealias TimeoutPreset = AppPreferenceStore.ScreenAwake.TimeoutPreset
 
-        static var timeoutPreset: TimeoutPreset {
-            AppPreferenceStore.ScreenAwake.timeoutPreset
-        }
-
         static var keepAwakeDuration: Duration? {
             AppPreferenceStore.ScreenAwake.keepAwakeDuration
-        }
-
-        static func setTimeoutPreset(_ preset: TimeoutPreset) {
-            AppPreferenceStore.ScreenAwake.setTimeoutPreset(preset)
         }
     }
 
@@ -91,10 +83,6 @@ enum AppPreferences {
 
         static var linkOpeningMode: LinkOpeningMode {
             AppPreferenceStore.Browser.linkOpeningMode
-        }
-
-        static func setLinkOpeningMode(_ mode: LinkOpeningMode) {
-            AppPreferenceStore.Browser.setLinkOpeningMode(mode)
         }
     }
 
@@ -403,14 +391,6 @@ enum AppPreferences {
         static func layout(in defaults: UserDefaults) -> ChatTopBarLayout {
             preference.layout(in: defaults)
         }
-
-        static func setLayout(_ layout: ChatTopBarLayout) {
-            preference.save(layout, in: .standard)
-        }
-
-        static func setLayout(_ layout: ChatTopBarLayout, in defaults: UserDefaults) {
-            preference.save(layout, in: defaults)
-        }
     }
 
     // MARK: - Reader bar
@@ -497,10 +477,6 @@ enum AppPreferences {
     enum Interaction {
         static var isHapticFeedbackEnabled: Bool {
             AppPreferenceStore.Interaction.isHapticFeedbackEnabled
-        }
-
-        static func setHapticFeedbackEnabled(_ enabled: Bool) {
-            AppPreferenceStore.Interaction.setHapticFeedbackEnabled(enabled)
         }
     }
 

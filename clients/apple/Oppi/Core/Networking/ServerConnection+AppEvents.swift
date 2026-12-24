@@ -169,20 +169,6 @@ extension ServerConnection {
     }
 
     func respondToExtensionUI(
-        workspaceId: String,
-        sessionId: String,
-        id: String,
-        payload: ExtensionUIResponsePayload
-    ) async throws {
-        try await respondToExtensionUI(
-            routeScope: .workspace(workspaceId),
-            sessionId: sessionId,
-            id: id,
-            payload: payload
-        )
-    }
-
-    func respondToExtensionUI(
         routeScope: SessionRouteScope,
         sessionId: String,
         id: String,

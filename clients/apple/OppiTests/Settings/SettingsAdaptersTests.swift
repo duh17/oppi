@@ -51,7 +51,7 @@ struct SettingsAdaptersTests {
         let storedPreset = defaults.object(forKey: AppPreferenceStore.ScreenAwake.timeoutPresetKey) as? Int
         #expect(storedPreset.flatMap(AppPreferenceStore.ScreenAwake.TimeoutPreset.init(rawValue:)) == .tenMinutes)
 
-        // What the preference stores (`setTimeoutPreset` stores the raw value), the adapter reads.
+        // What is stored as the preset's raw value, the adapter reads.
         defaults.set(AppPreferenceStore.ScreenAwake.TimeoutPreset.oneMinute.rawValue, forKey: AppPreferenceStore.ScreenAwake.timeoutPresetKey)
         #expect(try adapter.read(SettingsCatalog.keepAwakeAfterActivity) == .oneMinute)
     }

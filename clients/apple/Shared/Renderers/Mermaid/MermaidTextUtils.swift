@@ -325,7 +325,7 @@ enum MermaidTextUtils {
     }
 
     /// Remove a `%%` comment, ignoring `%%` inside double quotes. Unlike
-    /// `MermaidSourceIndex.stripComment`, a `%%{` directive is cut too.
+    /// `MermaidSourceIndex.commentCut`, a `%%{` directive is cut too.
     static func stripLineComment(_ line: String) -> String {
         var inDoubleQuote = false
         let chars = Array(line)
