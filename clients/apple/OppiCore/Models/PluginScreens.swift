@@ -611,13 +611,14 @@ enum PluginScreenClientMessage: Encodable, Equatable {
     /// `draws`: on an item's watch, what the app can show it as (`PlaceItemPage.draws`).
     case watch(watch: String, entry: String, scope: String, page: String, draws: [String]? = nil)
     case unwatch(watch: String)
-    /// `section`: the section whose header menu asked; `order`: Edit's new order.
+    /// `section`: the section whose header menu asked; `order`: Edit's new order; `sharing`: this
+    /// device's permissions, on every action, since any may give an AI service the person's words.
     case act(
         watch: String, call: String, action: String, row: String?, section: String? = nil, values: [PluginScreenValue]?,
-        order: [PluginScreenOrder]? = nil
+        order: [PluginScreenOrder]? = nil, sharing: AISharing
     )
 
-    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, draws, call, action, row, section, values, order }
+    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, draws, call, action, row, section, values, order, sharing }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
@@ -633,7 +634,7 @@ enum PluginScreenClientMessage: Encodable, Equatable {
         case let .unwatch(watch):
             try container.encode("unwatch", forKey: .type)
             try container.encode(watch, forKey: .watch)
-        case let .act(watch, call, action, row, section, values, order):
+        case let .act(watch, call, action, row, section, values, order, sharing):
             try container.encode("act", forKey: .type)
             try container.encode(watch, forKey: .watch)
             try container.encode(call, forKey: .call)
@@ -642,6 +643,7 @@ enum PluginScreenClientMessage: Encodable, Equatable {
             try container.encodeIfPresent(section, forKey: .section)
             try container.encodeIfPresent(values, forKey: .values)
             try container.encodeIfPresent(order, forKey: .order)
+            try container.encode(sharing, forKey: .sharing)
         }
     }
 }
@@ -653,11 +655,12 @@ enum PluginScreenServerMessage: Decodable {
     case failed(watch: String, message: String)
     /// `gone`, `off`, or `unsupported`.
     case ended(watch: String, reason: String)
-    case result(call: String, ok: Bool, message: String?, nav: PluginScreenNav?)
+    /// `sharingRequired`: nothing was done, since this device has not allowed who would get it.
+    case result(call: String, ok: Bool, message: String?, nav: PluginScreenNav?, sharingRequired: AISharingRequired? = nil)
     case authRenewResult(StreamAuthRenewResult)
     case unknown
 
-    private enum Keys: String, CodingKey { case type, watch, value, ops, message, reason, call, ok, nav }
+    private enum Keys: String, CodingKey { case type, watch, value, ops, message, reason, call, ok, nav, code, sharingRequired }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -672,7 +675,9 @@ enum PluginScreenServerMessage: Decodable {
                 call: try container.decode(String.self, forKey: .call),
                 ok: try container.decode(Bool.self, forKey: .ok),
                 message: try container.decodeIfPresent(String.self, forKey: .message),
-                nav: try container.decodeIfPresent(PluginScreenNav.self, forKey: .nav)
+                nav: try container.decodeIfPresent(PluginScreenNav.self, forKey: .nav),
+                sharingRequired: try container.decodeIfPresent(String.self, forKey: .code) == AISharingRequired.code
+                    ? try container.decodeIfPresent(AISharingRequired.self, forKey: .sharingRequired) : nil
             )
         case "auth_renew_result": self = .authRenewResult(try StreamAuthRenewResult(from: decoder))
         default: self = .unknown

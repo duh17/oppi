@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Ctx, contribute, type FacetHost, obj, opt, type PiRoamPrincipal, type SignInId, str } from "@earendil-works/pi-roam/v1";
 import { ConfigFiles, configFile, defineConfigFile, Http, type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord, parseRelayOrigin } from "../core/oppi.js";
+import { serverOf } from "../phone/defaults.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { PairedPhones, PairingNews, PhoneCapabilities } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
@@ -54,7 +55,8 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
   const opened = new Map<SignInId, number>();
 
   contribute(host, oppiMobile.id("inbox"), (own) => {
-    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, (ctx) => {
+    const runtime = own.registry(ServerRuntime);
+    const seen = (ctx: Ctx) => {
       const signIn = signInOf(ctx);
       if (signIn === undefined) return () => {};
       opened.set(signIn, (opened.get(signIn) ?? 0) + 1);
@@ -63,7 +65,8 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         if (left > 0) opened.set(signIn, left);
         else opened.delete(signIn);
       };
-    }));
+    };
+    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, seen, (ctx) => serverOf(runtime.value)(ctx)));
   });
 
   contribute(host, oppiMobile.id("reading"), (own) => {

@@ -93,6 +93,7 @@ enum TestLaunchContract {
             directories: [
                 ComposerDraftStore.intentSessionPromptFileURL().deletingLastPathComponent(),
                 WorkspaceFileDraftStore.shared.directory,
+                PluginScreenKeptForm.fileURL,
             ]
         )
     }

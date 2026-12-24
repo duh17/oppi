@@ -2,12 +2,12 @@
 // (`server/src/shared/ai-sharing.ts`), with what the app says its person allowed (`sharing`), at the address Pi Roam would
 // send to now. An app that says nothing of it is one from before, which `consent.ts` is for.
 
-import { awaitWithContext, type Api, type Ctx, type FacetHost, lit, method, type Model as Definition, obj, opt, PI_WORKSPACE, type PiRoamPrincipal, plugin, Server, str, ThingId, union, unknown, until, withAbortSignal, withTicks, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Api, type Ctx, type FacetHost, lit, method, type Model as Definition, obj, opt, PI_WORKSPACE, type PiRoamPrincipal, plugin, Server, str, type RequestView, ThingId, union, unknown, until, withAbortSignal, withTicks, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ModelId, ProviderId, type RequestAuth, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { type AiSharing, type JsonRecord, modelRecipient, readAiSharing, requireSharing } from "../core/oppi.js";
 import { askedNow } from "../inbox/asks.ts";
-import { openInbox } from "../inbox/requests.ts";
+import { hidesSession, openInbox } from "../inbox/requests.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, namedProviders, parseChatId } from "./session.ts";
 
@@ -181,6 +181,20 @@ export async function requireAnswerAllowed(asServer: AsServer, chat: string, { i
   const open = (await inTime(limit, openInbox(ctx).then((inbox) => askedNow(inbox, ctx)), ctx)).find(({ card }) => card.id === String(id));
   const asker = open?.conversation;
   if (asker === undefined || open?.session !== target.session || (target.kind === "subagent" && asker !== target.conversation)) throw new Error("This question no longer waits for you.");
-  const { session, agent } = await inTime(limit, agentOf(ctx, target.session), ctx);
-  await requireAllowed(asServer, given, { workspace: session, agents: "own" }, () => answeringModels(agent, asker, ctx), ctx, limit);
+  await requireAskerAllowed(asServer, given, { session: target.session, key: asker }, ctx, limit);
+}
+
+/** Refuses what `sharing` doesn't allow to go to the model of the conversation that asked. */
+async function requireAskerAllowed(asServer: AsServer, sharing: AiSharing, { session: id, key }: { readonly session: string; readonly key: string }, ctx: Ctx, limit: AbortSignal): Promise<void> {
+  const { session, agent } = await inTime(limit, agentOf(ctx, id), ctx);
+  await requireAllowed(asServer, sharing, { workspace: session, agents: "own" }, () => answeringModels(agent, key, ctx), ctx, limit);
+}
+
+/** The same for an answer in the Inbox to request `view`, which the person may answer. What a person or a plugin asked goes to no model. */
+export async function requireReplyAllowed(asServer: AsServer, view: RequestView, sharing: unknown, ctx: Ctx): Promise<void> {
+  const given = readAiSharing(sharing);
+  if (given === undefined) return;
+  // No word of whether it would be allowed: tried with one list after another, that would tell them the provider.
+  if (hidesSession(view)) throw new Error("Pi Roam can't tell you now which AI service gets this answer. Nothing was sent. Try again, or answer it in Pi Roam on your computer.");
+  if (view.conversation) await requireAskerAllowed(asServer, given, view.conversation, ctx, checkLimit());
 }

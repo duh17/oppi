@@ -19,12 +19,13 @@ import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { loadProvider } from "@earendil-works/pi-roam/v1/worker";
 import { AiSharingRequiredError, sharingRefusal } from "../core/oppi.js";
+import { readRequest } from "../inbox/requests.ts";
 import { markSent, sentBefore } from "../phone/consent.ts";
 import { defaultsRoutes } from "../phone/defaults.ts";
 import { placesNow, sessionsNow } from "../phone/places.ts";
 import { answerRoute } from "../phone/routes.ts";
 import { answeringModels, modelsIn, openSession } from "../phone/session.ts";
-import { REPLACED_HOST, requireAllowed, SIGN_IN_NAMES_ADDRESS } from "../phone/sharing.ts";
+import { REPLACED_HOST, requireAllowed, requireReplyAllowed, SIGN_IN_NAMES_ADDRESS } from "../phone/sharing.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { BASE } from "../plugin.ts";
 import { hives } from "./plugins/hives/world.ts";
@@ -469,6 +470,145 @@ it("checks an answer to a question, over the chat and without it, but not a ques
   assert.equal((await command({ value: value("On Monday"), sharing: allows([pear, HOME]) })).json.messages[0].success, true);
   await until("the day", () => sentOn("On Monday").length);
   assert.equal((await open.say({ ...(await ask("Ignored?")), cancelled: true, sharing: NOTHING })).success, true);
+  open.close();
+});
+
+/** An agent's call that asks, with Roam's own question or one of our kind. */
+const roams = (question: string, choices?: string[]) => ({ code: `return await tools.pi__things__workspace__ask(${JSON.stringify({ question, ...(choices ? { choices } : {}) })})` });
+const ours = (headline: string, labels: string[] = [], several = false) => ({ code: `return await tools.oppi__question__ask(${JSON.stringify({ questions: [{ headline, options: labels.map((label) => ({ label })), ...(several ? { several } : {}) }] })})` });
+const waits = (request: string, who = ann) => pi.as(who, async (ctx) => (await readRequest(request, ctx as Ctx))?.canAnswer === true);
+type Row = { id: string; title?: string; push?: string };
+/** The phone's own screens socket, by which the refusal comes as the plugin says it. */
+const screens = async () => {
+  const frames: any[] = [];
+  const socket = new WebSocket(`ws://127.0.0.1:${pi.server.port}${BASE}/screens/stream`, { headers: { authorization: `Bearer ${phone.token}` } } as never);
+  socket.onmessage = ({ data }) => void frames.push(JSON.parse(String(data)));
+  await until("the screens", () => socket.readyState === socket.OPEN);
+  let count = 0;
+  return {
+    close: () => socket.close(),
+    watch: (page: string) => {
+      const watch = `w${(count += 1)}`;
+      socket.send(JSON.stringify({ type: "watch", watch, entry: "oppi.inbox", scope: "server", page, v: 1 }));
+      const value = () => frames.findLast((frame) => frame.type === "value" && frame.watch === watch)?.value;
+      return {
+        until: (is: (value: any) => unknown) => until(page, () => value() && is(value()) && value()),
+        act: (action: string, row?: string, values: object = {}, sharing?: object) => {
+          const call = `c${(count += 1)}`;
+          socket.send(JSON.stringify({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(sharing ? { sharing } : {}) }));
+          return until(`the result of ${action}`, () => frames.find((frame) => frame.type === "result" && frame.call === call));
+        },
+      };
+    },
+  };
+};
+/** Request `request` in Ann's Inbox on the phone: the list, and its rows there. */
+const inInbox = async (request: string) => {
+  const held = await screens();
+  const list = held.watch("list");
+  const rowsOf = ({ sections = [] }: { sections?: { id: string; rows: Row[] }[] }) => sections.find(({ id }) => id === request)?.rows;
+  return { held, list, rows: rowsOf(await list.until(rowsOf))! };
+};
+/** The answers in the Inbox that give an agent words or picks: by a tap in the list and on a page, for both kinds of question. */
+const INBOX_ANSWERS = [
+  { what: "a tap on a choice", asks: roams("Which bed?", ["The left", "The right"]), row: "The right" },
+  { what: "written words", asks: roams("Which gate code?"), values: { answer: "Forty-seven eleven" } },
+  { what: "a tap on an option", asks: ours("Which spade?", ["The old", "The new"]), row: "The new" },
+  { what: "picks and a remark", asks: ours("Which seeds?", ["Leeks", "Beans"], true), values: { q0o1: true, q0words: "Half each" } },
+];
+for (const { what, asks, row, values } of INBOX_ANSWERS)
+  it(`checks an answer in the Inbox: ${what}`, async () => {
+    const [pear, clover] = [await model("pear"), await model("clover")];
+    scripts = { pear: [asks, "Asked."] };
+    const open = await talking(pear);
+    await open.send("One", allows([pear, HOME]));
+    const { id } = await open.heard(({ type }) => type === "extension_ui_request");
+    await open.idle();
+    const { held, list, rows } = await inInbox(id);
+    const page = row === undefined ? held.watch(rows.at(-1)!.push!) : list;
+    if (page !== list) await page.until(({ submit }) => submit);
+    const send = (sharing?: object) => (row === undefined ? page.act("submit", undefined, values, sharing) : page.act("answer", rows.find(({ title }) => title === row)?.id, {}, sharing));
+    const before = got.length;
+    for (const sharing of [NOTHING, allows([pear, AWAY]), allows([clover, HOME])]) {
+      const result = await send(sharing);
+      assert.equal(result.ok, false);
+      refused({ ...result, error: result.message }, pear, HOME);
+    }
+    assert.match(String((await send({ providers: "all" })).message), /Invalid payload/);
+    // Nothing is kept of it: the question waits, here and in the chat.
+    assert.deepEqual([await waits(id), got.length], [true, before]);
+    assert.equal((await send(allows([pear, HOME]))).ok, true);
+    assert.equal(await waits(id), false);
+    await until("its agent told", () => got.length > before);
+    const again = await send(NOTHING);
+    assert.deepEqual([again.ok, again.code, again.sharingRequired, /already answered|no longer waits/.test(String(again.message))], [false, undefined, undefined, true]);
+    open.close();
+    held.close();
+  });
+
+it("asks nothing in the Inbox for an app without the field, for a decline, and for what a person asked", async () => {
+  const pear = await model("pear");
+  scripts = { pear: [roams("Which row?", ["North", "South"]), "Asked."] };
+  const asked = async () => {
+    const open = await talking(pear);
+    await open.send("One", allows([pear, HOME]));
+    const { id } = await open.heard(({ type }) => type === "extension_ui_request");
+    open.close();
+    return { id: id as string, ...(await inInbox(id)) };
+  };
+  const old = await asked();
+  assert.equal((await old.list.act("answer", old.rows.at(-1)?.id)).ok, true);
+  const declined = await asked();
+  assert.equal((await declined.list.act("decline", declined.rows[0]?.id, {}, NOTHING)).ok, true);
+  assert.deepEqual([await waits(old.id), await waits(declined.id)], [false, false]);
+  const ben = await person(pi.server, { name: "Ben", in: [farm as never], role: "participant" }, context);
+  const { request } = (await pi.at(ben, farm, (held, ctx) => held.raise({ type: "pi.things.question", input: { question: "Tea?", choices: ["Yes", "No"] }, why: "" }, ctx))) as { request: string };
+  const his = await inInbox(request);
+  assert.equal((await his.list.act("answer", his.rows.at(-1)?.id, {}, NOTHING)).ok, true);
+  for (const { held } of [old, declined, his]) held.close();
+});
+
+it("names no provider in the Inbox to one who may not answer, for an unknown question, or where Pi Roam hides who asks", async () => {
+  const pear = await model("pear");
+  scripts = { pear: [roams("Which shed?"), "Asked."] };
+  const open = await talking(pear);
+  await open.send("One", allows([pear, HOME]));
+  const { id } = await open.heard(({ type }) => type === "extension_ui_request");
+  const { held, rows } = await inInbox(id);
+  const page = rows.at(-1)!.push!;
+  const vic = await person(pi.server, { name: "Vic 3", in: [farm as never], role: "viewer" }, context);
+  const tries = [(await pi.phone(vic)).watch("oppi.inbox", page), held.watch(page.replace(id, "nothing"))];
+  for (const its of tries) {
+    const result = await its.act("submit", undefined, { answer: "The red one" }, NOTHING);
+    assert.deepEqual([result.ok, result.code, result.sharingRequired, result.message], [false, undefined, undefined, "This request is gone."]);
+  }
+  assert.equal(await waits(id), true);
+  held.close();
+  open.close();
+  // The same words whatever was allowed, and the server isn't asked.
+  const never = () => assert.fail("The server was asked.");
+  for (const sharing of [NOTHING, allows([pear, HOME])])
+    await assert.rejects(requireReplyAllowed(never as never, { asker: "Agent" } as never, sharing, context as never), (error: Error) => !(error instanceof AiSharingRequiredError) && /can't tell you.*Nothing was sent/.test(error.message));
+});
+
+it("checks a subagent's question in the Inbox by the subagent's model", async () => {
+  const [pear, clover] = [await model("pear"), await model("clover")];
+  const helper = await talking(clover);
+  const thing = await pi.as(ann, async (ctx) => (await openSession(ctx as Ctx, helper.session)).agent.model.value!);
+  helper.close();
+  scripts = {
+    pear: [{ code: `return await tools.pi__subagents__tools__spawn(${JSON.stringify({ name: "digger", task: "Dig the pond", model: thing })})` }, "Noted."],
+    clover: [roams("How deep?", ["A foot", "A yard"]), "Asked."],
+  };
+  const open = await talking(pear);
+  await open.send("One", allows([pear, HOME]));
+  const { id } = await open.heard(({ type }) => type === "extension_ui_request");
+  const { held, list, rows } = await inInbox(id);
+  const send = (sharing: object) => list.act("answer", rows.at(-1)?.id, {}, sharing);
+  const result = await send(allows([pear, HOME]));
+  refused({ ...result, error: result.message }, clover, HOME);
+  assert.equal((await send(allows([clover, HOME]))).ok, true);
+  held.close();
   open.close();
 });
 

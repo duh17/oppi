@@ -1358,6 +1358,7 @@ final class ConnectionCoordinator {
         ScopedLockService.shared.forgetServer(id)
         // A re-paired server asks again before content goes to its AI services.
         AISharingConsent.device.withdrawAll(serverId: id)
+        PluginScreenKeptForm.forget(server: id)
         // Its Agents and workspaces leave Siri's phrases.
         AgentShortcutPhrases.shared.refresh()
         // End the server's card while this phone still drives it: once push is off below, no

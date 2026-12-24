@@ -17,6 +17,8 @@ export type Act = {
   readonly values: JsonRecord;
   /** The session id when the page is scoped to `session:<id>`. */
   readonly session?: string;
+  /** What the app says its person allowed, unread: for a part whose taps give a model somebody's words or picks. */
+  readonly sharing?: unknown;
 };
 /** What the app does next: says `message`, goes to `nav` (`{ kind: "pop" }`, `{ kind: "push", page }`). */
 export type Acted = { readonly message?: string; readonly nav?: JsonRecord };

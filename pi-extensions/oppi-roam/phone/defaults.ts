@@ -374,7 +374,7 @@ async function locationOf({ where, machine, path }: JsonRecord, workspace: Works
   }
 }
 
-const serverOf =
+export const serverOf =
   ({ host }: Pick<Screens, "host">) =>
   (ctx: Ctx): AsServer =>
   (work) =>

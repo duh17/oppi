@@ -25,6 +25,7 @@ enum PaneRestorePinned {
         )
         let stream = PluginScreenStream(
             endpoint: { endpoint },
+            aiSharing: { AISharingGate(serverId: "pane-restore") },
             webSocketFactory: { _ in
                 let socket = PinnedPageSocket()
                 Self.socket = socket

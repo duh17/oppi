@@ -20,7 +20,7 @@
 
 import type { ServerFeature } from "./config.js";
 import type { IconChoice } from "../shared/types/icon.js";
-import type { ConversationDocOp } from "../shared/types/protocol.js";
+import type { AiSharing, AiSharingRecipient, ConversationDocOp } from "../shared/types/protocol.js";
 import type { SessionSummary } from "../shared/types/session.js";
 
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
@@ -648,6 +648,12 @@ export type ScreensClientMessage =
       values?: ScreenValue[];
       /** Edit's new order, for the page's `edit` action only. */
       order?: ScreenOrder[];
+      /**
+       * This device's permissions, on every action: the app cannot tell which one gives an AI
+       * service a person's words. A host whose own does (a Pi Roam's Inbox) checks them; this
+       * server reads them on none.
+       */
+      sharing?: AiSharing;
     };
 
 /** `off`: the entry's feature switch is off on this server (`server-features.ts`). */
@@ -668,4 +674,13 @@ export type ScreensServerMessage =
    * exist or is a Classic one, or the plugin's extension is off.
    */
   | { type: "ended"; watch: string; reason: ScreenEndReason; message?: string }
-  | { type: "result"; call: string; ok: boolean; message?: string; nav?: ScreenNav };
+  | {
+      type: "result";
+      call: string;
+      ok: boolean;
+      message?: string;
+      nav?: ScreenNav;
+      /** `ai_sharing_required`: nothing was done. The app asks about `sharingRequired` and sends the action again. */
+      code?: string;
+      sharingRequired?: AiSharingRecipient;
+    };

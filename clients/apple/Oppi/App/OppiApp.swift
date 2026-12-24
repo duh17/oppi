@@ -203,6 +203,7 @@ final class OppiApp {
     init() {
         FeatureEducationTips.configure()
         LocalHTTPCache.disableDiskCacheAndPurgeLeftovers()
+        PluginScreenKeptForm.forgetOld()
         FileBrowserViewOptionsStore.removeRetiredKeys()
         let coordinator = ConnectionCoordinator(
             serverStore: ServerStore(),
@@ -298,6 +299,7 @@ final class OppiApp {
         case .background: .background
         }
         RenderPreviewController.shared.scenePhaseChanged(renderPhase)
+        if phase == .active { PluginScreenKeptForm.forgetOld() }
         // Nobody can answer a phone tool call's sheet from the background; servers hear the phase.
         if phase == .background {
             ApprovalQueues.phoneTools.appEnteredBackground()

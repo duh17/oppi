@@ -316,6 +316,7 @@ struct PluginScreenRunningWorkTests {
                     tlsServerName: nil, tunnelRoute: .direct
                 )
             },
+            aiSharing: { AISharingGate(serverId: "sha256:running-work") },
             webSocketFactory: factory.makeTransport
         )
         PluginScreenStream._installForTesting(stream, for: connection)
@@ -367,6 +368,7 @@ struct PluginScreenRunningWorkTests {
         #expect(act == .object([
             "type": .string("act"), "watch": .string(live.watchId), "call": call,
             "action": .string("stop"), "row": .string("job.test"),
+            "sharing": .object(["providers": .array([])]),
         ]))
         guard case .string(let callId) = call else { throw CocoaError(.coderReadCorrupt) }
         // While it runs, the row's button is off.

@@ -16,7 +16,10 @@ struct PluginScreenStreamTests {
         backoff: [.milliseconds(10)]
     )
 
-    private func makeStream(factory: ScriptedScreenSocketFactory, timing: PluginScreenStream.Timing = fast) -> PluginScreenStream {
+    private func makeStream(
+        factory: ScriptedScreenSocketFactory, timing: PluginScreenStream.Timing = fast,
+        aiSharing: AISharingGate? = AISharingGate(serverId: "sha256:screens")
+    ) -> PluginScreenStream {
         let endpoint = PluginScreenStream.Endpoint(
             url: URL(string: "wss://127.0.0.1:7749/screens/stream")!,
             token: { "test-token" },
@@ -27,6 +30,7 @@ struct PluginScreenStreamTests {
         )
         return PluginScreenStream(
             endpoint: { endpoint },
+            aiSharing: { aiSharing },
             timing: timing,
             webSocketFactory: factory.makeTransport
         )
@@ -167,6 +171,143 @@ struct PluginScreenStreamTests {
         #expect(socket.isCanceled, "nothing watches and no result is due: the socket closes")
     }
 
+    /// The value of page `watch`, and the refusal of a call, as a Pi Roam's Inbox sends them.
+    private static func page(_ watch: String) -> String {
+        #"{"type":"value","watch":"\#(watch)","value":{"title":"Question","sections":[]}}"#
+    }
+
+    private static func refusal(_ call: String) -> String {
+        #"{"type":"result","call":"\#(call)","ok":false,"message":"No","code":"ai_sharing_required","sharingRequired":{"provider":"lab","name":"Lab","host":"b.example.com","destination":{"kind":"cloud","name":"Lab"}}}"#
+    }
+
+    private static func answer(_ stream: PluginScreenStream, _ watch: String, willAsk: (@MainActor () -> Void)? = nil) async -> PluginScreenStream.Result {
+        await stream.act(
+            watch: watch, action: "submit", row: nil,
+            values: [PluginScreenValue(field: "answer", value: .string("The left bed"))], willAsk: willAsk
+        )
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aRefusedActionAsksAndGoesAgainOnlyAfterAYes(allows: Bool) async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed])
+        var asked: [AISharingConsent.Recipient] = []
+        var told = 0
+        let stream = makeStream(factory: factory, aiSharing: AISharingGate(serverId: "sha256:screens") { recipient in
+            #expect(told == 1, "the page learns of the question before it shows")
+            asked.append(recipient)
+            return allows
+        })
+        let watch = watch(stream, page: "answer:r1", into: Received())
+        let socket = try await factory.socket(0)
+        socket.yield(Self.page(watch))
+
+        let act = Task { await Self.answer(stream, watch) { told += 1 } }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == 1 })
+        socket.yield(Self.refusal(try #require(socket.acts.first?["call"] as? String)))
+        if allows {
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == 2 })
+            socket.yield(#"{"type":"result","call":"\#(try #require(socket.acts.last?["call"] as? String))","ok":true,"nav":{"kind":"pop"}}"#)
+        }
+        let result = await act.value
+        #expect(result.ok == allows)
+        #expect(result.nav == (allows ? PluginScreenNav(kind: "pop") : nil))
+        #expect(allows || result.message?.contains("Nothing was sent") == true)
+        #expect(asked.map(\.name) == ["Lab"] && asked.first?.hosts == ["b.example.com"])
+        #expect(socket.acts.count == (allows ? 2 : 1))
+        for sent in socket.acts {
+            #expect(sent["sharing"] is [String: Any])
+            #expect((sent["values"] as? [[String: String]]) == [["field": "answer", "value": "The left bed"]])
+        }
+        stream.unwatch(watch)
+    }
+
+    /// A server that keeps refusing what was just allowed is not answered without end.
+    @Test(.timeLimit(.minutes(1)))
+    func anActionRefusedAgainAfterAYesStops() async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed])
+        let stream = makeStream(factory: factory, aiSharing: AISharingGate(serverId: "sha256:screens") { _ in true })
+        let watch = watch(stream, page: "answer:r1", into: Received())
+        let socket = try await factory.socket(0)
+        socket.yield(Self.page(watch))
+        let act = Task { await Self.answer(stream, watch) }
+        for count in 1 ... 2 {
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == count })
+            socket.yield(Self.refusal(try #require(socket.acts.last?["call"] as? String)))
+        }
+        let result = await act.value
+        #expect(!result.ok)
+        #expect(socket.acts.count == 2)
+        stream.unwatch(watch)
+    }
+
+    /// Answered on the computer while the app asked: the yes sends nothing, and says why.
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerAllowedAfterItsPageEndedSaysThatNobodyWaits() async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed])
+        var question: CheckedContinuation<Bool, Never>?
+        let stream = makeStream(factory: factory, aiSharing: AISharingGate(serverId: "sha256:screens") { _ in
+            await withCheckedContinuation { question = $0 }
+        })
+        let watch = watch(stream, page: "answer:r1", into: Received())
+        // Another page keeps the socket open.
+        let other = self.watch(stream, page: "list", into: Received())
+        let socket = try await factory.socket(0)
+        socket.yield(Self.page(watch))
+        let act = Task { await Self.answer(stream, watch) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == 1 })
+        socket.yield(Self.refusal(try #require(socket.acts.first?["call"] as? String)))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question != nil })
+        socket.yield(#"{"type":"ended","watch":"\#(watch)","reason":"gone"}"#)
+        // Read before the yes, which only then finds the page gone.
+        try await Task.sleep(for: .milliseconds(200))
+        try #require(question).resume(returning: true)
+        let result = await act.value
+        #expect(result == .init(ok: false, message: "This question no longer waits for you. Nothing was sent."))
+        #expect(socket.acts.count == 1)
+        stream.unwatch(other)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerAllowedAfterTheAppWasAwayGoesOnceItsPageIsBack() async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed, .succeed])
+        var question: CheckedContinuation<Bool, Never>?
+        let stream = makeStream(factory: factory, aiSharing: AISharingGate(serverId: "sha256:screens") { _ in
+            await withCheckedContinuation { question = $0 }
+        })
+        let watch = watch(stream, page: "answer:r1", into: Received())
+        let first = try await factory.socket(0)
+        first.yield(Self.page(watch))
+        let act = Task { await Self.answer(stream, watch) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { first.acts.count == 1 })
+        first.yield(Self.refusal(try #require(first.acts.first?["call"] as? String)))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question != nil })
+
+        stream.prepareForBackground()
+        stream.resume()
+        try #require(question).resume(returning: true)
+        let second = try await factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { second.watched == ["answer:r1"] })
+        // The server knows no button of a page it has not sent yet.
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { second.acts.isEmpty })
+        second.yield(Self.page(watch))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { second.acts.count == 1 })
+        second.yield(#"{"type":"result","call":"\#(try #require(second.acts.first?["call"] as? String))","ok":true}"#)
+        #expect(await act.value.ok)
+        stream.unwatch(watch)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func noActionGoesWithoutThisDevicesPermissions() async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed])
+        let stream = makeStream(factory: factory, aiSharing: nil)
+        let watch = watch(stream, page: "answer:r1", into: Received())
+        let socket = try await factory.socket(0)
+        let result = await Self.answer(stream, watch)
+        #expect(!result.ok && result.message == AISharingMissingError().errorDescription)
+        #expect(socket.acts.isEmpty)
+        stream.unwatch(watch)
+    }
+
     @Test func aFailureRunWritesOneWarningAndOneRecoveryEntry() {
         var log = PluginScreenStream.AttemptLog()
 
@@ -266,6 +407,11 @@ final class ScriptedScreenSocket {
                   object["type"] as? String == "watch" else { return nil }
             return object["page"] as? String
         }.sorted()
+    }
+
+    /// The actions sent on this socket.
+    var acts: [[String: Any]] {
+        sent.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["type"] as? String == "act" }
     }
 
     lazy var transport = PersistentWebSocketTransport(

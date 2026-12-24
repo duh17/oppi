@@ -1509,6 +1509,7 @@ private enum ChatRoutesChatView {
         )
         let stream = PluginScreenStream(
             endpoint: { endpoint },
+            aiSharing: { AISharingGate(serverId: "chat-routes") },
             webSocketFactory: { _ in
                 let socket = Socket(sessionId: sessionId)
                 Self.socket = socket

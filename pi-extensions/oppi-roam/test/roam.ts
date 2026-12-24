@@ -172,9 +172,9 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
         frames: () => frames.filter((frame) => frame.watch === watch),
         end: () => say({ type: "unwatch", watch }),
         /** Taps a button, or changes a row; answers the result. */
-        act: async (action: string, row?: string, values: Record<string, unknown> = {}): Promise<JsonRecord> => {
+        act: async (action: string, row?: string, values: Record<string, unknown> = {}, sharing?: object): Promise<JsonRecord> => {
           const call = `c${(count += 1)}`;
-          say({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })) });
+          say({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(sharing ? { sharing } : {}) });
           for (const end = Date.now() + 10_000; ; ) {
             const result = frames.find((frame) => frame.type === "result" && frame.call === call);
             if (result) return result;

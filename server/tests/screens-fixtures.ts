@@ -128,6 +128,8 @@ export function buildScreensFixture() {
   });
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
+  // What this device allowed, on every action.
+  const sharing = { providers: [{ id: "lab", hosts: ["a.example.com"] }] };
   const client: ScreensClientMessage[] = [
     {
       type: "watch",
@@ -144,6 +146,7 @@ export function buildScreensFixture() {
       action: "enabled",
       row: "enabled",
       values: [{ field: "enabled", value: false }],
+      sharing,
     },
     {
       type: "act",
@@ -155,9 +158,10 @@ export function buildScreensFixture() {
         { field: "transport", value: "http" },
         { field: "url", value: "https://example.test/mcp" },
       ],
+      sharing,
     },
     // An item's Stop: the row and its action, no values; the server reads them from its page.
-    { type: "act", watch: "w4", call: "c3", action: "stop", row: "job.test" },
+    { type: "act", watch: "w4", call: "c3", action: "stop", row: "job.test", sharing },
     // A menu entry: its row (or its section) and the values it carries, which choose it among the
     // entries of that action; Edit's Done: the page's edit action and the new order.
     {
@@ -167,6 +171,7 @@ export function buildScreensFixture() {
       action: "move",
       row: "p-swift",
       values: [{ field: "group", value: "g-docs" }],
+      sharing,
     },
     {
       type: "act",
@@ -175,6 +180,7 @@ export function buildScreensFixture() {
       action: "layout",
       section: "g-reading",
       values: [{ field: "layout", value: "tiles" }],
+      sharing,
     },
     {
       type: "act",
@@ -185,6 +191,16 @@ export function buildScreensFixture() {
         { section: "g-docs", items: ["p-collection", "p-hig"] },
         { section: "g-reading", items: ["p-oppi"] },
       ],
+      sharing,
+    },
+    // An answer in a Pi Roam's Inbox, which checks it.
+    {
+      type: "act",
+      watch: "w7",
+      call: "c8",
+      action: "submit",
+      values: [{ field: "answer", value: "The left bed" }],
+      sharing,
     },
     { type: "unwatch", watch: "w1" },
   ];
@@ -202,6 +218,19 @@ export function buildScreensFixture() {
     { type: "result", call: "c2", ok: false, message: "Enter the server's URL." },
     { type: "result", call: "c3", ok: true, nav: { kind: "pop" } },
     { type: "result", call: "c4", ok: true, nav: { kind: "present", page: "signin" } },
+    {
+      type: "result",
+      call: "c8",
+      ok: false,
+      message: "This device has not allowed sending to Lab (b.example.com). Nothing was sent.",
+      code: "ai_sharing_required",
+      sharingRequired: {
+        provider: "lab",
+        name: "Lab",
+        host: "b.example.com",
+        destination: { kind: "cloud", name: "Lab" },
+      },
+    },
     { type: "ended", watch: "w2", reason: "gone" },
     { type: "ended", watch: "w3", reason: "off" },
     { type: "ended", watch: "w4", reason: "unsupported" },

@@ -409,9 +409,12 @@ struct PluginScreenProtocolTests {
         var results: [String: PluginScreenNav?] = [:]
         var ended: [String: String] = [:]
         var refused: [String] = []
+        var asked: [String: AISharingRequired] = [:]
         for message in messages {
             switch message {
-            case let .result(call, _, _, nav): results[call] = nav
+            case let .result(call, _, _, nav, sharingRequired):
+                results[call] = nav
+                asked[call] = sharingRequired
             case let .ended(watch, reason): ended[watch] = reason
             case let .failed(_, text): refused.append(text)
             default: break
@@ -421,32 +424,39 @@ struct PluginScreenProtocolTests {
         #expect(results["c4"] == PluginScreenNav(kind: "present", page: "signin"))
         #expect(ended == ["w2": "gone", "w3": "off", "w4": "unsupported"])
         #expect(refused.count == 1)
+        #expect(asked == ["c8": AISharingRequired(
+            provider: "lab", feature: nil, target: nil, host: "b.example.com", destination: .init(kind: "cloud", name: "Lab")
+        )])
     }
 
     @Test func whatTheAppSendsMatchesTheServersFrames() throws {
+        let sharing = AISharing(providers: [.init(id: "lab", hosts: ["a.example.com"])], dictation: nil, liveVoice: nil)
         let sent: [PluginScreenClientMessage] = [
             .watch(watch: "w1", entry: "oppi.mcp", scope: "server", page: "list"),
             .act(watch: "w2", call: "c1", action: "enabled", row: "enabled", values: [
                 PluginScreenValue(field: "enabled", value: .bool(false)),
-            ]),
+            ], sharing: sharing),
             .act(watch: "w3", call: "c2", action: "add", row: nil, values: [
                 PluginScreenValue(field: "name", value: .string("docs")),
                 PluginScreenValue(field: "transport", value: .string("http")),
                 PluginScreenValue(field: "url", value: .string("https://example.test/mcp")),
-            ]),
+            ], sharing: sharing),
             // An item's Stop: its row and action, no values; the server reads them from its page.
-            .act(watch: "w4", call: "c3", action: "stop", row: "job.test", values: nil),
+            .act(watch: "w4", call: "c3", action: "stop", row: "job.test", values: nil, sharing: sharing),
             // A menu entry: its row or section, and the values that choose it; Edit's order.
             .act(watch: "w6", call: "c5", action: "move", row: "p-swift", values: [
                 PluginScreenValue(field: "group", value: .string("g-docs")),
-            ]),
+            ], sharing: sharing),
             .act(watch: "w6", call: "c6", action: "layout", row: nil, section: "g-reading", values: [
                 PluginScreenValue(field: "layout", value: .string("tiles")),
-            ]),
+            ], sharing: sharing),
             .act(watch: "w6", call: "c7", action: "reorder", row: nil, values: nil, order: [
                 PluginScreenOrder(section: "g-docs", items: ["p-collection", "p-hig"]),
                 PluginScreenOrder(section: "g-reading", items: ["p-oppi"]),
-            ]),
+            ], sharing: sharing),
+            .act(watch: "w7", call: "c8", action: "submit", row: nil, values: [
+                PluginScreenValue(field: "answer", value: .string("The left bed")),
+            ], sharing: sharing),
             .unwatch(watch: "w1"),
         ]
         let encoded = try sent.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }

@@ -413,7 +413,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 let next = try replica.apply(message)
                 // The option the person chose last on this device: its page, instead of this one.
                 if let (option, switcher) = rememberedOption(on: next) { return choose(option, in: switcher) }
+                let before = own
                 own = next
+                settleKeptForm(from: before, to: next)
                 if choosing == next?.switcher?.selected { choosing = nil }
                 if sentOrderAnswered { sentOrder = nil }
                 problem = nil
@@ -430,6 +432,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case .ended(_, let reason):
             stopStallTimer()
             watchId = nil
+            if reason == "gone" { keptForm?.take() }
             // A page its own action closed is on its way out: finishing it again would close what
             // is under it (the sheet, the pane, the stack's root).
             guard !closedByAction else { return }
@@ -470,16 +473,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let result: PluginScreenStream.Result? = if let part {
             await part.act(action, row: row, values: values)
         } else if let stream, let watchId {
-            await stream.act(watch: watchId, action: action, row: row, section: sendsSection ? section : nil, values: values)
+            await act(on: stream, watch: watchId, action: action, row: row, section: sendsSection ? section : nil, values: values)
         } else { nil }
         pending.remove(key)
         guard let result else { return }
         apply(result, section: section)
     }
 
-    /// An action's answer: its failure under `section`, or the navigation it asks for.
+    /// An action's answer: its failure under `section` (at the page's end once that is gone), or the navigation it asks for.
     func apply(_ result: PluginScreenStream.Result, section: String?) {
         if !result.ok {
+            let section = content?.sections.contains { $0.id == section } == true ? section : nil
             failures[section ?? Self.failureSection] = result.message ?? String(localized: "That didn't work.")
         }
         if let nav = result.nav { navigate(nav) }
@@ -895,17 +899,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         layout.contentInsets.top = 4
         if footer(of: page) == nil { layout.contentInsets.bottom = 4 }
         return layout
-    }
-
-    /// A form starts from the values its rows carry; the person's edits win from then on.
-    private func seedDraft(_ page: PluginScreenPage) {
-        guard page.submit != nil else { return }
-        for row in page.sections.flatMap(\.rows) where draft[row.id] == nil {
-            switch row.kind {
-            case "toggle", "choice", "field": draft[row.id] = row.value ?? (row.kind == "field" ? .string("") : nil)
-            default: break
-            }
-        }
     }
 
     override func wholeScreenState() -> LoadState? {

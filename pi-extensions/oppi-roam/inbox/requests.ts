@@ -97,12 +97,16 @@ export async function openRequest(id: string, ctx: Ctx) {
   return { view, respond };
 }
 
-/** Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it can't be or is no more what the phone showed (`print`). */
-export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx): Promise<void> {
+/**
+ * Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it can't be or is no more what the
+ * phone showed (`print`). `check` may refuse an answer, not a decline: it is asked last, once the person may give this one.
+ */
+export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx, check: (view: RequestView) => Promise<void> = async () => {}): Promise<void> {
   const { view, respond } = await openRequest(id, ctx);
   if (print !== undefined && print !== printOf(view)) throw new Error("This request changed. Read it again before you answer.");
   if (reply === "decline") return void (await respond.decline({}, ctx));
   if (typeof reply === "object" && "answers" in reply) {
+    await check(view);
     const trouble = await (await ctx.get(AskedFiles, { request: view.request })).trouble(reply, ctx);
     if (trouble !== null) throw new Error(trouble);
     return void (await respond.answer({ answer: reply }, ctx));
@@ -111,5 +115,6 @@ export async function answer(id: string, print: string | undefined, reply: Reply
   if (asked === undefined) throw new Error("Answer this in Pi Roam on your computer.");
   const text = "choice" in reply ? asked.choices?.[reply.choice] : reply.text;
   if (!text?.trim()) throw new Error("The answer is empty.");
+  await check(view);
   await respond.answer({ answer: { text } }, ctx);
 }

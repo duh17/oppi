@@ -3210,7 +3210,17 @@
           "field": "enabled",
           "value": false
         }
-      ]
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "act",
@@ -3230,14 +3240,34 @@
           "field": "url",
           "value": "https://example.test/mcp"
         }
-      ]
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "act",
       "watch": "w4",
       "call": "c3",
       "action": "stop",
-      "row": "job.test"
+      "row": "job.test",
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "act",
@@ -3250,7 +3280,17 @@
           "field": "group",
           "value": "g-docs"
         }
-      ]
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "act",
@@ -3263,7 +3303,17 @@
           "field": "layout",
           "value": "tiles"
         }
-      ]
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "act",
@@ -3284,7 +3334,39 @@
             "p-oppi"
           ]
         }
-      ]
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "act",
+      "watch": "w7",
+      "call": "c8",
+      "action": "submit",
+      "values": [
+        {
+          "field": "answer",
+          "value": "The left bed"
+        }
+      ],
+      "sharing": {
+        "providers": [
+          {
+            "id": "lab",
+            "hosts": [
+              "a.example.com"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "unwatch",
@@ -3472,6 +3554,22 @@
       "nav": {
         "kind": "present",
         "page": "signin"
+      }
+    },
+    {
+      "type": "result",
+      "call": "c8",
+      "ok": false,
+      "message": "This device has not allowed sending to Lab (b.example.com). Nothing was sent.",
+      "code": "ai_sharing_required",
+      "sharingRequired": {
+        "provider": "lab",
+        "name": "Lab",
+        "host": "b.example.com",
+        "destination": {
+          "kind": "cloud",
+          "name": "Lab"
+        }
       }
     },
     {

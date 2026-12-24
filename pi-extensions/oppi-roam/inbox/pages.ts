@@ -9,6 +9,8 @@ import type { JsonRecord } from "../core/oppi.js";
 import { keep, type Page } from "../phone/follow.ts";
 import type { Act, Acted, PhoneEntry } from "../phone/part-pages.ts";
 import { PairDevice } from "../phone/pair-request.ts";
+import type { AsServer } from "../phone/session.ts";
+import { requireReplyAllowed } from "../phone/sharing.ts";
 import type { Alerts } from "./alerts.ts";
 import { SessionFailed } from "./failed-request.ts";
 import { markSeen } from "./failures.ts";
@@ -246,7 +248,7 @@ const REACH = {
 } as const;
 
 /** `alerts`: undefined while that part isn't running; the Inbox works without it. `opened`: a person has the list open. */
-export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) => () => void): PhoneEntry => ({
+export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) => () => void, asServer: (ctx: Ctx) => AsServer): PhoneEntry => ({
   id: INBOX,
   title: "Inbox",
   icon: "tray",
@@ -257,7 +259,7 @@ export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) 
     const now = alerts();
     return name === "alerts" && now ? alertsPage(now) : undefined;
   },
-  act: async ({ page, action, row = "", values }: Act, ctx): Promise<Acted | undefined> => {
+  act: async ({ page, action, row = "", values, sharing }: Act, ctx): Promise<Acted | undefined> => {
     if (action === "switch") {
       const [id] = SWITCHES.find(([each]) => each === row) ?? [];
       if (id === undefined) throw new Error("There is no such alert.");
@@ -265,14 +267,17 @@ export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) 
       return undefined;
     }
     if (action === "seen") return void (await markSeen(parse(row).request, ctx));
+    // The app sends an answer again once its person allowed who gets it: the row may be gone by then.
+    if (action === "answer" && row === "") throw new Error("This question no longer waits for you.");
+    const check = (view: RequestView) => requireReplyAllowed(asServer(ctx), view, sharing, ctx);
     const { request, print, what } = parse(action === "submit" ? page.slice("answer:".length) : row);
     const view = action === "submit" || action === "answer" ? await readRequest(request, ctx) : undefined;
     const ask = view && askOf(view);
-    if (ask && action === "submit") await answer(request, print, drafted(ask, values), ctx);
-    else if (ask && /^\d+$/.test(what)) await answer(request, print, tapped(ask, Number(what)), ctx);
+    if (ask && action === "submit") await answer(request, print, drafted(ask, values), ctx, check);
+    else if (ask && /^\d+$/.test(what)) await answer(request, print, tapped(ask, Number(what)), ctx, check);
     else if (action === "decline") await answer(request, print, "decline", ctx);
-    else if (action === "submit") await answer(request, print, { text: String(values.answer ?? "") }, ctx);
-    else if (action === "answer" && /^\d+$/.test(what)) await answer(request, print, { choice: Number(what) }, ctx);
+    else if (action === "submit") await answer(request, print, { text: String(values.answer ?? "") }, ctx, check);
+    else if (action === "answer" && /^\d+$/.test(what)) await answer(request, print, { choice: Number(what) }, ctx, check);
     else throw new Error("There is no such button.");
     return page === "list" ? undefined : { nav: { kind: "pop" } };
   },

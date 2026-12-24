@@ -25,7 +25,7 @@ final class ScriptedPlaces {
         let endpoint = PluginScreenStream.Endpoint(
             url: URL(fileURLWithPath: "/"), token: { "test" }, renewer: nil, tlsCertFingerprint: nil, tlsServerName: nil, tunnelRoute: .direct
         )
-        let stream = PluginScreenStream(endpoint: { endpoint }, webSocketFactory: { [weak self] _ in
+        let stream = PluginScreenStream(endpoint: { endpoint }, aiSharing: { AISharingGate(serverId: "sha256:places") }, webSocketFactory: { [weak self] _ in
             let socket = ScriptedStreamSocket()
             socket.onText = { [weak self] in self?.answer($0) }
             self?.socket = socket
